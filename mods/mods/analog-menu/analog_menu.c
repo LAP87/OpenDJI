@@ -730,7 +730,7 @@ static am_rowdesc_t am_row_desc(int id)
     case R_DVR_GALLERY: return (am_rowdesc_t){"GALLERY", "Open the recording gallery (backend).", 1};
     case R_STARTUP: return (am_rowdesc_t){"START-UP", "Start in digital always, or remember the last mode.", 0};
     case R_ABOUT: return (am_rowdesc_t){"ABOUT", "ODJI Analog menu, MIT. UX inspired by fpvOS/AnalogAscention (GPL, ideas only).", 2};
-    case R_BACKEND: return (am_rowdesc_t){"BACKEND", "Status of the SDR backend (die, link, signal).", 2};
+    case R_BACKEND: return (am_rowdesc_t){"BACKEND", "Status of the SDR backend (radio, link, signal).", 2};
     case R_STATS: return (am_rowdesc_t){"STATS", "Open the live stats page.", 1};
     case R_DIAG: return (am_rowdesc_t){"DIAGNOSTIC CAPTURE", "Save 1 s of raw SDR data + state for a bug report.", 1};
     case R_MODE: return (am_rowdesc_t){"MODE", "Switch DIGITAL <-> ANALOG. Refused while armed.", 0};
@@ -907,7 +907,7 @@ static int am_row_value(int id, const am_settings_t *s, const am_status_t *st,
     case R_BACKEND: {
         int sok = access(AM_STATUS, R_OK) == 0;
         int cok = access(AM_CMD_FILE, W_OK) == 0;
-        snprintf(buf, n, "%s  DIE %s",
+        snprintf(buf, n, "%s  RADIO %s",
                  sok ? (cok ? "READY" : "NO CMD") : "NO STATUS", st->die);
         return 2;
     }
@@ -1004,7 +1004,7 @@ static void am_draw_signal_strip(uint32_t *fb, int stride, const am_theme_t *t,
     char buf[96];
     am_rect(fb, stride, x, y, w, 1, t->line);
     if (!st->link) {
-        snprintf(buf, sizeof buf, "NO LINK   DIE %s   TEMP %d C",
+        snprintf(buf, sizeof buf, "NO LINK   RADIO %s   TEMP %d C",
                  st->die, st->temp_c);
         int sc = am_fit_scale(buf, t->font_scale, w - 8);
         am_text(fb, stride, x + 4, y + 8, "NO LINK", sc, t->accent);
@@ -1013,10 +1013,10 @@ static void am_draw_signal_strip(uint32_t *fb, int stride, const am_theme_t *t,
         return;
     }
     if (s->signal_readout == 0)
-        snprintf(buf, sizeof buf, "LINK %s   DIE %s   TEMP %d C",
+        snprintf(buf, sizeof buf, "LINK %s   RADIO %s   TEMP %d C",
                  st->link ? "UP" : "-", st->die, st->temp_c);
     else
-        snprintf(buf, sizeof buf, "LINK %s   SIGNAL %d DB   DIE %s   TEMP %d C",
+        snprintf(buf, sizeof buf, "LINK %s   SIGNAL %d DB   RADIO %s   TEMP %d C",
                  st->link ? "UP" : "-", st->signal_db, st->die, st->temp_c);
     /* leave room on the right for the REC marker and the signal bars */
     int ssc = am_fit_scale(buf, t->font_scale, w - 70 - 14 - am_text_w("REC", 1) - 16);
@@ -1092,7 +1092,7 @@ static void am_draw_stats(uint32_t *fb, int stride, const am_theme_t *t,
     char buf[128];
     am_text(fb, stride, x + 28, ry, "LIVE STATS", sc + 1, t->text);
     ry += 50;
-    const char *labels[] = {"LINK", "SIGNAL", "DIE", "TEMP", "FRAMES",
+    const char *labels[] = {"LINK", "SIGNAL", "RADIO", "TEMP", "FRAMES",
                             "UPTIME", "MODE", "DVR"};
     for (int i = 0; i < 8; i++) {
         switch (i) {
