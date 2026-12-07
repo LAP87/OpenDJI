@@ -127,8 +127,14 @@ def inject(serial):
         else f"{DEV_ROOT}/libodji_loader.so"
     exe = shell("readlink /proc/$(pidof dji_glasses)/exe 2>/dev/null",
                 serial=serial).strip() or "/system/bin/dji_glasses"
-    lines_before = int(shell(f"wc -l < {DEV_STATE}/loader.log 2>/dev/null",
-                             serial=serial) or 0)
+    # loader.log does not exist before the very first injection: the shell's
+    # own redirection error ("can't open") leaks into adb stdout, so parse
+    # defensively (new_load_line below already does the same).
+    try:
+        lines_before = int(shell(f"wc -l < {DEV_STATE}/loader.log 2>/dev/null",
+                                 serial=serial))
+    except ValueError:
+        lines_before = 0
     # stderr goes to m1-launch.log: a failed launch shows up as
     # "CANNOT LINK EXECUTABLE" there (e.g. wrong --root for the device)
     shell(f"ODJI_MODS_DIR={DEV_ROOT}/mods LD_PRELOAD={ld} "

@@ -8,7 +8,7 @@ Design (see findings/root-and-security/bootchain-ab-and-recovery.md):
                <backup-dir>/<name>.img + manifest.json. Never writes to the device.
   - verify   : re-check a backup dir against the device (or against itself with --map).
   - restore  : WRITES a partition. Multi-gated (see GATES below), then writes via
-               adb push + dd conv=fsync, then verifies by streaming the target back
+               adb push + dd + sync, then verifies by streaming the target back
                and comparing sha256; retries once on mismatch.
   - selftest : fully offline — synthesizes fake block devices as files (via --map)
                and exercises every gate. No device, no root.
@@ -120,7 +120,11 @@ class Map:
         """Full read (selftest/offline + small partitions)."""
         if self.mapdir is not None:
             return (self.mapdir / f"{name}.img").read_bytes()
-        return adb_out(self.adb, f"dd if={self._node(name)} bs=4M")
+        # toybox dd on G3 fw 1600 (build 38460) rejects bs=4M ("illegal number");
+        # numeric-only block sizes are portable across the observed toybox builds.
+        # 2>/dev/null: this adbd merges stderr into exec-out, and toybox dd's
+        # records summary (with its variable timing text) would corrupt the image.
+        return adb_out(self.adb, f"dd if={self._node(name)} bs=4096 2>/dev/null")
 
     def read_stream(self, name: str):
         """Streaming read generator (host-side hashing, live mode)."""
@@ -134,7 +138,7 @@ class Map:
                     yield chunk
             return
         node = self._node(name)
-        proc = subprocess.Popen(self.adb + ["exec-out", f"dd if={node} bs=4M"],
+        proc = subprocess.Popen(self.adb + ["exec-out", f"dd if={node} bs=4096 2>/dev/null"],
                                 stdout=subprocess.PIPE)
         assert proc.stdout is not None
         try:
@@ -148,15 +152,17 @@ class Map:
             proc.wait()
 
     def write(self, name: str, src_host: Path) -> None:
-        """Push image to /data/local/tmp, then dd with fsync. Map mode: file copy."""
+        """Push image to /data/local/tmp, then dd followed by sync. Map mode: file copy."""
         if self.mapdir is not None:
             (self.mapdir / f"{name}.img").write_bytes(src_host.read_bytes())
             return
         remote = f"/data/local/tmp/safe_restore_{name}.img"
         subprocess.run(self.adb + ["push", str(src_host), remote],
                        capture_output=True, check=True, timeout=1800)
+        # toybox dd on G3 fw 1600 disables conv options ("dd: conv option
+        # disabled"); rely on the trailing sync below instead of conv=fsync.
         out = adb_line(self.adb,
-                       f"dd if={remote} of={self._node(name)} bs=4M conv=fsync")
+                       f"dd if={remote} of={self._node(name)} bs=4096")
         adb_line(self.adb, f"sync; rm -f {remote}")
         if "records in" not in out and "+" not in out:
             raise RuntimeError(f"dd write output unexpected for {name}: {out!r}")
