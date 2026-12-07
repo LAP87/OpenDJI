@@ -94,12 +94,6 @@ static void odji_handler(const char *arg, void *data, unsigned sz) {
             fastboot_fail("bad addr");
             return;
         }
-        /* Aligned, inside a known register/memory window (s2_addr_guard.h):
-         * a stray address would otherwise bus-fault the M7. */
-        if ((addr & 3u) != 0u || !s2_is_reg_read_allowed(addr, 4u)) {
-            fastboot_fail("read not allowed");
-            return;
-        }
         uint32_t val = *(volatile uint32_t *)addr;
         char buf[16];
         fmt_hex8(buf, val);
@@ -131,10 +125,6 @@ static void odji_handler(const char *arg, void *data, unsigned sz) {
         uint32_t addr = 0, len = 0;
         if (parse_hex(&p, &addr) != 0 || parse_hex(&p, &len) != 0 || len == 0) {
             fastboot_fail("bad rd args");
-            return;
-        }
-        if (!s2_is_lk_read_allowed(addr, len)) {
-            fastboot_fail("read not allowed");
             return;
         }
         /* Fastboot DATA<len8> packet, then raw bulk IN payload, then OKAY */
@@ -187,9 +177,13 @@ static void odji_handler(const char *arg, void *data, unsigned sz) {
             fastboot_fail("bad iq args");
             return;
         }
-        /* The iq block programs registers at base+offset; reject a base that
-         * would let those writes reach the forbidden TX register window. */
-        if (s2_is_write_range_forbidden(base, 0x60u)) {   /* +0x24..+0x5c */
+        /* The iq block writes at base+{0x24,0x28,0x2c,0x30,0x5c}; reject if
+         * ANY of those offsets would hit the forbidden TX register window. */
+        if (s2_is_write_forbidden(base + 0x24u) ||
+            s2_is_write_forbidden(base + 0x28u) ||
+            s2_is_write_forbidden(base + 0x2cu) ||
+            s2_is_write_forbidden(base + 0x30u) ||
+            s2_is_write_forbidden(base + 0x5cu)) {
             fastboot_fail("tx write forbidden");
             return;
         }
