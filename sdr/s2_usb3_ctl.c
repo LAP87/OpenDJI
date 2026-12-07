@@ -658,6 +658,12 @@ int c_main(int argc, char **argv)
         u64 t0 = now_us();
         struct odji_rsp rsp;
         if (send_cmd_hdr(fd, CMD_BENCH_TX, total, src, 0, 0, &rsp, 5000) != 0) { rc = 1; goto out; }
+        if (rsp.status == 0xe0000002u && rsp.len == 4u) {
+            u32 err = 0;
+            bulk_read_exact(fd, (u8 *)&err, 4, 3000);
+            err_str("ERROR: bench src outside I/Q buffer 0x731d8000..+0x1e8000\n");
+            rc = 1; goto out;
+        }
         u32 got = 0;
         while (got < rsp.len) {
             u32 rem = rsp.len - got;

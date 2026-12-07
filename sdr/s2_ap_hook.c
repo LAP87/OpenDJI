@@ -719,6 +719,15 @@ static void odji_sdr_task(void *arg)
             /* Stream a0 total bytes in <=1 MiB chunks strictly inside IQ_DUMP_DST..+IQ_DUMP_MAX (adv25 F4) */
             uint32_t total = req->a0 ? req->a0 : 0x00400000u;
             uint32_t src   = req->a1 ? req->a1 : IQ_DUMP_DST;
+            /* Every chunk re-sends [src, src+blk); confine that span to the
+             * I/Q DMA buffer so a bad host src cannot bus-fault the M7 or
+             * stream arbitrary memory. */
+            uint32_t span  = total > 0x00100000u ? 0x00100000u : total;
+            if (!s2_range_in(src, span, IQ_DUMP_DST, IQ_DUMP_DST + IQ_DUMP_MAX)) {
+                uint32_t err = 0xe0000002u;
+                send_rsp(opened, CMD_BENCH_TX, err, &err, 4u);
+                break;
+            }
             uint32_t t0 = XTASK_GET_TICK();
             struct odji_rsp hdr = { ODJI_MAGIC, CMD_BENCH_TX, t0, total };
             usb_send_all(opened, (const uint8_t *)&hdr, sizeof(hdr));
