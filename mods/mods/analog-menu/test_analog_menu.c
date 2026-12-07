@@ -617,6 +617,25 @@ int main(int argc, char **argv)
         remove(ppm);
     }
 
+    /* Every tab's row list is -1 terminated inside its own array (the
+     * PICTURE tab once filled [10] exactly and the count ran into SIGNAL). */
+    {
+        const int expect[3][4] = { {4, 5, 5, 0}, {8, 10, 6, 3}, {4, 4, 3, 0} };
+        for (int b = 0; b < 3; b++)
+            for (int tb = 0; tb < am_tab_count(b); tb++) {
+                int n = -1;
+                const int *r = am_tab_rows(b, tb, &n);
+                char msg[48];
+                snprintf(msg, sizeof msg, "tab rows blade %d tab %d", b, tb);
+                CHECK(r && n == expect[b][tb], msg);
+            }
+    }
+
+    /* Long status/help text is scaled down to fit, never below 1. */
+    CHECK(am_fit_scale("ABC", 2, 1000) == 2, "fit keeps scale");
+    CHECK(am_fit_scale("ABCDEFGHIJ", 4, 130) == 2, "fit shrinks");
+    CHECK(am_fit_scale("ABCDEFGHIJ", 4, 10) == 1, "fit floor 1");
+
     if (fails) {
         printf("%d FAILURE(S)\n", fails);
         return 1;
