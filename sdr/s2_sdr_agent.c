@@ -179,7 +179,7 @@ static void odji_handler(const char *arg, void *data, unsigned sz) {
         }
         /* The iq block programs registers at base+offset; reject a base that
          * would let those writes reach the forbidden TX register window. */
-        if (s2_is_write_forbidden(base) || s2_is_write_forbidden(base + 0x5cu)) {
+        if (s2_is_write_range_forbidden(base, 0x60u)) {   /* +0x24..+0x5c */
             fastboot_fail("tx write forbidden");
             return;
         }

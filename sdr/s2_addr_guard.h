@@ -35,6 +35,26 @@ static inline int s2_is_write_forbidden(uint32_t addr)
     return 0;
 }
 
+/* Overlap of [addr, addr+len) with [lo, hi). */
+static inline int s2_overlaps(uint32_t addr, uint32_t len,
+                              uint32_t lo, uint32_t hi)
+{
+    return addr < hi && (addr >= lo || lo - addr < len);
+}
+
+/* Guard for a register block written at several offsets from one base
+ * (e.g. the RXDFE dump block, base+0x20..base+0x5c). Checking only the
+ * endpoints is not enough: the 16-byte CP/TX window fits between them.
+ * Forbids any overlap with either TX window; a 32-bit wrap is forbidden. */
+static inline int s2_is_write_range_forbidden(uint32_t addr, uint32_t len)
+{
+    if (len == 0u) return 0;
+    if (addr + len < addr) return 1;
+    if (s2_overlaps(addr, len, S2_TXDFE_LO, S2_TXDFE_HI)) return 1;
+    if (s2_overlaps(addr, len, S2_CPTX_LO,  S2_CPTX_HI))  return 1;
+    return 0;
+}
+
 /* --- read allow-list ---------------------------------------------------- */
 /* Peripheral MMIO window: RXDFE (0x5204xxxx), L1C scan regs, dump engine
  * base (0x50020000), status/ID regs read by CMD_R32. TX registers fall inside

@@ -162,7 +162,8 @@ static int is_write_forbidden(uint32_t addr)
 static uint32_t get_live_dump_base(void)
 {
     uint32_t base = REG32(L1C_DUMP_BASE_PTR);
-    if (base < 0x50000000u || base > 0x53000000u || (base & 0xfffu) != 0u) {
+    if (base < 0x50000000u || base > 0x53000000u || (base & 0xfffu) != 0u ||
+        s2_is_write_range_forbidden(base, 0x60u)) {   /* writes +0x20..+0x5c */
         base = IQ_DUMP_FALLBACK;
     }
     return base;

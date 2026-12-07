@@ -27,6 +27,19 @@ int main(void)
     CHECK(!s2_is_write_forbidden(0x731d8000u), "SHARERAM writable");
     CHECK(!s2_is_write_forbidden(0x71202e64u), "L1C scan reg writable");
 
+    /* ---- range write guard (multi-offset register blocks) ---- */
+    CHECK(s2_is_write_range_forbidden(0x50013128u, 0x60u), "iq block straddling CPTX forbidden");
+    CHECK(s2_is_write_range_forbidden(0x50013100u, 0x60u), "iq block ending in CPTX forbidden");
+    CHECK(s2_is_write_range_forbidden(0x5001315cu, 0x60u), "iq block starting in CPTX forbidden");
+    CHECK(!s2_is_write_range_forbidden(0x500130f0u, 0x60u), "iq block just below CPTX allowed");
+    CHECK(!s2_is_write_range_forbidden(0x50013160u, 0x60u), "iq block just above CPTX allowed");
+    CHECK(s2_is_write_range_forbidden(0x5207ffc0u, 0x60u), "iq block straddling TXDFE lo forbidden");
+    CHECK(s2_is_write_range_forbidden(0x52080000u, 0x60u), "iq block inside TXDFE forbidden");
+    CHECK(s2_is_write_range_forbidden(0x5209ffd0u, 0x60u), "iq block straddling TXDFE hi forbidden");
+    CHECK(!s2_is_write_range_forbidden(0x520a0000u, 0x60u), "iq block at TXDFE hi allowed");
+    CHECK(!s2_is_write_range_forbidden(0x50020000u, 0x60u), "real RXDFE dump base allowed");
+    CHECK(s2_is_write_range_forbidden(0xffffffe0u, 0x60u), "range wrap forbidden");
+
     /* ---- read allow-list: legitimate windows ---- */
     CHECK(s2_is_read_allowed(0x73000000u, 0x400000u), "whole SHARERAM allowed");
     CHECK(s2_is_read_allowed(0x731d8000u, 0x1000u), "IQ buffer allowed");
