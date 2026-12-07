@@ -87,4 +87,29 @@ static inline int s2_is_read_allowed(uint32_t addr, uint32_t len)
     return 0;
 }
 
+/* --- debug register reads (r32 / CMD_R32) ------------------------------ */
+/* Bring-up scripts also read the DSP PLL in the CRG block (0x40004020) and
+ * the clock/reset regs at 0x4000504c..0xb4. Anything outside the windows
+ * below is refused so a mistyped address cannot bus-fault the M7. */
+#define S2_CRG_LO      0x40004000u
+#define S2_CRG_HI      0x40006000u
+static inline int s2_is_reg_read_allowed(uint32_t addr, uint32_t len)
+{
+    if (s2_is_read_allowed(addr, len)) return 1;
+    if (len == 0u || addr + len < addr) return 0;
+    return s2_range_in(addr, len, S2_CRG_LO, S2_CRG_HI);
+}
+
+/* --- LK agent bulk reads (odji:rd) -------------------------------------- */
+/* Only the LK-stage agent may also read LK SRAM (the s2_live_bringup.py
+ * readback benchmark dumps 0x61100000). The AP hook does not use this. */
+#define S2_LK_SRAM_LO  0x61100000u
+#define S2_LK_SRAM_HI  0x61200000u
+static inline int s2_is_lk_read_allowed(uint32_t addr, uint32_t len)
+{
+    if (s2_is_reg_read_allowed(addr, len)) return 1;
+    if (len == 0u || addr + len < addr) return 0;
+    return s2_range_in(addr, len, S2_LK_SRAM_LO, S2_LK_SRAM_HI);
+}
+
 #endif /* S2_ADDR_GUARD_H */

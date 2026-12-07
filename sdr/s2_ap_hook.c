@@ -677,6 +677,13 @@ static void odji_sdr_task(void *arg)
             uint32_t count = req->a1;
             if (count == 0u) count = 1u;
             if (count > 512u) count = 512u;
+            /* Known register/memory windows only (s2_addr_guard.h): a stray
+             * address would otherwise bus-fault the M7 mid-session. */
+            if (!s2_is_reg_read_allowed(addr, count * 4u)) {
+                uint32_t err = 0xe0000002u;
+                send_rsp(opened, CMD_R32, 0xe0000002u, &err, 4u);
+                break;
+            }
             for (uint32_t i = 0; i < count; i++) {
                 g_mmio_buf[i] = REG32(addr + i * 4u);
             }
