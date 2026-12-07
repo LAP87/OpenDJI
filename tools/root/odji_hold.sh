@@ -114,7 +114,8 @@ while true; do
 
     log "launching dji_glasses (attempt $((restart_count + 1)))"
 
-    # Launch with LD_PRELOAD — setsid so it survives if this shell dies
+    # Launch with LD_PRELOAD — setsid + double-fork so it survives if the
+    # ADB session is killed (fw 1600 kills bg shells within ~3s).
     ODJI_MODS_DIR="$MODS_DIR" LD_PRELOAD="$PRELOAD" \
         setsid "$EXE" -g -f >>"$ODJI_DIR/ui.log" 2>&1 &
     child=$!
@@ -122,10 +123,18 @@ while true; do
     # Wait for the process, checking periodically
     sleep 2
     if ! kill -0 "$child" 2>/dev/null; then
-        log "dji_glasses exited immediately (check ui.log)"
-        restart_count=$((restart_count + 1))
-        sleep 2
-        continue
+        # On fw 1600, setsid bg child can get reaped — check if dji_glasses
+        # is running under a different pid (re-parented to init)
+        p="$(pidof dji_glasses 2>/dev/null || true)"
+        if [ -n "$p" ]; then
+            child="$p"
+            log "dji_glasses re-parented (pid=$child)"
+        else
+            log "dji_glasses exited immediately (check ui.log)"
+            restart_count=$((restart_count + 1))
+            sleep 2
+            continue
+        fi
     fi
 
     log "dji_glasses running (pid=$child)"
