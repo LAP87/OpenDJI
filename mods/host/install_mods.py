@@ -12,8 +12,9 @@ SAFETY:
     Never /system, never partitions/OTP.
   - Own hardware only: --i-own-this-device is required and recorded in the
     on-device marker file.
-  - Refuses to push x86-64 builds (host test artifacts) — the device is
-    aarch64; build with `make docker` in mods/.
+  - Validates ELF64/AArch64 shared libraries offline before any adb command.
+    Rejects executables and malformed files; mods must export odji_mod_entry.
+    Build device libraries with `make docker` in mods/.
 
 Injection mechanics (see findings/mods-and-ui/mod-framework-and-bionic.md):
   - LD_PRELOAD list = libodji_loader.so + every mod whose mod.json has
@@ -35,9 +36,10 @@ Usage:
 """
 import argparse
 import os
-import struct
 import subprocess
 import sys
+
+from elf_validate import ElfValidationError, validate_library
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BUILD = os.path.join(REPO, "mods", "build")
@@ -70,10 +72,6 @@ file kill switch ({state}/DISABLED). Power-cycling the goggles always recovers
 if nothing else does. Use only on hardware you own. You accept all risk.
 """.format(state=DEV_STATE)
 
-EM_AARCH64 = 183
-EM_X86_64 = 62
-
-
 def adb_cmd(serial):
     return ["adb"] + (["-s", serial] if serial else [])
 
@@ -84,14 +82,6 @@ def adb(*args, serial=None, check=True):
     if check and r.returncode != 0:
         raise SystemExit(f"adb failed ({' '.join(cmd)}):\n{r.stdout}{r.stderr}")
     return r
-
-
-def elf_machine(path):
-    with open(path, "rb") as f:
-        hdr = f.read(20)
-    if hdr[:4] != b"\x7fELF":
-        return None
-    return struct.unpack("<H", hdr[18:20])[0]
 
 
 def plan(build_dir):
@@ -127,15 +117,14 @@ def plan(build_dir):
 
 
 def check_arch(items):
-    for src, _, _ in items:
+    for src, _, note in items:
         if not src.endswith(".so"):
             continue
-        m = elf_machine(src)
-        if m == EM_X86_64:
-            raise SystemExit(f"refusing: {src} is x86-64 (host test build). "
-                             "Device is aarch64 — build with `make docker` in mods/.")
-        if m != EM_AARCH64:
-            raise SystemExit(f"refusing: {src} is not an aarch64 ELF (e_machine={m})")
+        try:
+            validate_library(src, require_entry=note != "loader")
+        except (OSError, ElfValidationError) as error:
+            raise SystemExit(f"refusing: {src}: {error}. "
+                             "Build device libraries with `make docker` in mods/.") from error
 
 
 def probe(serial):

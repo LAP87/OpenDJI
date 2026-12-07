@@ -65,6 +65,7 @@ check-host:
 	@echo "host syntax OK"
 
 test-host: test-health test-menu test-analog test-sdr-view test-input test-display-hook
+	python3 -m unittest discover -s host -p test_elf_validate.py -v
 
 # Standalone host test for the menu-inject mod (fake EW data source).
 test-menu:
