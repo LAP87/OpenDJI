@@ -74,6 +74,12 @@ log "  exe=$EXE"
 log "  LD_PRELOAD=$PRELOAD"
 log "  ODJI_MODS_DIR=$MODS_DIR"
 
+# Auto-activate the analog overlay on injection — under su:s0 the stock
+# menu has no DCS input, but the overlay reads evdev directly.
+# Long-press BACK (>1.2s) toggles it on/off via sdr-view.
+touch "$ODJI_DIR/analog-on" 2>/dev/null || true
+log "analog-on flag set (overlay auto-activates)"
+
 restart_count=0
 window_start="$(date +%s)"
 
