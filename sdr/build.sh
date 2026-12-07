@@ -45,6 +45,14 @@ if [ -f fm_cvbs_demod.c ] && [ -f test_fm_cvbs.c ] && command -v gcc >/dev/null 
     rm -f /tmp/test_fm_cvbs_build
 fi
 
+# Host unit test for the shared address-safety guard (write guard + read
+# allow-list in s2_addr_guard.h). Pure integer logic, no hardware needed.
+if [ -f test_addr_guard.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra test_addr_guard.c -o /tmp/test_addr_guard_build
+    /tmp/test_addr_guard_build
+    rm -f /tmp/test_addr_guard_build
+fi
+
 if [ -f die-usb/build.sh ] && command -v clang >/dev/null 2>&1; then
     sh die-usb/build.sh
 fi

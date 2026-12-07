@@ -19,6 +19,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include "s2_addr_guard.h"
 
 typedef int      (*omc_init_fn)(void);
 typedef void     (*ap_log_fn)(int level, const char *fmt, ...);
@@ -151,12 +152,11 @@ static void map_shareram_mpu_r12(void)
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
 }
 
-/* Receive-only address write guard (adv25 F6): forbid TXDFE and CP/TX reset/release regs */
+/* Receive-only address write guard (adv25 F6): forbid TXDFE and CP/TX
+ * reset/release regs. Shared with s2_sdr_agent.c via s2_addr_guard.h. */
 static int is_write_forbidden(uint32_t addr)
 {
-    if (addr >= 0x52080000u && addr < 0x520a0000u) return 1; /* TXDFETOP/TXDFE/TXSRP/TXBRP */
-    if (addr >= 0x50013150u && addr < 0x50013160u) return 1; /* CP/TX core release regs */
-    return 0;
+    return s2_is_write_forbidden(addr);
 }
 
 static uint32_t get_live_dump_base(void)
@@ -698,6 +698,13 @@ static void odji_sdr_task(void *arg)
             uint32_t addr = req->a0;
             uint32_t len  = req->a1;
             if (len > IQ_DUMP_MAX) len = IQ_DUMP_MAX;
+            /* Confine reads to the mapped SDR windows (s2_addr_guard.h) so this
+             * command cannot dump arbitrary M7-addressable memory. */
+            if (!s2_is_read_allowed(addr, len)) {
+                uint32_t err = 0xe0000002u;
+                send_rsp(opened, CMD_READ_MEM, 0xe0000002u, &err, 4u);
+                break;
+            }
             send_rsp(opened, CMD_READ_MEM, 0u, (const void *)(uintptr_t)addr, len);
             break;
         }
