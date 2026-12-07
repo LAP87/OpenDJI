@@ -78,6 +78,7 @@ check-host:
 
 test-host: test-health test-menu test-analog test-sdr-view test-input \
 	   test-display-hook test-sounds test-background
+	python3 -m unittest discover -s host -p test_elf_validate.py -v
 
 # Standalone host test for the menu-inject mod (fake EW data source).
 test-menu:
