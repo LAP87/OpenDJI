@@ -37,6 +37,13 @@ mods/host/*.py                                /data/local/tmp/odji/ (or /vendor/
   dir → `dlopen` each `*.so` → `dlsym("odji_mod_entry")` → API version check →
   `init()`. Watchdog marks a boot clean after 30 s; 5 unclean boots inside 120 s
   writes `DISABLED` and reverts to stock.
+- **Menu bridge (`loader/menu_bridge.c`):** an on-device dispatcher that polls
+  `<state>/menu.cmd` (written by the injected ODJI sidebar row) and applies the
+  action locally — touching/removing the `overlay-on` / `analog-on` /
+  `capture-on` flag files the UI mods watch. The command vocabulary matches
+  `host/menu_actions.py`, so the host poller is now **optional** (useful when
+  tethered, no longer required). Mods bind extra commands to their own callback
+  via `odji_menu_register()` in `api.h`.
 - **Mod API (`api.h`, `hookkit.h`):** exports `odji_mod_t`, `odji_flag_enabled()`,
   `odji_health_frame()`, and inline-hook helpers.
 - **Write scope:** `/data/local/tmp/odji/` (zero partition writes; used by
@@ -59,7 +66,7 @@ mods/
 ├── hookkit.h              AArch64 inline hook helpers
 ├── Makefile               Cross-build (NDK r27c) + host tests
 ├── Dockerfile             NDK r27c API 28 builder image
-├── loader/                LD_PRELOAD loader + host unit tests
+├── loader/                LD_PRELOAD loader, on-device menu bridge + host unit tests
 ├── mods/                  Active UI/SDR mods
 │   ├── analog-menu/       ODJI Analog settings UI (v0.3.0: DIGITAL<->ANALOG, 11x8 band grid, scan mask, themes)
 │   ├── sdr-view/          Companion live RF spectrum / waterfall / FM video canvas overlay

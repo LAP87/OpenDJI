@@ -36,8 +36,8 @@ mods: $(MODS)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(LOADER): loader/loader.c api.h | $(BUILD)
-	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
+$(LOADER): loader/loader.c loader/menu_bridge.c loader/menu_bridge.h api.h | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ loader/loader.c loader/menu_bridge.c $(LDFLAGS)
 
 $(BUILD)/mod_menu_inject.so: mods/menu-inject/menu_inject.c api.h | $(BUILD)
 	$(CC) $(CFLAGS) -DODJI_LOADER -o $@ $< $(LDFLAGS)
@@ -57,6 +57,7 @@ $(BUILD)/mod_display_hook.so: mods/display-hook/display_hook.c api.h | $(BUILD)
 # Host syntax check when no cross compiler is available:
 check-host:
 	$(HOSTCC) -fsyntax-only -I. loader/loader.c \
+	    loader/menu_bridge.c \
 	    mods/menu-inject/menu_inject.c \
 	    mods/analog-menu/analog_menu.c \
 	    mods/sdr-view/sdr_view.c \

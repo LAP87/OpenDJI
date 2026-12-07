@@ -2,6 +2,14 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 3 SDR Parity & Public Cleanup)
 
+- **On-device menu bridge (`mods/loader/menu_bridge.c`):** the loader now
+  consumes the injected ODJI sidebar row's `<state>/menu.cmd` on-device and
+  applies the action locally (same `open`/`close`/`capture`/`status`/`analog`
+  vocabulary as `host/menu_actions.py`), so the host-side poller is no longer
+  required for the row to work. Added `odji_menu_register()` to `api.h` so mods
+  can bind extra commands to their own callback, replaced the loader's
+  `register_menu` placeholder, and added a `test_menu_bridge` host test
+  (`make test-host`).
 - **Live over-the-air analog FPV video decode on DJI Goggles 3 (`5805 MHz` A4 NTSC):**
   - Integrated `sdr/fm_cvbs_demod.c` into freestanding static ARM64 `sdr/s2_sdr_daemon.c` (`105,768 B`, zero libc/libm), automatically rendering decoded 640×360 NTSC/PAL video into `sdr-canvas.bin` when H-sync locks (falling back to FFT/waterfall otherwise).
   - Calibrated `fm_cvbs_demod.c` for real over-the-air VTX signals (`hsync_locked`/`missed_hsync` PLL acquisition gate, `0.5*(sync_avg + blank_avg)` plateau midpoint slicing, burst color-killer window `0.014..0.16`); host suite passes (`25.02 dB` PSNR @ `242 fps`, `ALL PASS`).

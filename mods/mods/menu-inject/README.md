@@ -27,8 +27,10 @@ docs (MIT project; natartos-derived files are AGPL — no code is copied here).
 - Only the **object** vtable and the target data source are patched; the
   shared class descriptors are never touched.
 - No `/system`, no frame suppression, no input hooks, no partitions.
-- The row action only writes `/data/local/tmp/odji/menu.cmd`; the host daemon
-  `mods/host/menu_actions.py` performs the action.
+- The row action only writes `/data/local/tmp/odji/menu.cmd`. The loader's
+  on-device menu bridge (`mods/loader/menu_bridge.c`) consumes that file and
+  performs the action locally, so no host is required. The host daemon
+  `mods/host/menu_actions.py` still works and is handy when tethered.
 
 ## Command cycle
 

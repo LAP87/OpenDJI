@@ -19,9 +19,11 @@
  *
  * Env overrides (host-side testing): ODJI_MODS_DIR, ODJI_STATE_DIR.
  *
- * Status: SCAFFOLD. The constructor/dlopen/crash-guard logic is real and
- * compiles for aarch64; the menu bridge and the dji_glasses hook points are
- * placeholders to be filled after on-device REA (see mods/README.md roadmap).
+ * The constructor/dlopen/crash-guard logic and the menu bridge (menu_bridge.c:
+ * on-device dispatch of <state>/menu.cmd to flag files / mod callbacks) are
+ * real and compile for aarch64. The remaining on-device REA item is the
+ * dji_glasses frame/menu hook *addresses* used by the UI mods (display-hook,
+ * menu-inject sidebar-row rendering); the loader framework itself is complete.
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -39,6 +41,7 @@
 
 #include "../api.h"
 #include "marker.h"
+#include "menu_bridge.h"
 
 #define DEFAULT_MODS_DIR  "/vendor/odji/mods"
 #define DEFAULT_STATE_DIR "/data/local/tmp/odji"
@@ -202,6 +205,22 @@ static void *health_writer(void *arg)
                     odji_frames_flowed, odji_health_active);
             fclose(f);
         }
+        sleep(1);
+    }
+    return NULL;
+}
+
+/* Route menu_bridge.c log lines through the loader log. */
+static void menu_bridge_log(const char *msg) { log_line("%s", msg); }
+
+/* Poll <state>/menu.cmd and apply the injected row's command locally. Only
+ * the main (lock holder) runs it, so workers/re-execs never double-dispatch. */
+static void *menu_watcher(void *arg)
+{
+    (void)arg;
+    if (g_main_lock_fd < 0) return NULL;
+    for (;;) {
+        odji_menu_dispatch_once();
         sleep(1);
     }
     return NULL;
@@ -396,6 +415,7 @@ static void odji_loader_ctor(void)
 
     /* Resolve dlopen/pthread lazily — we are already inside the dynamic
      * linker when LD_PRELOADed, so plain dlopen works on glibc/bionic. */
+    odji_menu_bridge_set_logger(menu_bridge_log);
     int n = load_mods();
     log_line("mods loaded: %d", n);
 
@@ -403,6 +423,8 @@ static void odji_loader_ctor(void)
     if (pthread_create(&th, NULL, watchdog, NULL) == 0)
         pthread_detach(th);
     if (pthread_create(&th, NULL, health_writer, NULL) == 0)
+        pthread_detach(th);
+    if (pthread_create(&th, NULL, menu_watcher, NULL) == 0)
         pthread_detach(th);
 }
 
