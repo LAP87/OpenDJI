@@ -29,6 +29,7 @@ is closed rather than partially merged — we cannot verify the boundary of a fr
 
    ```sh
    python3 -m unittest discover -s mods/tests -p 'test_odji_ctl.py'
+   python3 -m unittest discover -s apps/ant-heatmap -p 'test_*.py'
    cd sdr && gcc -O2 -Wall analog_routes.c test_analog_routes.c -o /tmp/t && /tmp/t
    ```
 

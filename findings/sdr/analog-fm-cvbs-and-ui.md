@@ -8,12 +8,26 @@
 2. **UI mod bridge ([`mods/mods/sdr-view/`](../../mods/mods/sdr-view/README.md) + `analog-menu` v0.3.0 + `menu-inject` + `display-hook`):**
    - `odji_analog_start.sh` deploys everything to `/data/local/tmp/odji/` (zero `/vendor` writes) and starts the full IPC pipeline (`menu.cmd`, `analog.cmd`, `analog-on`, `analog.status`, `sdr-canvas.bin`).
 3. **Real-time NTSC/PAL FM-CVBS demodulator ([`sdr/fm_cvbs_demod.c`](../../sdr/fm_cvbs_demod.c), integrated & live-verified on G3 over-the-air):**
-   - Freestanding C (`8,928 B` aarch64 object, zero `libm` dependencies, linked directly into `s2_sdr_daemon` `105,768 B`) with amplitude-independent `fast_atan2f` FM discriminator, 450 kHz LM1881-style sync separator + leaky integrator, flywheel PLL phase acquisition (`hsync_locked`/`missed_hsync`) + plateau midpoint slicing (`0.5 * (sync_avg + blank_avg)`), fractional `±½` subcarrier comb-notch filter, quadrature chroma demodulator, and valid-window burst color killer (`0.014 < amp2 < 0.16`).
+   - Freestanding C (zero `libm` dependencies, linked directly into `s2_sdr_daemon`) with amplitude-independent `fast_atan2f` FM discriminator, 450 kHz LM1881-style sync separator + leaky integrator, flywheel PLL phase acquisition (`hsync_locked`/`missed_hsync`) + plateau midpoint slicing (`0.5 * (sync_avg + blank_avg)`), and a fractional `±½` subcarrier comb-notch filter.
+   - **Colour killer gated on measured noise, not a fixed window.** The burst is correlated over the back porch and compared against the noise power in the same window (burst power vs `K · 4 · noise / n`), with hysteresis and a bounded chroma gain (`1.0–8.0`) that restores saturation when the radio chain attenuates `3.58 MHz`. Colour lock is cleared when H-sync is lost. A `35 %` chroma band still locks and keeps the bar hues.
+   - **Capture-gap line placement.** A USB window starts mid-field, so lines decoded before its first V-sync have no known row. `fm_cvbs_reset_line()` stages them and `place_staged()` addresses them backwards from that V-sync; an overflow discards the batch instead of guessing. Short lines are filled black rather than leaving the previous field's pixels.
+   - **Interlace relock.** A second field starts half a line later; when the V-sync lands in the half-line band the next H-sync re-phases once, so 262.5-line input keeps its row alignment.
+   - **Vertical-interval blanking.** An equalising/broad-pulse half-line at `32.3–33.5 µs` is drawn black instead of as a torn row.
+   - **Dropout repair.** Short holes (≤ 4 rows) are rebuilt from the nearest written rows above and below at field end; long holes keep the previous field's rows rather than being smeared.
+   - **PAL colour.** The swinging burst is rotated back to the unswung axis per line (`±45°`) and V is un-inverted on the lines that carry it, so 625i/50 decodes with correct hues instead of as NTSC.
    - **Live over-the-air G3 (`e3t_zv902`, fw `01.00.1400`) analog FPV video decode:** Located a live `5805 MHz` (Band A4, `-38 dBm`) NTSC VTX (`15,737.70 Hz` H-sync, `corr=0.913` @ `15.36 MSPS` `ant=0x04`); `s2_sdr_daemon --analog 5805 --frames 4` decoded live over-the-air video frames (`ANALOG RX OK freq=5805MHz nf=0x0a3b frames=4 sig=-38dBm hsync=70..154 vsync=1..2 cvbs=1`) directly on the E3T ARM64 CPU into `640×360` ARGB `sdr-canvas.bin`.
-   - Host benchmarks against synthetic 5.8 GHz VTX signals (`sdr/test_fm_cvbs.c`):
-     - `15.36 MSPS`, 25 dB SNR + color + ±35% multipath fade + +180 kHz LO offset: **`25.02 dB` PSNR**, `4.13 ms/field` (`242.0 fps`), `hsync=776`, `vsync=3`, `color=1`.
-     - `15.36 MSPS`, 10 dB snowy long-range FPV: **`21.76 dB` PSNR**, `hsync=772`, `vsync=3`.
-     - `7.68 MSPS` (`bw_code=3`), 22 dB luma: **`23.80 dB` PSNR**, `1.72 ms/field` (`581.2 fps`).
+   - Host suite (`sdr/test_fm_cvbs.c`, 14 tests, `ALL PASS`):
+     - `15.36 MSPS`, 25 dB SNR + colour + ±35 % multipath fade + +180 kHz LO offset: `25.01 dB` PSNR, chroma MAE `0.139`.
+     - `15.36 MSPS`, 10 dB snowy long-range FPV: `22.13 dB` PSNR.
+     - `7.68 MSPS` (`bw_code=3`), 22 dB luma: `23.80 dB` PSNR.
+     - Weak chroma band (`35 %` burst + active chroma): colour locks, `24.77 dB` PSNR, chroma MAE `0.207` against `0.139` nominal.
+     - `4 ms` capture gap: `23.21 dB` with `fm_cvbs_reset_line()` vs `9.57 dB` without it.
+     - Interlaced 262.5-line input: `25.02 dB`, `1026` H-sync, colour locked.
+     - PAL 625i/50 swinging burst: `24.04 dB`, detected as PAL, colour locked, chroma MAE `0.197`.
+     - `16.7 ms` windowed feeding with a reset per window: `24.72 dB` vs `25.01 dB` for one long buffer.
+     - One-line dropout mid-field: `25.03 dB` (PLL re-locks); dropout repair unit test blends a two-row hole correctly (`170,85` / `85,170`).
+     - Vertical-interval line blanking: unit test on a synthetic line (`normal_nonblack=1`, `vbi_black=1`).
+   - **MIT test-signal source for an external TX.** `ODJI_DUMP_CVBS=<path>` writes the same composite baseband (int16, 15.36 MSPS) that the suite feeds through FM, and `ODJI_DUMP_IQ16=<path>` writes the FM-modulated I/Q. Any 5.8 GHz analog transmitter can replay them, so decoder measurements can be reproduced without third-party transmitter firmware.
 
 **Untested (scoped):**
 - Visual on-device presentation of `mod_sdr_view.so` + `mod_analog_menu.so` inside `dji_glasses` running in the `dji_services` SELinux domain.
@@ -39,10 +53,12 @@ Rendered directly by `s2_sdr_daemon` on the N3 E3T CPU from live `RXDFE2/3` I/Q 
 | File | Producer / Consumer | Purpose |
 |---|---|---|
 | `menu.cmd` | `mod_menu_inject` → `s2_sdr_daemon` | `"analog"` / `"close"` toggles `analog-on` |
-| `analog.cmd` | `mod_analog_menu` → `s2_sdr_daemon` | `set-mode analog band R ch 1 freq 5658`, `set-mode digital`, `search common`, `search all`, `capture` |
+| `analog.cmd` | `mod_analog_menu` → `s2_sdr_daemon` | `set-mode analog band R ch 1 freq 5658`, `set-mode digital`, `search common`, `search all`, `set-antenna ...`, `ant-scan`, `ant-survey`, `capture`, `gate-scan [n]` |
 | `analog-on` | `s2_sdr_daemon` / `mod_sdr_view` | Presence opens `analog-menu` and pauses `sdr-view`; holding `BACK >1.2 s` toggles it |
-| `analog.status` | `s2_sdr_daemon` → `mod_analog_menu` | `link`, `armed`, `signal_db`, `temp_c`, `frames`, `uptime_s`, `die`, `air_*`, 88-bit `scan_mask` |
+| `analog.status` | `s2_sdr_daemon` → `mod_analog_menu` | `link`, `armed`, `signal_db`, `temp_c`, `frames`, `uptime_s`, `die`, `air_*`, `hsync`, `cvbs`, `stall`, `stall_checks`, `dma_ptr`, 88-bit `scan_mask` |
 | `scan-results.txt` | `s2_sdr_daemon` | Full 47/67-channel RMS and estimated dBm scan table |
+| `gate-scan.txt` | `s2_sdr_daemon` | `gate-scan` samples of `0x52041018`/`0x5204101c` and the `0x5002005c` DMA pointer across the receive cycle |
+| `stall.flag` | `s2_sdr_daemon` | Written when the DMA pointer reads 0 for three checks and the in-daemon restore/re-tune does not recover it |
 | `sdr-canvas.bin` | `s2_sdr_daemon` → `mod_sdr_view` | `OSDR` header + `640×360` ARGB frame (scaled 2× to `1280×720` in `dji_glasses` dmabuf) |
 
 ---
@@ -53,3 +69,7 @@ When testing against a physical 5.8 GHz analog VTX, keep antenna polarization in
 - DJI O3/O4 goggles antennas are **LHCP** (integrated on N3 and G3, not externally swappable without opening the shell).
 - Most analog FPV cloverleaf/pagoda antennas are **RHCP**, causing **-20 to -30 dB** cross-polarization attenuation.
 - **Cheapest bench check:** Fit a **linear whip** (~3 dB loss regardless of circular sense) or an **LHCP** antenna onto the analog VTX before diagnosing RF sensitivity issues.
+
+See [`antenna-paths-and-combos.md`](antenna-paths-and-combos.md) for the full
+single-chain and pair map, the MIMO/DIV/COMBINE roles and the live matrices.
+Software diversity/combine cannot recover a cross-polarized link.

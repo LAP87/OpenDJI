@@ -20,6 +20,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <dlfcn.h>
+#include <sys/mman.h>
 
 #include "../../api.h"
 
@@ -70,6 +71,22 @@ int duss_hal_display_push_frame(void *display_handle, int plane_id,
     return rc;
 }
 
+/* The last pushed buffer belongs to whichever screen produced it.  When the
+ * user opens the DVR/gallery player and then leaves it, that dmabuf can be
+ * unmapped while odji_display_hook_repush() still holds the pointer.  Pushing
+ * a freed frame crashes the display engine, so verify the page is mapped
+ * before re-presenting it.  mincore() is a cheap syscall and returns ENOMEM
+ * for an unmapped range. */
+int dh_addr_is_mapped(const void *p)
+{
+    if (!p) return 0;
+    long pg = sysconf(_SC_PAGESIZE);
+    if (pg <= 0) return 1;   /* cannot verify: keep the old behaviour */
+    unsigned long base = (unsigned long)p & ~((unsigned long)pg - 1UL);
+    unsigned char vec = 0;
+    return mincore((void *)base, (size_t)pg, &vec) == 0;
+}
+
 /* Re-present the last frame after the overlay blitted into its buffer. The
  * stock UI can be static and stop pushing; this asks the display engine to
  * push the same buffer again so the window becomes visible. */
@@ -77,6 +94,10 @@ __attribute__((visibility("default")))
 int odji_display_hook_repush(void)
 {
     if (!g_have_args || !g_real) return -1;
+    if (!dh_addr_is_mapped(g_last_buf)) {
+        g_have_args = 0;   /* stale screen buffer: wait for a fresh push */
+        return -1;
+    }
     int rc = g_real(g_last_handle, g_last_plane, g_last_buf);
     if (rc == 0) odji_health_frame();
     return rc;

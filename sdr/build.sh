@@ -29,7 +29,11 @@ if command -v clang >/dev/null 2>&1; then
         echo "Built s2_usb3_ctl ($(stat -c%s s2_usb3_ctl) bytes)"
     fi
     if [ -f s2_sdr_daemon.c ]; then
-        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -O3 -Wall -Wextra -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c
+        # ODJI_PROFILE=1 adds per-stage timing (cpu_busy/cpu_canvas/loop_ms/in_mbps)
+        # to analog.status; it costs two clock_gettime calls per analog iteration.
+        PROFILE_FLAG=""
+        [ -n "${ODJI_PROFILE:-}" ] && PROFILE_FLAG="-DODJI_PROFILE"
+        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -O3 -Wall -Wextra $PROFILE_FLAG -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c
         echo "Built s2_sdr_daemon ($(stat -c%s s2_sdr_daemon) bytes)"
     fi
     if [ -f fm_cvbs_demod.c ]; then
@@ -40,7 +44,7 @@ if command -v clang >/dev/null 2>&1; then
 fi
 
 if [ -f fm_cvbs_demod.c ] && [ -f test_fm_cvbs.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O3 -Wall -Wextra fm_cvbs_demod.c test_fm_cvbs.c -lm -o /tmp/test_fm_cvbs_build
+    gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c test_fm_cvbs.c -lm -o /tmp/test_fm_cvbs_build
     /tmp/test_fm_cvbs_build
     rm -f /tmp/test_fm_cvbs_build
 fi
@@ -57,9 +61,16 @@ if [ -f fm_s8_ap.h ] && [ -f test_fm_s8_ap.c ] && command -v gcc >/dev/null 2>&1
     rm -f /tmp/test_fm_s8_ap_build
 fi
 
+# Circular DMA snapshot: two-segment read must be bit-identical to rotating.
+if [ -f iq_wrap.h ] && [ -f test_iq_wrap.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O3 -Wall -Wextra -I. test_iq_wrap.c -o /tmp/test_iq_wrap_build
+    /tmp/test_iq_wrap_build
+    rm -f /tmp/test_iq_wrap_build
+fi
+
 if [ -f analog_offline.c ] && command -v gcc >/dev/null 2>&1; then
     gcc -O2 -Wall -Wextra analog_offline.c fm_cvbs_demod.c analog_routes.c -lm -o /tmp/analog_offline_build
-    gcc -O3 -Wall -Wextra fm_cvbs_demod.c test_fm_cvbs.c -lm -o /tmp/test_fm_cvbs_dump
+    gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c test_fm_cvbs.c -lm -o /tmp/test_fm_cvbs_dump
     ODJI_DUMP_PHASE=/tmp/odji_phase.bin /tmp/test_fm_cvbs_dump >/dev/null
     /tmp/analog_offline_build ap8 /tmp/odji_phase.bin /tmp/odji_phase.ppm >/dev/null
     ODJI_DUMP_IQ16=/tmp/odji_iq16.bin /tmp/test_fm_cvbs_dump >/dev/null

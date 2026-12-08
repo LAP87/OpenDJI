@@ -7,6 +7,11 @@
  * FM-modulates it to 15.36 MSPS / 7.68 MSPS signed int16 I/Q with intentional
  * +180 kHz LO frequency offset, +/-35% multipath fading, and AWGN noise, then
  * benchmarks our real-time C demodulator and writes a 4-panel visual proof PPM.
+ *
+ * Environment:
+ *   ODJI_DUMP_IQ16=<path>  write the FM-modulated int16 I/Q (replay / external TX)
+ *   ODJI_DUMP_CVBS=<path>  write the composite baseband, int16 (drive any analog TX)
+ *   ODJI_DUMP_PHASE=<path> write the FM-S8 phase bytes (AP8 route replay)
  */
 
 #include <math.h>
@@ -23,6 +28,15 @@
 
 /* Deterministic xorshift32 PRNG + Box-Muller Gaussian noise */
 static uint32_t g_rng = 0x13572468u;
+
+/* Optional composite-baseband dump: the same signal an external TX would radiate.
+ * int16, one sample per composite sample, 0.0 composite maps to -32768..32767 range. */
+static FILE *g_cvbs_dump = NULL;
+static inline void dump_cvbs(double cvbs)
+{
+    int16_t w = (int16_t)((cvbs - 0.5) * 2.0 * 32767.0);
+    fwrite(&w, sizeof(w), 1, g_cvbs_dump);
+}
 static inline float rand_uniform(void)
 {
     uint32_t x = g_rng;
@@ -139,15 +153,26 @@ static void make_ref_image(uint32_t *img)
     draw_osd_text(img, 640, 240, 320, 206, "15.8V", 2);
 }
 
-/* Synthesize `n_fields` of FM-modulated NTSC I/Q (int16 interleaved) */
-static int16_t *synthesize_ntsc_fm_iq(const uint32_t *ref_img, uint32_t fs,
-                                      int n_fields, float snr_db, float lo_off_hz,
-                                      float dev_hz, int fading, uint32_t *out_count)
+/* Synthesize `n_fields` of FM-modulated NTSC or PAL I/Q (int16 interleaved).
+ * burst_scale attenuates the whole subcarrier band (burst + active chroma), modelling
+ * a radio chain that rolls off it.  interlaced alternates 262.5-line fields and a
+ * one-line source offset.  pal selects 625i/50 with a swinging burst. */
+static int16_t *synthesize_fm_iq_std(const uint32_t *ref_img, uint32_t fs,
+                                     int n_fields, float snr_db, float lo_off_hz,
+                                     float dev_hz, int fading, float burst_scale,
+                                     int interlaced, int pal, uint32_t *out_count)
 {
-    const double line_dur = 1.0 / 15734.2657;
-    const double fsc      = 3579545.45;
-    const int lines_per_field = 262;
-    const uint32_t total_samples = (uint32_t)((double)n_fields * lines_per_field * line_dur * fs) + 2048u;
+    const double line_dur = pal ? (1.0 / 15625.0) : (1.0 / 15734.2657);
+    const double fsc      = pal ? 4433618.75 : 3579545.45;
+    const int lines_per_field = pal ? 312 : 262;
+    const double field_lines = pal ? 312.5 : (interlaced ? 262.5 : 262.0);
+    const int active_h = pal ? 288 : 240;
+    const double first_active = pal ? 23.0 : 20.0;
+    const double act_start = pal ? 10.5 : 9.6;
+    const double act_end   = pal ? 62.5 : 62.0;
+    const double act_dur   = act_end - act_start;
+    const uint32_t total_samples =
+        (uint32_t)((double)n_fields * field_lines * line_dur * fs) + 2048u;
 
     int16_t *iq = (int16_t *)malloc((size_t)total_samples * 2u * sizeof(int16_t));
     if (!iq) return NULL;
@@ -160,14 +185,18 @@ static int16_t *synthesize_ntsc_fm_iq(const uint32_t *ref_img, uint32_t fs,
     uint32_t n = 0;
 
     for (int fld = 0; fld < n_fields; fld++) {
+        double base = (double)fld * field_lines;
         for (int line = 0; line < lines_per_field; line++) {
-            double t0 = ((double)(fld * lines_per_field + line)) * line_dur;
-            double t1 = ((double)(fld * lines_per_field + line + 1)) * line_dur;
+            double t0 = (base + (double)line) * line_dur;
+            double t1 = (base + (double)line +
+                         (((interlaced || pal) && line == lines_per_field - 1) ? 1.5 : 1.0)) * line_dur;
             uint32_t s0 = (uint32_t)(t0 * fs);
             uint32_t s1 = (uint32_t)(t1 * fs);
             if (s1 > total_samples) s1 = total_samples;
 
-            int active_y = line - 20;
+            int active_y = (int)((double)line - first_active +
+                                 ((interlaced && (fld & 1)) ? 1 : 0));
+            int odd_line = (line & 1);
 
             for (uint32_t s = s0; s < s1; s++) {
                 double t_abs = (double)s / (double)fs;
@@ -186,11 +215,13 @@ static int16_t *synthesize_ntsc_fm_iq(const uint32_t *ref_img, uint32_t fs,
                     if (t_us < 4.7) {
                         cvbs = 0.0; /* H-sync tip */
                     } else if (t_us >= 5.3 && t_us < 7.8) {
-                        /* NTSC color burst: 9 cycles at 180 deg (-cos) */
+                        /* NTSC burst at 180 deg; PAL swings the burst +-45 deg per line */
                         double ph_b = TWO_PI * fsc * (t_us * 1e-6);
-                        cvbs = 0.286 - 0.143 * cos(ph_b);
-                    } else if (t_us >= 9.6 && t_us < 62.0 && active_y >= 0 && active_y < 240) {
-                        int px = (int)(((t_us - 9.6) / 52.4) * 640.0);
+                        if (pal) ph_b += TWO_PI * (odd_line ? 45.0 : -45.0) / 360.0;
+                        cvbs = 0.286 - 0.143 * burst_scale * cos(ph_b);
+                    } else if (t_us >= act_start && t_us < act_end &&
+                               active_y >= 0 && active_y < active_h) {
+                        int px = (int)(((t_us - act_start) / act_dur) * 640.0);
                         if (px < 0) px = 0;
                         if (px >= 640) px = 639;
                         uint32_t argb = ref_img[active_y * 640 + px];
@@ -201,10 +232,15 @@ static int16_t *synthesize_ntsc_fm_iq(const uint32_t *ref_img, uint32_t fs,
                         double U = -0.14713 * r - 0.28886 * g + 0.436 * b;
                         double V =  0.615 * r - 0.51499 * g - 0.10001 * b;
                         double ph_c = TWO_PI * fsc * (t_us * 1e-6);
-                        double chroma = U * cos(ph_c) - V * sin(ph_c);
-                        cvbs = 0.286 + 0.714 * (Y + chroma);
+                        /* PAL flips V on the same lines where the burst swings. */
+                        double chroma = (pal && odd_line)
+                                            ? (U * cos(ph_c) + V * sin(ph_c))
+                                            : (U * cos(ph_c) - V * sin(ph_c));
+                        cvbs = 0.286 + 0.714 * (Y + burst_scale * chroma);
                     }
                 }
+
+                if (g_cvbs_dump) dump_cvbs(cvbs);
 
                 /* Map composite [0.0 .. 1.0] -> FM deviation [-dev_hz .. +dev_hz] + LO offset */
                 double inst_freq = (double)lo_off_hz + (cvbs - 0.5) * 2.0 * (double)dev_hz;
@@ -233,6 +269,31 @@ static int16_t *synthesize_ntsc_fm_iq(const uint32_t *ref_img, uint32_t fs,
 
     *out_count = n;
     return iq;
+}
+
+static int16_t *synthesize_ntsc_fm_iq_opt(const uint32_t *ref_img, uint32_t fs,
+                                          int n_fields, float snr_db, float lo_off_hz,
+                                          float dev_hz, int fading, float burst_scale,
+                                          int interlaced, uint32_t *out_count)
+{
+    return synthesize_fm_iq_std(ref_img, fs, n_fields, snr_db, lo_off_hz, dev_hz,
+                                fading, burst_scale, interlaced, 0, out_count);
+}
+
+static int16_t *synthesize_pal_fm_iq(const uint32_t *ref_img, uint32_t fs,
+                                     int n_fields, float snr_db, float lo_off_hz,
+                                     float dev_hz, int fading, uint32_t *out_count)
+{
+    return synthesize_fm_iq_std(ref_img, fs, n_fields, snr_db, lo_off_hz, dev_hz,
+                                fading, 1.0f, 0, 1, out_count);
+}
+
+static int16_t *synthesize_ntsc_fm_iq(const uint32_t *ref_img, uint32_t fs,
+                                      int n_fields, float snr_db, float lo_off_hz,
+                                      float dev_hz, int fading, uint32_t *out_count)
+{
+    return synthesize_ntsc_fm_iq_opt(ref_img, fs, n_fields, snr_db, lo_off_hz,
+                                     dev_hz, fading, 1.0f, 0, out_count);
 }
 
 /* Convert synthetic int16 I/Q to AP FM-S8 phase bytes (127 codes == pi). */
@@ -265,11 +326,12 @@ static int8_t *iq16_to_i8(const int16_t *iq, uint32_t n, int shift)
     return out;
 }
 
-static double compute_luma_psnr(const uint32_t *ref, const uint32_t *got){
+static double compute_luma_psnr_h(const uint32_t *ref, const uint32_t *got, int h)
+{
     double mse = 0.0;
     int cnt = 0;
-    /* Evaluate inner crop [10..230] x [20..620] to exclude 1-2 px edge blanking */
-    for (int y = 10; y < 230; y++) {
+    /* Evaluate inner crop [10..h-10] x [20..620] to exclude 1-2 px edge blanking */
+    for (int y = 10; y < h - 10; y++) {
         for (int x = 20; x < 620; x++) {
             uint32_t a = ref[y * 640 + x];
             uint32_t b = got[y * 640 + x];
@@ -283,6 +345,53 @@ static double compute_luma_psnr(const uint32_t *ref, const uint32_t *got){
     mse /= (double)cnt;
     if (mse < 1e-6) return 99.0;
     return 10.0 * log10((255.0 * 255.0) / mse);
+}
+
+static double compute_luma_psnr(const uint32_t *ref, const uint32_t *got)
+{
+    return compute_luma_psnr_h(ref, got, 240);
+}
+
+static void pixel_uv(uint32_t c, double *u, double *v)
+{
+    double r = ((c >> 16) & 0xff) / 255.0;
+    double g = ((c >>  8) & 0xff) / 255.0;
+    double b = ( c        & 0xff) / 255.0;
+    *u = -0.14713 * r - 0.28886 * g + 0.436 * b;
+    *v =  0.61500 * r - 0.51499 * g - 0.10001 * b;
+}
+
+/* Mean |dU| + |dV| over the colour-bar area: how far the decoded chroma is from the reference. */
+static double compute_chroma_mae(const uint32_t *ref, const uint32_t *got)
+{
+    double acc = 0.0;
+    int cnt = 0;
+    for (int y = 10; y < 140; y += 2) {
+        for (int x = 20; x < 620; x += 3) {
+            double ur, vr, ug, vg;
+            pixel_uv(ref[y * 640 + x], &ur, &vr);
+            pixel_uv(got[y * 640 + x], &ug, &vg);
+            acc += fabs(ur - ug) + fabs(vr - vg);
+            cnt++;
+        }
+    }
+    return cnt ? acc / (double)cnt : 0.0;
+}
+
+/* Mean |U| + |V|: near zero means a grey (colour-killed) picture. */
+static double compute_chroma_energy(const uint32_t *img)
+{
+    double acc = 0.0;
+    int cnt = 0;
+    for (int y = 10; y < 140; y += 2) {
+        for (int x = 20; x < 620; x += 3) {
+            double u, v;
+            pixel_uv(img[y * 640 + x], &u, &v);
+            acc += fabs(u) + fabs(v);
+            cnt++;
+        }
+    }
+    return cnt ? acc / (double)cnt : 0.0;
 }
 
 static void save_quad_ppm(const char *path,
@@ -327,6 +436,7 @@ int main(int argc, char **argv)
     static uint32_t out_25db[640 * 240];
     static uint32_t out_10db[640 * 240];
     static uint32_t out_768m[640 * 240];
+    double mae_norm = 0.0;   /* progressive-baseline chroma error, set by TEST1 */
     make_ref_image(ref_img);
 
     int failures = 0;
@@ -334,7 +444,10 @@ int main(int argc, char **argv)
     /* Test 1: 15.36 MSPS, 25 dB SNR, color ON, +180 kHz LO offset, +/-35% fading */
     {
         uint32_t nsamp = 0;
+        const char *dump_cvbs_path = getenv("ODJI_DUMP_CVBS");
+        if (dump_cvbs_path) g_cvbs_dump = fopen(dump_cvbs_path, "wb");
         int16_t *iq = synthesize_ntsc_fm_iq(ref_img, 15360000u, 3, 25.0f, 180000.0f, 4000000.0f, 1, &nsamp);
+        if (g_cvbs_dump) { fclose(g_cvbs_dump); g_cvbs_dump = NULL; }
         const char *dump_iq = getenv("ODJI_DUMP_IQ16");
         if (dump_iq) {
             FILE *df = fopen(dump_iq, "wb");
@@ -354,10 +467,11 @@ int main(int argc, char **argv)
         double dt = now_ms() - t0;
         memcpy(out_25db, d.fb, sizeof(out_25db));
         double psnr = compute_luma_psnr(ref_img, out_25db);
+        mae_norm = compute_chroma_mae(ref_img, out_25db);
         double ms_per_field = dt / 3.0;
 
-        printf("TEST1 15.36M 25dB COLOR+FADE+180kHz: fields=%d hsync=%u vsync=%u color=%d psnr=%.2fdB time=%.2fms/field (%.1f fps)\n",
-               fields, d.hsync_count, d.vsync_count, d.color_locked, psnr, ms_per_field, 1000.0 / ms_per_field);
+        printf("TEST1 15.36M 25dB COLOR+FADE+180kHz: fields=%d hsync=%u vsync=%u color=%d psnr=%.2fdB chroma_mae=%.3f time=%.2fms/field (%.1f fps)\n",
+               fields, d.hsync_count, d.vsync_count, d.color_locked, psnr, mae_norm, ms_per_field, 1000.0 / ms_per_field);
         if (fields < 2 || d.hsync_count < 600 || d.vsync_count < 2 || !d.color_locked || psnr < 22.0) {
             fprintf(stderr, "FAIL TEST1\n");
             failures++;
@@ -487,6 +601,239 @@ int main(int argc, char **argv)
         free(ph);
         free(iq);
     }
+
+    /* Test 7: weak chroma band — burst + active chroma at 35% (a real radio chain
+     * rolls off 3.58 MHz).  The relative killer must still lock and restore saturation. */
+    {
+        uint32_t nsamp = 0;
+        int16_t *iq = synthesize_ntsc_fm_iq_opt(ref_img, 15360000u, 3, 25.0f, 180000.0f,
+                                                4000000.0f, 1, 0.35f, 0, &nsamp);
+        fm_cvbs_demod_t d;
+        fm_cvbs_init(&d, 15360000u, 1);
+        int fields = fm_cvbs_process_i16(&d, iq, nsamp);
+        double psnr = compute_luma_psnr(ref_img, d.fb);
+        double mae  = compute_chroma_mae(ref_img, d.fb);
+        double eng  = compute_chroma_energy(d.fb);
+        printf("TEST7 WEAK BURST 35%%:                fields=%d color=%d psnr=%.2fdB chroma_mae=%.3f (nom %.3f) chroma=%.3f\n",
+               fields, d.color_locked, psnr, mae, mae_norm, eng);
+        if (fields < 2 || !d.color_locked || psnr < 22.0 || mae > mae_norm * 1.5 + 0.02 || eng < 0.12) {
+            fprintf(stderr, "FAIL TEST7\n");
+            failures++;
+        }
+        free(iq);
+    }
+
+    /* Test 8: capture gap — 4 ms of samples dropped mid-field, as between two USB
+     * windows.  Lines after the gap must be placed from the next V-sync, not at a
+     * guessed row.  Compared against the same stream without the reset. */
+    {
+        uint32_t nsamp = 0;
+        int16_t *iq = synthesize_ntsc_fm_iq(ref_img, 15360000u, 3, 25.0f, 180000.0f,
+                                            4000000.0f, 1, &nsamp);
+        uint32_t cut = (uint32_t)(1.5 * 262.0 * (15360000.0 / 15734.2657));
+        uint32_t gap = 15360000u / 250u;          /* 4 ms */
+        uint32_t tail = 15360000u / 125u;         /* 8 ms */
+        if (cut + gap + tail > nsamp) { gap = 0; tail = 0; }
+
+        fm_cvbs_demod_t d_bad, d_ok;
+        fm_cvbs_init(&d_bad, 15360000u, 1);
+        fm_cvbs_init(&d_ok, 15360000u, 1);
+
+        fm_cvbs_process_i16(&d_bad, iq, cut);
+        fm_cvbs_process_i16(&d_bad, iq + 2u * (cut + gap), tail);
+
+        fm_cvbs_process_i16(&d_ok, iq, cut);
+        fm_cvbs_reset_line(&d_ok);
+        fm_cvbs_process_i16(&d_ok, iq + 2u * (cut + gap), tail);
+
+        double psnr_bad = compute_luma_psnr(ref_img, d_bad.fb);
+        double psnr_ok  = compute_luma_psnr(ref_img, d_ok.fb);
+        printf("TEST8 CAPTURE GAP 4ms:               psnr_placed=%.2fdB psnr_unplaced=%.2fdB staged=%d vbi=%u\n",
+               psnr_ok, psnr_bad, d_ok.stage_n, d_ok.vbi_blanked);
+        if (gap == 0 || psnr_ok < 20.0 || psnr_ok < psnr_bad + 1.0) {
+            fprintf(stderr, "FAIL TEST8\n");
+            failures++;
+        }
+        free(iq);
+    }
+
+    /* Test 9: interlaced input — 262.5-line fields with a one-line source offset. */
+    {
+        uint32_t nsamp = 0;
+        int16_t *iq = synthesize_ntsc_fm_iq_opt(ref_img, 15360000u, 4, 25.0f, 180000.0f,
+                                                4000000.0f, 1, 1.0f, 1, &nsamp);
+        fm_cvbs_demod_t d;
+        fm_cvbs_init(&d, 15360000u, 1);
+        int fields = fm_cvbs_process_i16(&d, iq, nsamp);
+        double psnr = compute_luma_psnr(ref_img, d.fb);
+        double mae  = compute_chroma_mae(ref_img, d.fb);
+        printf("TEST9 INTERLACED 262.5:              fields=%d hsync=%u vsync=%u color=%d psnr=%.2fdB chroma_mae=%.3f vbi=%u\n",
+               fields, d.hsync_count, d.vsync_count, d.color_locked, psnr, mae, d.vbi_blanked);
+        if (fields < 3 || d.hsync_count < 800 || d.vsync_count < 3 || !d.color_locked ||
+            psnr < 20.0 || mae > mae_norm * 1.4 + 0.02) {
+            fprintf(stderr, "FAIL TEST9\n");
+            failures++;
+        }
+        free(iq);
+    }
+
+#ifdef ODJI_FM_CVBS_TEST
+    /* Test 10: vertical-interval blanking — a half-line pulse at 32.3 us inside the
+     * drawn area must come out black, not as a torn row. */
+    {
+        fm_cvbs_demod_t d;
+        fm_cvbs_init(&d, 15360000u, 0);
+        d.detected_std = CVBS_STD_NTSC;
+        d.hsync_locked = 1;
+        d.cur_line = 20;                 /* row 0 */
+        const float us = 15.36f;         /* samples per us */
+        d.line_len = (int)(63.5f * us);
+        for (int i = 0; i < d.line_len; i++) {
+            float t = (float)i / us;
+            float v;
+            if (t < 4.7f) v = -1.0f;                 /* H-sync */
+            else if (t < 9.4f) v = -0.428f;          /* blanking */
+            else v = 0.0f;                           /* active picture */
+            d.line_buf[i] = v;
+        }
+        fm_cvbs_decode_line_test(&d);
+        int normal_nonblack = (d.fb[0] != 0xff000000u);
+
+        for (int i = (int)(32.3f * us); i < (int)(33.5f * us); i++) d.line_buf[i] = -1.0f;
+        d.cur_line = 20;
+        fm_cvbs_decode_line_test(&d);
+        int vbi_black = (d.fb[0] == 0xff000000u);
+
+        printf("TEST10 VBI LINE BLANKING:            normal_nonblack=%d vbi_black=%d vbi=%u\n",
+               normal_nonblack, vbi_black, d.vbi_blanked);
+        if (!normal_nonblack || !vbi_black || d.vbi_blanked < 1) {
+            fprintf(stderr, "FAIL TEST10\n");
+            failures++;
+        }
+    }
+#endif
+
+    /* Test 11: windowed feeding — the daemon hands the demod one capture window at a
+     * time and calls fm_cvbs_reset_line() first.  Contiguous windows must decode as
+     * well as one long buffer. */
+    {
+        uint32_t nsamp = 0;
+        int16_t *iq = synthesize_ntsc_fm_iq(ref_img, 15360000u, 3, 25.0f, 180000.0f,
+                                            4000000.0f, 1, &nsamp);
+        fm_cvbs_demod_t d_win;
+        fm_cvbs_init(&d_win, 15360000u, 1);
+        const uint32_t win = 15360000u / 60u;      /* 16.67 ms */
+        for (uint32_t off = 0; off < nsamp; off += win) {
+            uint32_t n = nsamp - off;
+            if (n > win) n = win;
+            fm_cvbs_reset_line(&d_win);
+            fm_cvbs_process_i16(&d_win, iq + 2u * off, n);
+        }
+        double psnr_win  = compute_luma_psnr(ref_img, d_win.fb);
+        double psnr_whole = compute_luma_psnr(ref_img, out_25db);
+        printf("TEST11 WINDOWED 16.7ms + RESET:      psnr_windowed=%.2fdB psnr_whole=%.2fdB\n",
+               psnr_win, psnr_whole);
+        if (psnr_win < psnr_whole - 1.5 || psnr_win < 22.0) {
+            fprintf(stderr, "FAIL TEST11\n");
+            failures++;
+        }
+        free(iq);
+    }
+
+    /* Test 12: PAL 625i/50 with a swinging burst — V must be unswung per line, not
+     * demodulated as NTSC (which would give alternating hues). */
+    {
+        static uint32_t ref_pal[640 * 288];
+        for (int y = 0; y < 288; y++)
+            for (int x = 0; x < 640; x++)
+                ref_pal[y * 640 + x] = ref_img[((y * 240) / 288) * 640 + x];
+
+        uint32_t nsamp = 0;
+        int16_t *iq = synthesize_pal_fm_iq(ref_pal, 15360000u, 4, 25.0f, 120000.0f,
+                                           4000000.0f, 1, &nsamp);
+        fm_cvbs_demod_t d;
+        fm_cvbs_init(&d, 15360000u, 1);
+        int fields = fm_cvbs_process_i16(&d, iq, nsamp);
+        double psnr = compute_luma_psnr_h(ref_pal, d.fb, 288);
+        double mae  = compute_chroma_mae(ref_pal, d.fb);
+        printf("TEST12 PAL 625i SWINGING BURST:      fields=%d std=%d hsync=%u vsync=%u color=%d psnr=%.2fdB chroma_mae=%.3f\n",
+               fields, (int)d.detected_std, d.hsync_count, d.vsync_count, d.color_locked, psnr, mae);
+        if (fields < 3 || d.detected_std != CVBS_STD_PAL || d.hsync_count < 900 ||
+            d.vsync_count < 3 || !d.color_locked || psnr < 20.0 || mae > 0.25) {
+            fprintf(stderr, "FAIL TEST12\n");
+            failures++;
+        }
+        { const char *rp = getenv("ODJI_DUMP_PALREF");
+          if (rp) { FILE *f = fopen(rp, "wb"); if (f) { fprintf(f, "P6\n640 288\n255\n");
+            for (int y=0;y<288;y++) for(int x=0;x<640;x++){ uint32_t c=ref_pal[y*640+x];
+              unsigned char px[3]={(c>>16)&0xff,(c>>8)&0xff,c&0xff}; fwrite(px,1,3,f);} fclose(f);} } }
+        { const char *dp = getenv("ODJI_DUMP_PAL");
+          if (dp) { FILE *f = fopen(dp, "wb"); if (f) { fprintf(f, "P6\n640 288\n255\n");
+            for (int y=0;y<288;y++) for(int x=0;x<640;x++){ uint32_t c=d.fb[y*640+x];
+              unsigned char px[3]={(c>>16)&0xff,(c>>8)&0xff,c&0xff}; fwrite(px,1,3,f);} fclose(f);} } }
+        free(iq);
+    }
+
+    /* Test 13: one scanline of samples lost mid-field.  The picture must stay clean
+     * (the PLL re-locks); dropout repair itself is unit-tested in TEST14. */
+    {
+        uint32_t nsamp = 0;
+        int16_t *iq = synthesize_ntsc_fm_iq(ref_img, 15360000u, 3, 25.0f, 180000.0f,
+                                            4000000.0f, 1, &nsamp);
+        const uint32_t line_s = (uint32_t)(15360000.0 / 15734.2657);
+        uint32_t cut = 262u * line_s + 150u * line_s + line_s / 2u;   /* mid-line, field 2 */
+        uint32_t drop = line_s;                          /* one line */
+        if (cut + drop < nsamp) {
+            for (uint32_t k = 0; k < nsamp - cut - drop; k++) {
+                iq[2u * (cut + k)]     = iq[2u * (cut + drop + k)];
+                iq[2u * (cut + k) + 1] = iq[2u * (cut + drop + k) + 1];
+            }
+            nsamp -= drop;
+        }
+        fm_cvbs_demod_t d;
+        fm_cvbs_init(&d, 15360000u, 1);
+        int fields = fm_cvbs_process_i16(&d, iq, nsamp);
+        double psnr = compute_luma_psnr(ref_img, d.fb);
+        printf("TEST13 ONE-LINE DROPOUT:             fields=%d psnr=%.2fdB interp=%u\n",
+               fields, psnr, d.interp_rows);
+        if (fields < 2 || psnr < 22.0) {
+            fprintf(stderr, "FAIL TEST13\n");
+            failures++;
+        }
+        free(iq);
+    }
+
+#ifdef ODJI_FM_CVBS_TEST
+    /* Test 14: dropout repair blends a two-row hole from its neighbours and leaves a
+     * long hole alone. */
+    {
+        fm_cvbs_demod_t d;
+        fm_cvbs_init(&d, 15360000u, 0);
+        d.out_h = 240;
+        for (int i = 0; i < 240; i++) d.row_written[i] = 1;
+        d.row_written[50] = 0;
+        d.row_written[51] = 0;
+        for (int x = 0; x < 640; x++) {
+            d.fb[49 * 640 + x] = 0xffff0000u;   /* red above */
+            d.fb[52 * 640 + x] = 0xff0000ffu;   /* blue below */
+        }
+        uint32_t before = d.interp_rows;
+        fm_cvbs_interp_test(&d);
+        uint32_t r50 = (d.fb[50 * 640 + 320] >> 16) & 0xff;
+        uint32_t r51 = (d.fb[51 * 640 + 320] >> 16) & 0xff;
+        uint32_t b50 = d.fb[50 * 640 + 320] & 0xff;
+        uint32_t b51 = d.fb[51 * 640 + 320] & 0xff;
+        int ok = (d.interp_rows == before + 2) &&
+                 (r50 > r51) && (b50 < b51) &&
+                 (r50 > 0) && (r50 < 255) && (b51 > 0) && (b51 < 255);
+        printf("TEST14 DROPOUT REPAIR:               rows=%u row50=(%u,%u) row51=(%u,%u) ok=%d\n",
+               d.interp_rows - before, r50, b50, r51, b51, ok);
+        if (!ok) {
+            fprintf(stderr, "FAIL TEST14\n");
+            failures++;
+        }
+    }
+#endif
 
     if (ppm_out) {
         save_quad_ppm(ppm_out, ref_img, out_25db, out_10db, out_768m);

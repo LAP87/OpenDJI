@@ -85,6 +85,9 @@ void sv_blit_2x_centered(uint32_t *dst_fb, int dst_w, int dst_h,
             dst_fb[y * dst_w + (ox + src_w * 2 + 1)] = border;
         }
     }
+    /* Four scalar stores per source pixel beat every "clever" variant measured
+     * on the host (row-expand+memcpy and 64-bit-pair stores were both slower at
+     * the -O2 the mod is built with).  The compiler already vectorises this. */
     for (int y = 0; y < src_h; y++) {
         const uint32_t *srow = src_px + (size_t)y * (size_t)src_w;
         uint32_t *d0 = dst_fb + (size_t)(oy + y * 2) * (size_t)dst_w + ox;
@@ -106,6 +109,59 @@ int sv_validate_canvas(const sv_canvas_hdr_t *h, size_t file_size)
     size_t need = sizeof(*h) + (size_t)h->w * (size_t)h->h * 4u;
     return file_size >= need ? 1 : 0;
 }
+
+/* Read one complete canvas through the seqlock protocol.  Split out so the host
+ * test can drive it with a temp fd.  dst must be at least `need` bytes. */
+static int sv_read_canvas_fd(int fd, void *dstbuf, size_t need)
+{
+    int ok = -1;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        sv_canvas_hdr_t h0;
+        if (pread(fd, &h0, sizeof h0, 0) != (ssize_t)sizeof h0) break;
+        /* Legacy producer (reserved[0] != 1) wrote the whole file with an atomic
+         * rename, so there is nothing to tear; accept it as-is. */
+        if (h0.reserved[0] != 1u) {
+            size_t got = 0;
+            uint8_t *dst = (uint8_t *)dstbuf;
+            while (got < need) {
+                ssize_t n = pread(fd, dst + got, need - got, (off_t)got);
+                if (n <= 0) break;
+                got += (size_t)n;
+            }
+            if (got == need) ok = 0;
+            break;
+        }
+        if ((h0.seq & 1u) != 0u) continue;   /* writer active */
+        size_t got = 0;
+        uint8_t *dst = (uint8_t *)dstbuf;
+        while (got < need) {
+            ssize_t n = pread(fd, dst + got, need - got, (off_t)got);
+            if (n <= 0) break;
+            got += (size_t)n;
+        }
+        if (got != need) break;
+        sv_canvas_hdr_t h1;
+        if (pread(fd, &h1, sizeof h1, 0) != (ssize_t)sizeof h1) break;
+        if (h1.seq != h0.seq || (h1.seq & 1u) != 0u) continue;  /* torn */
+        ok = 0;
+        break;
+    }
+    return ok;
+}
+
+/* True when two surface snapshots describe a different set of mappings.
+ * The DVR/gallery player creates and destroys 1920x1080 dmabufs, so a pointer
+ * cached while it was open can be unmapped when it closes.  Re-scan on a
+ * timer and drop the frame whose snapshot just changed instead of blitting
+ * through a pointer that may already be gone. */
+int sv_surfaces_differ(uint32_t **a, int na, uint32_t **b, int nb)
+{
+    if (na != nb) return 1;
+    for (int i = 0; i < na; i++)
+        if (a[i] != b[i]) return 1;
+    return 0;
+}
+
 
 #ifndef ODJI_SDR_VIEW_TEST
 
@@ -172,16 +228,10 @@ static int sv_read_canvas(void)
 {
     int fd = open(SV_CANVAS_PATH, O_RDONLY);
     if (fd < 0) return -1;
-    size_t got = 0;
-    size_t need = sizeof(g_canvas);
-    uint8_t *dst = (uint8_t *)&g_canvas;
-    while (got < need) {
-        ssize_t n = read(fd, dst + got, need - got);
-        if (n <= 0) break;
-        got += (size_t)n;
-    }
+    int r = sv_read_canvas_fd(fd, &g_canvas, sizeof(g_canvas));
     close(fd);
-    if (!sv_validate_canvas(&g_canvas.hdr, got)) return -1;
+    if (r != 0) return -1;
+    if (!sv_validate_canvas(&g_canvas.hdr, sizeof(g_canvas))) return -1;
     return 0;
 }
 
@@ -240,7 +290,7 @@ static void *sv_worker_main(void *arg)
     long back_down = 0;
     int back_trig = 0;
     uint32_t last_seq = 0;
-    int scan_tick = 0;
+    long last_scan = sv_now_ms();
 
     while (g_run) {
         sv_poll_back_longpress(evfds, 2, &back_down, &back_trig);
@@ -249,8 +299,22 @@ static void *sv_worker_main(void *arg)
             usleep(60000);
             continue;
         }
-        if (g_nsurf == 0 && (++scan_tick % 20) == 0) {
+        /* The stock UI, the DVR player and the gallery all map and unmap
+         * 1920x1080 dmabufs.  Re-scan even while a set is cached (the old
+         * code only scanned when none were found), and skip the tick where
+         * the set changed so a pointer the media player just unmapped is
+         * never used. */
+        long now = sv_now_ms();
+        if (now - last_scan >= 2000L) {
+            uint32_t *before[SV_MAX_SURF];
+            int before_n = g_nsurf;
+            for (int i = 0; i < before_n; i++) before[i] = g_surfs[i];
             sv_find_surfaces();
+            last_scan = now;
+            if (sv_surfaces_differ(before, before_n, g_surfs, g_nsurf)) {
+                usleep(50000);
+                continue;
+            }
         }
         if (g_nsurf > 0 && sv_read_canvas() == 0) {
             if ((g_canvas.hdr.mode == 1u || g_canvas.hdr.mode == 2u) &&

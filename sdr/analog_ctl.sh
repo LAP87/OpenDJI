@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # analog_ctl.sh — small host-side toggle for the live analog daemon.
 #
-#   ./sdr/analog_ctl.sh route host16|host8|ap8|raw
-#   ./sdr/analog_ctl.sh antenna auto|ant2|ant3|rx0|rx1|mimo|div|mimo01
+#   ./sdr/analog_ctl.sh route host16|host16raw|host8|ap8|raw
+#   ./sdr/analog_ctl.sh antenna auto|ant2|ant3|rx0|rx1|mimo|div|combine|mimo01..13|div01..13|combine01..13
+#   ./sdr/analog_ctl.sh antenna 0x05|mask:0x05|div:0x05|combine:0x05
 #   ./sdr/analog_ctl.sh scan
+#   ./sdr/analog_ctl.sh survey           # every single chain + every pair
 #   ./sdr/analog_ctl.sh mode analog [MHz] | mode digital
 #   ./sdr/analog_ctl.sh status
 #   ./sdr/analog_ctl.sh matrix [analog_matrix.sh args...]
@@ -15,7 +17,7 @@ ADB="${ADB:-adb}"
 DIR="/data/local/tmp/odji"
 
 usage() {
-    sed -n '2,12p' "$0"
+    sed -n '2,13p' "$0"
     exit 2
 }
 
@@ -41,6 +43,12 @@ case "$cmd" in
     scan)
         send "ant-scan"
         echo "antenna scan queued"
+        ;;
+    survey)
+        send "ant-survey"
+        echo "full antenna survey queued"
+        sleep "${2:-3}"
+        $ADB shell "cat $DIR/ant-survey.csv 2>/dev/null" || true
         ;;
     mode)
         case "${1:-}" in

@@ -50,6 +50,8 @@ dji_glasses (libodji_loader.so → /data/local/tmp/odji/mods/)
 | Directory | Purpose |
 |---|---|
 | [`sdr/`](sdr/README.md) | Internal Sparrow2 SDR stack: Cortex-M7 hook, ARM64 `s2_sdr_daemon`, freestanding `fm_cvbs_demod`, `usbfs`-only `die_probe`, LK dumper, and one-command launcher |
+| [`apps/`](apps/README.md) | Application layer on the `odji-sensor-v1` API: live antenna heatmap, direction finder, motion detector, black-box viewer (prototypes) |
+| [`docs/`](docs/odji-sensor-api.md) | The `odji-sensor-v1` contract between the sensor core and applications |
 | [`mods/`](mods/README.md) | MIT `LD_PRELOAD` mod loader, crash guard, UI/SDR companion mods (`analog-menu`, `sdr-view`, `display-hook`, `menu-inject`, `input-guard`), and host tools |
 | [`tools/`](tools/README.md) | Lean host toolbox for DUML protocol (`tools/duml/`), N3/G3 ADB root & die status (`tools/root/`), and multi-gated partition backup/recovery (`tools/safe-restore/`) |
 | [`findings/`](findings/README.md) | Synthesized, verified technical findings on Sparrow2 SDR, root/SELinux/bootchain, mods/display, DUML/DUSS, and firmware matrices |

@@ -1,4 +1,4 @@
-/* Host test for analog_routes.c — antenna modes, route toggles, diversity. */
+/* Host test for analog_routes.c — every antenna mode, pair, route and selector. */
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -22,6 +22,42 @@ int main(void)
     CHECK(odji_ant_parse("6")    == ODJI_ANT_DIV,  "parse numeric");
     CHECK(odji_ant_parse("bogus") == ODJI_ANT_COUNT, "reject bogus");
 
+    /* Every canonical name round-trips, and every pair has all three roles. */
+    for (int i = 0; i < (int)ODJI_ANT_COUNT; i++) {
+        const char *n = odji_ant_name((odji_ant_mode_t)i);
+        CHECK(n && *n, "mode has a name");
+        CHECK(odji_ant_parse(n) == (odji_ant_mode_t)i, "mode name round-trip");
+    }
+    CHECK(odji_ant_parse("div01") == ODJI_ANT_DIV01, "parse div01");
+    CHECK(odji_ant_parse("combine01") == ODJI_ANT_COMBINE01, "parse combine01");
+    CHECK(odji_ant_parse("mimo02") == ODJI_ANT_MIMO02, "parse mimo02");
+    CHECK(odji_ant_parse("div02") == ODJI_ANT_DIV02, "parse div02");
+    CHECK(odji_ant_parse("combine02") == ODJI_ANT_COMBINE02, "parse combine02");
+    CHECK(odji_ant_parse("mimo03") == ODJI_ANT_MIMO03, "parse mimo03");
+    CHECK(odji_ant_parse("div03") == ODJI_ANT_DIV03, "parse div03");
+    CHECK(odji_ant_parse("combine03") == ODJI_ANT_COMBINE03, "parse combine03");
+    CHECK(odji_ant_parse("mimo12") == ODJI_ANT_MIMO12, "parse mimo12");
+    CHECK(odji_ant_parse("div12") == ODJI_ANT_DIV12, "parse div12");
+    CHECK(odji_ant_parse("combine12") == ODJI_ANT_COMBINE12, "parse combine12");
+    CHECK(odji_ant_parse("mimo13") == ODJI_ANT_MIMO13, "parse mimo13");
+    CHECK(odji_ant_parse("div13") == ODJI_ANT_DIV13, "parse div13");
+    CHECK(odji_ant_parse("combine13") == ODJI_ANT_COMBINE13, "parse combine13");
+    CHECK(odji_ant_parse("mimo23") == ODJI_ANT_MIMO, "alias mimo23");
+    CHECK(odji_ant_parse("pair01") == ODJI_ANT_MIMO01, "alias pair01");
+    CHECK(odji_ant_parse("pair13") == ODJI_ANT_MIMO13, "alias pair13");
+
+    /* Raw mask syntax: bare 0xNN, mask:, div: and combine:. */
+    CHECK(odji_ant_parse("0x03") == ODJI_ANT_MIMO01, "raw mask 0x03 -> mimo01");
+    CHECK(odji_ant_parse("0x04") == ODJI_ANT_ANT2, "raw mask 0x04 -> ant2");
+    CHECK(odji_ant_parse("0x05") == ODJI_ANT_MIMO02, "raw mask 0x05 -> mimo02");
+    CHECK(odji_ant_parse("mask:0x06") == ODJI_ANT_MIMO12, "mask:0x06 -> mimo12");
+    CHECK(odji_ant_parse("div:0x05") == ODJI_ANT_DIV02, "div:0x05 -> div02");
+    CHECK(odji_ant_parse("combine:0x0a") == ODJI_ANT_COMBINE13, "combine:0x0a -> combine13");
+    CHECK(odji_ant_parse("mimo:0x0c") == ODJI_ANT_MIMO, "mimo:0x0c -> mimo");
+    CHECK(odji_ant_parse("0x00") == ODJI_ANT_COUNT, "reject empty mask");
+    CHECK(odji_ant_parse("0x0f") == ODJI_ANT_COUNT, "reject 4-chain mask");
+    CHECK(odji_ant_parse("0x07") == ODJI_ANT_COUNT, "reject 3-chain mask");
+
     CHECK(odji_route_parse("host16") == ODJI_ROUTE_HOST_I16, "route host16");
     CHECK(odji_route_parse("host16raw") == ODJI_ROUTE_HOST_I16_RAW, "route host16raw");
     CHECK(odji_route_parse("host8")  == ODJI_ROUTE_HOST_I8,  "route host8");
@@ -40,18 +76,66 @@ int main(void)
     CHECK(odji_ant_mask_for(ODJI_ANT_DIV, 1) == 0x0c, "div pair mask");
     CHECK(odji_ant_mask_for(ODJI_ANT_MIMO01, 1) == 0x03, "mimo01 pair mask");
     CHECK(odji_ant_mask_for(ODJI_ANT_MIMO01, 0) == 0x0c, "n3 mimo01 falls back");
+    CHECK(odji_ant_mask_for(ODJI_ANT_MIMO02, 1) == 0x05, "mimo02 mask");
+    CHECK(odji_ant_mask_for(ODJI_ANT_MIMO03, 1) == 0x09, "mimo03 mask");
+    CHECK(odji_ant_mask_for(ODJI_ANT_MIMO12, 1) == 0x06, "mimo12 mask");
+    CHECK(odji_ant_mask_for(ODJI_ANT_MIMO13, 1) == 0x0a, "mimo13 mask");
+    CHECK(odji_ant_mask_for(ODJI_ANT_COMBINE13, 1) == 0x0a, "combine13 mask");
+    CHECK(odji_ant_mask_for(ODJI_ANT_MIMO02, 0) == 0x0c, "n3 mimo02 falls back");
     CHECK(odji_ant_mask_for(ODJI_ANT_COMBINE, 1) == 0x0c, "combine pair mask");
+
     CHECK(odji_ant_is_pair(ODJI_ANT_MIMO), "mimo is pair");
     CHECK(odji_ant_is_pair(ODJI_ANT_MIMO01), "mimo01 is pair");
     CHECK(odji_ant_is_pair(ODJI_ANT_DIV), "div is pair");
     CHECK(odji_ant_is_pair(ODJI_ANT_COMBINE), "combine is pair");
+    CHECK(odji_ant_is_pair(ODJI_ANT_MIMO13), "mimo13 is pair");
     CHECK(!odji_ant_is_pair(ODJI_ANT_ANT2), "ant2 is single");
+    CHECK(!odji_ant_is_pair(ODJI_ANT_RX0), "rx0 is single");
+    CHECK(!odji_ant_is_pair(ODJI_ANT_AUTO), "auto is a single-chain selection");
+
+    CHECK(odji_ant_role_for(ODJI_ANT_ANT2) == ODJI_ANT_ROLE_SINGLE, "ant2 role single");
+    CHECK(odji_ant_role_for(ODJI_ANT_MIMO01) == ODJI_ANT_ROLE_MIMO, "mimo01 role mimo");
+    CHECK(odji_ant_role_for(ODJI_ANT_DIV13) == ODJI_ANT_ROLE_DIV, "div13 role div");
+    CHECK(odji_ant_role_for(ODJI_ANT_COMBINE02) == ODJI_ANT_ROLE_COMBINE, "combine02 role combine");
+
+    CHECK(odji_ant_mask_valid(0x01) && odji_ant_mask_valid(0x0c), "1/2-bit masks valid");
+    CHECK(!odji_ant_mask_valid(0x00) && !odji_ant_mask_valid(0x07) &&
+          !odji_ant_mask_valid(0x0f) && !odji_ant_mask_valid(0x10), "0/3/4/out masks invalid");
+    CHECK(odji_ant_mask_bits(0x0a) == 2, "mask bit count");
+    CHECK(odji_ant_pair_low(0x0a) == 0x02, "pair low bit");
+    CHECK(odji_ant_pair_high(0x0a) == 0x08, "pair high bit");
+    CHECK(odji_ant_mode_from_mask(0x0a, ODJI_ANT_ROLE_DIV) == ODJI_ANT_DIV13,
+          "mask+role canonical mode");
+
+    /* Exhaustive: every single and every pair x role round-trips on G3. */
+    static const uint32_t singles[4] = { 0x01, 0x02, 0x04, 0x08 };
+    for (int i = 0; i < 4; i++) {
+        odji_ant_mode_t m = odji_ant_mode_from_mask(singles[i], ODJI_ANT_ROLE_SINGLE);
+        CHECK(m < ODJI_ANT_COUNT && odji_ant_mask_for(m, 1) == singles[i],
+              "single mask round-trip");
+    }
+    static const uint32_t pairs[6] = { 0x03, 0x05, 0x06, 0x09, 0x0a, 0x0c };
+    static const odji_ant_role_t roles[3] = {
+        ODJI_ANT_ROLE_MIMO, ODJI_ANT_ROLE_DIV, ODJI_ANT_ROLE_COMBINE
+    };
+    for (int i = 0; i < 6; i++) {
+        for (int r = 0; r < 3; r++) {
+            odji_ant_mode_t m = odji_ant_mode_from_mask(pairs[i], roles[r]);
+            CHECK(m < ODJI_ANT_COUNT && odji_ant_mask_for(m, 1) == pairs[i] &&
+                  odji_ant_role_for(m) == roles[r], "pair x role round-trip");
+        }
+    }
 
     uint32_t masks[8];
     int n3 = odji_ant_scan_masks(0, masks, 8);
     CHECK(n3 == 2 && masks[0] == 0x04 && masks[1] == 0x08, "n3 scan masks");
     int g3 = odji_ant_scan_masks(1, masks, 8);
     CHECK(g3 == 4 && masks[0] == 0x01 && masks[3] == 0x08, "g3 scan masks");
+    int n3p = odji_ant_pair_masks(0, masks, 8);
+    CHECK(n3p == 1 && masks[0] == 0x0c, "n3 pair masks");
+    int g3p = odji_ant_pair_masks(1, masks, 8);
+    CHECK(g3p == 6 && masks[0] == 0x03 && masks[1] == 0x05 && masks[2] == 0x09 &&
+          masks[3] == 0x06 && masks[4] == 0x0a && masks[5] == 0x0c, "g3 pair masks");
 
     /* Diversity: chain 1 is 10x stronger. */
     static int16_t iq[4096 * 4];
@@ -65,6 +149,12 @@ int main(void)
     int pick = odji_div_choose(iq, 4096, &p0, &p1);
     CHECK(pick == 1, "div picks stronger chain 1");
     CHECK(p1 > p0, "div power ordering");
+
+    /* Pair stats expose the same powers plus the sign of the cross product. */
+    int64_t dot = 0;
+    int sign = 0;
+    CHECK(odji_pair_stats(iq, 4096, &p0, &p1, &dot, &sign) == 0, "pair stats ok");
+    CHECK(p1 > p0 && dot > 0 && sign == 1, "pair stats in-phase stronger lane 1");
 
     /* Swap amplitudes -> chain 0 wins. */
     for (int k = 0; k < 4096; k++) {
@@ -84,9 +174,9 @@ int main(void)
         cbuf[4 * k + 2] = cbuf[4 * k + 0];
         cbuf[4 * k + 3] = cbuf[4 * k + 1];
     }
-    int32_t dot = 0;
-    int cs = odji_combine_sign(cbuf, 4096, &dot);
-    CHECK(cs == 1 && dot > 0, "combine in-phase sign");
+    int32_t cdot = 0;
+    int cs = odji_combine_sign(cbuf, 4096, &cdot);
+    CHECK(cs == 1 && cdot > 0, "combine in-phase sign");
     odji_combine_i16(cbuf, 4096, cs, cout);
     CHECK(cout[0] == cbuf[0] && cout[1] == cbuf[1], "combine in-phase output");
 
@@ -94,12 +184,13 @@ int main(void)
         cbuf[4 * k + 2] = (int16_t)-cbuf[4 * k + 0];
         cbuf[4 * k + 3] = (int16_t)-cbuf[4 * k + 1];
     }
-    cs = odji_combine_sign(cbuf, 4096, &dot);
-    CHECK(cs == -1 && dot < 0, "combine anti-phase sign");
+    cs = odji_combine_sign(cbuf, 4096, &cdot);
+    CHECK(cs == -1 && cdot < 0, "combine anti-phase sign");
     odji_combine_i16(cbuf, 4096, cs, cout);
     CHECK(cout[0] == cbuf[0] && cout[1] == cbuf[1], "combine anti-phase output");
 
     if (fails) { printf("analog_routes host test: %d FAIL\n", fails); return 1; }
-    printf("analog_routes host test: ALL PASS\n");
+    printf("analog_routes host test: ALL PASS (%d modes, %d G3 pairs)\n",
+           (int)ODJI_ANT_COUNT, g3p);
     return 0;
 }

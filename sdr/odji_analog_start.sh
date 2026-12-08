@@ -16,7 +16,8 @@
 #   ADB="adb -t <id>"   Select specific ADB transport
 #   SKIP_SCAN=1         Do not run initial 47-channel scan on start
 #   ODJI_ROUTE=host16   host16 | host8 | ap8 | raw
-#   ODJI_ANT=auto       auto | ant2 | ant3 | rx0 | rx1 | mimo | div
+#   ODJI_ANT=auto       auto | ant2 | ant3 | rx0 | rx1 | mimo/div/combine |
+#                       mimo01..13 | div01..13 | combine01..13 | 0xNN
 #   ODJI_TARGET=n3      n3 | g3 (auto-detected from ro.product.device if unset)
 
 set -euo pipefail

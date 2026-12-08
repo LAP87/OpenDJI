@@ -55,6 +55,63 @@ static inline int clamp_u8(float v)
     return iv;
 }
 
+/* Refresh everything that only depends on the sample rate and the detected
+ * standard.  Called from fm_cvbs_init() and whenever auto-detect flips NTSC/PAL.
+ * The per-pixel subcarrier LO table is the expensive part (640 pixels), so it is
+ * built here instead of inside the 9.2 Mpx/s scanline loop. */
+static void fm_cvbs_apply_std(fm_cvbs_demod_t *d)
+{
+    const int   is_pal = (d->detected_std == CVBS_STD_PAL);
+    const float fs     = (float)d->sample_rate_hz;
+    const float us     = fs * 1e-6f;
+
+    d->us_to_s = us;
+    d->bp_s0 = (int)(5.0f * us);
+    d->bp_s1 = (int)(8.8f * us);
+    d->st_s0 = (int)(0.8f * us);
+    d->st_s1 = (int)(3.9f * us);
+    d->cb0   = (int)(5.3f * us);
+    d->cb1   = (int)(7.8f * us);
+
+    d->act_start = (is_pal ? 10.6f : 9.75f) * us;
+    d->step      = ((is_pal ? 52.0f : 52.4f) * us) / (float)CVBS_OUT_W;
+
+    const float fsc = is_pal ? 4433618.75f : 3579545.45f;
+    d->w_sc      = TWO_PI_F * fsc / fs;
+    d->sc_half_f = 0.5f * fs / fsc;
+    d->sc_margin = (int)d->sc_half_f + 2;
+
+    float fpos_last = d->act_start;
+    for (int x = 0; x < CVBS_OUT_W; x++) {
+        const float fpos = d->act_start + (float)x * d->step;
+        const float ph = d->w_sc * fpos;
+        d->lo_cos[x] = fast_cosf(ph);
+        d->lo_sin[x] = fast_sinf(ph);
+
+        const int idx = (int)fpos;
+        d->px_idx[x] = idx;
+        d->px_frac[x] = fpos - (float)idx;
+
+        const float fp = fpos - d->sc_half_f;
+        const int ip = (int)fp;
+        d->px_ip[x] = ip;
+        d->px_fpf[x] = fp - (float)ip;
+
+        const float fn = fpos + d->sc_half_f;
+        const int in_ = (int)fn;
+        d->px_in[x] = in_;
+        d->px_fnf[x] = fn - (float)in_;
+        fpos_last = fpos;
+    }
+    d->px_min_len = (int)fpos_last + d->sc_margin + 2;
+    d->px_lo_ok = (d->act_start >= (float)d->sc_margin);
+
+    d->min_hsync_s  = (int)(fs * 2.0e-6f);
+    d->resync_run_s = (int)(fs * 3.5e-6f);
+    d->vsync_s      = (int)(fs * 13.5e-6f);
+    d->line_limit   = d->nom_line_samples * 1.06f;
+}
+
 void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
 {
     uint8_t *p = (uint8_t *)d;
@@ -86,31 +143,172 @@ void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
     d->level_init  =  0.0f;
     d->line_pos    =  0.0f;
     d->cur_line    =  0;
+
+    d->burst_cos    = 1.0f;
+    d->burst_sin    = 0.0f;
+    d->chroma_gain  = 2.45f;
+    d->field_len_hint = 0;
+
+    fm_cvbs_apply_std(d);
+}
+
+void fm_cvbs_reset_line(fm_cvbs_demod_t *d)
+{
+    /* Samples were dropped between capture windows: the line counter no longer tells
+     * where we are inside the field, and the daemon sleeps between captures, so a
+     * staged line from the previous window is not adjacent to this window's V-sync.
+     * Drop the staged tail and re-lock on the next H-sync edge. */
+    d->stage_n       = 0;
+    d->stage_lost    = 0;
+    d->line_unplaced = 1;
+    d->resync        = 1;
+    d->in_sync       = 0;
+    d->sync_run      = 0;
+    d->sync_int      = 0.0f;
+    d->line_len      = 0;
+    d->line_pos      = 0.0f;
+    d->prev_i        = 0;
+    d->prev_q        = 0;
+}
+
+/* Colour killer: a burst is accepted when its power clears both an absolute floor
+ * and a multiple of the measured back-porch noise.  A real radio chain can deliver a
+ * burst well below the nominal 40 IRE level, so the gate is relative, not fixed. */
+#define CK_MIN_AMP2    0.0012f   /* absolute floor, amp^2 (100 IRE = 1.0) */
+#define CK_MAX_AMP2    0.16f     /* reject broadband back-porch FM spikes */
+#define CK_SNR_K       3.0f      /* burst power must exceed K x the correlated noise power */
+#define CK_HYST        0.35f     /* easier to stay locked than to lock */
+#define CK_GAIN_MIN    1.0f
+#define CK_GAIN_MAX    8.0f      /* restores saturation when the chain attenuates burst */
+#define CK_HOLD        4         /* good lines kept as grace after a bad one */
+#define BURST_NOM_AMP  0.143f    /* 40 IRE burst amplitude, normalised */
+
+static void fill_black(uint32_t *dst)
+{
+    for (int x = 0; x < CVBS_OUT_W; x++) dst[x] = 0xff000000u;
+}
+
+/* Place the staged lines backwards from a V-sync that just arrived. */
+static __attribute__((noinline)) void place_staged(fm_cvbs_demod_t *d)
+{
+    const int is_pal      = (d->detected_std == CVBS_STD_PAL);
+    const int first_active = is_pal ? 24 : 20;
+    const int active_h     = is_pal ? 288 : 240;
+
+    int n = d->stage_n;
+    if (n <= 0 || d->stage_lost) {
+        d->stage_n = 0;
+        d->stage_lost = 0;
+        d->line_unplaced = 0;
+        return;
+    }
+
+    int flen = d->field_len_hint;
+    if (flen < 200 || flen > 350) flen = is_pal ? 312 : 262;
+
+    /* Oldest staged line sits at field line (flen - n). */
+    int base  = flen - n - first_active;
+    int first = (d->stage_head - n + CVBS_STAGE_LINES) % CVBS_STAGE_LINES;
+    for (int k = 0; k < n; k++) {
+        int y = base + k;
+        if (y < 0 || y >= active_h) continue;
+        const uint32_t *src = &d->stage[((first + k) % CVBS_STAGE_LINES) * CVBS_OUT_W];
+        uint32_t *dst = &d->fb[y * CVBS_OUT_W];
+        for (int x = 0; x < CVBS_OUT_W; x++) dst[x] = src[x];
+        d->row_written[y] = 1;
+    }
+    d->stage_n = 0;
+    d->stage_lost = 0;
+    d->line_unplaced = 0;
+}
+
+/* Rebuild rows that the field never produced (a lost window, or a line too short to
+ * decode) from the nearest written rows above and below.  Rows with no neighbour at
+ * all keep the previous field's content. */
+static __attribute__((noinline)) void interpolate_missing(fm_cvbs_demod_t *d)
+{
+    const int h = d->out_h > 0 ? d->out_h : 240;
+    int y = 0;
+    while (y < h) {
+        if (d->row_written[y]) { y++; continue; }
+        int y0 = y;
+        while (y < h && !d->row_written[y]) y++;
+        int y1 = y;
+        /* Only smooth short dropouts.  A long run is better left holding the previous
+         * field's rows than smeared between two distant neighbours. */
+        if (y1 - y0 > 4) continue;
+        const uint32_t *above = (y0 > 0) ? &d->fb[(y0 - 1) * CVBS_OUT_W] : 0;
+        const uint32_t *below = (y1 < h) ? &d->fb[y1 * CVBS_OUT_W] : 0;
+        if (!above && !below) return;   /* nothing written this field at all */
+        for (int r = y0; r < y1; r++) {
+            uint32_t *dst = &d->fb[r * CVBS_OUT_W];
+            if (above && below) {
+                int a = r - (y0 - 1);       /* distance below the upper row */
+                int b = y1 - r;             /* distance above the lower row */
+                int ws = a + b;
+                for (int x = 0; x < CVBS_OUT_W; x++) {
+                    uint32_t ca = above[x], cb = below[x];
+                    int rr = (((ca >> 16) & 0xff) * b + ((cb >> 16) & 0xff) * a) / ws;
+                    int gg = (((ca >>  8) & 0xff) * b + ((cb >>  8) & 0xff) * a) / ws;
+                    int bb = ((ca & 0xff) * b + (cb & 0xff) * a) / ws;
+                    dst[x] = 0xff000000u | ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
+                }
+            } else if (above) {
+                for (int x = 0; x < CVBS_OUT_W; x++) dst[x] = above[x];
+            } else {
+                for (int x = 0; x < CVBS_OUT_W; x++) dst[x] = below[x];
+            }
+            d->interp_rows++;
+        }
+    }
 }
 
 /* Render one completed scanline from d->line_buf[0 .. d->line_len-1] into d->fb */
-static void decode_scanline(fm_cvbs_demod_t *d)
+static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
 {
     const int is_pal = (d->detected_std == CVBS_STD_PAL);
-    const int first_active = is_pal ? 23 : 20;
+    const int first_active = is_pal ? 24 : 20;
     const int active_h     = is_pal ? 288 : 240;
     d->out_h = active_h;
+    /* PAL parity alternates every line even when the burst is rejected; the burst
+     * resynchronises it below. */
+    if (is_pal) d->pal_odd ^= 1;
 
     int y = d->cur_line - first_active;
-    if (y < 0 || y >= active_h || d->line_len < 64) return;
+    uint32_t *dst;
+    if (d->line_unplaced) {
+        /* No known row yet: stage the line; place_staged() addresses it at the next V-sync. */
+        int slot = d->stage_head;
+        dst = &d->stage[slot * CVBS_OUT_W];
+        d->stage_head = (slot + 1) % CVBS_STAGE_LINES;
+        if (d->stage_n < CVBS_STAGE_LINES) d->stage_n++;
+        else d->stage_lost = 1;
+        y = -1;
+    } else {
+        if (y < 0 || y >= active_h) return;
+        dst = &d->fb[y * CVBS_OUT_W];
+    }
+    if (d->line_len < 64) {
+        /* Too short to decode.  While unplaced it must still occupy a ring slot so the
+         * rest stay aligned; once placed, leave the row alone and let
+         * interpolate_missing() rebuild it from its neighbours at field end. */
+        if (d->line_unplaced) fill_black(dst);
+        return;
+    }
 
     const float fs = (float)d->sample_rate_hz;
-    const float us_to_s = fs * 1e-6f;
+    const float us_to_s = d->us_to_s;
 
-    /* Standard video line geometry (measured from H-sync falling edge = 0 us):
+    /* Standard video line geometry (measured from H-sync falling edge = 0 us),
+     * precomputed in fm_cvbs_apply_std():
      *   Sync tip:    0.0 ..  4.7 us
      *   Back porch:  4.7 ..  9.4 us  (color burst ~5.3 .. 7.8 us)
      *   Active video: 9.4 .. 62.0 us (NTSC, 52.6 us) / 10.5 .. 62.5 us (PAL, 52.0 us)
      */
-    int bp_s0 = (int)(5.0f * us_to_s);
-    int bp_s1 = (int)(8.8f * us_to_s);
-    int st_s0 = (int)(0.8f * us_to_s);
-    int st_s1 = (int)(3.9f * us_to_s);
+    int bp_s0 = d->bp_s0;
+    int bp_s1 = d->bp_s1;
+    int st_s0 = d->st_s0;
+    int st_s1 = d->st_s1;
     if (bp_s1 >= d->line_len) bp_s1 = d->line_len - 1;
     if (st_s1 >= d->line_len) st_s1 = d->line_len - 1;
 
@@ -126,6 +324,27 @@ static void decode_scanline(fm_cvbs_demod_t *d)
     for (int i = bp_s0; i < bp_s1; i++) { blank_avg += d->line_buf[i]; blank_n++; }
     if (blank_n > 0) blank_avg /= (float)blank_n;
     else blank_avg = sync_avg + 0.286f * (d->white_level - d->sync_level);
+
+    /* Vertical-interval line (equalising or broad pulse): sync is low again at
+     * ~32.3..33.5 us where a normal line carries picture.  Draw it black instead of
+     * a torn row.  A black picture sits at blanking level, so only a real pulse
+     * reaches this threshold. */
+    {
+        int w0 = (int)(32.3f * us_to_s);
+        int w1 = (int)(33.5f * us_to_s);
+        if (w1 > w0 && w1 < d->line_len) {
+            float m = 0.0f;
+            for (int i = w0; i < w1; i++) m += d->line_buf[i];
+            m /= (float)(w1 - w0);
+            if ((blank_avg - sync_avg) > 0.05f &&
+                m < sync_avg + 0.4f * (blank_avg - sync_avg)) {
+                fill_black(dst);
+                if (!d->line_unplaced) d->row_written[y] = 1;
+                d->vbi_blanked++;
+                return;
+            }
+        }
+    }
 
     /* Sync pulse height = 0.2857 of full composite swing (40 IRE / 140 IRE).
      * Blend per-line sync height with global envelope for noise immunity. */
@@ -147,37 +366,84 @@ static void decode_scanline(fm_cvbs_demod_t *d)
 
     /* Optional quadrature color burst phase lock (requires fs >= 10 MSPS) */
     int use_chroma = 0;
-    float burst_cos = 1.0f, burst_sin = 0.0f;
-    const float fsc = is_pal ? 4433618.75f : 3579545.45f;
-    const float w_sc = TWO_PI_F * fsc / fs;
+    float burst_cos = d->burst_cos, burst_sin = d->burst_sin;
+    float chroma_gain = d->chroma_gain;
+    const float w_sc = d->w_sc;
 
     if (d->enable_color && fs >= 10000000.0f && bp_s1 > bp_s0 + 12) {
-        int cb0 = (int)(5.3f * us_to_s);
-        int cb1 = (int)(7.8f * us_to_s);
+        int cb0 = d->cb0;
+        int cb1 = d->cb1;
         if (cb1 > d->line_len - 1) cb1 = d->line_len - 1;
-        float acc_c = 0.0f, acc_s = 0.0f;
+        float acc_c = 0.0f, acc_s = 0.0f, acc_2 = 0.0f;
         int cn = 0;
         for (int i = cb0; i < cb1; i++) {
             float v = (d->line_buf[i] - blank_avg) * inv_video_span;
             float ph = w_sc * (float)i;
             acc_c += v * fast_cosf(ph);
             acc_s += v * fast_sinf(ph);
+            acc_2 += v * v;
             cn++;
         }
         if (cn > 8) {
             acc_c = (2.0f * acc_c) / (float)cn;
             acc_s = (2.0f * acc_s) / (float)cn;
             float amp2 = acc_c * acc_c + acc_s * acc_s;
-            /* Color killer window: valid NTSC/PAL burst sits around amp 0.12..0.25 (amp2 0.014..0.16);
-             * reject weak noise (<0.014) and broadband back-porch FM spikes (>0.16) */
             d->last_burst_amp = amp2;
-            if (amp2 > 0.014f && amp2 < 0.16f) {
+
+            /* Noise power in the burst band: what the burst window holds minus the
+             * fitted sinusoid.  Measured in the same window, so it does not depend on
+             * where the porch edges land and it tracks the phase-estimate noise. */
+            float total = acc_2 / (float)cn;
+            float noise_p = total - 0.5f * amp2;
+            if (noise_p < 0.0f) noise_p = 0.0f;
+            d->colour_noise = (d->colour_noise <= 0.0f) ? noise_p
+                                                        : (0.85f * d->colour_noise + 0.15f * noise_p);
+            float n2 = d->colour_noise;
+
+            /* Gate on burst power against the measured noise, with hysteresis.
+             * The burst estimate averages cn samples, so its noise power is
+             * ~4 * noise / cn (two quadrature components), not noise itself. */
+            float gate = CK_MIN_AMP2;
+            float snr_gate = CK_SNR_K * 4.0f * n2 / (float)cn;
+            if (snr_gate > gate) gate = snr_gate;
+            if (d->colour_hold > 0) gate *= CK_HYST;
+
+            int ok = (amp2 > gate && amp2 < CK_MAX_AMP2);
+            if (ok) {
                 float r = amp2;
                 for (int k = 0; k < 5; k++) r = 0.5f * (r + amp2 / (r + 1e-9f));
                 float inv_amp = 1.0f / (r + 1e-6f);
                 /* NTSC color burst is at 180 deg (-U axis), so reference cos/sin = (-acc_c, -acc_s)/amp */
-                burst_cos = -acc_c * inv_amp;
-                burst_sin = -acc_s * inv_amp;
+                float bc = -acc_c * inv_amp;
+                float bs = -acc_s * inv_amp;
+                if (is_pal) {
+                    /* PAL swings the burst +-45 deg per line.  Rotate it back to the
+                     * unswung axis and remember which lines carry inverted V. */
+                    int odd = (bs < 0.0f) ? 1 : 0;
+                    const float c45 = 0.70710678f;
+                    float rs = odd ? -c45 : c45;   /* sin of the rotation: +45 odd, -45 even */
+                    float nb = bc * c45 - bs * rs;
+                    float ns = bc * rs + bs * c45;
+                    bc = nb;
+                    bs = ns;
+                    d->pal_odd = odd ? 0 : 1;
+                }
+                d->burst_cos = bc;
+                d->burst_sin = bs;
+                /* Compensate a burst attenuated by the radio chain (clamped). */
+                chroma_gain = 2.45f * BURST_NOM_AMP * inv_amp;
+                if (chroma_gain < CK_GAIN_MIN) chroma_gain = CK_GAIN_MIN;
+                if (chroma_gain > CK_GAIN_MAX) chroma_gain = CK_GAIN_MAX;
+                d->chroma_gain = chroma_gain;
+                if (d->colour_hold < CK_HOLD) d->colour_hold++;
+            } else if (d->colour_hold > 0) {
+                d->colour_hold--;
+            }
+
+            if (ok || d->colour_hold > 0) {
+                burst_cos = d->burst_cos;
+                burst_sin = d->burst_sin;
+                chroma_gain = d->chroma_gain;
                 use_chroma = 1;
                 d->color_locked = 1;
             } else {
@@ -186,37 +452,48 @@ static void decode_scanline(fm_cvbs_demod_t *d)
         }
     }
 
-    const float act_start = (is_pal ? 10.6f : 9.75f) * us_to_s;
-    const float act_dur   = (is_pal ? 52.0f : 52.4f) * us_to_s;
-    const float step      = act_dur / (float)CVBS_OUT_W;
+    const float act_start = d->act_start;
+    const float step      = d->step;
 
     /* Exact fractional half-subcarrier-cycle offset for clean zero-dot-crawl comb notch */
-    const float sc_half_f = 0.5f * fs / fsc;
-    const int   sc_margin = (int)sc_half_f + 2;
+    const float sc_half_f = d->sc_half_f;
+    const int   sc_margin = d->sc_margin;
 
-    uint32_t *row = &d->fb[y * CVBS_OUT_W];
+    uint32_t *row = dst;
 
     /* Simple boxcar chroma LPF over 1 subcarrier cycle + LPF rolloff gain comp (1.22x) */
     float u_filt = 0.0f, v_filt = 0.0f;
 
-    for (int x = 0; x < CVBS_OUT_W; x++) {
-        float fpos = act_start + (float)x * step;
-        if (fpos < (float)sc_margin) fpos = (float)sc_margin;
-        if (fpos > (float)(d->line_len - sc_margin - 2)) fpos = (float)(d->line_len - sc_margin - 2);
+    /* A full-length line uses the precomputed pixel grid; a short one falls back
+     * to the clamped scalar path (rare, already-degraded lines only). */
+    const int fast = d->px_lo_ok && (d->line_len >= d->px_min_len);
+    const float *lb = d->line_buf;
 
-        int idx = (int)fpos;
-        float frac = fpos - (float)idx;
-        float raw = d->line_buf[idx] + frac * (d->line_buf[idx + 1] - d->line_buf[idx]);
+    for (int x = 0; x < CVBS_OUT_W; x++) {
+        int idx, ip, in_;
+        float frac, fpf, fnf;
+        float fpos = 0.0f;
+
+        if (fast) {
+            idx  = d->px_idx[x];  frac = d->px_frac[x];
+            ip   = d->px_ip[x];   fpf  = d->px_fpf[x];
+            in_  = d->px_in[x];   fnf  = d->px_fnf[x];
+        } else {
+            fpos = act_start + (float)x * step;
+            if (fpos < (float)sc_margin) fpos = (float)sc_margin;
+            if (fpos > (float)(d->line_len - sc_margin - 2))
+                fpos = (float)(d->line_len - sc_margin - 2);
+            idx = (int)fpos; frac = fpos - (float)idx;
+            float fp = fpos - sc_half_f; ip = (int)fp; fpf = fp - (float)ip;
+            float fn = fpos + sc_half_f; in_ = (int)fn; fnf = fn - (float)in_;
+        }
+
+        float raw = lb[idx] + frac * (lb[idx + 1] - lb[idx]);
         float comp = (raw - blank_avg) * inv_video_span;
 
         /* Fractional +/- half-cycle interpolation completely cancels subcarrier dot-crawl */
-        float fp = fpos - sc_half_f;
-        int   ip = (int)fp;
-        float rp = d->line_buf[ip] + (fp - (float)ip) * (d->line_buf[ip + 1] - d->line_buf[ip]);
-
-        float fn = fpos + sc_half_f;
-        int   in_ = (int)fn;
-        float rn = d->line_buf[in_] + (fn - (float)in_) * (d->line_buf[in_ + 1] - d->line_buf[in_]);
+        float rp = lb[ip] + fpf * (lb[ip + 1] - lb[ip]);
+        float rn = lb[in_] + fnf * (lb[in_ + 1] - lb[in_]);
 
         float s_prev = (rp - blank_avg) * inv_video_span;
         float s_next = (rn - blank_avg) * inv_video_span;
@@ -225,15 +502,23 @@ static void decode_scanline(fm_cvbs_demod_t *d)
         if (use_chroma) {
             float c_sig  = comp - y_val;
 
-            float ph = w_sc * fpos;
-            float c_lo = fast_cosf(ph);
-            float s_lo = fast_sinf(ph);
+            /* Precomputed LO on a full line; a clamped line recomputes it. */
+            float c_lo, s_lo;
+            if (fast) {
+                c_lo = d->lo_cos[x];
+                s_lo = d->lo_sin[x];
+            } else {
+                float ph = w_sc * fpos;
+                c_lo = fast_cosf(ph);
+                s_lo = fast_sinf(ph);
+            }
             /* Rotate by burst phase: cos(ph - phi_b) = c_lo*bc + s_lo*bs */
             float ref_u = c_lo * burst_cos + s_lo * burst_sin;
             float ref_v = s_lo * burst_cos - c_lo * burst_sin;
+            if (is_pal && d->pal_odd) ref_v = -ref_v;   /* PAL: V inverted on these lines */
 
-            float u_inst = 2.45f * c_sig * ref_u;
-            float v_inst = -2.45f * c_sig * ref_v;
+            float u_inst = chroma_gain * c_sig * ref_u;
+            float v_inst = -chroma_gain * c_sig * ref_v;
             /* Low-pass chroma (~1.2 MHz) */
             u_filt = 0.70f * u_filt + 0.30f * u_inst;
             v_filt = 0.70f * v_filt + 0.30f * v_inst;
@@ -251,12 +536,28 @@ static void decode_scanline(fm_cvbs_demod_t *d)
             row[x] = 0xff000000u | (g8 << 16) | (g8 << 8) | g8;
         }
     }
+    if (!d->line_unplaced) d->row_written[y] = 1;
 }
 
-/* Core per-sample baseband processor shared by i16 and i8 inputs */
-static inline int process_baseband_sample(fm_cvbs_demod_t *d, float bb)
+#ifdef ODJI_FM_CVBS_TEST
+void fm_cvbs_decode_line_test(fm_cvbs_demod_t *d)
+{
+    decode_scanline(d);
+}
+void fm_cvbs_interp_test(fm_cvbs_demod_t *d)
+{
+    interpolate_missing(d);
+}
+#endif
+
+/* Core per-sample baseband processor shared by i16 and i8 inputs.
+ * always_inline matters on the device: the freestanding AArch64 build otherwise
+ * emits an out-of-line call with a 12-register prologue/epilogue on every one of
+ * the 15.36 M samples per second. */
+static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs_demod_t *d, float bb)
 {
     int field_done = 0;
+    const float fs = (float)d->sample_rate_hz;   /* used only on H/V-sync edges */
 
     /* 1-pole video LPF (~5.6 MHz) + dedicated LM1881-style sync-separator LPF (~450 kHz) */
     d->lpf_y    += d->lpf_alpha      * (bb - d->lpf_y);
@@ -264,45 +565,54 @@ static inline int process_baseband_sample(fm_cvbs_demod_t *d, float bb)
     float v  = d->lpf_y;
     float vs = d->sync_lpf;
 
-    /* Adaptive envelope tracking on the clean 450 kHz sync_lpf (immune to FM noise clicks!) */
-    if (d->level_init < 128.0f) {
-        if (d->level_init == 0.0f) {
-            d->sync_level  = vs;
-            d->white_level = vs + 0.2f;
+    /* Adaptive envelope tracking on the clean 450 kHz sync_lpf (immune to FM noise
+     * clicks!).  AGC and fading move on a ~10 ms scale, so refreshing every 8th
+     * sample is still >100x faster than the signal and keeps ~12 float ops out of
+     * the other 7 samples.  The slice threshold is held between refreshes. */
+    if ((d->env_tick++ & 7u) == 0u) {
+        if (d->level_init < 128.0f) {
+            if (d->level_init == 0.0f) {
+                d->sync_level  = vs;
+                d->white_level = vs + 0.2f;
+            } else {
+                if (vs < d->sync_level)  d->sync_level  = vs;
+                if (vs > d->white_level) d->white_level = vs;
+            }
+            d->level_init += 1.0f;
         } else {
-            if (vs < d->sync_level)  d->sync_level  = vs;
-            if (vs > d->white_level) d->white_level = vs;
+            float ds = vs - d->sync_level;
+            if (ds < -0.35f) ds = -0.35f;
+            if (vs < d->sync_level)  d->sync_level  += 0.03f * ds;
+            else                     d->sync_level  += 0.00003f * ds;
+
+            float dw = vs - d->white_level;
+            if (dw > 0.35f) dw = 0.35f;
+            if (vs > d->white_level) d->white_level += 0.015f * dw;
+            else                     d->white_level += 0.00002f * dw;
         }
-        d->level_init += 1.0f;
-    } else {
-        float ds = vs - d->sync_level;
-        if (ds < -0.35f) ds = -0.35f;
-        if (vs < d->sync_level)  d->sync_level  += 0.03f * ds;
-        else                     d->sync_level  += 0.00003f * ds;
 
-        float dw = vs - d->white_level;
-        if (dw > 0.35f) dw = 0.35f;
-        if (vs > d->white_level) d->white_level += 0.015f * dw;
-        else                     d->white_level += 0.00002f * dw;
+        float span = d->white_level - d->sync_level;
+        if (span < 0.08f) span = 0.08f;
+
+        /* Sync slice threshold sits halfway between sync-tip (0.0) and blanking
+         * (0.286) = 0.145; when locked, prefer the scene-brightness-invariant 50%
+         * sync/blanking plateau midpoint. */
+        d->sync_thr_cur = (d->hsync_locked && d->sync_thr_locked != 0.0f)
+                              ? d->sync_thr_locked
+                              : (d->sync_level + 0.145f * span);
     }
-
-    float span = d->white_level - d->sync_level;
-    if (span < 0.08f) span = 0.08f;
-
-    /* Sync slice threshold sits halfway between sync-tip (0.0) and blanking (0.286) = 0.145;
-     * when locked, prefer the scene-brightness-invariant 50% sync/blanking plateau midpoint */
-    float sync_thr = (d->hsync_locked && d->sync_thr_locked != 0.0f)
-                         ? d->sync_thr_locked
-                         : (d->sync_level + 0.145f * span);
+    float sync_thr = d->sync_thr_cur;
 
     /* Store clean video sample into current scanline buffer */
     if (d->line_len < 2048) {
         d->line_buf[d->line_len++] = v;
     }
 
-    const float fs = (float)d->sample_rate_hz;
-    const int min_hsync_s = (int)(fs * 2.0e-6f);   /* >= 2.0 us -> valid H-sync */
-    const int vsync_s     = (int)(fs * 13.5e-6f);  /* >= 13.5 us -> broad V-sync pulse */
+    /* Rate-derived run lengths are precomputed in fm_cvbs_apply_std(); they used
+     * to be recomputed (with two float->int conversions) on every sample. */
+    const int min_hsync_s = d->min_hsync_s;   /* >= 2.0 us -> valid H-sync */
+    const int resync_run  = d->resync_run_s;  /* after V-sync: real H-sync, not a 2.3 us equalising pulse */
+    const int vsync_s     = d->vsync_s;       /* >= 13.5 us -> broad V-sync pulse */
 
     /* Leaky sync integrator tolerates single-sample FM clicks even at 8-10 dB SNR */
     if (vs < sync_thr) {
@@ -310,11 +620,13 @@ static inline int process_baseband_sample(fm_cvbs_demod_t *d, float bb)
         d->sync_run = (int)d->sync_int;
         /* Falling-edge H-sync detection: reject V-sync broad pulses (< 0.55*nom) during initial lock,
          * and tighten to [0.78 .. 1.06]*nom once flywheel PLL is locked */
-        if (!d->in_sync && d->sync_run >= min_hsync_s) {
+        if (!d->in_sync && d->sync_run >= (d->resync ? resync_run : min_hsync_s)) {
             d->in_sync = 1;
-            int min_phase_ok = d->hsync_locked ? (d->line_pos > d->nom_line_samples * 0.78f)
-                                               : (d->line_pos > d->nom_line_samples * 0.55f);
+            int min_phase_ok = d->resync ? 1
+                              : (d->hsync_locked ? (d->line_pos > d->nom_line_samples * 0.78f)
+                                                 : (d->line_pos > d->nom_line_samples * 0.55f));
             if (min_phase_ok) {
+                d->resync = 0;
                 /* Trim back to the actual falling edge (sync_run + ~0.35 us sync LPF delay) */
                 int lead = d->sync_run + (int)(fs * 0.35e-6f);
                 int trim = d->line_len - lead;
@@ -343,17 +655,42 @@ static inline int process_baseband_sample(fm_cvbs_demod_t *d, float bb)
         /* Broad V-sync pulse detection (>= 13.5 us continuous sync) */
         if (d->sync_run >= vsync_s && d->vsync_cooldown == 0) {
             d->vsync_count++;
+            if (d->line_unplaced) {
+                /* A window boundary left the row unknown: place the staged tail of the
+                 * field that just ended, backwards from this V-sync. */
+                place_staged(d);
+            } else if (d->cur_line > 200 && d->cur_line < 350) {
+                d->field_len_hint = d->cur_line;
+            }
+            /* Rebuild rows this field never produced, then start a fresh map. */
+            interpolate_missing(d);
+            for (int i = 0; i < CVBS_OUT_H_MAX; i++) d->row_written[i] = 0;
             d->lines_last_field = d->cur_line;
-            if (d->force_std == CVBS_STD_AUTO && d->cur_line > 200 && d->cur_line < 350) {
-                if (d->cur_line > 285) {
-                    d->detected_std = CVBS_STD_PAL;
-                    d->nom_line_samples = fs / 15625.0f;
-                    d->out_h = 288;
-                } else {
-                    d->detected_std = CVBS_STD_NTSC;
-                    d->nom_line_samples = fs / 15734.2657f;
-                    d->out_h = 240;
+            {
+                const float fsf = (float)d->sample_rate_hz;
+                const cvbs_std_t was = d->detected_std;
+                if (d->force_std != CVBS_STD_AUTO) {
+                    /* A forced standard must drive geometry too, not just disable
+                     * auto-detect; otherwise a caller that sets force_std after
+                     * fm_cvbs_init() decodes PAL with NTSC line rate and LO. */
+                    d->detected_std = d->force_std;
+                    d->nom_line_samples = (d->force_std == CVBS_STD_PAL)
+                                              ? fsf / 15625.0f : fsf / 15734.2657f;
+                    d->out_h = (d->force_std == CVBS_STD_PAL) ? 288 : 240;
+                } else if (d->cur_line > 200 && d->cur_line < 350) {
+                    if (d->cur_line > 285) {
+                        d->detected_std = CVBS_STD_PAL;
+                        d->nom_line_samples = fsf / 15625.0f;
+                        d->out_h = 288;
+                    } else {
+                        d->detected_std = CVBS_STD_NTSC;
+                        d->nom_line_samples = fsf / 15734.2657f;
+                        d->out_h = 240;
+                    }
                 }
+                /* Geometry and the chroma LO table are per-standard; refresh only
+                 * when the decision actually changes (once per standard switch). */
+                if (d->detected_std != was) fm_cvbs_apply_std(d);
             }
             if (d->cur_line > 100) {
                 d->frames_completed++;
@@ -361,6 +698,13 @@ static inline int process_baseband_sample(fm_cvbs_demod_t *d, float bb)
             }
             d->cur_line = 0;
             d->vsync_cooldown = 180;
+            /* The second field of an interlaced source starts half a line later, so its
+             * first H-sync lands near half a line in the PLL grid.  Detect that here and
+             * let that one edge re-phase; a line-aligned field keeps the strict gate. */
+            {
+                float vph = d->line_pos / d->nom_line_samples;
+                d->resync = (vph > 0.35f && vph < 0.75f) ? 1 : 0;
+            }
         }
     } else {
         d->sync_int -= 2.0f;
@@ -373,7 +717,7 @@ static inline int process_baseband_sample(fm_cvbs_demod_t *d, float bb)
 
     /* Flywheel free-run if an H-sync pulse was lost in heavy FPV noise */
     d->line_pos += 1.0f;
-    if (d->line_pos >= d->nom_line_samples * 1.06f) {
+    if (d->line_pos >= d->line_limit) {
         decode_scanline(d);
         d->line_len = 0;
         d->line_pos -= d->nom_line_samples;
@@ -382,9 +726,17 @@ static inline int process_baseband_sample(fm_cvbs_demod_t *d, float bb)
         if (d->missed_hsync >= 10) {
             d->hsync_locked = 0;
             d->sync_thr_locked = 0.0f;
+            d->color_locked = 0;
+            d->colour_hold = 0;
         }
         if (d->vsync_cooldown > 0) d->vsync_cooldown--;
-        if (d->cur_line >= (d->detected_std == CVBS_STD_PAL ? 313 : 263)) {
+        /* Free-run field wrap.  Keep it above both field lengths (262 NTSC, 312 PAL)
+         * so the V-sync still sees the real count and auto-detect can tell them apart;
+         * the old 263 reset fired before a PAL field could ever reach 285. */
+        if (d->cur_line >= 350) {
+            if (d->line_unplaced) place_staged(d);
+            interpolate_missing(d);
+            for (int i = 0; i < CVBS_OUT_H_MAX; i++) d->row_written[i] = 0;
             d->cur_line = 0;
             d->frames_completed++;
             field_done = 1;
