@@ -105,6 +105,7 @@ struct linux_dirent64 {
 #define CMD_IQ_STREAM_RAW    13u
 #define CMD_RESTORE_DIGITAL  14u
 #define CMD_GAIN_CTL         15u
+#define CMD_FM_DEMOD         16u
 
 struct __attribute__((packed)) odji_req {
     u32 magic, cmd, a0, a1, a2, a3;
@@ -520,6 +521,7 @@ static u8  g_waterfall[120][256]; /* 120-row scrolling waterfall */
 static u32 g_wf_row;
 static s8  g_fm_scope[512];       /* demodulated FM baseband waveform preview */
 static u32 g_last_rms_x10;        /* rms_x10 from most recent process_iq_frame */
+static int g_radio_demod;          /* 1 = use CMD_FM_DEMOD (on-radio), 0 = CMD_IQ_CAPTURE (ARM-side) */
 static u32 g_scan_rms[11][8];     /* x100 RMS from last channel scan */
 static s32 g_scan_db[11][8];      /* estimated dBm from last channel scan */
 static u8  g_scan_hit[11][8];     /* 1 = active carrier above noise floor */
@@ -1325,6 +1327,10 @@ int c_main(int argc, char **argv)
                                           cur_dbm, cur_ant, hsync, ++frames, 0);
                         } else if (starts_with(line, "set-antenna ")) {
                             cur_ant = (u32)parse_dec(line + 12);
+                        } else if (starts_with(line, "set-demod radio")) {
+                            g_radio_demod = 1;
+                        } else if (starts_with(line, "set-demod arm")) {
+                            g_radio_demod = 0;
                         } else if (starts_with(line, "capture")) {
                             if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x000f0000u, 0x0cu, 0xffffu,
                                        &rsp, g_iq_buf, sizeof(g_iq_buf), 5000) == 0) {
@@ -1345,7 +1351,45 @@ int c_main(int argc, char **argv)
         }
 
         /* 3. If in ANALOG mode, capture live 16 ms un-duplicated 15.36 MSPS I/Q + demodulate FM-CVBS */
-        if (cur_mode == 1) {
+        if (cur_mode == 1 && g_radio_demod) {
+            /* On-radio FM demod path: M7 does FM discriminator, sends int8 baseband */
+            u32 amask = (cur_ant == 1u) ? 0x04u : (cur_ant == 2u) ? 0x08u : 0x04u;
+            if (s2_cmd(fd, CMD_FM_DEMOD, ANALOG_IQ_BYTES, amask, 2u, 0u,
+                       &rsp, g_iq_buf, sizeof(g_iq_buf), 3000) == 0 && rsp.len > 0) {
+                if (!g_demod_inited) {
+                    fm_cvbs_init(&g_demod, 7680000u, 1);
+                    g_demod_inited = 1;
+                }
+                u32 h_before = g_demod.hsync_count;
+                fm_cvbs_process_bb8(&g_demod, (const s8 *)g_iq_buf, rsp.len);
+                u32 h_gain = g_demod.hsync_count - h_before;
+                int cvbs_ok = (h_gain >= 20u || (g_demod.hsync_locked && g_demod.hsync_count >= 50u));
+                hsync = h_gain;
+
+                /* Baseband RMS for AGC feedback (int8 samples) */
+                u64 bb_e = 0;
+                u32 bb_n = rsp.len < 4096u ? rsp.len : 4096u;
+                const s8 *bb = (const s8 *)g_iq_buf;
+                for (u32 k = 0; k < bb_n; k++) {
+                    s32 v = bb[k];
+                    bb_e += (u64)(v * v);
+                }
+                g_last_rms_x10 = isqrt32((u32)((bb_e * 100ULL) / bb_n));
+
+                if (g_last_rms_x10 >= 5u && cvbs_ok) {
+                    frames++;
+                    render_canvas(1u, cur_freq, BAND_NAMES[cur_band], cur_ch, cur_dbm, cur_ant, hsync, frames, cvbs_ok);
+                    if ((frames & 3u) == 0u) {
+                        write_analog_status(1, cur_dbm, frames,
+                                            (u32)((now_us() - t_start) / 1000000ULL));
+                    }
+                }
+            } else {
+                close_sparrow2_bulk10(fd);
+                sleep_ms(250);
+                fd = open_sparrow2_bulk10();
+            }
+        } else if (cur_mode == 1) {
             u32 amask = (cur_ant == 1u) ? 0x04u : (cur_ant == 2u) ? 0x08u : 0x0cu;
             if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, ANALOG_IQ_BYTES, amask, 0xffffu,
                        &rsp, g_iq_buf, sizeof(g_iq_buf), 3000) == 0) {
