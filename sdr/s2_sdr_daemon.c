@@ -104,6 +104,7 @@ struct linux_dirent64 {
 #define CMD_IQ_STREAM_I8     12u
 #define CMD_IQ_STREAM_RAW    13u
 #define CMD_RESTORE_DIGITAL  14u
+#define CMD_GAIN_CTL         15u
 
 struct __attribute__((packed)) odji_req {
     u32 magic, cmd, a0, a1, a2, a3;
@@ -518,6 +519,7 @@ static u32 g_psd_peak[256];       /* peak-hold PSD */
 static u8  g_waterfall[120][256]; /* 120-row scrolling waterfall */
 static u32 g_wf_row;
 static s8  g_fm_scope[512];       /* demodulated FM baseband waveform preview */
+static u32 g_last_rms_x10;        /* rms_x10 from most recent process_iq_frame */
 static u32 g_scan_rms[11][8];     /* x100 RMS from last channel scan */
 static s32 g_scan_db[11][8];      /* estimated dBm from last channel scan */
 static u8  g_scan_hit[11][8];     /* 1 = active carrier above noise floor */
@@ -939,6 +941,8 @@ static s32 process_iq_frame(const u8 *raw, u32 nbytes, u32 ant_sel, int single_a
         }
     }
 
+    g_last_rms_x10 = rms_x10;
+
     /* Calibrated dBm estimate: rms_x10=30 (rms=3.0 noise floor) -> ~-102 dBm, rms=1000 -> -52 dBm */
     s32 dbm = -112 + approx_20log10(rms_x10 + 1u) - 10;
     if (dbm < -115) dbm = -115;
@@ -1204,6 +1208,8 @@ int c_main(int argc, char **argv)
     u32 frames   = 0u;
     u32 hsync    = 0u;
     size_t cmd_pos = 0u;
+    u8  agc_active = 0;
+    u8  agc_gain   = 0x40u;  /* mid-range initial gain */
 
     /* Initialize cmd_pos to current end of analog.cmd so stale commands aren't replayed */
     {
@@ -1279,10 +1285,30 @@ int c_main(int argc, char **argv)
                                 s2_cmd(fd, CMD_TUNE_5G, nf, 0, 0, 0, &rsp, tres, sizeof(tres), 3000);
                                 cur_mode = 1;
                                 mset(g_psd_peak, 0, sizeof(g_psd_peak));
+                                /* Probe gain state and start AGC override */
+                                {
+                                    u32 pbuf[26];
+                                    if (s2_cmd(fd, CMD_GAIN_CTL, 0u, 0u, 0u, 0u,
+                                               &rsp, pbuf, sizeof(pbuf), 2000) == 0) {
+                                        u8 *ctx = (u8 *)pbuf;
+                                        agc_gain = ctx[0x11];
+                                    } else {
+                                        agc_gain = 0x40u;
+                                    }
+                                    rb = 0;
+                                    s2_cmd(fd, CMD_GAIN_CTL, 2u, (u32)agc_gain, 0u, 0u,
+                                           &rsp, &rb, 4u, 1000);
+                                    agc_active = 1;
+                                }
                             }
                         } else if (starts_with(line, "set-mode digital")) {
                             cur_mode = 0;
                             g_demod_inited = 0;
+                            if (agc_active) {
+                                u32 rb = 0;
+                                s2_cmd(fd, CMD_GAIN_CTL, 3u, 0u, 0u, 0u, &rsp, &rb, 4u, 1000);
+                                agc_active = 0;
+                            }
                             restore_digital_mode(fd);
                             render_canvas(0u, cur_freq, BAND_NAMES[cur_band], cur_ch, -110, cur_ant, 0u, ++frames, 0);
                         } else if (starts_with(line, "search ")) {
@@ -1326,6 +1352,30 @@ int c_main(int argc, char **argv)
                 int cvbs_ok = 0;
                 unroll_iq_buf(rsp.len, rsp.status);
                 cur_dbm = process_iq_frame(g_iq_buf, rsp.len, cur_ant, 1, &hsync, &cvbs_ok);
+
+                /* AGC feedback: keep rms_x10 in 1500..6000 range for clean FM demod */
+                if (agc_active && g_last_rms_x10 > 0 && (frames & 3u) == 0u) {
+                    s32 adj = 0;
+                    if (g_last_rms_x10 > 6000u) {
+                        adj = -((s32)(g_last_rms_x10 - 3000u) / 1000);
+                        if (adj > -1) adj = -1;
+                        if (adj < -16) adj = -16;
+                    } else if (g_last_rms_x10 < 1500u) {
+                        adj = (s32)(3000u - g_last_rms_x10) / 1000;
+                        if (adj < 1) adj = 1;
+                        if (adj > 16) adj = 16;
+                    }
+                    if (adj) {
+                        s32 ng = (s32)agc_gain + adj;
+                        if (ng < 0) ng = 0;
+                        if (ng > 255) ng = 255;
+                        agc_gain = (u8)ng;
+                        u32 rb = 0;
+                        s2_cmd(fd, CMD_GAIN_CTL, 2u, (u32)agc_gain, 0u, 0u,
+                               &rsp, &rb, 4u, 1000);
+                    }
+                }
+
                 if (cur_dbm > -75 || cvbs_ok) {
                     frames++;
                     render_canvas(1u, cur_freq, BAND_NAMES[cur_band], cur_ch, cur_dbm, cur_ant, hsync, frames, cvbs_ok);

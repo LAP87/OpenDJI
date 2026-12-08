@@ -91,6 +91,15 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_IQ_STREAM_I8     12u
 #define CMD_IQ_STREAM_RAW    13u  /* a0=bytes, a1=ant_mask(4/8/0xc), a2=bw(0=keep,3=7.68M,4=15.36M), a3=tap(0/1=post,2=adc) */
 #define CMD_RESTORE_DIGITAL  14u
+#define CMD_GAIN_CTL         15u  /* a0=sub: 0=probe, 1=write_byte, 2=lock, 3=unlock */
+
+/* g_link_ctx base (AP view of L1C DTCM). Gain bytes at +0x11..+0x18, +0x2f..+0x30. */
+#ifdef TARGET_G3_1400
+#define G_LINK_CTX_BASE      0x712861acu
+#else
+#define G_LINK_CTX_BASE      0x71252a18u
+#endif
+#define G_LINK_CTX_PROBE_LEN 80u  /* bytes to read on probe */
 
 #ifdef TARGET_G3_1400
 #define G3_SCAN_SLOT0_A      0x71286ab0u  /* bw0 << 16 | nf0 (stock 0x00040a00) */
@@ -136,9 +145,17 @@ struct kal_task_attr {
 };
 
 static void    *g_task_handle;
+static void    *g_agc_task_handle;
 static uint32_t g_mmio_buf[512];   /* 2 KiB scratch for safe 32-bit MMIO reads */
 static uint8_t  g_rx_buf[2048];
 static uint8_t  g_stream_buf[65536]; /* 64 KiB TX packing buffer in former LK SRAM 0x61180000 */
+
+/* AGC override state: when g_agc_locked != 0, the main loop periodically writes
+ * g_agc_gain_val to g_link_ctx gain bytes to override L1C stock AGC. */
+static volatile uint32_t g_agc_locked;
+static volatile uint8_t  g_agc_gain_val;    /* gain byte to write (0x00=max atten, 0xff=max gain) */
+static volatile uint8_t  g_agc_gain_off;    /* offset within g_link_ctx to write (default 0x11) */
+static volatile uint8_t  g_agc_gain_cnt;    /* number of consecutive bytes to write (default 1) */
 
 static int usb_send_all(void *dev, const uint8_t *src, uint32_t len);
 
@@ -617,6 +634,92 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     return len;
 }
 
+/* Read-modify-write a single byte within a 32-bit aligned L1C DTCM word.
+ * Used for g_link_ctx gain bytes which are at non-aligned offsets. */
+static void write_byte_at(uint32_t addr, uint8_t val)
+{
+    uint32_t aligned = addr & ~3u;
+    uint32_t shift   = (addr & 3u) * 8u;
+    uint32_t w       = REG32(aligned);
+    w = (w & ~(0xffu << shift)) | ((uint32_t)val << shift);
+    REG32(aligned) = w;
+    __asm__ volatile("dsb sy\n\t" ::: "memory");
+}
+
+static uint8_t read_byte_at(uint32_t addr)
+{
+    uint32_t aligned = addr & ~3u;
+    uint32_t shift   = (addr & 3u) * 8u;
+    return (uint8_t)((REG32(aligned) >> shift) & 0xffu);
+}
+
+/* Quick IQ amplitude measurement: capture 2ms, compute RMS for both antennas.
+ * Returns via out[0..3]: rms2, rms3, peak2, peak3 (all x100 scaled). */
+static void quick_amp_measure(uint32_t *out)
+{
+    uint32_t base = get_live_dump_base();
+    uint32_t st = 0u;
+    uint32_t cap_len = 0x0003c000u; /* 2 ms @ 15.36 MSPS dual-ant */
+    run_iq_capture(0x00103100u, cap_len, 0x0cu, 2u, 80u, &st);
+
+    uint32_t valid = (st > IQ_DUMP_DST && (st & 1u) == 0u) ? ((st - IQ_DUMP_DST) & ~7u) : cap_len;
+    if (valid > cap_len) valid = cap_len;
+    uint32_t nsamp = valid / 8u;
+    if (nsamp > 8192u) nsamp = 8192u;
+
+    const volatile uint32_t *p = (const volatile uint32_t *)(uintptr_t)IQ_DUMP_DST;
+    int32_t si2 = 0, sq2 = 0, si3 = 0, sq3 = 0;
+    uint32_t n_dc = nsamp < 4096u ? nsamp : 4096u;
+    for (uint32_t k = 0; k < n_dc; k++) {
+        uint32_t w2 = p[2u * k], w3 = p[2u * k + 1u];
+        si2 += (int16_t)(w2 & 0xffffu); sq2 += (int16_t)(w2 >> 16);
+        si3 += (int16_t)(w3 & 0xffffu); sq3 += (int16_t)(w3 >> 16);
+    }
+    int32_t mi2 = n_dc ? si2 / (int32_t)n_dc : 0;
+    int32_t mq2 = n_dc ? sq2 / (int32_t)n_dc : 0;
+    int32_t mi3 = n_dc ? si3 / (int32_t)n_dc : 0;
+    int32_t mq3 = n_dc ? sq3 / (int32_t)n_dc : 0;
+
+    uint32_t acc2 = 0, acc3 = 0, pk2 = 0, pk3 = 0;
+    for (uint32_t k = 0; k < nsamp; k++) {
+        uint32_t w2 = p[2u * k], w3 = p[2u * k + 1u];
+        int32_t d2i = (int16_t)(w2 & 0xffffu) - mi2;
+        int32_t d2q = (int16_t)(w2 >> 16)     - mq2;
+        int32_t d3i = (int16_t)(w3 & 0xffffu) - mi3;
+        int32_t d3q = (int16_t)(w3 >> 16)     - mq3;
+        uint32_t e2 = (uint32_t)(d2i * d2i + d2q * d2q);
+        uint32_t e3 = (uint32_t)(d3i * d3i + d3q * d3q);
+        acc2 += (e2 + 8u) >> 4;
+        acc3 += (e3 + 8u) >> 4;
+        if (e2 > pk2) pk2 = e2;
+        if (e3 > pk3) pk3 = e3;
+    }
+    uint32_t m2 = nsamp ? ((acc2 / nsamp) * 10000u) : 0u;
+    uint32_t m3 = nsamp ? ((acc3 / nsamp) * 10000u) : 0u;
+    out[0] = 4u * isqrt32(m2);  /* rms2 x100 */
+    out[1] = 4u * isqrt32(m3);  /* rms3 x100 */
+    out[2] = isqrt32(pk2);      /* peak2 */
+    out[3] = isqrt32(pk3);      /* peak3 */
+}
+
+/* Background AGC enforcement task: when g_agc_locked, continuously writes
+ * the gain override value to g_link_ctx to outpace the L1C's 1 kHz updates. */
+static void odji_agc_task(void *arg)
+{
+    (void)arg;
+    VTASK_DELAY(2000);
+    for (;;) {
+        if (g_agc_locked) {
+            uint32_t ctx_base = G_LINK_CTX_BASE;
+            for (uint8_t i = 0; i < g_agc_gain_cnt && i < 16u; i++)
+                write_byte_at(ctx_base + g_agc_gain_off + i, g_agc_gain_val);
+            VTASK_DELAY(1); /* 1 ms — matches L1C descriptor tick rate */
+        } else {
+            VTASK_DELAY(10); /* idle check every 10 ms */
+        }
+    }
+}
+
 static void odji_sdr_task(void *arg)
 {
     (void)arg;
@@ -877,6 +980,75 @@ static void odji_sdr_task(void *arg)
             send_rsp(opened, CMD_RESTORE_DIGITAL, 0u, &ok, 4u);
             break;
         }
+        case CMD_GAIN_CTL: {
+            uint32_t sub = req->a0;
+            if (sub == 0u) {
+                /* PROBE: read g_link_ctx bytes + quick IQ amplitude */
+                uint32_t ctx_base = G_LINK_CTX_BASE;
+                if (req->a1 != 0u) ctx_base = req->a1 & ~3u; /* custom base override */
+                uint32_t probe_len = G_LINK_CTX_PROBE_LEN;
+                if (probe_len > sizeof(g_mmio_buf)) probe_len = sizeof(g_mmio_buf);
+                uint32_t nwords = probe_len / 4u;
+                for (uint32_t i = 0; i < nwords; i++)
+                    g_mmio_buf[i] = REG32(ctx_base + i * 4u);
+                uint32_t amp[4];
+                quick_amp_measure(amp);
+                /* Pack: probe_len bytes of g_link_ctx + 4x u32 amp + u32 ctx_base + u32 agc_state */
+                uint32_t rsp_words = nwords + 6u;
+                g_mmio_buf[nwords + 0u] = amp[0]; /* rms2 x100 */
+                g_mmio_buf[nwords + 1u] = amp[1]; /* rms3 x100 */
+                g_mmio_buf[nwords + 2u] = amp[2]; /* peak2 */
+                g_mmio_buf[nwords + 3u] = amp[3]; /* peak3 */
+                g_mmio_buf[nwords + 4u] = ctx_base;
+                g_mmio_buf[nwords + 5u] = g_agc_locked | ((uint32_t)g_agc_gain_val << 8)
+                                         | ((uint32_t)g_agc_gain_off << 16)
+                                         | ((uint32_t)g_agc_gain_cnt << 24);
+                send_rsp(opened, CMD_GAIN_CTL, 0u, g_mmio_buf, rsp_words * 4u);
+            } else if (sub == 1u) {
+                /* WRITE_BYTE: write value a2 to g_link_ctx[a1], measure effect */
+                uint32_t off = req->a1 & 0xffu;
+                uint8_t val = (uint8_t)(req->a2 & 0xffu);
+                uint32_t ctx_base = G_LINK_CTX_BASE;
+                if (req->a3 != 0u) ctx_base = req->a3 & ~3u;
+                write_byte_at(ctx_base + off, val);
+                VTASK_DELAY(2); /* let RFIC settle */
+                uint32_t amp[4];
+                quick_amp_measure(amp);
+                uint32_t res[8];
+                res[0] = off;
+                res[1] = (uint32_t)val;
+                res[2] = (uint32_t)read_byte_at(ctx_base + off); /* read-back (did L1C overwrite?) */
+                res[3] = ctx_base;
+                res[4] = amp[0]; /* rms2 x100 */
+                res[5] = amp[1]; /* rms3 x100 */
+                res[6] = amp[2]; /* peak2 */
+                res[7] = amp[3]; /* peak3 */
+                send_rsp(opened, CMD_GAIN_CTL, 0u, res, sizeof(res));
+            } else if (sub == 2u) {
+                /* LOCK: set persistent gain override (written every CMD dispatch cycle) */
+                g_agc_gain_val = (uint8_t)(req->a1 & 0xffu);
+                g_agc_gain_off = (uint8_t)((req->a2 & 0xffu) ? (req->a2 & 0xffu) : 0x11u);
+                g_agc_gain_cnt = (uint8_t)((req->a3 & 0xffu) ? (req->a3 & 0xffu) : 1u);
+                if (g_agc_gain_cnt > 16u) g_agc_gain_cnt = 16u;
+                g_agc_locked = 1u;
+                uint32_t ctx_base = G_LINK_CTX_BASE;
+                for (uint8_t i = 0; i < g_agc_gain_cnt; i++)
+                    write_byte_at(ctx_base + g_agc_gain_off + i, g_agc_gain_val);
+                uint32_t res[4] = {
+                    g_agc_locked, (uint32_t)g_agc_gain_val,
+                    (uint32_t)g_agc_gain_off, (uint32_t)g_agc_gain_cnt
+                };
+                send_rsp(opened, CMD_GAIN_CTL, 0u, res, sizeof(res));
+            } else if (sub == 3u) {
+                /* UNLOCK: restore stock AGC */
+                g_agc_locked = 0u;
+                uint32_t res[4] = { 0u, 0u, 0u, 0u };
+                send_rsp(opened, CMD_GAIN_CTL, 0u, res, sizeof(res));
+            } else {
+                send_rsp(opened, CMD_GAIN_CTL, 0xdead0002u, NULL, 0u);
+            }
+            break;
+        }
         default:
             send_rsp(opened, req->cmd, 0xdead0001u, NULL, 0u);
             break;
@@ -911,6 +1083,20 @@ int odji_omc_hook(void)
     attr.rsv[2]     = 0u;
 
     int rc = KAL_TASK_CREATE(&g_task_handle, &attr);
-    AP_LOG(4, "[ODJI-AP] omc_hook ret=%d task_rc=%d handle=%p\r\n", ret, rc, g_task_handle);
+
+    struct kal_task_attr agc_attr;
+    agc_attr.name       = "odji_agc";
+    agc_attr.stack_buf  = NULL;
+    agc_attr.stack_size = 0x400u;
+    agc_attr.priority   = 0x19u;
+    agc_attr.flags      = 0u;
+    agc_attr.entry      = odji_agc_task;
+    agc_attr.arg        = NULL;
+    agc_attr.rsv[0]     = 0u;
+    agc_attr.rsv[1]     = 0u;
+    agc_attr.rsv[2]     = 0u;
+
+    int agc_rc = KAL_TASK_CREATE(&g_agc_task_handle, &agc_attr);
+    AP_LOG(4, "[ODJI-AP] omc_hook ret=%d sdr_rc=%d agc_rc=%d\r\n", ret, rc, agc_rc);
     return ret;
 }
