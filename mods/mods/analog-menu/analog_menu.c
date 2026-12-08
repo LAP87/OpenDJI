@@ -2131,7 +2131,7 @@ static void *am_worker(void *arg)
 {
     (void)arg;
     am_log("worker start");
-    int was_on = 0, fd0 = -1, fd3 = -1;
+    int was_on = 0, fd0 = -1, fd2 = -1, fd3 = -1;
     int fdt = -1;
     int axmin = 0, axmax = 0, aymin = 0, aymax = 0;
     int tx = 0, ty = 0, touching = 0;
@@ -2189,9 +2189,10 @@ static void *am_worker(void *arg)
 
         if (on) {
             if (fd0 < 0) fd0 = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+            if (fd2 < 0) fd2 = open("/dev/input/event2", O_RDONLY | O_NONBLOCK);
             if (fd3 < 0) fd3 = open("/dev/input/event3", O_RDONLY | O_NONBLOCK);
-            for (int k = 0; k < 2; k++) {
-                int f = k ? fd3 : fd0;
+            for (int k = 0; k < 3; k++) {
+                int f = (k == 0) ? fd0 : (k == 1) ? fd2 : fd3;
                 if (f < 0) continue;
                 struct {
                     long sec, usec;

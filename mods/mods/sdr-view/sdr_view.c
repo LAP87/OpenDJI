@@ -234,16 +234,17 @@ static void *sv_worker_main(void *arg)
     int ns = sv_find_surfaces();
     sv_log("online: surfaces=%d repush=%p", ns, (void *)g_repush);
 
-    int evfds[2];
+    int evfds[3];
     evfds[0] = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
-    evfds[1] = open("/dev/input/event3", O_RDONLY | O_NONBLOCK);
+    evfds[1] = open("/dev/input/event2", O_RDONLY | O_NONBLOCK);
+    evfds[2] = open("/dev/input/event3", O_RDONLY | O_NONBLOCK);
     long back_down = 0;
     int back_trig = 0;
     uint32_t last_seq = 0;
     int scan_tick = 0;
 
     while (g_run) {
-        sv_poll_back_longpress(evfds, 2, &back_down, &back_trig);
+        sv_poll_back_longpress(evfds, 3, &back_down, &back_trig);
 
         if (sv_file_exists(SV_DISABLE_FLAG) || sv_file_exists(SV_ANALOG_ON)) {
             usleep(60000);
@@ -267,6 +268,7 @@ static void *sv_worker_main(void *arg)
     }
     if (evfds[0] >= 0) close(evfds[0]);
     if (evfds[1] >= 0) close(evfds[1]);
+    if (evfds[2] >= 0) close(evfds[2]);
     return NULL;
 }
 
