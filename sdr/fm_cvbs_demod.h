@@ -98,6 +98,11 @@ int fm_cvbs_process_i16(fm_cvbs_demod_t *d, const int16_t *iq, uint32_t count);
  * Returns number of complete video fields finished during this call. */
 int fm_cvbs_process_i8(fm_cvbs_demod_t *d, const int8_t *iq, uint32_t count);
 
+/* Process pre-demodulated signed 8-bit FM baseband (one sample per value, no I/Q).
+ * Input is int8 from on-radio FM discriminator; count = number of baseband samples.
+ * Returns number of complete video fields finished during this call. */
+int fm_cvbs_process_bb8(fm_cvbs_demod_t *d, const int8_t *bb, uint32_t count);
+
 /* Convenience helper: scale active field (640 x out_h) into a target 640x360 ARGB canvas. */
 void fm_cvbs_blit_640x360(const fm_cvbs_demod_t *d, uint32_t *dst_argb, int dst_stride_px);
 

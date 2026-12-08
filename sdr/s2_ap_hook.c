@@ -92,6 +92,8 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_IQ_STREAM_RAW    13u  /* a0=bytes, a1=ant_mask(4/8/0xc), a2=bw(0=keep,3=7.68M,4=15.36M), a3=tap(0/1=post,2=adc) */
 #define CMD_RESTORE_DIGITAL  14u
 #define CMD_GAIN_CTL         15u  /* a0=sub: 0=probe, 1=write_byte, 2=lock, 3=unlock */
+#define CMD_FM_DEMOD         16u  /* a0=cap_bytes, a1=ant_mask(4/8), a2=decim(1/2), a3=rsvd */
+#define CMD_FM_DEMOD_STREAM  17u  /* a0=total_out, a1=ant_mask(4/8), a2=bw(3/4), a3=decim(1/2) */
 
 /* g_link_ctx base (AP view of L1C DTCM). Gain bytes at +0x11..+0x18, +0x2f..+0x30. */
 #ifdef TARGET_G3_1400
@@ -156,6 +158,9 @@ static volatile uint32_t g_agc_locked;
 static volatile uint8_t  g_agc_gain_val;    /* gain byte to write (0x00=max atten, 0xff=max gain) */
 static volatile uint8_t  g_agc_gain_off;    /* offset within g_link_ctx to write (default 0x11) */
 static volatile uint8_t  g_agc_gain_cnt;    /* number of consecutive bytes to write (default 1) */
+
+/* FM discriminator state for on-radio demodulation */
+static int16_t g_fm_prev_i, g_fm_prev_q;
 
 static int usb_send_all(void *dev, const uint8_t *src, uint32_t len);
 
@@ -634,6 +639,244 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     return len;
 }
 
+/* Capture I/Q, FM-demodulate on-die, send 8-bit signed baseband over USB.
+ * Cuts USB payload to 1/8 of raw I/Q (1 byte/sample vs 8 bytes/sample),
+ * dropping transfer time from ~90 ms to ~8 ms per capture.
+ *
+ * FM discriminator: cross = I[n-1]*Q[n] - Q[n-1]*I[n], normalized by
+ * |z[n-1]|² to give amplitude-independent output ∝ sin(dφ).
+ * For |dφ| < 1.3 rad (typical FM video deviation at 15.36 MSPS),
+ * sin(dφ) ≈ dφ — good enough for the daemon's adaptive sync clamping.
+ */
+static void run_fm_demod_capture(void *dev, uint32_t cap_bytes, uint32_t ant_mask,
+                                 uint32_t decim)
+{
+    if (cap_bytes == 0u)         cap_bytes = 0x000f0000u;
+    if (cap_bytes > IQ_DUMP_MAX) cap_bytes = IQ_DUMP_MAX;
+    if (ant_mask == 0u)          ant_mask  = 0x04u;
+    if (decim == 0u || decim > 2u) decim   = 2u;
+
+    uint32_t single_mask = (ant_mask == 0x08u) ? 0x08u : 0x04u;
+    uint32_t word_off    = (single_mask == 0x08u) ? 1u : 0u;
+
+    uint32_t st = 0u;
+    run_iq_capture(0x00103100u, cap_bytes, single_mask, 0xffffu, 500u, &st);
+
+    uint32_t valid = (st > IQ_DUMP_DST && (st & 1u) == 0u)
+                   ? ((st - IQ_DUMP_DST) & ~7u) : cap_bytes;
+    if (valid > cap_bytes) valid = cap_bytes;
+    uint32_t n_samples = valid / 8u;
+    uint32_t n_out     = n_samples / decim;
+
+    struct odji_rsp hdr = { ODJI_MAGIC, CMD_FM_DEMOD, st, n_out };
+    if (usb_send_all(dev, (const uint8_t *)&hdr, sizeof(hdr)) < 0) return;
+
+    const volatile uint32_t *p = (const volatile uint32_t *)(uintptr_t)IQ_DUMP_DST;
+    int16_t pi = g_fm_prev_i, pq = g_fm_prev_q;
+    uint32_t si = 0u, sent = 0u;
+
+    while (sent < n_out) {
+        uint32_t chunk = n_out - sent;
+        if (chunk > sizeof(g_stream_buf)) chunk = sizeof(g_stream_buf);
+
+        int8_t *dst = (int8_t *)g_stream_buf;
+
+        for (uint32_t k = 0; k < chunk; k++) {
+            int32_t sum_cross = 0;
+            uint32_t sum_e = 0u;
+
+            for (uint32_t d = 0; d < decim; d++) {
+                uint32_t w = p[2u * si + word_off];
+                si++;
+                int16_t ci = (int16_t)(w & 0xffffu);
+                int16_t cq = (int16_t)(w >> 16);
+
+                sum_cross += (int32_t)pi * cq - (int32_t)pq * ci;
+                sum_e     += ((uint32_t)((int32_t)pi * pi) +
+                              (uint32_t)((int32_t)pq * pq)) >> 4;
+                pi = ci;
+                pq = cq;
+            }
+
+            uint32_t es = sum_e >> 4;
+            int32_t v;
+            if (es > 3u) {
+                v = ((sum_cross >> 8) * 100) / (int32_t)es;
+            } else {
+                v = 0;
+            }
+            if (v > 127) v = 127;
+            if (v < -128) v = -128;
+            dst[k] = (int8_t)v;
+        }
+
+        if (usb_send_all(dev, g_stream_buf, chunk) < 0) break;
+        sent += chunk;
+    }
+
+    g_fm_prev_i = pi;
+    g_fm_prev_q = pq;
+}
+
+/* Continuous DMA-ring FM-demodulated streamer (CMD_FM_DEMOD_STREAM):
+ * Reads live I/Q from the hardware ring buffer, FM-demodulates on the M7,
+ * and sends 8-bit baseband over USB in real time.
+ *
+ * At bw=4 (15.36 MSPS) with decim=2: output is 7.68 MSPS * 1 B = 7.68 MB/s,
+ * which fits comfortably within the ~16 MB/s USB capacity.
+ *
+ * Uses unnormalized cross-product with adaptive shift for speed:
+ * ~8 cycles/sample vs ~24 for the division-based capture version.
+ */
+static void run_fm_demod_stream(void *dev, uint32_t total_out_bytes, uint32_t ant_mask,
+                                uint32_t bw_code, uint32_t decim)
+{
+    uint32_t base = get_live_dump_base();
+    if (total_out_bytes == 0u) total_out_bytes = 0x00400000u;
+    if (ant_mask == 0u)        ant_mask        = 0x04u;
+    if (decim == 0u || decim > 4u) decim       = 2u;
+
+    uint32_t single_mask = (ant_mask == 0x08u) ? 0x08u : 0x04u;
+    uint32_t word_off    = (single_mask == 0x08u) ? 1u : 0u;
+
+    if (bw_code >= 1u && bw_code <= 6u) {
+        (void)set_bw_code(bw_code);
+    }
+
+    const uint32_t ring_base = IQ_DUMP_DST;
+    const uint32_t ring_len  = 0x00180000u;
+
+    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
+    REG32(base + 0x38u) = 1u;
+    __asm__ volatile("dsb sy\n\t" ::: "memory");
+    VTASK_DELAY(2);
+
+    REG32(base + 0x38u) = 0u;
+    REG32(base + 0x20u) = 0x55aau;
+    REG32(base + 0x24u) = 0x00103100u;
+    REG32(base + 0x28u) = ring_len;
+    REG32(base + 0x2cu) = ring_base;
+    (void)REG32(base + 0x5cu);
+    REG32(base + 0x5cu) = 0u;
+    REG32(base + 0x30u) = 1u;
+    __asm__ volatile("isb sy\n\tdsb sy\n\t" ::: "memory");
+    REG32(base + 0x30u) = 0u;
+
+    REG32(L1C_RXDFE_DUMP_CTL + 0x04u) = 0u;
+    REG32(L1C_RXDFE_DUMP_CTL + 0x08u) = 0xffffu;
+    REG32(L1C_RXDFE_DUMP_CTL + 0x0cu) = 0u;
+    REG32(L1C_RXDFE_DUMP_CTL + 0x10u) = 0u;
+    REG32(L1C_RXDFE_DUMP_CTL + 0x14u) = 0u;
+    REG32(L1C_RXDFE_DUMP_CTL + 0x20u) = 0u;
+    __asm__ volatile("dsb sy\n\t" ::: "memory");
+    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 1u | (1u << 8) | (single_mask << 16);
+
+    uint32_t t0 = XTASK_GET_TICK();
+    struct odji_rsp hdr = { ODJI_MAGIC, CMD_FM_DEMOD_STREAM, t0, total_out_bytes };
+    if (usb_send_all(dev, (const uint8_t *)&hdr, sizeof(hdr)) < 0) goto stop_fms;
+
+    for (uint32_t w = 0; w < 100u; w++) {
+        uint32_t cur = REG32(base + 0x5cu);
+        if (cur >= ring_base && cur < ring_base + ring_len) break;
+        VTASK_DELAY(1);
+    }
+
+    /* Measure initial amplitude from first valid ring data to set output shift.
+     * This makes the int8 output fill [-127, 127] regardless of gain level. */
+    uint32_t fm_shift = 12u;
+    {
+        uint32_t wr0 = REG32(base + 0x5cu);
+        if (wr0 >= ring_base + 2048u) {
+            uint32_t e_acc = 0u;
+            const volatile uint32_t *cal = (const volatile uint32_t *)(uintptr_t)ring_base;
+            for (uint32_t k = 0; k < 256u; k++) {
+                uint32_t cw = cal[2u * k + word_off];
+                int16_t ci = (int16_t)(cw & 0xffffu);
+                int16_t cq = (int16_t)(cw >> 16);
+                e_acc += ((uint32_t)((int32_t)ci * ci) +
+                          (uint32_t)((int32_t)cq * cq)) >> 8;
+            }
+            uint32_t avg_e8 = e_acc >> 8;
+            if      (avg_e8 > 200000u) fm_shift = 20u;
+            else if (avg_e8 > 50000u)  fm_shift = 18u;
+            else if (avg_e8 > 10000u)  fm_shift = 16u;
+            else if (avg_e8 > 2000u)   fm_shift = 14u;
+            else if (avg_e8 > 500u)    fm_shift = 12u;
+            else if (avg_e8 > 100u)    fm_shift = 10u;
+            else                       fm_shift = 8u;
+        }
+    }
+
+    uint32_t rd_off = 0u;
+    uint32_t out_sent = 0u;
+    uint32_t stalls = 0u;
+    uint32_t in_stride = 8u * decim;
+    int16_t pi = g_fm_prev_i, pq = g_fm_prev_q;
+
+    while (out_sent < total_out_bytes) {
+        uint32_t wr = REG32(base + 0x5cu);
+        if (wr < ring_base || wr >= ring_base + ring_len) {
+            VTASK_DELAY(1);
+            if (++stalls > 500u) break;
+            continue;
+        }
+        uint32_t wr_off = (wr - ring_base) & ~7u;
+        uint32_t avail = (wr_off >= rd_off)
+                       ? (wr_off - rd_off) : (ring_len - rd_off + wr_off);
+        if (avail > (ring_len * 3u) / 4u) {
+            rd_off = (wr_off + ring_len - (ring_len / 4u)) % ring_len;
+            rd_off &= ~7u;
+            avail = ring_len / 4u;
+        }
+        if (avail < in_stride * 256u) {
+            if (avail < in_stride * 64u) VTASK_DELAY(1);
+            if (++stalls > 2000u) break;
+            continue;
+        }
+        stalls = 0u;
+
+        uint32_t max_out = (total_out_bytes - out_sent);
+        if (max_out > sizeof(g_stream_buf)) max_out = sizeof(g_stream_buf);
+        uint32_t avail_out = avail / in_stride;
+        if (max_out > avail_out) max_out = avail_out;
+        if (max_out == 0u) continue;
+
+        int8_t *dst = (int8_t *)g_stream_buf;
+
+        for (uint32_t k = 0; k < max_out; k++) {
+            int32_t acc_cross = 0;
+            for (uint32_t d = 0; d < decim; d++) {
+                uint32_t w = *(const volatile uint32_t *)(uintptr_t)
+                             (ring_base + rd_off + word_off * 4u);
+                rd_off += 8u;
+                if (rd_off >= ring_len) rd_off = 0u;
+
+                int16_t ci = (int16_t)(w & 0xffffu);
+                int16_t cq = (int16_t)(w >> 16);
+                acc_cross += (int32_t)pi * cq - (int32_t)pq * ci;
+                pi = ci;
+                pq = cq;
+            }
+
+            int32_t v = acc_cross >> fm_shift;
+            if (v > 127) v = 127;
+            if (v < -128) v = -128;
+            dst[k] = (int8_t)v;
+        }
+
+        if (usb_send_all(dev, g_stream_buf, max_out) < 0) break;
+        out_sent += max_out;
+    }
+
+    g_fm_prev_i = pi;
+    g_fm_prev_q = pq;
+
+stop_fms:
+    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
+    REG32(base + 0x38u) = 1u;
+    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+}
+
 /* Read-modify-write a single byte within a 32-bit aligned L1C DTCM word.
  * Used for g_link_ctx gain bytes which are at non-aligned offsets. */
 static void write_byte_at(uint32_t addr, uint8_t val)
@@ -1059,6 +1302,14 @@ static void odji_sdr_task(void *arg)
             } else {
                 send_rsp(opened, CMD_GAIN_CTL, 0xdead0002u, NULL, 0u);
             }
+            break;
+        }
+        case CMD_FM_DEMOD: {
+            run_fm_demod_capture(opened, req->a0, req->a1, req->a2);
+            break;
+        }
+        case CMD_FM_DEMOD_STREAM: {
+            run_fm_demod_stream(opened, req->a0, req->a1, req->a2, req->a3);
             break;
         }
         default:
