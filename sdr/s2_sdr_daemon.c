@@ -508,7 +508,7 @@ static inline s32 fast_fm_discrim(s32 i0, s32 q0, s32 i1, s32 q1)
 }
 
 /* ---- Global daemon & DSP state (static BSS) ---- */
-#define ANALOG_IQ_BYTES  0x001e0000u  /* 1,966,080 B = 16.00 ms @ 15.36 MSPS (1-ant un-duplicated) */
+#define ANALOG_IQ_BYTES  0x000f0000u  /* 983,040 B = 8.00 ms @ 15.36 MSPS (1-ant un-duplicated) */
 static u8  g_iq_buf[ANALOG_IQ_BYTES]; /* ~1.9 MiB I/Q capture buffer */
 static s16 g_demod_iq[245760 * 2];    /* DC-centered de-interleaved I/Q for FM-CVBS demod */
 static fm_cvbs_demod_t g_demod;
@@ -1306,7 +1306,7 @@ int c_main(int argc, char **argv)
                 sleep_ms(250);
                 fd = open_sparrow2_bulk10();
             }
-            sleep_ms(30);
+            /* no sleep — IQ capture provides natural pacing (~8 ms per frame) */
         } else {
             /* Digital mode: lightweight idle poll + periodic status heartbeat */
             static u32 idle_ticks;

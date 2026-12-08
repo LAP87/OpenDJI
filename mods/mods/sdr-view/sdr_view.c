@@ -264,7 +264,7 @@ static void *sv_worker_main(void *arg)
                 if (g_repush) g_repush();
             }
         }
-        usleep(50000); /* 20 Hz poll */
+        usleep(2000); /* 500 Hz poll — sub-ms avg wait for 15 ms latency target */
     }
     if (evfds[0] >= 0) close(evfds[0]);
     if (evfds[1] >= 0) close(evfds[1]);
