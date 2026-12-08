@@ -969,20 +969,33 @@ static int s2_r32(int fd, u32 addr, u32 *out)
  * The registers are only meaningful right after a capture, so sampling runs from the
  * capture loop (one line per window) instead of blocking it.  A flat ~507 ms pattern
  * with a deep low third is the "dead third"; a DMA pointer that reads 0 is the stall. */
-static u32  g_gate_left = 0u;
+static u32  g_gate_left = 0u;    /* windows remaining */
+static u32  g_gate_burst = 1u;   /* reads per window */
+static u32  g_gate_gap = 0u;     /* ms between burst reads */
 static u64  g_gate_t0 = 0u;
 static char g_gate_buf[32768];
 static char *g_gate_pos = g_gate_buf;
 
-static void gate_scan_start(u32 n)
+/* gate-scan [windows] [burst] [gap_ms]
+ *   windows  capture windows to sample (default 120)
+ *   burst    register reads per window (default 1); a long burst at a short gap
+ *            covers a whole ~507 ms cycle without needing a faster capture loop
+ *   gap_ms   delay between burst reads (default 0)
+ * Total lines are capped at 300 so the fixed log buffer always fits. */
+static void gate_scan_start(u32 windows, u32 burst, u32 gap_ms)
 {
-    if (n == 0u) n = 120u;
-    if (n > 300u) n = 300u;
-    g_gate_left = n;
+    if (windows == 0u) windows = 120u;
+    if (burst == 0u) burst = 1u;
+    if (gap_ms > 100u) gap_ms = 100u;
+    if (burst > 300u) burst = 300u;
+    if (windows * burst > 300u) windows = 300u / burst;
+    if (windows == 0u) { windows = 1u; burst = 300u; }
+    g_gate_left = windows;
+    g_gate_burst = burst;
+    g_gate_gap = gap_ms;
     g_gate_t0 = now_us();
     g_gate_pos = g_gate_buf;
-    g_gate_pos = buf_str(g_gate_pos,
-        "# t_ms c0 c1 c2 c3 c3hi dma\n");
+    g_gate_pos = buf_str(g_gate_pos, "# t_ms c0 c1 c2 c3 c3hi dma\n");
 }
 
 static void gate_scan_tick(int fd)
@@ -991,14 +1004,21 @@ static void gate_scan_tick(int fd)
     static const u32 addr[6] = {
         0x52041018u, 0x52042018u, 0x52043018u, 0x52044018u, 0x5204401cu, 0x5002005cu
     };
-    u32 v[6];
-    for (int i = 0; i < 6; i++) { v[i] = 0u; s2_r32(fd, addr[i], &v[i]); }
-    char *p = g_gate_pos;
-    p = buf_u64(p, (now_us() - g_gate_t0) / 1000u);
-    for (int i = 0; i < 6; i++) { p = buf_str(p, " "); p = buf_u64(p, v[i]); }
-    p = buf_str(p, "\n");
-    g_gate_pos = p;
-    g_gate_left--;
+    for (u32 k = 0; k < g_gate_burst; k++) {
+        if ((size_t)(g_gate_pos - g_gate_buf) + 128u > sizeof(g_gate_buf)) {
+            g_gate_left = 0u;
+            break;
+        }
+        u32 v[6];
+        for (int i = 0; i < 6; i++) { v[i] = 0u; s2_r32(fd, addr[i], &v[i]); }
+        char *p = g_gate_pos;
+        p = buf_u64(p, (now_us() - g_gate_t0) / 1000u);
+        for (int i = 0; i < 6; i++) { p = buf_str(p, " "); p = buf_u64(p, v[i]); }
+        p = buf_str(p, "\n");
+        g_gate_pos = p;
+        if (k + 1u < g_gate_burst && g_gate_gap) sleep_ms(g_gate_gap);
+    }
+    if (g_gate_left > 0u) g_gate_left--;
     if (g_gate_left == 0u)
         write_file_atomic(ODJI_DIR "/gate-scan.tmp", ODJI_DIR "/gate-scan.txt",
                           g_gate_buf, (size_t)(g_gate_pos - g_gate_buf));
@@ -1978,11 +1998,15 @@ int c_main(int argc, char **argv)
                             write_analog_status(cur_dbm > -80 ? 1 : 0, cur_dbm, frames,
                                                 (u32)((now_us() - t_start) / 1000000ULL));
                         } else if (starts_with(line, "gate-scan")) {
-                            u32 n = 200u;
                             const char *a = line + 9;
+                            u32 w = 120u, b = 1u, g = 0u;
                             while (*a == ' ') a++;
-                            if (*a >= '0' && *a <= '9') n = (u32)parse_dec(a);
-                            gate_scan_start(n);
+                            if (*a >= '0' && *a <= '9') { w = (u32)parse_dec(a); while (*a && *a != ' ') a++; }
+                            while (*a == ' ') a++;
+                            if (*a >= '0' && *a <= '9') { b = (u32)parse_dec(a); while (*a && *a != ' ') a++; }
+                            while (*a == ' ') a++;
+                            if (*a >= '0' && *a <= '9') g = (u32)parse_dec(a);
+                            gate_scan_start(w, b, g);
                         } else if (starts_with(line, "capture")) {
                             if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x000f0000u, g_ant_mask, 0xffffu,
                                        &rsp, g_iq_buf, sizeof(g_iq_buf), 5000) == 0) {

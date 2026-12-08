@@ -51,6 +51,9 @@ clients so new fields can be added without a version bump.
 | `ant_survey_best` | `0xMASK:rms` | strongest row in the last survey |
 | `hsync` | 0..100 | H-sync lock score |
 | `cvbs` | 0/1 | decoded video present |
+| `stall` | 0/1 | capture path wedged (DMA write pointer stuck at 0) |
+| `stall_checks` | int | DMA-pointer reads performed by the watchdog |
+| `dma_ptr` | int | last `0x5002005c` DMA write-pointer value (`1` until the first check) |
 | `air_model` | string | `Sparrow2-Internal-SDR` |
 | `air_sw` | string | hook build tag |
 | `air_hw` | string | `Sparrow2-RXDFE` |
@@ -91,6 +94,7 @@ Append one command per line.  The daemon processes new lines on its next loop.
 | `ant-scan` | — | probe single chains, update AUTO |
 | `ant-survey` | — | probe every single + every pair, write CSV |
 | `capture` | — | one raw capture with the current `ant_mask` |
+| `gate-scan` | `[windows] [burst] [gap_ms]` | sample the receive cycle into `gate-scan.txt` |
 | `ant-stream` | `<hz>` | draft: periodic stats stream |
 | `ant-aoa` | — | draft: coarse bearing estimate |
 | `blackbox` | `start|stop|trigger|save` | draft: raw I/Q ring buffer |
@@ -119,6 +123,30 @@ combine:0xNN
 `12` = RX1+ANT2, `13` = RX1+ANT3, `23` = ANT2+ANT3.  `mimo`/`div`/`combine`
 without a suffix are the `23` pair.  A mask with one or two bits in `0x0f` is
 valid; three- and four-chain masks are rejected.
+
+### Receive-cycle sampling (`gate-scan`)
+
+`gate-scan [windows] [burst] [gap_ms]` samples the receiver from the capture loop
+(one line per capture window by default, so the capture itself keeps running).
+`burst` reads per window, `gap_ms` apart, lets one scan cover a whole ~`507 ms`
+cycle at fine resolution. Defaults `120 1 0`; total lines are capped at `300`.
+Output is atomic `gate-scan.txt`:
+
+```text
+# t_ms c0 c1 c2 c3 c3hi dma
+76 4 263 52 33 1168 1931313960
+```
+
+| Column | Meaning |
+|---|---|
+| `t_ms` | milliseconds since the scan started |
+| `c0..c3` | RXDFE `+0x18` for chains 0..3 (`0x52041018`, `0x52042018`, `0x52043018`, `0x52044018`) |
+| `c3hi` | active chain `+0x1c` (`0x5204401c` when ANT3 is selected) |
+| `dma` | `0x5002005c` DMA write pointer |
+
+A flat ~`507 ms` envelope with a deep low third is the stock receive cycle; a `dma`
+of `0` is the capture stall. The watchdog writes `stall.flag` (contents `stall\n`)
+after three zero reads if its in-daemon `RESTORE_DIGITAL` + re-tune did not recover.
 
 ---
 

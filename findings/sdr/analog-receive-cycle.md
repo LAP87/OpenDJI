@@ -126,10 +126,11 @@ the measurement that is still missing.
   lines decoded before a window's first V-sync are staged and placed from that V-sync instead
   of being written to a guessed row (`fm_cvbs_reset_line()`, see
   [`analog-fm-cvbs-and-ui.md`](analog-fm-cvbs-and-ui.md)).
-- `s2_sdr_daemon` can now measure the cycle on our own units. `gate-scan [n]` in
-  `analog.cmd` samples `0x52041018` / `0x5204101c` and the `0x5002005c` DMA pointer every
-  `5 ms` for `n` samples (default `200`, max `300`) and writes `gate-scan.txt`. That is the
-  measurement needed to turn this page from an external report into an OpenDJI finding.
+- `s2_sdr_daemon` can now measure the cycle on our own units. `gate-scan [windows] [burst]
+  [gap_ms]` in `analog.cmd` samples the four RXDFE `+0x18` registers, the active chain's
+  `+0x1c` and the `0x5002005c` DMA pointer from the capture loop and writes `gate-scan.txt`.
+  A long `burst` at a short `gap_ms` (e.g. `gate-scan 4 50 10`) covers a whole cycle at
+  `10 ms` resolution, which is what the `~10 Hz` in-loop run could not resolve.
 - The daemon also watches `0x5002005c` every ~`0.5 s` while capturing. Three zero reads in a
   row trigger one in-daemon `RESTORE_DIGITAL` + re-tune; if the pointer is still `0` the daemon
   publishes `stall=1` and `dma_ptr=0` in `analog.status` and writes `stall.flag`. A full
