@@ -820,27 +820,58 @@ static s32 process_iq_frame(const u8 *raw, u32 nbytes, u32 ant_sel, int single_a
     s32 mi = use_a3 ? mi3 : mi2, mq = use_a3 ? mq3 : mq2;
     u32 rms_x10 = use_a3 ? rms3 : rms2;
 
-    /* Run real-time FM-CVBS demodulator on single-antenna un-duplicated 15.36 MSPS stream */
+    /* Per-line antenna diversity FM-CVBS demodulator.
+     * Picks best antenna per ~976-sample chunk (one NTSC line at 15.36 MSPS)
+     * and crossfades I/Q over 4 samples at antenna transitions to prevent
+     * FM discriminator phase clicks. */
     int cvbs_ok = 0;
     if (single_ant && npairs <= 245760u && rms_x10 >= 800u) {
         if (!g_demod_inited) {
             fm_cvbs_init(&g_demod, 15360000u, 1);
             g_demod_inited = 1;
         }
-        s64 full_si = 0, full_sq = 0;
-        for (u32 k = 0; k < npairs; k++) {
-            full_si += s[4u * k + 0u];
-            full_sq += s[4u * k + 1u];
-        }
-        s32 fmi = (s32)(full_si / (s64)npairs);
-        s32 fmq = (s32)(full_sq / (s64)npairs);
-        for (u32 k = 0; k < npairs; k++) {
-            s32 vi = (s32)s[4u * k + 0u] - fmi;
-            s32 vq = (s32)s[4u * k + 1u] - fmq;
-            if (vi >  32767) vi =  32767; else if (vi < -32768) vi = -32768;
-            if (vq >  32767) vq =  32767; else if (vq < -32768) vq = -32768;
-            g_demod_iq[2u * k + 0u] = (s16)vi;
-            g_demod_iq[2u * k + 1u] = (s16)vq;
+        u32 prev_use3 = 0u;
+        for (u32 cs = 0; cs < npairs; ) {
+            u32 ce = cs + 976u;
+            if (ce > npairs) ce = npairs;
+            u64 le2 = 0, le3 = 0;
+            for (u32 k = cs; k < ce; k++) {
+                s32 d2i = s[4u*k]     - mi2, d2q = s[4u*k + 1u] - mq2;
+                s32 d3i = s[4u*k + 2u] - mi3, d3q = s[4u*k + 3u] - mq3;
+                le2 += (u64)(d2i*d2i + d2q*d2q);
+                le3 += (u64)(d3i*d3i + d3q*d3q);
+            }
+            u32 use3 = (ant_sel == 2u) ? 1u :
+                       (ant_sel == 1u) ? 0u :
+                       (le3 > le2)     ? 1u : 0u;
+            u32 oi = use3 ? 2u : 0u;
+            s32 dci = use3 ? mi3 : mi2, dcq = use3 ? mq3 : mq2;
+            int sw = (use3 != prev_use3) && cs > 0;
+            for (u32 k = cs; k < ce; k++) {
+                s32 vi, vq;
+                u32 rel = k - cs;
+                if (sw && rel < 4u) {
+                    u32 po = prev_use3 ? 2u : 0u;
+                    s32 pdi = prev_use3 ? mi3 : mi2;
+                    s32 pdq = prev_use3 ? mq3 : mq2;
+                    s32 oi_ = (s32)s[4u*k + po]      - pdi;
+                    s32 oq_ = (s32)s[4u*k + po + 1u] - pdq;
+                    s32 ni_ = (s32)s[4u*k + oi]      - dci;
+                    s32 nq_ = (s32)s[4u*k + oi + 1u] - dcq;
+                    s32 a = (s32)(rel + 1u);
+                    vi = oi_ + ((ni_ - oi_) * a) / 5;
+                    vq = oq_ + ((nq_ - oq_) * a) / 5;
+                } else {
+                    vi = (s32)s[4u*k + oi]      - dci;
+                    vq = (s32)s[4u*k + oi + 1u] - dcq;
+                }
+                if (vi >  32767) vi =  32767; else if (vi < -32768) vi = -32768;
+                if (vq >  32767) vq =  32767; else if (vq < -32768) vq = -32768;
+                g_demod_iq[2u*k]      = (s16)vi;
+                g_demod_iq[2u*k + 1u] = (s16)vq;
+            }
+            prev_use3 = use3;
+            cs = ce;
         }
         u32 h_before = g_demod.hsync_count;
         fm_cvbs_process_i16(&g_demod, g_demod_iq, npairs);
@@ -851,49 +882,52 @@ static s32 process_iq_frame(const u8 *raw, u32 nbytes, u32 ant_sel, int single_a
     }
     if (out_cvbs_ok) *out_cvbs_ok = cvbs_ok;
 
-    /* Averaged 256-point FFT across up to 16 non-overlapping blocks */
-    u32 nblks = npairs / 256u;
-    if (nblks > 16u) nblks = 16u;
-    u64 psd_acc[256];
-    mset(psd_acc, 0, sizeof(psd_acc));
-    for (u32 b = 0; b < nblks; b++) {
-        s32 re[256], im[256];
-        for (u32 k = 0; k < 256u; k++) {
-            u32 idx = b * 256u + k;
-            /* Hann window: (1 - cos(2*pi*k/256))/2 */
-            s32 w = (32768 - (s32)lut_cos(k)) >> 1; /* 0..32767 */
-            re[k] = (((s32)s[4u * idx + off]     - mi) * w) >> 11;
-            im[k] = (((s32)s[4u * idx + off + 1] - mq) * w) >> 11;
-        }
-        fft256(re, im);
-        for (u32 k = 0; k < 256u; k++) {
-            u32 sk = (k + 128u) & 255u; /* fftshift */
-            psd_acc[sk] += (u64)((s64)re[k] * re[k] + (s64)im[k] * im[k]);
-        }
-    }
-    for (u32 k = 0; k < 256u; k++) {
-        u32 pavg = (u32)(psd_acc[k] / (nblks ? nblks : 1u));
-        u32 mag  = isqrt32(pavg);
-        u32 db   = (u32)approx_20log10(mag + 1u);
-        if (db > 100u) db = 100u;
-        g_psd_db[k] = db;
-        if (db > g_psd_peak[k]) g_psd_peak[k] = db;
-        else if (g_psd_peak[k] > 0) g_psd_peak[k]--;
-        u32 wf = (db * 255u) / 85u;
-        g_waterfall[g_wf_row][k] = (u8)(wf > 255u ? 255u : wf);
-    }
-    g_wf_row = (g_wf_row + 1u) % 120u;
-
-    /* Fast FM discriminator over 2048 samples -> 512-pt decimated baseband scope + H-sync score */
-    u32 n_fm = npairs < 2048u ? npairs : 2048u;
-    s32 pi = s[off] - mi, pq = s[off + 1u] - mq;
+    /* Skip FFT spectrum + FM scope when CVBS video is active — the video frame
+       overwrites the spectrum/waterfall canvas, so this work is pure waste. */
     u32 sync_dips = 0;
-    for (u32 k = 1u; k < n_fm; k++) {
-        s32 ci = s[4u * k + off] - mi, cq = s[4u * k + off + 1u] - mq;
-        s32 f  = fast_fm_discrim(pi, pq, ci, cq);
-        pi = ci; pq = cq;
-        if (f < -75) sync_dips++;
-        if ((k & 3u) == 0u && (k >> 2) < 512u) g_fm_scope[k >> 2] = (s8)f;
+    if (!cvbs_ok) {
+        /* Averaged 256-point FFT across up to 16 non-overlapping blocks */
+        u32 nblks = npairs / 256u;
+        if (nblks > 16u) nblks = 16u;
+        u64 psd_acc[256];
+        mset(psd_acc, 0, sizeof(psd_acc));
+        for (u32 b = 0; b < nblks; b++) {
+            s32 re[256], im[256];
+            for (u32 k = 0; k < 256u; k++) {
+                u32 idx = b * 256u + k;
+                s32 w = (32768 - (s32)lut_cos(k)) >> 1;
+                re[k] = (((s32)s[4u * idx + off]     - mi) * w) >> 11;
+                im[k] = (((s32)s[4u * idx + off + 1] - mq) * w) >> 11;
+            }
+            fft256(re, im);
+            for (u32 k = 0; k < 256u; k++) {
+                u32 sk = (k + 128u) & 255u;
+                psd_acc[sk] += (u64)((s64)re[k] * re[k] + (s64)im[k] * im[k]);
+            }
+        }
+        for (u32 k = 0; k < 256u; k++) {
+            u32 pavg = (u32)(psd_acc[k] / (nblks ? nblks : 1u));
+            u32 mag  = isqrt32(pavg);
+            u32 db   = (u32)approx_20log10(mag + 1u);
+            if (db > 100u) db = 100u;
+            g_psd_db[k] = db;
+            if (db > g_psd_peak[k]) g_psd_peak[k] = db;
+            else if (g_psd_peak[k] > 0) g_psd_peak[k]--;
+            u32 wf = (db * 255u) / 85u;
+            g_waterfall[g_wf_row][k] = (u8)(wf > 255u ? 255u : wf);
+        }
+        g_wf_row = (g_wf_row + 1u) % 120u;
+
+        /* Fast FM discriminator over 2048 samples -> 512-pt decimated baseband scope + H-sync score */
+        u32 n_fm = npairs < 2048u ? npairs : 2048u;
+        s32 pi = s[off] - mi, pq = s[off + 1u] - mq;
+        for (u32 k = 1u; k < n_fm; k++) {
+            s32 ci = s[4u * k + off] - mi, cq = s[4u * k + off + 1u] - mq;
+            s32 f  = fast_fm_discrim(pi, pq, ci, cq);
+            pi = ci; pq = cq;
+            if (f < -75) sync_dips++;
+            if ((k & 3u) == 0u && (k >> 2) < 512u) g_fm_scope[k >> 2] = (s8)f;
+        }
     }
     if (out_hsync) {
         if (cvbs_ok) {
@@ -1286,7 +1320,7 @@ int c_main(int argc, char **argv)
 
         /* 3. If in ANALOG mode, capture live 16 ms un-duplicated 15.36 MSPS I/Q + demodulate FM-CVBS */
         if (cur_mode == 1) {
-            u32 amask = (cur_ant == 2u) ? 0x08u : 0x04u;
+            u32 amask = (cur_ant == 1u) ? 0x04u : (cur_ant == 2u) ? 0x08u : 0x0cu;
             if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, ANALOG_IQ_BYTES, amask, 0xffffu,
                        &rsp, g_iq_buf, sizeof(g_iq_buf), 3000) == 0) {
                 int cvbs_ok = 0;
