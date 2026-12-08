@@ -2287,6 +2287,7 @@ static void *am_worker(void *arg)
             close(fdt);
             fdt = -1;
         }
+        was_on = on;
         struct timespec ts = {0, 10 * 1000 * 1000};
         nanosleep(&ts, NULL);
     }
