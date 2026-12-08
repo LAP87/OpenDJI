@@ -10,6 +10,16 @@
 #   3. measures per-step RMS via antsurvey on the given frequency,
 #   4. writes back the best value and reports.
 #
+# KNOWN LIMITS (2026-12-08):
+#   - The first sweep run parsed r32 output wrongly (grabbed the address,
+#     not the value) — that run's rms correlation is INVALID. Fixed parser.
+#   - The candidate region at 0x712861b8+ holds an incrementing u16 table
+#     (5,6,7,8...), i.e. L1C AGC STATE, not plain gain bytes. Byte semantics
+#     are unverified; rms spikes during the sweep are likely AGC re-acquire
+#     transients. Real gain control needs the L1C decomp (write sites
+#     0x2c57e/0x2c5fc in artifacts/sparrow2-plaintext).
+#   - s2_usb3_ctl requires the daemon STOPPED (it owns the USB interface).
+#
 # Usage: bash gain_sweep.sh [freq_mhz] [nf_hex]
 #   freq_mhz  default 5866 (B8)
 #   nf_hex    default computed from freq via the Band-4 map
@@ -23,7 +33,8 @@ LOG=/tmp/gain_sweep.log
 nf() { python3 -c "print(hex(0x08ec + ($FREQ - 5470) * 2))"; }
 NF=$(nf)
 
-r32() { $ADB shell "$CTL r32 $1 2>/dev/null" | tr -d '\r' | grep -oE '0x[0-9a-f]{8}' | head -1; }
+# r32 prints "0xADDR: VALUE" where VALUE has no 0x prefix — take the last field
+r32() { $ADB shell "$CTL r32 $1 2>/dev/null" | tr -d '\r' | awk '/0x/{print $NF}' | tail -1; }
 w32() { $ADB shell "$CTL w32 $1 $2 2>/dev/null" >/dev/null; }
 rms() { $ADB shell "$CTL antsurvey $2 g3 2>/dev/null" | tr -d '\r' | grep '0x00000008' | head -1; }
 
@@ -46,6 +57,10 @@ done
 SWEEP_WORD=0x712861b4
 BEST_VAL=""; BEST_RMS=0
 ORIG=${S1[$SWEEP_WORD]}
+if [ -z "$ORIG" ]; then
+    echo "r32 dead (stalled endpoint) — run a fresh bringup before this script" | tee -a "$LOG"
+    exit 1
+fi
 echo "sweep $SWEEP_WORD (orig=$ORIG)" | tee -a "$LOG"
 for g in 00 08 10 18 20 28 30 38 40 48 50 58 60 68 70 78; do
     # patch byte lane 3 (bits 24..31), keep the rest
@@ -57,11 +72,18 @@ for g in 00 08 10 18 20 28 30 38 40 48 50 58 60 68 70 78; do
     [ -n "$V" ] && [ "$V" -gt "$BEST_RMS" ] && { BEST_RMS=$V; BEST_VAL=$g; }
 done
 
-# 3. restore best
+# 3. restore best + detect the L1C AGC fighting back (does our gain survive?)
 if [ -n "$BEST_VAL" ]; then
     NEW=$(python3 -c "v=int('$ORIG',16); print('0x%08x' % ((v & 0x00ffffff) | (0x$BEST_VAL << 24)))")
     w32 $SWEEP_WORD $NEW
     echo "BEST: gain byte 0x$BEST_VAL (rms0=$BEST_RMS) written back" | tee -a "$LOG"
+    sleep 2
+    for i in 1 2 3; do
+        NOW=$(r32 $SWEEP_WORD)
+        TOP=$(python3 -c "print('0x%02x' % ((int('$NOW',16) >> 24) & 0xff))" 2>/dev/null)
+        [ "$TOP" != "0x$BEST_VAL" ] && echo "AGC FIGHT: gain byte now $TOP (wanted 0x$BEST_VAL)" | tee -a "$LOG"
+        sleep 3
+    done
 else
     w32 $SWEEP_WORD $ORIG
     echo "no rms response — region may be wrong; original restored" | tee -a "$LOG"
