@@ -166,12 +166,14 @@ static volatile uint8_t  g_agc_gain_val;    /* gain byte to write (0x00=max atte
 static volatile uint8_t  g_agc_gain_off;    /* offset within g_link_ctx to write (default 0x11) */
 static volatile uint8_t  g_agc_gain_cnt;    /* number of consecutive bytes to write (default 1) */
 
-/* Gain table hold: snapshot all 88 records during clean step (0x0a),
- * then continuously overwrite the entire table at 1 kHz. */
+/* Gain table hold: continuously write the clean step byte (0x0a) into
+ * byte 3 of each gain record so the firmware's cycling has no effect.
+ * Step-byte-only: 88 byte writes per tick, not the full 4.9 KB table
+ * (full-table overwrites crashed the M7 USB link on hardware). */
 #ifdef TARGET_G3_1400
 static volatile uint32_t g_gain_hold_active;
 static volatile uint32_t g_gain_hold_ready;
-static uint32_t g_gain_table_snap[GAIN_TABLE_RECS * GAIN_TABLE_REC_WORDS];
+static uint32_t g_gain_hold_w0_snap;   /* word 0 of first record when step was clean */
 #endif
 
 /* FM discriminator state for on-radio demodulation */
@@ -962,7 +964,9 @@ static void quick_amp_measure(uint32_t *out)
 
 /* Background AGC enforcement task: continuously overwrites gain state
  * to outpace the L1C's 1 kHz updates. Two modes:
- *   1) gain_hold: overwrite entire 88-record gain table with clean snapshot
+ *   1) gain_hold: stamp clean step byte (0x0a) into byte 3 of all 88 gain
+ *      records.  88 read-modify-write ops + 1 DSB per tick — light enough
+ *      that USB survives (the full-table 1232-word version crashed it).
  *   2) agc_locked: overwrite g_link_ctx gain bytes (legacy fallback) */
 static void odji_agc_task(void *arg)
 {
@@ -975,15 +979,16 @@ static void odji_agc_task(void *arg)
             if (!g_gain_hold_ready) {
                 uint32_t w0 = REG32(GAIN_TABLE_ADDR);
                 if (((w0 >> 24) & 0xffu) == GAIN_STEP_CLEAN) {
-                    for (uint32_t i = 0; i < GAIN_TABLE_RECS * GAIN_TABLE_REC_WORDS; i++)
-                        g_gain_table_snap[i] = REG32(GAIN_TABLE_ADDR + i * 4u);
-                    uint32_t last_w0 = g_gain_table_snap[(GAIN_TABLE_RECS - 1u) * GAIN_TABLE_REC_WORDS];
-                    if (((last_w0 >> 24) & 0xffu) == GAIN_STEP_CLEAN)
-                        g_gain_hold_ready = 1u;
+                    g_gain_hold_w0_snap = w0;
+                    g_gain_hold_ready = 1u;
                 }
             } else {
-                for (uint32_t i = 0; i < GAIN_TABLE_RECS * GAIN_TABLE_REC_WORDS; i++)
-                    REG32(GAIN_TABLE_ADDR + i * 4u) = g_gain_table_snap[i];
+                for (uint32_t i = 0; i < GAIN_TABLE_RECS; i++) {
+                    uint32_t a = GAIN_TABLE_ADDR + i * (GAIN_TABLE_REC_WORDS * 4u);
+                    uint32_t w = REG32(a);
+                    REG32(a) = (w & 0x00ffffffu) | ((uint32_t)GAIN_STEP_CLEAN << 24);
+                }
+                __asm__ volatile("dsb sy\n\t" ::: "memory");
             }
             active = 1;
         }
@@ -995,7 +1000,7 @@ static void odji_agc_task(void *arg)
                 write_byte_at(G_LINK_CTX_BASE + g_agc_gain_off + i, g_agc_gain_val);
             active = 1;
         }
-        VTASK_DELAY(active ? 1u : 10u);
+        VTASK_DELAY(active ? 2u : 10u);
     }
 }
 
@@ -1352,7 +1357,7 @@ static void odji_sdr_task(void *arg)
         case CMD_GAIN_TABLE_HOLD: {
             uint32_t sub = req->a0;
             if (sub == 0u) {
-                /* ENABLE: snapshot clean step, then hold all 88 records */
+                /* ENABLE: stamp clean step byte into all 88 records */
                 if (s2_is_write_range_forbidden(GAIN_TABLE_ADDR,
                         GAIN_TABLE_RECS * GAIN_TABLE_REC_WORDS * 4u)) {
                     send_rsp(opened, CMD_GAIN_TABLE_HOLD, 0xdead0003u, NULL, 0u);
