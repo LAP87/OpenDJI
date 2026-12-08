@@ -1332,7 +1332,8 @@ static void odji_sdr_task(void *arg)
             } else if (sub == 3u) {
                 /* UNLOCK: restore stock AGC */
                 g_agc_locked = 0u;
-                uint32_t res[4] = { 0u, 0u, 0u, 0u };
+                uint32_t res[4];
+                res[0] = 0u; res[1] = 0u; res[2] = 0u; res[3] = 0u;
                 send_rsp(opened, CMD_GAIN_CTL, 0u, res, sizeof(res));
             } else {
                 send_rsp(opened, CMD_GAIN_CTL, 0xdead0002u, NULL, 0u);
