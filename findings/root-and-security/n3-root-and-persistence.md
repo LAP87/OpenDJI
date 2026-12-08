@@ -28,3 +28,63 @@
 | `/system` | `dm-verity` mode 2 (`restart_on_corruption`) | **Never write `/system`.** |
 | `boot` cmdline | `mp_state=production`, `secure_debug=0` | `setup_usb.sh` always boots without ADB until triggered post-boot. |
 | `su:s0` vs `dji_services` | Enforcing SELinux | `su:s0` can execute from `/data/local/tmp/`, whereas `dji_services` can write flat `/vendor/*.so` files (via `tools/root/vendor_push.py`) and flush `/dev/unrd`. |
+
+---
+
+## 3. Vendor `.so` `DT_NEEDED` carrier survey (2026-12-08)
+
+Scope: whether a vendor-library `DT_NEEDED` patch (an externally reported G3 technique:
+swapping an 18-byte `DT_NEEDED` string inside `/vendor/lib64/gps.default.so` so that
+`dji_sys` loads an attacker-placed module at boot) has an N3 equivalent. **It does not.**
+
+- `/vendor/lib64/` contains a single file, `gps.default.so` (`130,936 B`, `u:object_r:vendor_file:s0`).
+- No loader edge exists on `fw 0900`: the literal string `gps.default` appears in no file under
+  `/system/bin`, `/system/lib64`, `/vendor/lib64`, or `/data/dji` (on-device grep); no decompiled
+  N3 `0900` binary imports `hw_get_module` (implementation only, in `libhardware.so`, probing
+  `/odm/lib64/hw`, `/vendor/lib64/hw`, `/system/lib64/hw` — none of these directories exist on N3);
+  `dji_sys` contains zero `dlopen` calls.
+- GNSS is reached through a kernel node instead: `dji_sys` `gnss_enable_loop` calls
+  `duss_hal_device_open("/dev/gps_dev", ...)` (decompiled source path
+  `device/dji/e3t/e3t_zv300/source/system/product.c`). `gps.default.so` is therefore an
+  orphaned vendor blob on `0900`.
+- `dji_glasses` (`26` `DT_NEEDED`) links only `/system/lib64` libraries (`libduml_*`, `libew_gls.so`,
+  `libapp_util.so`, ...); `/system` is `dm-verity` (§2), so a `DT_NEEDED` patch has no writable
+  carrier on N3.
+- Window analysis for any future carrier: N3 `gps.default.so` `.dynstr` has zero slack; the largest
+  `DT_NEEDED` string `libduml_util.so\0` (`16 B`) would swap byte-exact to `libodji_boot.so\0`
+  (`16 B`) if a boot-loaded vendor library ever needs a module.
+- Remaining cold-boot surfaces probed 2026-12-08 (all negative for code persistence):
+  - `env` partition (`/dev/block/by-name/env`, UNR0): keys are A/B slot bookkeeping only —
+    `boot_partition{1,2}.slot`, `uuid`, `slot_{1,2}.system_{new,zero}_ranges/sha1`,
+    `status_bootable`, `status_successful`. No exec paths, no flags init acts on beyond slot
+    selection; both system slots are signed and dm-verity protected.
+  - `/cache` (`cache_file:s0`): only markers — `init_part_done`, `upgrade_info`,
+    `upgrade_info_temp`. `init_part` (`/sbin/init_part`, oneshot, runs as `u:r:shell:s0`)
+    writes the done marker; `upgrade_info` is read by `libupgrade_common.so` and gated by
+    `dji_fw_verify` signature checks.
+  - `/data/property/` (persistent properties): `system_data_file`, inaccessible to both
+    `su:s0` and `dji_services`.
+  - `sys_perf` hook correction (live, 2026-12-08 cold boot): with hook filenames armed in the
+    sys_perf directories by `perma_root_fast.py`, the unit came up from a cold boot with ADB
+    root **without any host-side trigger** — hook files survived the rotation-clear in the
+    non-active directories and executed `boot-adb.sh` during early boot. The intro item 3
+    conclusion ("cold reboots require a host-side trigger") holds only for a single-directory
+    arming; the all-4-dirs arming re-roots automatically.
+- Inactivity → USB suspend mechanism (live-observed + static, 2026-12-08): the goggles drop
+  ADB/USB after ~5 min without recognized user input. `dji_sys` `ac103_gui_info_callback`
+  receives GUI state 0/1; state 0 → `DAT_002a0a5c = 2` → `ac103_usb0_into_suspend(1)` (USB
+  suspended, ADB lost), state 1 → resume. Framework `input keyevent` and kernel-level
+  `sendevent` `KEY_UNKNOWN` (240) presses on `/dev/input/event0` + `event3` do **not** reset
+  the GUI idle counter (pokes ran every 4 min; drop still occurred). Candidate fix:
+  spoof the gui-active state toward `dji_sys` via `duss_event_shell` `msg_send` — pending.
+  **Chain fully resolved later the same day (G3 fw 1400 decomp + live):** the suspend
+  terminates in `sys_ac103_usb_control` → `system("echo %d > /sys/class/typec_usb_%d/typec_usb/otg_state")`
+  — the ADB drop is a **sysfs otg_state write**, nothing deeper. Node confirmed live on
+  G3: `/sys/class/typec_usb_0/typec_usb/otg_state` = `3` while ADB is alive. Countermeasure
+  shipped as `tools/keep_awake.sh` (`vibe/keep-awake`): captures the working state at
+  start and restores it on change every 2 s — no bus publishing, no idle counter needed.
+  The `gui_user_status` publisher itself remains unidentified (not in `dji_sys`, `dji_glasses`
+  or `libew_gls`; five platform variants ac103/ac202/ac203/ac205/hg212 register the same
+  subscription). Also note: on-device `toybox grep -a` on binaries **under-reports** (it
+  returned 0 for strings that exist — `gui_user_status`, `duss_ps` in the pulled G3
+  `dji_sys`); string checks on firmware binaries must run on the host.
