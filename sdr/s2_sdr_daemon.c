@@ -38,6 +38,7 @@ typedef unsigned long      size_t;
 #define SYS_openat        56
 #define SYS_close         57
 #define SYS_getdents64    61
+#define SYS_lseek         62
 #define SYS_read          63
 #define SYS_write         64
 #define SYS_ioctl         29
@@ -54,6 +55,9 @@ typedef unsigned long      size_t;
 #define O_CREAT           0100
 #define O_TRUNC           01000
 #define O_DIRECTORY       040000
+#define SEEK_SET          0
+#define SEEK_END          2
+#define ETIMEDOUT         110
 #define CLOCK_MONOTONIC   1
 
 /* usbfs ioctls */
@@ -164,6 +168,7 @@ static inline s64 sc6(u64 nr, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5)
 
 static s64 sys_open(const char *p, int f, int m) { return sc6(SYS_openat, (u64)AT_FDCWD, (u64)p, (u64)f, (u64)m, 0, 0); }
 static s64 sys_close(int fd) { return sc6(SYS_close, (u64)fd, 0, 0, 0, 0, 0); }
+static s64 sys_lseek(int fd, s64 off, int whence) { return sc6(SYS_lseek, (u64)fd, (u64)off, (u64)whence, 0, 0, 0); }
 static s64 sys_read(int fd, void *b, size_t n) { return sc6(SYS_read, (u64)fd, (u64)b, (u64)n, 0, 0, 0); }
 static s64 sys_write(int fd, const void *b, size_t n) { return sc6(SYS_write, (u64)fd, (u64)b, (u64)n, 0, 0, 0); }
 static s64 sys_ioctl(int fd, u64 req, void *a) { return sc6(SYS_ioctl, (u64)fd, req, (u64)a, 0, 0, 0); }
@@ -379,12 +384,19 @@ static s64 bulk_xfer(int fd, u32 ep, void *buf, u32 len, u32 timeout_ms)
 static int bulk_read_exact(int fd, u8 *dst, u32 total, u32 timeout_ms)
 {
     u32 got = 0;
+    u64 empty_deadline = 0;
     while (got < total) {
         u32 rem = total - got;
         u32 chunk = rem > 65536u ? 65536u : rem;
         s64 n = bulk_xfer(fd, EP_IN, dst + got, chunk, timeout_ms);
         if (n < 0) return -1;
-        if (n == 0) continue;
+        if (n == 0) {
+            u64 now = now_us();
+            if (!empty_deadline) empty_deadline = now + timeout_ms * 1000ULL;
+            if (now >= empty_deadline) return -1;
+            continue;
+        }
+        empty_deadline = 0;
         got += (u32)n;
     }
     return 0;
@@ -513,7 +525,9 @@ static inline s32 fast_fm_discrim(s32 i0, s32 q0, s32 i1, s32 q1)
 
 /* ---- Global daemon & DSP state (static BSS) ---- */
 #define ANALOG_IQ_BYTES  0x000f0000u  /* 983,040 B = 8.00 ms @ 15.36 MSPS (1-ant un-duplicated) */
-static u8  g_iq_buf[ANALOG_IQ_BYTES]; /* ~1.9 MiB I/Q capture buffer */
+#define FM_BB_RATE      7680000u
+#define FM_STREAM_BYTES (FM_BB_RATE * 60u)
+static u8  g_iq_buf[ANALOG_IQ_BYTES];
 static s16 g_demod_iq[245760 * 2];    /* DC-centered de-interleaved I/Q for FM-CVBS demod */
 static fm_cvbs_demod_t g_demod;
 static int g_demod_inited;
@@ -524,6 +538,7 @@ static u32 g_wf_row;
 static s8  g_fm_scope[512];       /* demodulated FM baseband waveform preview */
 static u32 g_last_rms_x10;        /* rms_x10 from most recent process_iq_frame */
 static int g_radio_demod;          /* 1 = use CMD_FM_DEMOD (on-radio), 0 = CMD_IQ_CAPTURE (ARM-side) */
+static int g_stream_mode;          /* 1 = use CMD_FM_DEMOD_STREAM for on-radio demod */
 static u32 g_scan_rms[11][8];     /* x100 RMS from last channel scan */
 static s32 g_scan_db[11][8];      /* estimated dBm from last channel scan */
 static u8  g_scan_hit[11][8];     /* 1 = active carrier above noise floor */
@@ -1096,6 +1111,48 @@ static void load_saved_scan_results(void)
 }
 
 /* ---- Main entry point ---- */
+static s64 analog_cmd_end(void)
+{
+    s64 fd = sys_open(PATH_ANALOG_CMD, O_RDONLY, 0);
+    if (fd < 0) return -1;
+    s64 end = sys_lseek((int)fd, 0, SEEK_END);
+    sys_close((int)fd);
+    return end;
+}
+
+static u32 baseband_rms_x10(const s8 *bb, u32 count)
+{
+    u32 n = count < 4096u ? count : 4096u;
+    u64 e = 0;
+    for (u32 k = 0; k < n; k++) {
+        s32 v = bb[k];
+        e += (u64)(v * v);
+    }
+    return isqrt32((u32)((e * 100ULL) / n));
+}
+
+/* After host reads stop and the hook's busy writer has had time to exit,
+ * discard any bytes still queued on EP_IN. */
+static int flush_stream_input(int fd)
+{
+    u64 deadline = now_us() + 1000000ULL;
+    do {
+        s64 n = bulk_xfer(fd, EP_IN, g_iq_buf, 65536u, 100u);
+        if (n < 0) return n == -ETIMEDOUT ? 0 : -1;
+    } while (now_us() < deadline);
+    return -1;
+}
+
+static int start_fm_stream(int fd, u32 amask, struct odji_rsp *rsp)
+{
+    struct odji_req req = { ODJI_MAGIC, CMD_FM_DEMOD_STREAM, FM_STREAM_BYTES, amask, 4u, 2u };
+    if (bulk_xfer(fd, EP_OUT, &req, sizeof(req), 2000) != (s64)sizeof(req)) return -1;
+    if (bulk_read_exact(fd, (u8 *)rsp, sizeof(*rsp), 5000) != 0) return -1;
+    if (rsp->magic != ODJI_MAGIC || rsp->cmd != CMD_FM_DEMOD_STREAM ||
+        rsp->len == 0u || rsp->len > FM_STREAM_BYTES) return -1;
+    return 0;
+}
+
 int c_main(int argc, char **argv)
 {
     sys_mkdir(ODJI_DIR, 0777);
@@ -1211,23 +1268,27 @@ int c_main(int argc, char **argv)
     s32 cur_dbm  = -105;
     u32 frames   = 0u;
     u32 hsync    = 0u;
-    size_t cmd_pos = 0u;
+    s64 cmd_pos = analog_cmd_end();
+    int stream_aborted = 0;
     u8  agc_active = 0;
     u8  agc_gain   = 0x40u;  /* mid-range initial gain */
 
     /* Initialize cmd_pos to current end of analog.cmd so stale commands aren't replayed */
-    {
-        static char tmpc[8192];
-        s64 cfd = sys_open(PATH_ANALOG_CMD, O_RDONLY, 0);
-        if (cfd >= 0) {
-            s64 n = sys_read((int)cfd, tmpc, sizeof(tmpc));
-            if (n > 0) cmd_pos = (size_t)n;
-            sys_close((int)cfd);
-        }
-    }
+    if (cmd_pos < 0) cmd_pos = 0;
     write_analog_status(0, cur_dbm, 0u, 0u);
 
     for (;;) {
+        if (fd < 0) {
+            fd = open_sparrow2_bulk10();
+            if (fd < 0 || (stream_aborted && flush_stream_input(fd) != 0)) {
+                close_sparrow2_bulk10(fd);
+                fd = -1;
+                sleep_ms(stream_aborted ? 1000u : 250u);
+                continue;
+            }
+            stream_aborted = 0;
+        }
+
         /* 1. Check /data/local/tmp/odji/menu.cmd (from native "ODJI" sidebar entry via mod_menu_inject) */
         {
             char mbuf[64];
@@ -1256,12 +1317,19 @@ int c_main(int argc, char **argv)
             static char cbuf[16384];
             s64 cfd = sys_open(PATH_ANALOG_CMD, O_RDONLY, 0);
             if (cfd >= 0) {
-                s64 cn = sys_read((int)cfd, cbuf, sizeof(cbuf) - 1);
+                s64 end = sys_lseek((int)cfd, 0, SEEK_END);
+                if (end >= 0 && end < cmd_pos) cmd_pos = 0; /* truncated */
+                s64 cn = end > cmd_pos && sys_lseek((int)cfd, cmd_pos, SEEK_SET) == cmd_pos
+                       ? sys_read((int)cfd, cbuf, sizeof(cbuf) - 1) : 0;
                 sys_close((int)cfd);
+                if (cn == (s64)sizeof(cbuf) - 1 && cmd_pos + cn < end) {
+                    s64 last = cn;
+                    while (last > 0 && cbuf[last - 1] != '\n' && cbuf[last - 1] != '\r') last--;
+                    if (last > 0) cn = last;
+                }
                 if (cn > 0) {
                     cbuf[cn] = 0;
-                    if ((size_t)cn < cmd_pos) cmd_pos = 0u; /* truncated */
-                    char *line = cbuf + cmd_pos;
+                    char *line = cbuf;
                     while (*line) {
                         char *nl = line;
                         while (*nl && *nl != '\n' && *nl != '\r') nl++;
@@ -1291,34 +1359,31 @@ int c_main(int argc, char **argv)
                                 mset(g_psd_peak, 0, sizeof(g_psd_peak));
                                 /* Probe gain state and start AGC override */
                                 {
-                                    u32 pbuf[26];
+                                    u32 pbuf[26], gain_reply[4];
                                     if (s2_cmd(fd, CMD_GAIN_CTL, 0u, 0u, 0u, 0u,
-                                               &rsp, pbuf, sizeof(pbuf), 2000) == 0) {
+                                               &rsp, pbuf, sizeof(pbuf), 2000) == 0 &&
+                                        rsp.status == 0u && rsp.len >= 0x12u) {
                                         u8 *ctx = (u8 *)pbuf;
                                         agc_gain = ctx[0x11];
                                     } else {
                                         agc_gain = 0x40u;
                                     }
-                                    u32 grsp[4];
-                                    grsp[0] = 0u;
                                     s2_cmd(fd, CMD_GAIN_CTL, 2u, (u32)agc_gain, 0u, 0u,
-                                           &rsp, grsp, sizeof(grsp), 1000);
+                                           &rsp, gain_reply, sizeof(gain_reply), 1000);
                                     agc_active = 1;
-                                    grsp[0] = 0u;
                                     s2_cmd(fd, CMD_GAIN_TABLE_HOLD, 0u, 0u, 0u, 0u,
-                                           &rsp, grsp, sizeof(grsp), 1000);
+                                           &rsp, gain_reply, sizeof(gain_reply), 1000);
                                 }
                             }
                         } else if (starts_with(line, "set-mode digital")) {
                             cur_mode = 0;
                             g_demod_inited = 0;
                             if (agc_active) {
-                                u32 grsp[4];
-                                grsp[0] = 0u;
+                                u32 gain_reply[4];
                                 s2_cmd(fd, CMD_GAIN_TABLE_HOLD, 1u, 0u, 0u, 0u,
-                                       &rsp, grsp, sizeof(grsp), 1000);
-                                grsp[0] = 0u;
-                                s2_cmd(fd, CMD_GAIN_CTL, 3u, 0u, 0u, 0u, &rsp, grsp, sizeof(grsp), 1000);
+                                       &rsp, gain_reply, sizeof(gain_reply), 1000);
+                                s2_cmd(fd, CMD_GAIN_CTL, 3u, 0u, 0u, 0u,
+                                       &rsp, gain_reply, sizeof(gain_reply), 1000);
                                 agc_active = 0;
                             }
                             restore_digital_mode(fd);
@@ -1337,10 +1402,17 @@ int c_main(int argc, char **argv)
                                           cur_dbm, cur_ant, hsync, ++frames, 0);
                         } else if (starts_with(line, "set-antenna ")) {
                             cur_ant = (u32)parse_dec(line + 12);
-                        } else if (starts_with(line, "set-demod radio")) {
+                        } else if (starts_with(line, "set-demod stream")) {
                             g_radio_demod = 1;
+                            g_stream_mode = 1;
+                        } else if (starts_with(line, "set-demod radio")) {
+                            if (!g_radio_demod || g_stream_mode) g_demod_inited = 0;
+                            g_radio_demod = 1;
+                            g_stream_mode = 0;
                         } else if (starts_with(line, "set-demod arm")) {
+                            if (g_radio_demod) g_demod_inited = 0;
                             g_radio_demod = 0;
+                            g_stream_mode = 0;
                         } else if (starts_with(line, "capture")) {
                             if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x000f0000u, 0x0cu, 0xffffu,
                                        &rsp, g_iq_buf, sizeof(g_iq_buf), 5000) == 0) {
@@ -1355,19 +1427,73 @@ int c_main(int argc, char **argv)
                         line = nl + 1;
                         while (*line == '\n' || *line == '\r') line++;
                     }
-                    cmd_pos = (size_t)cn;
+                    cmd_pos += cn;
+                    if (cmd_pos < end) continue;
                 }
             }
         }
 
-        /* 3. If in ANALOG mode, capture live 16 ms un-duplicated 15.36 MSPS I/Q + demodulate FM-CVBS */
-        if (cur_mode == 1 && g_radio_demod) {
+        /* 3. Analog receive and FM-CVBS decode */
+        if (cur_mode == 1 && g_radio_demod && g_stream_mode) {
+            u32 amask = (cur_ant == 2u) ? 0x08u : 0x04u;
+            u32 received = 0;
+            stream_aborted = 1;
+            if (start_fm_stream(fd, amask, &rsp) == 0) {
+                static u32 video_frames;
+                u64 last_report = now_us();
+                fm_cvbs_init(&g_demod, FM_BB_RATE, 1);
+                while (received < rsp.len) {
+                    u32 chunk = rsp.len - received;
+                    if (chunk > sizeof(g_iq_buf)) chunk = sizeof(g_iq_buf);
+                    if (bulk_read_exact(fd, g_iq_buf, chunk, 3000) != 0) {
+                        err_str("fm stream: payload read failed\n");
+                        break;
+                    }
+                    received += chunk;
+
+                    const s8 *bb = (const s8 *)g_iq_buf;
+                    u32 before = g_demod.hsync_count;
+                    int fields = fm_cvbs_process_bb8(&g_demod, bb, chunk);
+                    hsync = g_demod.hsync_count - before;
+                    g_last_rms_x10 = baseband_rms_x10(bb, chunk);
+                    int cvbs_ok = g_last_rms_x10 >= 5u && hsync >= 20u &&
+                                  (fields > 0 || g_demod.hsync_locked);
+                    if (cvbs_ok) {
+                        video_frames++;
+                        render_canvas(1u, cur_freq, BAND_NAMES[cur_band], cur_ch,
+                                      cur_dbm, cur_ant, hsync > 100u ? 100u : hsync, ++frames, 1);
+                    }
+                    u64 now = now_us();
+                    if (now - last_report >= 1000000ULL) {
+                        char msg[96], *p = msg;
+                        p = buf_str(p, "fm stream: vid="); p = buf_u64(p, video_frames);
+                        p = buf_str(p, " bb_rms_x10=");    p = buf_u64(p, g_last_rms_x10);
+                        p = buf_str(p, "\n");
+                        out_str(msg);
+                        write_analog_status(cvbs_ok, cur_dbm, frames, (u32)((now - t_start) / 1000000ULL));
+                        last_report = now;
+                    }
+
+                    /* Run pending commands through the main parser after
+                     * EP_IN has been flushed and the interface reopened. */
+                    s64 end = analog_cmd_end();
+                    if (end >= 0 && end != cmd_pos) break;
+                }
+                stream_aborted = received != rsp.len;
+            } else {
+                err_str("fm stream: command or response header failed\n");
+            }
+            g_demod_inited = 0;
+            close_sparrow2_bulk10(fd);
+            fd = -1;
+            if (stream_aborted) sleep_ms(1000);
+        } else if (cur_mode == 1 && g_radio_demod) {
             /* On-radio FM demod path: M7 does FM discriminator, sends int8 baseband */
             u32 amask = (cur_ant == 1u) ? 0x04u : (cur_ant == 2u) ? 0x08u : 0x04u;
             if (s2_cmd(fd, CMD_FM_DEMOD, ANALOG_IQ_BYTES, amask, 2u, 0u,
                        &rsp, g_iq_buf, sizeof(g_iq_buf), 3000) == 0 && rsp.len > 0) {
                 if (!g_demod_inited) {
-                    fm_cvbs_init(&g_demod, 7680000u, 1);
+                    fm_cvbs_init(&g_demod, FM_BB_RATE, 1);
                     g_demod_inited = 1;
                 }
                 u32 h_before = g_demod.hsync_count;
@@ -1377,14 +1503,7 @@ int c_main(int argc, char **argv)
                 hsync = h_gain;
 
                 /* Baseband RMS for AGC feedback (int8 samples) */
-                u64 bb_e = 0;
-                u32 bb_n = rsp.len < 4096u ? rsp.len : 4096u;
-                const s8 *bb = (const s8 *)g_iq_buf;
-                for (u32 k = 0; k < bb_n; k++) {
-                    s32 v = bb[k];
-                    bb_e += (u64)(v * v);
-                }
-                g_last_rms_x10 = isqrt32((u32)((bb_e * 100ULL) / bb_n));
+                g_last_rms_x10 = baseband_rms_x10((const s8 *)g_iq_buf, rsp.len);
 
                 if (g_last_rms_x10 >= 5u && cvbs_ok) {
                     frames++;
@@ -1424,9 +1543,9 @@ int c_main(int argc, char **argv)
                         if (ng < 0) ng = 0;
                         if (ng > 255) ng = 255;
                         agc_gain = (u8)ng;
-                        u32 rb = 0;
+                        u32 gain_reply[4];
                         s2_cmd(fd, CMD_GAIN_CTL, 2u, (u32)agc_gain, 0u, 0u,
-                               &rsp, &rb, 4u, 1000);
+                               &rsp, gain_reply, sizeof(gain_reply), 1000);
                     }
                 }
 
@@ -1469,3 +1588,4 @@ __attribute__((naked)) void _start(void)
         "svc #0\n"
     );
 }
+
