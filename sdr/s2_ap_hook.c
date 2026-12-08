@@ -709,10 +709,11 @@ static void odji_agc_task(void *arg)
     (void)arg;
     VTASK_DELAY(2000);
     for (;;) {
-        if (g_agc_locked) {
-            uint32_t ctx_base = G_LINK_CTX_BASE;
+        if (g_agc_locked &&
+            !s2_is_write_range_forbidden(G_LINK_CTX_BASE + g_agc_gain_off,
+                                         (uint32_t)g_agc_gain_cnt)) {
             for (uint8_t i = 0; i < g_agc_gain_cnt && i < 16u; i++)
-                write_byte_at(ctx_base + g_agc_gain_off + i, g_agc_gain_val);
+                write_byte_at(G_LINK_CTX_BASE + g_agc_gain_off + i, g_agc_gain_val);
             VTASK_DELAY(1); /* 1 ms — matches L1C descriptor tick rate */
         } else {
             VTASK_DELAY(10); /* idle check every 10 ms */
@@ -985,55 +986,66 @@ static void odji_sdr_task(void *arg)
             if (sub == 0u) {
                 /* PROBE: read g_link_ctx bytes + quick IQ amplitude */
                 uint32_t ctx_base = G_LINK_CTX_BASE;
-                if (req->a1 != 0u) ctx_base = req->a1 & ~3u; /* custom base override */
+                if (req->a1 != 0u) ctx_base = req->a1 & ~3u;
                 uint32_t probe_len = G_LINK_CTX_PROBE_LEN;
                 if (probe_len > sizeof(g_mmio_buf)) probe_len = sizeof(g_mmio_buf);
+                if (!s2_is_read_allowed(ctx_base, probe_len)) {
+                    send_rsp(opened, CMD_GAIN_CTL, 0xdead0004u, NULL, 0u);
+                    break;
+                }
                 uint32_t nwords = probe_len / 4u;
                 for (uint32_t i = 0; i < nwords; i++)
                     g_mmio_buf[i] = REG32(ctx_base + i * 4u);
                 uint32_t amp[4];
                 quick_amp_measure(amp);
-                /* Pack: probe_len bytes of g_link_ctx + 4x u32 amp + u32 ctx_base + u32 agc_state */
                 uint32_t rsp_words = nwords + 6u;
-                g_mmio_buf[nwords + 0u] = amp[0]; /* rms2 x100 */
-                g_mmio_buf[nwords + 1u] = amp[1]; /* rms3 x100 */
-                g_mmio_buf[nwords + 2u] = amp[2]; /* peak2 */
-                g_mmio_buf[nwords + 3u] = amp[3]; /* peak3 */
+                g_mmio_buf[nwords + 0u] = amp[0];
+                g_mmio_buf[nwords + 1u] = amp[1];
+                g_mmio_buf[nwords + 2u] = amp[2];
+                g_mmio_buf[nwords + 3u] = amp[3];
                 g_mmio_buf[nwords + 4u] = ctx_base;
                 g_mmio_buf[nwords + 5u] = g_agc_locked | ((uint32_t)g_agc_gain_val << 8)
                                          | ((uint32_t)g_agc_gain_off << 16)
                                          | ((uint32_t)g_agc_gain_cnt << 24);
                 send_rsp(opened, CMD_GAIN_CTL, 0u, g_mmio_buf, rsp_words * 4u);
             } else if (sub == 1u) {
-                /* WRITE_BYTE: write value a2 to g_link_ctx[a1], measure effect */
+                /* WRITE_BYTE: write value a2 to G_LINK_CTX_BASE[a1], measure effect.
+                 * No custom base — all writes go through the TX write guard. */
                 uint32_t off = req->a1 & 0xffu;
                 uint8_t val = (uint8_t)(req->a2 & 0xffu);
-                uint32_t ctx_base = G_LINK_CTX_BASE;
-                if (req->a3 != 0u) ctx_base = req->a3 & ~3u;
-                write_byte_at(ctx_base + off, val);
-                VTASK_DELAY(2); /* let RFIC settle */
+                uint32_t addr = G_LINK_CTX_BASE + off;
+                if (is_write_forbidden(addr)) {
+                    send_rsp(opened, CMD_GAIN_CTL, 0xdead0003u, NULL, 0u);
+                    break;
+                }
+                write_byte_at(addr, val);
+                VTASK_DELAY(2);
                 uint32_t amp[4];
                 quick_amp_measure(amp);
                 uint32_t res[8];
                 res[0] = off;
                 res[1] = (uint32_t)val;
-                res[2] = (uint32_t)read_byte_at(ctx_base + off); /* read-back (did L1C overwrite?) */
-                res[3] = ctx_base;
-                res[4] = amp[0]; /* rms2 x100 */
-                res[5] = amp[1]; /* rms3 x100 */
-                res[6] = amp[2]; /* peak2 */
-                res[7] = amp[3]; /* peak3 */
+                res[2] = (uint32_t)read_byte_at(addr);
+                res[3] = G_LINK_CTX_BASE;
+                res[4] = amp[0];
+                res[5] = amp[1];
+                res[6] = amp[2];
+                res[7] = amp[3];
                 send_rsp(opened, CMD_GAIN_CTL, 0u, res, sizeof(res));
             } else if (sub == 2u) {
-                /* LOCK: set persistent gain override (written every CMD dispatch cycle) */
+                /* LOCK: set persistent gain override at G_LINK_CTX_BASE only. */
                 g_agc_gain_val = (uint8_t)(req->a1 & 0xffu);
                 g_agc_gain_off = (uint8_t)((req->a2 & 0xffu) ? (req->a2 & 0xffu) : 0x11u);
                 g_agc_gain_cnt = (uint8_t)((req->a3 & 0xffu) ? (req->a3 & 0xffu) : 1u);
                 if (g_agc_gain_cnt > 16u) g_agc_gain_cnt = 16u;
+                if (s2_is_write_range_forbidden(G_LINK_CTX_BASE + g_agc_gain_off,
+                                                (uint32_t)g_agc_gain_cnt)) {
+                    send_rsp(opened, CMD_GAIN_CTL, 0xdead0003u, NULL, 0u);
+                    break;
+                }
                 g_agc_locked = 1u;
-                uint32_t ctx_base = G_LINK_CTX_BASE;
                 for (uint8_t i = 0; i < g_agc_gain_cnt; i++)
-                    write_byte_at(ctx_base + g_agc_gain_off + i, g_agc_gain_val);
+                    write_byte_at(G_LINK_CTX_BASE + g_agc_gain_off + i, g_agc_gain_val);
                 uint32_t res[4] = {
                     g_agc_locked, (uint32_t)g_agc_gain_val,
                     (uint32_t)g_agc_gain_off, (uint32_t)g_agc_gain_cnt

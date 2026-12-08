@@ -827,7 +827,7 @@ static s32 process_iq_frame(const u8 *raw, u32 nbytes, u32 ant_sel, int single_a
      * and crossfades I/Q over 4 samples at antenna transitions to prevent
      * FM discriminator phase clicks. */
     int cvbs_ok = 0;
-    if (single_ant && npairs <= 245760u && rms_x10 >= 800u) {
+    if (single_ant && npairs <= 245760u && rms_x10 >= 800u && rms_x10 < 10000u) {
         if (!g_demod_inited) {
             fm_cvbs_init(&g_demod, 15360000u, 1);
             g_demod_inited = 1;
@@ -1376,7 +1376,10 @@ int c_main(int argc, char **argv)
                     }
                 }
 
-                if (cur_dbm > -75 || cvbs_ok) {
+                /* Drop overloaded frames (stock AGC high-gain step clips ADC).
+                 * Keep only frames where rms is in decodable range so the last
+                 * clean frame stays on screen instead of flashing to spectrum. */
+                if (g_last_rms_x10 < 10000u && (cur_dbm > -75 || cvbs_ok)) {
                     frames++;
                     render_canvas(1u, cur_freq, BAND_NAMES[cur_band], cur_ch, cur_dbm, cur_ant, hsync, frames, cvbs_ok);
                     if ((frames & 3u) == 0u) {
