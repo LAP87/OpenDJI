@@ -106,6 +106,8 @@ struct linux_dirent64 {
 #define CMD_RESTORE_DIGITAL  14u
 #define CMD_GAIN_CTL         15u
 #define CMD_FM_DEMOD         16u
+#define CMD_FM_DEMOD_STREAM  17u
+#define CMD_GAIN_TABLE_HOLD  18u
 
 struct __attribute__((packed)) odji_req {
     u32 magic, cmd, a0, a1, a2, a3;
@@ -1301,6 +1303,9 @@ int c_main(int argc, char **argv)
                                     s2_cmd(fd, CMD_GAIN_CTL, 2u, (u32)agc_gain, 0u, 0u,
                                            &rsp, &rb, 4u, 1000);
                                     agc_active = 1;
+                                    rb = 0;
+                                    s2_cmd(fd, CMD_GAIN_TABLE_HOLD, 0u, 0u, 0u, 0u,
+                                           &rsp, &rb, 4u, 1000);
                                 }
                             }
                         } else if (starts_with(line, "set-mode digital")) {
@@ -1308,6 +1313,8 @@ int c_main(int argc, char **argv)
                             g_demod_inited = 0;
                             if (agc_active) {
                                 u32 rb = 0;
+                                s2_cmd(fd, CMD_GAIN_TABLE_HOLD, 1u, 0u, 0u, 0u,
+                                       &rsp, &rb, 4u, 1000);
                                 s2_cmd(fd, CMD_GAIN_CTL, 3u, 0u, 0u, 0u, &rsp, &rb, 4u, 1000);
                                 agc_active = 0;
                             }

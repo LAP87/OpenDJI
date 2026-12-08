@@ -94,6 +94,7 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_GAIN_CTL         15u  /* a0=sub: 0=probe, 1=write_byte, 2=lock, 3=unlock */
 #define CMD_FM_DEMOD         16u  /* a0=cap_bytes, a1=ant_mask(4/8), a2=decim(1/2), a3=rsvd */
 #define CMD_FM_DEMOD_STREAM  17u  /* a0=total_out, a1=ant_mask(4/8), a2=bw(3/4), a3=decim(1/2) */
+#define CMD_GAIN_TABLE_HOLD  18u  /* a0=sub: 0=enable, 1=disable, 2=status */
 
 /* g_link_ctx base (AP view of L1C DTCM). Gain bytes at +0x11..+0x18, +0x2f..+0x30. */
 #ifdef TARGET_G3_1400
@@ -111,6 +112,12 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define G3_SCAN_SLOT1_B      0x71286ac8u  /* bw1 << 16 | nf1 mirror (stock 0x00050856) */
 #define L1C_SCAN_BW          G3_SCAN_SLOT0_A
 #define L1C_RF_CUR_NF        0x71248f7cu  /* cur_bw << 16 | cur_nf */
+/* Gain table: 88 records × 56 bytes, step label at byte 3 of each record.
+ * Firmware cycles steps 0x0a (clean) → 0x2d → 0xec on a 530 ms loop. */
+#define GAIN_TABLE_ADDR      0x712161a4u
+#define GAIN_TABLE_RECS      88u
+#define GAIN_TABLE_REC_WORDS 14u           /* 0x38 bytes / 4 */
+#define GAIN_STEP_CLEAN      0x0au
 #else
 #define L1C_SCAN_BW          0x7125331cu
 #define L1C_SCAN_SLOT0       0x71253324u
@@ -158,6 +165,14 @@ static volatile uint32_t g_agc_locked;
 static volatile uint8_t  g_agc_gain_val;    /* gain byte to write (0x00=max atten, 0xff=max gain) */
 static volatile uint8_t  g_agc_gain_off;    /* offset within g_link_ctx to write (default 0x11) */
 static volatile uint8_t  g_agc_gain_cnt;    /* number of consecutive bytes to write (default 1) */
+
+/* Gain table hold: snapshot all 88 records during clean step (0x0a),
+ * then continuously overwrite the entire table at 1 kHz. */
+#ifdef TARGET_G3_1400
+static volatile uint32_t g_gain_hold_active;
+static volatile uint32_t g_gain_hold_ready;
+static uint32_t g_gain_table_snap[GAIN_TABLE_RECS * GAIN_TABLE_REC_WORDS];
+#endif
 
 /* FM discriminator state for on-radio demodulation */
 static int16_t g_fm_prev_i, g_fm_prev_q;
@@ -945,22 +960,42 @@ static void quick_amp_measure(uint32_t *out)
     out[3] = isqrt32(pk3);      /* peak3 */
 }
 
-/* Background AGC enforcement task: when g_agc_locked, continuously writes
- * the gain override value to g_link_ctx to outpace the L1C's 1 kHz updates. */
+/* Background AGC enforcement task: continuously overwrites gain state
+ * to outpace the L1C's 1 kHz updates. Two modes:
+ *   1) gain_hold: overwrite entire 88-record gain table with clean snapshot
+ *   2) agc_locked: overwrite g_link_ctx gain bytes (legacy fallback) */
 static void odji_agc_task(void *arg)
 {
     (void)arg;
     VTASK_DELAY(2000);
     for (;;) {
+        int active = 0;
+#ifdef TARGET_G3_1400
+        if (g_gain_hold_active) {
+            if (!g_gain_hold_ready) {
+                uint32_t w0 = REG32(GAIN_TABLE_ADDR);
+                if (((w0 >> 24) & 0xffu) == GAIN_STEP_CLEAN) {
+                    for (uint32_t i = 0; i < GAIN_TABLE_RECS * GAIN_TABLE_REC_WORDS; i++)
+                        g_gain_table_snap[i] = REG32(GAIN_TABLE_ADDR + i * 4u);
+                    uint32_t last_w0 = g_gain_table_snap[(GAIN_TABLE_RECS - 1u) * GAIN_TABLE_REC_WORDS];
+                    if (((last_w0 >> 24) & 0xffu) == GAIN_STEP_CLEAN)
+                        g_gain_hold_ready = 1u;
+                }
+            } else {
+                for (uint32_t i = 0; i < GAIN_TABLE_RECS * GAIN_TABLE_REC_WORDS; i++)
+                    REG32(GAIN_TABLE_ADDR + i * 4u) = g_gain_table_snap[i];
+            }
+            active = 1;
+        }
+#endif
         if (g_agc_locked &&
             !s2_is_write_range_forbidden(G_LINK_CTX_BASE + g_agc_gain_off,
                                          (uint32_t)g_agc_gain_cnt)) {
             for (uint8_t i = 0; i < g_agc_gain_cnt && i < 16u; i++)
                 write_byte_at(G_LINK_CTX_BASE + g_agc_gain_off + i, g_agc_gain_val);
-            VTASK_DELAY(1); /* 1 ms — matches L1C descriptor tick rate */
-        } else {
-            VTASK_DELAY(10); /* idle check every 10 ms */
+            active = 1;
         }
+        VTASK_DELAY(active ? 1u : 10u);
     }
 }
 
@@ -1312,6 +1347,40 @@ static void odji_sdr_task(void *arg)
             run_fm_demod_stream(opened, req->a0, req->a1, req->a2, req->a3);
             break;
         }
+#ifdef TARGET_G3_1400
+        case CMD_GAIN_TABLE_HOLD: {
+            uint32_t sub = req->a0;
+            if (sub == 0u) {
+                /* ENABLE: snapshot clean step, then hold all 88 records */
+                if (s2_is_write_range_forbidden(GAIN_TABLE_ADDR,
+                        GAIN_TABLE_RECS * GAIN_TABLE_REC_WORDS * 4u)) {
+                    send_rsp(opened, CMD_GAIN_TABLE_HOLD, 0xdead0003u, NULL, 0u);
+                    break;
+                }
+                g_gain_hold_ready = 0u;
+                g_gain_hold_active = 1u;
+                uint32_t res[3] = { 1u, 0u, GAIN_TABLE_ADDR };
+                send_rsp(opened, CMD_GAIN_TABLE_HOLD, 0u, res, sizeof(res));
+            } else if (sub == 1u) {
+                /* DISABLE: release gain table */
+                g_gain_hold_active = 0u;
+                g_gain_hold_ready = 0u;
+                uint32_t res[3] = { 0u, 0u, GAIN_TABLE_ADDR };
+                send_rsp(opened, CMD_GAIN_TABLE_HOLD, 0u, res, sizeof(res));
+            } else if (sub == 2u) {
+                /* STATUS */
+                uint32_t w0 = REG32(GAIN_TABLE_ADDR);
+                uint32_t res[4] = {
+                    g_gain_hold_active, g_gain_hold_ready,
+                    (w0 >> 24) & 0xffu, GAIN_TABLE_ADDR
+                };
+                send_rsp(opened, CMD_GAIN_TABLE_HOLD, 0u, res, sizeof(res));
+            } else {
+                send_rsp(opened, CMD_GAIN_TABLE_HOLD, 0xdead0002u, NULL, 0u);
+            }
+            break;
+        }
+#endif
         default:
             send_rsp(opened, req->cmd, 0xdead0001u, NULL, 0u);
             break;
