@@ -1299,23 +1299,26 @@ int c_main(int argc, char **argv)
                                     } else {
                                         agc_gain = 0x40u;
                                     }
-                                    rb = 0;
+                                    u32 grsp[4];
+                                    grsp[0] = 0u;
                                     s2_cmd(fd, CMD_GAIN_CTL, 2u, (u32)agc_gain, 0u, 0u,
-                                           &rsp, &rb, 4u, 1000);
+                                           &rsp, grsp, sizeof(grsp), 1000);
                                     agc_active = 1;
-                                    rb = 0;
+                                    grsp[0] = 0u;
                                     s2_cmd(fd, CMD_GAIN_TABLE_HOLD, 0u, 0u, 0u, 0u,
-                                           &rsp, &rb, 4u, 1000);
+                                           &rsp, grsp, sizeof(grsp), 1000);
                                 }
                             }
                         } else if (starts_with(line, "set-mode digital")) {
                             cur_mode = 0;
                             g_demod_inited = 0;
                             if (agc_active) {
-                                u32 rb = 0;
+                                u32 grsp[4];
+                                grsp[0] = 0u;
                                 s2_cmd(fd, CMD_GAIN_TABLE_HOLD, 1u, 0u, 0u, 0u,
-                                       &rsp, &rb, 4u, 1000);
-                                s2_cmd(fd, CMD_GAIN_CTL, 3u, 0u, 0u, 0u, &rsp, &rb, 4u, 1000);
+                                       &rsp, grsp, sizeof(grsp), 1000);
+                                grsp[0] = 0u;
+                                s2_cmd(fd, CMD_GAIN_CTL, 3u, 0u, 0u, 0u, &rsp, grsp, sizeof(grsp), 1000);
                                 agc_active = 0;
                             }
                             restore_digital_mode(fd);
