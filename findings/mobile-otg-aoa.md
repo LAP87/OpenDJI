@@ -110,3 +110,23 @@ sdr/bench.sh                          # optional: decode baseline on the Pi
 Open risks: RK3588S USB3 host + the goggles' ffs.adb function (worked
 from the x86 Linux host — same kernel driver family on the Pi); power
 brownout during bringup if the Pi is powerbank-fed (use a 5 V/3 A+ bank).
+
+## 8. Shipped: the WebUSB field client (2026-12-09)
+
+Built + deployed on the OP5 as a systemd service (`opendji-web.service`,
+port 8443): static web app, in-page ADB over WebUSB
+(`@yume-chan/adb` + `@yume-chan/adb-daemon-webusb`, bundled by esbuild into
+one 141 KB `bundle.js`). Source: `tools/opendji-web/` (build.sh + server.py
+with self-signed TLS for the secure-context requirement).
+
+Phone steps: open `https://192.168.50.58:8443` (LAN) or the tailnet IP,
+accept the cert warning, Connect, pick the goggles in Chrome's USB picker,
+accept the USB-debugging prompt on the goggles' screen if it appears.
+Then: daemon start/stop (ANT + route selects), tune (`B8 5866`), 47ch scan,
+keep-awake (arms the shutdown marker + otg_state hold), log tails, free
+shell — the full on-the-go control plane without any install.
+
+Verified so far: build, TLS serving (200 on all interfaces), bundle
+integrity (ADB packet constants present). NOT yet verified: the real
+auth handshake against live goggles (no unit on the bus at build time)
+— first phone session should confirm step 2-3 above.

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>OpenDJI Field Client</title>
+<meta name="theme-color" content="#101418">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>OpenDJI <span class="dim">field client</span></h1>
+  <span id="conn" class="chip disconnected">not connected</span>
+</header>
+
+<main>
+  <section id="connect-bar">
+    <button id="btn-connect" class="primary">Connect goggles (OTG)</button>
+    <button id="btn-disconnect" hidden>Disconnect</button>
+    <label class="chk"><input type="checkbox" id="chk-root" checked> adb root after connect</label>
+    <span class="hint">If the goggles' screen asks to allow USB debugging — accept it.</span>
+  </section>
+
+  <section id="status-card" hidden>
+    <h2>Status</h2>
+    <pre id="status-out" class="mono"></pre>
+    <div class="row">
+      <button data-cmd="odji_status">Status</button>
+      <button data-cmd="odji_keepawake">Keep-awake</button>
+      <button data-cmd="odji_log">Log</button>
+    </div>
+  </section>
+
+  <section id="actions-card" hidden>
+    <h2>Actions</h2>
+    <div class="row" style="margin-top:0">
+      <label class="chk">ANT
+        <select id="opt-ant">
+          <option>ant3</option><option>auto</option><option>ant2</option>
+        </select>
+      </label>
+      <label class="chk">Route
+        <select id="opt-route">
+          <option>host16</option><option>host8</option><option>ap8</option><option>raw</option>
+        </select>
+      </label>
+    </div>
+    <div class="grid" style="margin-top:8px">
+      <button data-cmd="odji_start" class="primary">Start daemon</button>
+      <button data-cmd="odji_stop">Stop / stock UI</button>
+      <button data-cmd="odji_keepawake">Keep-awake + no power-off</button>
+      <button data-cmd="odji_scan">Scan 47ch</button>
+    </div>
+    <div class="row">
+      <input id="tune-freq" type="text" placeholder="B8 5866 / A4 5805 …" autocapitalize="off" spellcheck="false">
+      <button data-cmd="odji_tune">Tune</button>
+    </div>
+  </section>
+
+  <section id="term-card" hidden>
+    <h2>Terminal</h2>
+    <div id="term" class="mono" tabindex="0"></div>
+    <form id="cmd-form">
+      <input id="cmd-input" type="text" placeholder="adb shell command…" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button class="primary">Run</button>
+    </form>
+  </section>
+</main>
+
+<footer>
+  <span class="dim">WebUSB + in-page ADB · serve over HTTPS (secure context required)</span>
+</footer>
+
+<script type="module" src="bundle.js"></script>
+</body>
+</html>
