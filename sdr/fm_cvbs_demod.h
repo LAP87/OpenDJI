@@ -28,6 +28,12 @@ extern "C" {
 #define CVBS_OUT_W      640
 #define CVBS_OUT_H_MAX  288   /* 240 active lines NTSC, 288 active lines PAL (single field) */
 
+/* Lines held while the field position is unknown (a capture window may start anywhere
+ * inside a field).  One 16 ms N3 window is ~251 NTSC lines and ~250 PAL lines, so 128
+ * was too small: any window whose first V-sync arrived late overflowed and discarded
+ * the whole batch.  Size for a full PAL field plus margin. */
+#define CVBS_STAGE_LINES 352
+
 typedef enum {
     CVBS_STD_AUTO = 0,
     CVBS_STD_NTSC = 1,   /* 525i / 59.94 Hz, 15734.26 Hz H-rate, 3.579545 MHz chroma */
@@ -77,10 +83,72 @@ typedef struct {
     uint32_t fb[CVBS_OUT_W * CVBS_OUT_H_MAX];
     int      out_h;            /* 240 for NTSC, 288 for PAL */
 
+    /* Line placement across capture-window boundaries.
+     * A window starts mid-field, so lines decoded before its first V-sync cannot be
+     * addressed by row yet.  They are staged and placed backwards from that V-sync. */
+    int      line_unplaced;    /* 1 = current line has no known row yet */
+    int      resync;           /* 1 = accept the next H-sync edge at any phase */
+    int      stage_head;       /* next ring slot */
+    int      stage_n;          /* staged lines, 0 .. CVBS_STAGE_LINES */
+    int      stage_lost;       /* 1 = ring overflowed; discard the batch */
+    int      field_len_hint;   /* lines in the last complete field */
+    uint32_t stage[CVBS_STAGE_LINES * CVBS_OUT_W];
+
+    /* Precomputed per-standard / per-rate geometry.
+     * These used to be recomputed from sample_rate_hz on every sample or every
+     * line; they only change when the sample rate or the detected standard
+     * changes, so fm_cvbs_apply_std() refreshes them once. */
+    float    us_to_s;          /* sample_rate_hz * 1e-6 */
+    float    w_sc;             /* 2*pi*fsc/fs */
+    float    act_start;        /* first active-video sample, in samples */
+    float    step;             /* line_buf samples per output pixel */
+    float    sc_half_f;        /* 0.5*fs/fsc, fractional half-subcarrier */
+    int      sc_margin;
+    int      bp_s0, bp_s1;     /* back-porch window */
+    int      st_s0, st_s1;     /* sync-tip window */
+    int      cb0, cb1;         /* colour-burst window */
+    int      min_hsync_s;      /* >= 2.0 us sync run */
+    int      resync_run_s;     /* >= 3.5 us after V-sync */
+    int      vsync_s;          /* >= 13.5 us broad pulse */
+    float    line_limit;       /* nom_line_samples * 1.06 flywheel limit */
+    /* Envelope tracking and the sync slice threshold follow AGC/fading, which
+     * move far slower than the sample clock.  They are refreshed every 8th
+     * sample instead of on every sample. */
+    uint32_t env_tick;
+    float    sync_thr_cur;
+    /* cos/sin of the subcarrier LO at each output pixel position.  The pixel
+     * grid (act_start + x*step) is fixed for a given standard and rate, so the
+     * two transcendental approximations are hoisted out of the per-pixel loop. */
+    float    lo_cos[CVBS_OUT_W];
+    float    lo_sin[CVBS_OUT_W];
+    /* Per-pixel sample positions for a full-length line: idx/frac for the centre
+     * sample and for the two +/-half-subcarrier comb taps.  Removes three
+     * float->int conversions and the position multiply from every pixel; a short
+     * line falls back to the clamped scalar path. */
+    int      px_idx[CVBS_OUT_W];
+    float    px_frac[CVBS_OUT_W];
+    int      px_ip[CVBS_OUT_W];
+    float    px_fpf[CVBS_OUT_W];
+    int      px_in[CVBS_OUT_W];
+    float    px_fnf[CVBS_OUT_W];
+    int      px_min_len;       /* line_len below this uses the scalar path */
+    int      px_lo_ok;         /* 1 when the first pixel is past sc_margin */
+
+    /* Colour killer state (burst power vs measured back-porch noise) */
+    float    burst_cos;        /* latched burst reference, reused while in grace */
+    float    burst_sin;
+    float    colour_noise;     /* smoothed back-porch noise power, normalised */
+    float    chroma_gain;      /* current chroma gain (telemetry) */
+    int      colour_hold;      /* consecutive usable bursts, decays on a bad line */
+    int      pal_odd;          /* PAL: V is inverted on this line (burst swung +45) */
+
     /* Telemetry / lock diagnostics */
     uint32_t hsync_count;
     uint32_t vsync_count;
     uint32_t frames_completed;
+    uint32_t vbi_blanked;      /* vertical-interval lines drawn black */
+    uint32_t interp_rows;      /* rows rebuilt from neighbours at field end */
+    uint8_t  row_written[CVBS_OUT_H_MAX];  /* rows written in the current field */
     int      color_locked;
     float    last_burst_amp;
     float    est_snr_db;
@@ -88,6 +156,14 @@ typedef struct {
 
 /* Initialize demodulator state for a given sample rate (e.g. 15360000 or 7680000). */
 void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color);
+
+/* Select NTSC/PAL by hand, or return to auto-detect (CVBS_STD_AUTO). */
+void fm_cvbs_set_std(fm_cvbs_demod_t *d, cvbs_std_t std);
+
+/* Declare a discontinuity between capture windows (samples were not delivered).
+ * Lines decoded after this call are staged and placed from the next V-sync instead
+ * of being written to a guessed row.  Safe to call when already unplaced. */
+void fm_cvbs_reset_line(fm_cvbs_demod_t *d);
 
 /* Process interleaved signed 16-bit I/Q pairs (count = number of complex samples).
  * Returns number of complete video fields finished during this call. */
@@ -104,6 +180,13 @@ int fm_cvbs_process_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t c
 
 /* Convenience helper: scale active field (640 x out_h) into a target 640x360 ARGB canvas. */
 void fm_cvbs_blit_640x360(const fm_cvbs_demod_t *d, uint32_t *dst_argb, int dst_stride_px);
+
+#ifdef ODJI_FM_CVBS_TEST
+/* Host-test hook: render the current line_buf as one scanline.  Not built into the daemon. */
+void fm_cvbs_decode_line_test(fm_cvbs_demod_t *d);
+/* Host-test hook: run the field-end dropout repair. */
+void fm_cvbs_interp_test(fm_cvbs_demod_t *d);
+#endif
 
 #ifdef __cplusplus
 }

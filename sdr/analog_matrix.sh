@@ -6,8 +6,9 @@
 # reads analog.status; it does not touch the hook or stock firmware.
 #
 # Usage:
-#   ./sdr/analog_matrix.sh                 # N3, 5805 MHz, 4 s per cell
-#   ODJI_TARGET=g3 ./sdr/analog_matrix.sh  # G3, includes RX0/RX1/MIMO01/COMBINE
+#   ./sdr/analog_matrix.sh                 # N3, all 6 real N3 antenna choices
+#   ODJI_TARGET=g3 ./sdr/analog_matrix.sh  # G3, all 23 choices (4 singles + 6 pairs x 3 roles + auto)
+#   ODJI_ANT_FULL=1 ./sdr/analog_matrix.sh # also probe G3-only modes on N3 (fallback check)
 #   ODJI_FREQ=5658 ODJI_SECS=6 ./sdr/analog_matrix.sh
 #
 # Output: CSV (default /tmp/odji-analog-matrix.csv) + a printed table.
@@ -24,16 +25,38 @@ DIR="/data/local/tmp/odji"
 
 # AP8 last: it is the most CPU/AXI-sensitive route and can reset the AP.
 ROUTES="${ODJI_ROUTES:-host16 host16raw host8 raw}"
-ANTS="auto ant2 ant3 rx0 rx1 mimo div mimo01 combine"
-if [ "$TARGET" != "g3" ]; then
-    ANTS="auto ant2 ant3 mimo div combine"
+# Every capturable antenna choice.  xx = 01/02/03/12/13/23 are the six chain
+# pairs; MIMO captures both lanes, DIV selects the stronger, COMBINE sums them.
+ALL_ANTS="auto ant2 ant3 rx0 rx1 mimo div mimo01 combine div01 combine01 \
+mimo02 div02 combine02 mimo03 div03 combine03 \
+mimo12 div12 combine12 mimo13 div13 combine13"
+if [ "$TARGET" = "g3" ] || [ "${ODJI_ANT_FULL:-0}" = "1" ]; then
+    ANTS="${ODJI_ANTS:-$ALL_ANTS}"
+else
+    # N3 has only ANT2/ANT3, so these are all real N3 combinations.
+    ANTS="${ODJI_ANTS:-auto ant2 ant3 mimo div combine}"
 fi
 
 case "$FREQ" in *[!0-9]*) echo "ERROR: ODJI_FREQ must be numeric MHz" >&2; exit 2;; esac
 case "$SECS" in *[!0-9]*) echo "ERROR: ODJI_SECS must be numeric seconds" >&2; exit 2;; esac
 case "$TRIES" in *[!0-9]*) echo "ERROR: ODJI_MATCH_TRIES must be numeric" >&2; exit 2;; esac
 
-adb_sh() { $ADB shell "$@"; }
+ADB_WAIT="${ODJI_ADB_WAIT:-30}"
+
+# G3 occasionally re-enumerates its USB device while a pair mode is active.
+# Keep the matrix alive across that transient instead of failing the whole run.
+adb_sh() {
+    local i=0 out
+    while [ "$i" -lt "$ADB_WAIT" ]; do
+        if out="$($ADB shell "$@" 2>/dev/null)"; then
+            printf '%s\n' "$out"
+            return 0
+        fi
+        i=$((i + 1))
+        sleep 1
+    done
+    return 1
+}
 
 if ! adb_sh "ps -A 2>/dev/null | grep -q '[s]2_sdr_daemon'"; then
     echo "ERROR: s2_sdr_daemon is not running; start ./sdr/odji_analog_start.sh first" >&2

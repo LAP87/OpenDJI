@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <string.h>
 #include <assert.h>
+#include <unistd.h>
+#include <fcntl.h>
 
 #define ODJI_SDR_VIEW_TEST
 #include "sdr_view.c"
@@ -38,8 +40,62 @@ int main(void)
     assert(fb[899 * SV_FRAME_W + 1599] == 0xffaabbccu); /* bottom-right pixel */
     assert(fb[0] == 0u); /* outside area untouched */
 
+    /* --- canvas seqlock reader (producer writes in place) --- */
+    {
+        char path[] = "/tmp/odji_canvas_testXXXXXX";
+        int fd = mkstemp(path);
+        assert(fd >= 0);
+        unlink(path);
+
+        static sv_canvas_hdr_t hdr;
+        static uint32_t px[SV_CANVAS_W * SV_CANVAS_H];
+        static uint8_t buf[sizeof(sv_canvas_hdr_t) + sizeof(uint32_t) * SV_CANVAS_W * SV_CANVAS_H];
+
+        memset(&hdr, 0, sizeof hdr);
+        hdr.magic = SV_CANVAS_MAGIC;
+        hdr.w = SV_CANVAS_W;
+        hdr.h = SV_CANVAS_H;
+        hdr.mode = 1;
+        hdr.seq = 2;
+        hdr.reserved[0] = 1;              /* seqlock protocol */
+        for (size_t i = 0; i < sizeof(px) / sizeof(px[0]); i++) px[i] = 0xff000000u | (uint32_t)i;
+
+        assert(ftruncate(fd, (off_t)sizeof buf) == 0);
+        assert(pwrite(fd, &hdr, sizeof hdr, 0) == (ssize_t)sizeof hdr);
+        assert(pwrite(fd, px, sizeof px, (off_t)sizeof hdr) == (ssize_t)sizeof px);
+
+        assert(sv_read_canvas_fd(fd, buf, sizeof buf) == 0);
+        assert(((sv_canvas_hdr_t *)buf)->seq == 2);
+        assert(((uint32_t *)(buf + sizeof hdr))[123] == (0xff000000u | 123u));
+
+        /* odd seq = writer active -> reject */
+        hdr.seq = 3;
+        assert(pwrite(fd, &hdr, sizeof hdr, 0) == (ssize_t)sizeof hdr);
+        assert(sv_read_canvas_fd(fd, buf, sizeof buf) == -1);
+
+        /* legacy producer (reserved[0] != 1) may carry any seq */
+        hdr.reserved[0] = 0;
+        hdr.seq = 7;
+        assert(pwrite(fd, &hdr, sizeof hdr, 0) == (ssize_t)sizeof hdr);
+        assert(sv_read_canvas_fd(fd, buf, sizeof buf) == 0);
+
+        close(fd);
+    }
+
     free(src);
     free(fb);
+
+    /* --- surface snapshot comparison (DVR/gallery dmabuf churn) --- */
+    {
+        uint32_t *a[3] = { (uint32_t *)0x1000, (uint32_t *)0x2000, (uint32_t *)0x3000 };
+        uint32_t *b[3] = { (uint32_t *)0x1000, (uint32_t *)0x2000, (uint32_t *)0x3000 };
+        assert(sv_surfaces_differ(a, 3, b, 3) == 0);
+        b[1] = (uint32_t *)0x4000;
+        assert(sv_surfaces_differ(a, 3, b, 3) == 1);
+        assert(sv_surfaces_differ(a, 3, b, 2) == 1);
+        assert(sv_surfaces_differ(a, 0, b, 0) == 0);
+    }
+
     printf("sdr-view host test: PASS\n");
     return 0;
 }

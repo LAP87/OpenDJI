@@ -46,9 +46,21 @@ int main(void)
     odji_display_hook_set_pre_push(NULL);
 
     /* repush re-presents the captured arguments through the real function */
+    static unsigned char real_buf[64];
+    assert(duss_hal_display_push_frame((void *)0xEE, 6, real_buf) == 42);
     calls = 0;
     assert(odji_display_hook_repush() == 42);
     assert(calls == 1 && last_plane == 6 && last_h == (void *)0xEE);
+
+    /* a buffer the media player already unmapped must not be re-pushed */
+    assert(dh_addr_is_mapped(real_buf) == 1);
+    assert(dh_addr_is_mapped((void *)0x1) == 0);
+    assert(dh_addr_is_mapped(NULL) == 0);
+    g_last_buf = (void *)0x1;      /* simulate a freed dmabuf */
+    g_have_args = 1;
+    calls = 0;
+    assert(odji_display_hook_repush() == -1);
+    assert(calls == 0 && g_have_args == 0);
 
     printf("test_display_hook: OK\n");
     return 0;

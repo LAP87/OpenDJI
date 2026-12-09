@@ -15,6 +15,7 @@
  *   s2_usb3_ctl streamraw [hex_total] [ant_hex] [bw_dec] [tap_dec] [outfile|-]
  *   s2_usb3_ctl demods8 [hex_total] [ant_mask] [word] [outfile|-]
  *   s2_usb3_ctl ant [nf_hex] [n3|g3]
+ *   s2_usb3_ctl antsurvey [nf_hex] [n3|g3]
  *   s2_usb3_ctl restore
  *   s2_usb3_ctl bench [hex_bytes] [hex_addr]
  */
@@ -229,22 +230,59 @@ static u32 isqrt32_cli(u32 x)
 static u32 chain_rms_x10_cli(const u8 *raw, u32 nbytes, u32 word)
 {
     u32 npairs = nbytes / 8u;
-    if (npairs < 64u) return 0u;
-    u32 n = npairs > 8192u ? 8192u : npairs;
+    if (npairs < 256u) return 0u;
+    u32 n = npairs / 4u;
+    u32 start = npairs - n;
+    if (n == 0u) return 0u;
+    if (n > 8192u) n = 8192u;
     const short *s = (const short *)raw;
     s64 si = 0, sq = 0;
-    for (u32 k = 0; k < n; k++) {
+    for (u32 k = start; k < start + n; k++) {
         si += s[4u * k + word * 2u + 0u];
         sq += s[4u * k + word * 2u + 1u];
     }
     s64 mi = si / (s64)n, mq = sq / (s64)n;
     u64 e = 0;
-    for (u32 k = 0; k < n; k++) {
+    for (u32 k = start; k < start + n; k++) {
         s64 di = (s64)s[4u * k + word * 2u + 0u] - mi;
         s64 dq = (s64)s[4u * k + word * 2u + 1u] - mq;
         e += (u64)(di * di + dq * dq);
     }
     return isqrt32_cli((u32)((e * 100ULL) / n));
+}
+
+/* DC-removed per-lane powers and cross-lane dot product for a 2x2 capture. */
+static int pair_stats_cli(const u8 *raw, u32 nbytes,
+                          u64 *out_p0, u64 *out_p1, s64 *out_dot, int *out_sign)
+{
+    u32 npairs = nbytes / 8u;
+    if (npairs < 256u) return -1;
+    u32 n = npairs / 4u;
+    u32 start = npairs - n;
+    if (n == 0u) return -1;
+    if (n > 65536u) n = 65536u;
+    const short *s = (const short *)raw;
+    s64 s0i = 0, s0q = 0, s1i = 0, s1q = 0;
+    for (u32 k = start; k < start + n; k++) {
+        s0i += s[4u * k + 0u]; s0q += s[4u * k + 1u];
+        s1i += s[4u * k + 2u]; s1q += s[4u * k + 3u];
+    }
+    s64 m0i = s0i / (s64)n, m0q = s0q / (s64)n;
+    s64 m1i = s1i / (s64)n, m1q = s1q / (s64)n;
+    u64 e0 = 0, e1 = 0;
+    s64 dot = 0;
+    for (u32 k = start; k < start + n; k++) {
+        s64 di0 = (s64)s[4u * k + 0u] - m0i;
+        s64 dq0 = (s64)s[4u * k + 1u] - m0q;
+        s64 di1 = (s64)s[4u * k + 2u] - m1i;
+        s64 dq1 = (s64)s[4u * k + 3u] - m1q;
+        e0 += (u64)(di0 * di0 + dq0 * dq0);
+        e1 += (u64)(di1 * di1 + dq1 * dq1);
+        dot += di0 * di1 + dq0 * dq1;
+    }
+    *out_p0 = e0; *out_p1 = e1; *out_dot = dot;
+    *out_sign = dot < 0 ? -1 : 1;
+    return 0;
 }
 
 static int read_sys_str(const char *path, char *buf, size_t max)
@@ -398,8 +436,9 @@ static void print_rate(u64 bytes, u64 dt_us)
 int c_main(int argc, char **argv)
 {
     if (argc < 2) {
-        err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|restore|bench> ...\n"
+        err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|restore|bench> ...\n"
                 "  ant [nf_hex] [n3|g3]                 probe RXDFE chains (RMS)\n"
+                "  antsurvey [nf_hex] [n3|g3]           every chain + every pair, with correlation\n"
                 "  demods8 [total_hex] [ant_mask] [word] [out|-]  AP FM-S8 phase stream\n");
         return 2;
     }
@@ -706,12 +745,74 @@ int c_main(int argc, char **argv)
             if (rsp.len > sizeof(g_xfer_buf) ||
                 bulk_read_exact(fd, g_xfer_buf, rsp.len, 5000) != 0) { rc = 1; goto out; }
             u32 rms = chain_rms_x10_cli(g_xfer_buf, rsp.len, 0u);
-            u32 rms1 = chain_rms_x10_cli(g_xfer_buf, rsp.len, 1u);
-            if (rms1 > rms) rms = rms1;
             out_str("mask=0x"); out_hex32(masks[i]); out_str(" rms="); out_u64(rms); out_str("\n");
             if (rms > best_rms) { best_rms = rms; best = masks[i]; }
         }
         out_str("BEST mask=0x"); out_hex32(best); out_str(" rms="); out_u64(best_rms); out_str("\n");
+    } else if (streq(op, "antsurvey")) {
+        /* antsurvey [nf_hex] [n3|g3] — every single chain + every 2-chain pair. */
+        u32 nf = (argc >= 3) ? parse_hex(argv[2]) : 0u;
+        int g3 = (argc >= 4) ? (argv[3][0] == 'g' || argv[3][0] == 'G') : 0;
+        struct odji_rsp rsp;
+        if (nf) {
+            if (send_cmd_hdr(fd, CMD_SET_BW, 4u, 0, 0, 0, &rsp, 3000) != 0) { rc = 1; goto out; }
+            if (rsp.len) bulk_read_exact(fd, g_xfer_buf, rsp.len, 3000);
+            if (send_cmd_hdr(fd, CMD_TUNE_5G, nf, 0, 0, 0, &rsp, 3000) != 0) { rc = 1; goto out; }
+            if (rsp.len) bulk_read_exact(fd, g_xfer_buf, rsp.len, 3000);
+        }
+        static const u32 n3single[] = { 0x04u, 0x08u };
+        static const u32 g3single[] = { 0x01u, 0x02u, 0x04u, 0x08u };
+        static const u32 n3pair[] = { 0x0cu };
+        static const u32 g3pair[] = { 0x03u, 0x05u, 0x09u, 0x06u, 0x0au, 0x0cu };
+        const u32 *single = g3 ? g3single : n3single;
+        const u32 *pair   = g3 ? g3pair : n3pair;
+        int ns = g3 ? 4 : 2, np = g3 ? 6 : 1;
+        out_str("ANTSURVEY target="); out_str(g3 ? "g3" : "n3"); out_str("\n");
+        for (int pass = 0; pass < 2; pass++) {
+            int cnt = pass ? np : ns;
+            const u32 *list = pass ? pair : single;
+            for (int i = 0; i < cnt; i++) {
+                u32 best0 = 0, best1 = 0, best_max = 0;
+                s64 best_corr = 0, best_sign = 0;
+                for (int tries = 0; tries < 3; tries++) {
+                    if (send_cmd_hdr(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x0003c000u,
+                                     list[i], 0xffffu, &rsp, 4000) != 0) break;
+                    if (rsp.len > sizeof(g_xfer_buf) ||
+                        bulk_read_exact(fd, g_xfer_buf, rsp.len, 5000) != 0) { rc = 1; goto out; }
+                    u32 r0 = chain_rms_x10_cli(g_xfer_buf, rsp.len, 0u);
+                    u32 r1 = pass ? chain_rms_x10_cli(g_xfer_buf, rsp.len, 1u) : 0u;
+                    s64 corr = 0, sign = 0;
+                    if (pass) {
+                        u64 p0 = 0, p1 = 0; s64 dot = 0; int sgn = 1;
+                        if (pair_stats_cli(g_xfer_buf, rsp.len, &p0, &p1, &dot, &sgn) == 0 && p0 && p1) {
+                            int sh = 0;
+                            while (((p0 >> sh) > 0xffffffffULL) || ((p1 >> sh) > 0xffffffffULL)) sh++;
+                            u32 q0 = isqrt32_cli((u32)(p0 >> sh));
+                            u32 q1 = isqrt32_cli((u32)(p1 >> sh));
+                            u64 den = (u64)q0 * (u64)q1;
+                            corr = den ? ((dot >> sh) * 1000) / (s64)den : 0;
+                            if (corr > 1000) corr = 1000;
+                            if (corr < -1000) corr = -1000;
+                            sign = sgn;
+                        }
+                    }
+                    u32 rmax = r1 > r0 ? r1 : r0;
+                    if (rmax >= best_max) {
+                        best_max = rmax; best0 = r0; best1 = r1;
+                        best_corr = corr; best_sign = sign;
+                    }
+                }
+                out_str("mask=0x"); out_hex32(list[i]);
+                out_str(pass ? " pair" : " single");
+                out_str(" rms0="); out_u64(best0);
+                out_str(" rms1="); out_u64(best1);
+                if (pass) {
+                    out_str(" corr="); out_s64(best_corr);
+                    out_str(" sign="); out_s64(best_sign);
+                }
+                out_str("\n");
+            }
+        }
     } else if (streq(op, "demods8")) {
         /* demods8 [total_hex] [ant_mask] [word] [outfile|-] — AP FM-S8 phase stream */
         u32 total = (argc >= 3) ? parse_hex(argv[2]) : 0x00040000u;

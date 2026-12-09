@@ -120,7 +120,8 @@ typedef struct {
     int screen_bright;  /* hardware backlight 0..100 (100 = stock 1453) */
     int aspect;        /* 0 4:3, 1 16:9, 2 ZOOM */
     int mirror, flip;
-    int antenna;       /* 0 AUTO, 1 ANT2, 2 ANT3, 3 RX0, 4 RX1, 5 MIMO, 6 DIV */
+    int antenna;       /* 0 AUTO, 1 ANT2, 2 ANT3, 3 RX0, 4 RX1, 5 MIMO, 6 DIV,
+                        * 7 MIMO01, 8 COMBINE, 9..22 every other pair/role */
     int route;         /* 0 HOST16, 1 HOST8, 2 AP8, 3 RAW */
     int gain;          /* 0 AUTO, 1..10 */
     int preset_slot;   /* 0..2 */
@@ -657,7 +658,7 @@ void am_settings_parse(const char *text, am_settings_t *s)
     s->aspect = am_clampi(s->aspect, 0, 2);
     s->mirror = am_clampi(s->mirror, 0, 1);
     s->flip = am_clampi(s->flip, 0, 1);
-    s->antenna = am_clampi(s->antenna, 0, 8);
+    s->antenna = am_clampi(s->antenna, 0, 22);
     s->route = am_clampi(s->route, 0, 4);
     s->gain = am_clampi(s->gain, 0, 10);
     s->preset_slot = am_clampi(s->preset_slot, 0, 2);
@@ -956,7 +957,7 @@ static am_rowdesc_t am_row_desc(int id)
     case R_PRESET_SAVE: return (am_rowdesc_t){"SAVE PRESET", "Keep the picture settings in the chosen slot.", 1};
     case R_PRESET_LOAD: return (am_rowdesc_t){"LOAD PRESET", "Restore the picture settings from the slot.", 1};
     case R_RESET: return (am_rowdesc_t){"RESET PICTURE", "Put the picture settings back to defaults.", 1};
-    case R_ANTENNA: return (am_rowdesc_t){"ANTENNA", "AUTO scans all chains; ANT2/ANT3/RX0/RX1 fix one (RX0/RX1 = G3); MIMO captures both; DIV picks the stronger per frame.", 0};
+    case R_ANTENNA: return (am_rowdesc_t){"ANTENNA", "AUTO scans all chains; ANT2/ANT3/RX0/RX1 fix one (RX0/RX1 = G3). Every 2-chain pair is available as MIMOxx (capture both), DIVxx (pick the stronger lane) and COMBINExx (phase-aligned sum); xx = 01/02/03/12/13/23.", 0};
     case R_ROUTE: return (am_rowdesc_t){"DEMOD ROUTE", "HOST16 = raw I/Q to E3T, HOST8 = int8 I/Q, AP8 = on-AP FM-S8, RAW = capture only.", 0};
     case R_GAIN: return (am_rowdesc_t){"GAIN", "AUTO, or 1-10 for very close transmitters.", 0};
     case R_BANNER: return (am_rowdesc_t){"BANNER", "OFF, BRIEF (4 s after a change) or ALWAYS.", 0};
@@ -1168,7 +1169,15 @@ static int am_row_value(int id, const am_settings_t *s, const am_status_t *st,
     case R_PRESET_LOAD: snprintf(buf, n, "LOAD"); return 0;
     case R_RESET: snprintf(buf, n, "RESET"); return 0;
     case R_ANTENNA: {
-        const char *v[] = {"AUTO", "ANT2", "ANT3", "RX0", "RX1", "MIMO", "DIV", "MIMO01", "COMBINE"};
+        const char *v[] = {
+            "AUTO", "ANT2", "ANT3", "RX0", "RX1",
+            "MIMO", "DIV", "MIMO01", "COMBINE",
+            "DIV01", "COMBINE01",
+            "MIMO02", "DIV02", "COMBINE02",
+            "MIMO03", "DIV03", "COMBINE03",
+            "MIMO12", "DIV12", "COMBINE12",
+            "MIMO13", "DIV13", "COMBINE13"
+        };
         snprintf(buf, n, "%s", v[s->antenna]);
         return 0;
     }
@@ -1753,7 +1762,7 @@ static int am_change(int id, am_settings_t *s, int dir, int theme_count)
     case R_MIRROR: s->mirror ^= 1; return 1;
     case R_FLIP: s->flip ^= 1; return 1;
     case R_PRESET_SLOT: s->preset_slot = (s->preset_slot + dir + 3) % 3; return 1;
-    case R_ANTENNA: s->antenna = (s->antenna + dir + 9) % 9; return 1;
+    case R_ANTENNA: s->antenna = (s->antenna + dir + 23) % 23; return 1;
     case R_ROUTE: s->route = (s->route + dir + 5) % 5; return 1;
     case R_GAIN:
         if (s->gain == 0) s->gain = dir > 0 ? 1 : 10;
