@@ -88,3 +88,16 @@ swapping an 18-byte `DT_NEEDED` string inside `/vendor/lib64/gps.default.so` so 
   subscription). Also note: on-device `toybox grep -a` on binaries **under-reports** (it
   returned 0 for strings that exist — `gui_user_status`, `duss_ps` in the pulled G3
   `dji_sys`); string checks on firmware binaries must run on the host.
+- Auto power-OFF (second idle stage, observed live overnight 2026-12-08→09: inactivity
+  beep, then the unit fully powered off — it also explains a unit "vanishing" from the
+  USB bus). Path: dji_sys charger/RTC state machine (`ac103_rtc_state_change`,
+  `ac103_enable_rtc_timer` — hardware RTC timer "system_rtc_timer", 60 min re-arm in
+  active/charging states, 5 s grace elsewhere) → `ac103_enable_shutdown_lock` +
+  `ac103_shutdown` thread → `property_set("dji_sys.shutdown", ...)`. **Built-in opt-out:**
+  `ac103_shutdown` first calls `duss_access_file("/data/sysmode/ac103_disable_shutdown")`
+  and returns early when the file exists — same for `ac103_enable_shutdown_lock`. Both
+  call sites are the only ones, so manual power-off is unaffected. The marker persists
+  in `/data` across reboots. Strings confirmed in the G3 fw 1400 `dji_sys`
+  (`ac103_disable_shutdown` ×1, `dji_sys.shutdown` ×3). `keep_awake.sh` arms the marker
+  + holds `otg_state`, covering both idle stages. The beep itself is played upstream
+  (GUI/MCU) and still occurs; only the power-off act is neutralized.
