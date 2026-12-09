@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
-# odji-mobile.sh — OpenDJI client for a phone (Termux) acting as the USB host.
+# odji-mobile.sh — OpenDJI client for a portable Linux host (Orange Pi 5).
 #
 # The whole OpenDJI runtime already lives ON the goggles (s2_sdr_daemon,
-# s2_usb3_ctl, mods): the host is only a keyboard/screen. A phone with adb
-# therefore gets the same control as the PC — including bringup, mod booting
-# and root — with nothing compiled for the phone itself.
+# s2_usb3_ctl, mods): the host is only a keyboard/screen. Any Linux box with
+# adb therefore gets the same control as the PC — including bringup, mod
+# booting and root — with nothing compiled for the host itself.
 #
-# Setup on the phone (OnePlus 5 / OP5, Termux):
-#   pkg update && pkg install android-tools git bash python3
-#   git clone https://github.com/LAP87/OpenDJI.git   # over WiFi, once
-#   cd OpenDJI && chmod +x tools/odji-mobile.sh
-#   tools/odji-mobile.sh init       # first connect: accept the RSA prompt
-#                                   # on the goggles' screen if one appears
+# Setup on the Pi (Armbian/Debian, RK3588S):
+#   sudo apt install adb git python3
+#   # udev: allow non-root USB access to the goggles' 2ca3 devices
+#   sudo tee /etc/udev/rules.d/51-opendji.rules <<'EOF'
+#   SUBSYSTEM=="usb", ATTRS{idVendor}=="2ca3", MODE="0666"
+#   EOF
+#   sudo udevadm control --reload && sudo udevadm trigger
+#   git clone https://github.com/LAP87/OpenDJI.git && cd OpenDJI
+#
+# The same flow also runs under Termux on an Android phone (pkg install
+# android-tools git bash python3; skip the udev step, Termux grants USB to
+# the adb client itself).
 #
 # Usage:
 #   tools/odji-mobile.sh init        # preflight: device, product, uid

@@ -1,18 +1,16 @@
-# Mobile OTG / AOA — phone as the OpenDJI host (OP5 first pass, 2026-12-09)
+# Mobile OTG — Orange Pi 5 as the OpenDJI field host (2026-12-09)
 
-Question: what can a phone do for OpenDJI "on the go"? Answer per tier, with
-what is already proven vs what needs the OP5 in hand.
+Question: what can a portable Linux box do for OpenDJI "on the go"? Scope
+here = the Orange Pi 5 (OP5, Rockchip RK3588S, Armbian/Debian, aarch64).
 
-## 0. Framing: AOA is the wrong protocol (phone = host)
+## 0. Framing: AOA is the wrong protocol (host = host)
 
 AOA (Android Open Accessory) is for the case where the *phone is the USB
-device* and an external accessory talks to it. Here the phone is the **USB
-host** (OTG) and the goggles are the device — so plain USB host semantics
-apply: the phone sees the goggles' gadget composition and, like the PC,
-either uses **adb** (client → goggles' adbd) or opens vendor interfaces
-directly with Android's `UsbManager` (no root needed on the phone for that).
-AOA only becomes relevant if we ever want the goggles to control the phone —
-not a use case.
+device* and an external accessory talks to it. Here the OP5 is the **USB
+host** and the goggles are the device — plain USB host semantics apply, and
+since the OP5 runs real Linux, the host side is byte-for-byte the same
+setup as the PC: `adb` client → goggles' adbd, plus our bash/python
+scripts unchanged. AOA is not applicable at any layer.
 
 ## 1. Composition facts (from firmware, host-verified)
 
@@ -22,87 +20,93 @@ not a use case.
 - `/dev/ttyGS0` (the ACM function) is a **duss ROUTE channel**:
   `sys_route_control_ttygs0_channel` (dji_sys, N3 decomp 47100) toggles it
   via `duss_event_control_rt_byname(..., "/dev/ttyGS0", on)`; the USB bulk
-  slave path sits next to it (`sys_route_control_bulk_slave_channel`). This
-  is the transport DJI Assistant 2 speaks — and the same duss
-  event/ps layer we mapped for `gui_user_status`.
-- There is **no getty/duss_shell on ttyGS0** in dji_sys (0 hits) — the ACM
-  is a binary ROUTE mux, not a console. A raw serial terminal will see
-  framing bytes, not a shell prompt.
+  slave path sits next to it (`sys_route_control_bulk_slave_channel`).
+  This is the transport DJI Assistant 2 speaks — the same duss
+  event/ps layer that carries `gui_user_status`.
+- There is **no getty/duss_shell on ttyGS0** (0 hits) — the ACM is a
+  binary ROUTE mux, not a console. A raw serial terminal sees framing
+  bytes, not a shell prompt.
 
-## 2. Tier 1 — Termux + adb (no phone root): everything, today
+## 2. Tier 1 — full Linux host: everything, zero porting
 
-The OpenDJI runtime already runs **on the goggles**; the host only needs
-adb + bash. Termux (`pkg install android-tools git bash python3`) plus a
-WiFi `git clone` gives the full workflow:
+The OpenDJI runtime already runs **on the goggles**; the host needs only
+adb + bash + python3:
 
+- `sudo apt install adb git python3` + the `2ca3` udev rule
+  (`SUBSYSTEM=="usb", ATTRS{idVendor}=="2ca3", MODE="0666"`).
 - `tools/odji-mobile.sh` (this branch) wraps: preflight, full bringup
   (`start`), daemon-only (`resume`), status, keep-awake deploy, log tail,
-  stop/stock-restore.
+  stop/stock-restore. Same env knobs as the PC (`ODJI_TARGET`, `ODJI_ANT`,
+  `ODJI_ROUTE`, `ADB`).
 - Mod booting = what `odji_analog_start.sh` already does (push mods +
-  basename preload list + restart the UI service) — from the phone that is
-  just another `adb` invocation, no phone root involved.
-- Root acquisition: the perma-root arming (`sys_perf` hooks) is driven via
-  adb shell commands, so a phone can re-arm on a fresh unit; on an already
-  armed unit adb-root comes up by itself.
-- adb auth: goggles' adbd may pop its RSA prompt **on the goggles' screen**
-  (accept with the goggles' buttons) — or none if `ro.adb.secure=0`.
-  Test on the OP5 first connect.
-- OP5 = aarch64 + USB 3.1 gen1: if we ever need host-side SDR tooling on
-  the phone (iq_inspect, capture pulls), Termux clang/python cover it.
+  basename preload list + restart the UI service). Root acquisition =
+  perma-root arming via adb shell (`sys_perf` hooks) — a field unit can be
+  rooted from the Pi; an armed unit boots with adb-root by itself.
+- adb auth: goggles' adbd may pop its RSA prompt **on the goggles'
+  screen** (accept with the goggles' buttons) — or none if
+  `ro.adb.secure=0`. Test on first connect.
+- USB plug into the OP5's **USB 3.0 Type-A** port (the Type-C is
+  OTG/device-oriented): full USB3 for IQ pulls.
 
-## 3. Tier 2 — wireless: adb over the goggles' WiFi
+## 3. The RK3588S bonus — a portable realtime decode rig (gap 3)
+
+The OP5 is not just a terminal: 4× Cortex-A76 + NEON. The host reference
+decoder hits `242 fps @ 25.02 dB` PSNR on x86; the on-device G3 scalar
+loop is ~8× realtime-slow (`~160 ms` CPU/field vs the 20 ms PAL field).
+An A76 is roughly a few× below the x86 host per core, but with the NEON
+phase pipeline (L1P FIR trick: video-LPF alpha 0.693 → 4-tap FIR <1% err;
+sync-LPF alpha 0.168 → decimated) the ffmpeg-free scalar+NEON decoder
+plausibly lands at or above 50 fields/s **on the Pi**. That turns the
+rig into: goggles + OP5 + battery bank = standalone analog receiver with
+capture-to-disk — no laptop. Cross-compile target for `build.sh`
+(aarch64) already exists; only the decoder binary needs to run host-side
+(its IQ source = the goggles' USB3 gadget, or a disk pull).
+
+Open item: measure the scalar+NEON demod on the Pi (bench_demod) before
+promising realtime — the 8× gap is against the G3, not the x86 host.
+
+## 4. Tier 2 — wireless: adb over the goggles' WiFi
 
 `dji_network` runs on the goggles. With root: `setprop
-service.adb.tcp.port 5555 && stop adbd && start adbd` (or the
-`persist.adb.tcp.port` equivalent) → phone joins the goggles' hotspot (or
-both on one hotspot) → `adb connect <ip>:5555`. Cable-less control in the
-field. Untested — needs one session with the goggles on this host or the
-phone. Watch out: WiFi scan paths and the SDR RX share the 5 GHz band;
-streaming video while on the hotspot may see noise (the same WiFi-bleed
-trap documented in rxdfe-and-iq-streaming.md).
+service.adb.tcp.port 5555 && stop adbd && start adbd` → any host
+(including the OP5 over wlan) does `adb connect <ip>:5555`. Cable-less
+control in the field. Untested. Caveat: WiFi and the SDR RX share the
+5 GHz band — streaming over the hotspot while receiving may hit the
+same WiFi-bleed trap documented in rxdfe-and-iq-streaming.md.
 
-## 4. Tier 3 — true accessory client (deep-dive, no adb)
+## 5. Tier 3 — future: speak duss ROUTE directly
 
-An APK with `UsbManager` can claim the goggles' bulk/ACM interfaces with
-zero phone root. To *do* something useful it must speak the **duss ROUTE**
-framing (the same layer that carries duss_event/ps — `gui_user_status`
-rides it). Open items before an APK makes sense:
+A host-side binary (or app on an unrooted Android) could claim the
+goggles' bulk/ACM interfaces and speak the **duss ROUTE** framing — the
+layer DJI Assistant 2 uses. Open items: ROUTE message framing (header,
+channel ids, checksum — from `sys_route_control_*` + the duss transport
+lib, needs a full G3 lib64 pull + decomp), which channels are usable
+externally, and whether the layer authenticates. Heavy; only worth it if
+adb is unavailable.
 
-1. ROUTE message framing (header, channel ids, checksum) — from
-   `sys_route_control_*` + the duss transport lib (needs lib pull +
-   decomp; the G3 lib64 pull is only partial).
-2. Which channels are usable externally (Assistant 2 talks to some —
-   the analog SDR channel we use is ours, on-device only).
-3. Whether the duss layer would authenticate (DJI Assistant pairs/keys?).
+## 6. Power notes (OP5 as host)
 
-Verdict: real but heavy. ADB-from-Termux (Tier 1) already delivers 95% of
-the field workflow; Tier 3 is only worth it if adb is unavailable.
-
-## 5. Power notes (OP5 as host)
-
-- The goggles run from their own battery; USB is data + slow charge at
-  best. OTG supplies 5 V ≈ 1.5 A (no QC in OTG mode): enough for data,
-  marginal as a charger while the display+RF run.
-- Expect the OP5's own battery to drain as the host. Sessions = hours, not
-  all-day, without a power bank (bank on the phone's USB-C = keeps OTG
-  alive).
+- The goggles run from their own battery; USB is data (+ slow charge at
+  best). The OP5 needs its own PSU in the lab; in the field a PD
+  powerbank (9 V PD → 5 V) feeds it.
 - With `keep_awake.sh` armed (marker + otg_state hold) the link survives
   idle; the inactivity beep may still sound, but no suspend and no auto
   power-off.
 
-## 6. OP5 checklist (run on the phone, paste back)
+## 7. OP5 checklist (paste back outputs)
 
 ```
-pkg update; pkg install android-tools git bash python3
-adb devices          # accept any USB/rsa prompt on goggles screen
-adb shell getprop ro.product.device   # expect e3t_zv902 (G3) / e3t_zv300 (N3)
+sudo apt install adb git python3
+# udev rule per above, then:
+adb devices                       # expect 2ca3 gadget / goggles serial
+adb shell getprop ro.product.device   # e3t_zv902 (G3) / e3t_zv300 (N3)
 adb root && adb shell id              # uid=0?
 tools/odji-mobile.sh init
-tools/odji-mobile.sh start            # full bringup + B8/ant3 defaults
+tools/odji-mobile.sh start            # full bringup, ODJI_ANT=ant3 default
 tools/odji-mobile.sh keepawake
+sdr/bench.sh                          # optional: decode baseline on the Pi
 ```
 
-Open risks: Termux adb vs the goggles' ffs.adb function (adbd restarts via
-`adb root` = seen working from the PC, should be identical); OTG power
-brownout during bringup (if the unit reboots mid-bringup, power the phone
-from a bank and retry).
+Open risks: RK3588S USB3 host + the goggles' ffs.adb function (worked
+from the x86 Linux host — same kernel driver family on the Pi); power
+brownout during bringup if the Pi is powerbank-fed (use a 5 V/3 A+ bank).
