@@ -29,7 +29,11 @@ is closed rather than partially merged — we cannot verify the boundary of a fr
 
    ```sh
    python3 -m unittest discover -s mods/tests -p 'test_odji_ctl.py'
+   for app in ant-heatmap ant-compass rf-motion blackbox-viewer; do
+       python3 -m unittest discover -s "apps/$app" -p 'test_*.py'
+   done
    cd sdr && gcc -O2 -Wall analog_routes.c test_analog_routes.c -o /tmp/t && /tmp/t
+   cd sdr && gcc -O2 -Wall test_video_state.c -o /tmp/tv && /tmp/tv
    ```
 
    CI runs the same commands; a required `test` check must be green.

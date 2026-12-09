@@ -1,0 +1,19 @@
+ODJI antenna heatmap   target=g3  route=host16
+mode=mimo  role=mimo  mask=0x000c  signal=-90 dBm  hsync=86  cvbs=0  frames=264
+
+CHAINS  (single-chain RMS x10)
+  RX0   0x0001  ##############  13526
+  RX1   0x0002  ..............    130
+  ANT2  0x0004  #.............   1029
+  ANT3  0x0008  ..............     28
+
+PAIRS  (2-chain capture, last survey)
+  MASK   CHAINS        RMS0  RMS1   CORR SIGN  VERDICT
+  0x0003 RX0+RX1        513   134   -702    -  anti-phase
+  0x0005 RX0+ANT2     15378 15883   -324    -  partial, strong
+  0x0006 RX1+ANT2        88   545   +221    +  partial, strong
+  0x0009 RX0+ANT3       614   258    -72    -  partial, strong
+  0x000a RX1+ANT3        68    35   +161    +  noise
+  0x000c ANT2+ANT3     1154   315   +370    +  partial, strong
+
+BEST  chain=0x0001 RX0 (13526)   pair=0x0005 RX0+ANT2 (corr -324)

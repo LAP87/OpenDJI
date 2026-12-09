@@ -87,6 +87,17 @@ Frequency formula: `f_MHz = 5470.5 + (nf - 0x08ec)` for `nf in [0x08ec, 0x0adf]`
 > - **Never read/write `0x710xxxxx` (L1C ITCM) via AP hook at runtime** — causes AP hardfault and watchdog reset to stock. Only patch L1C ITCM from LK.
 > - **Do not write out-of-band NF** (e.g. `0x09a8` without Band 4 expansion, or `0x040a`) into `g_link_ctx` scan slots — triggers an L1C assert and resets to stock.
 > - **`CMD_SET_BW` restricts `bw` to `{4, 5}` (`10 MHz` / `20 MHz`):** Calling `CMD_SET_BW` with `bw=3` during idle scan triggered a subsequent Sparrow2 USB timeout/reset on G3; `CMD_RESTORE_DIGITAL` (`cmd=14`) safely restores stock scan slots for the compiled target (`0x7125331c..28` on N3, `0x71286ab0..c8` on G3).
+> - **20 MHz follow-up (tinkerglass `feat/analog-20mhz-4ant`, G3 `01.00.1600`):** the O4 search
+>   computes a receiver count that comes out as two at `bw=5`; replacing the call at
+>   `0x7302f8a8` (`0xfe1ff7fb` → `0xbf004608`) keeps all four chains on. The ring is
+>   `122,880 B` per 1 ms subframe at `bw=4` and twice that at `bw=5` (measured `122.1` and
+>   `244.2 MB/s`), so an 8-subframe ring laps in `4 ms` at 20 MHz. The 20 MHz decoder path
+>   averages sample pairs before taking every second and adds a one-sample click filter
+>   (from OpenDJI PR #15). Not in OpenDJI's daemon yet; the receiver-count swap is a prototype and was kept out of the daemon.
+> - **N3 `fw 0900` live 20 MHz check (2026-12-09):** `bw=5` + `iq` returned `1,966,080 B` in
+>   `615.7 ms` (`3.04 MB/s`) and a following `streamraw` failed (`bulk IN -108`), leaving the
+>   hook unresponsive until a re-bringup. 20 MHz is not stable on N3 with this hook; use
+>   `bw=4` there.
 > - **Bandwidth vs CPU streaming:** Optimized `CMD_IQ_STREAM_I8` (`64 KiB` bursts, `HOOK_RAM 256 KiB`) achieves `6.01 MB/s` (`decim=2`) and `8.23 MB/s` (`decim=1`, `4.12 MSPS` complex int8), capped by uncached Cortex-M7 AXI reads. `CMD_IQ_STREAM_RAW` (`cmd=13`) uses zero-copy DMA (`25–27 MB/s` bus class).
 
 ---
