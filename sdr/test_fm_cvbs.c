@@ -749,8 +749,26 @@ int main(int argc, char **argv)
                 ref_pal[y * 640 + x] = ref_img[((y * 240) / 288) * 640 + x];
 
         uint32_t nsamp = 0;
+        /* PAL test image for an external TX / offline decoder:
+         *   ODJI_DUMP_PAL_CVBS=<path>  composite baseband, int16 @ 15.36 MSPS
+         *   ODJI_DUMP_PAL_IQ16=<path>  FM I/Q as [I,Q,0,0] int16 (same as NTSC dump)
+         */
+        const char *dump_pal_cvbs = getenv("ODJI_DUMP_PAL_CVBS");
+        if (dump_pal_cvbs) g_cvbs_dump = fopen(dump_pal_cvbs, "wb");
         int16_t *iq = synthesize_pal_fm_iq(ref_pal, 15360000u, 4, 25.0f, 120000.0f,
                                            4000000.0f, 1, &nsamp);
+        if (g_cvbs_dump) { fclose(g_cvbs_dump); g_cvbs_dump = NULL; }
+        const char *dump_pal_iq = getenv("ODJI_DUMP_PAL_IQ16");
+        if (dump_pal_iq) {
+            FILE *df = fopen(dump_pal_iq, "wb");
+            if (df) {
+                for (uint32_t k = 0; k < nsamp; k++) {
+                    int16_t w[4] = { iq[2u * k], iq[2u * k + 1u], 0, 0 };
+                    fwrite(w, sizeof(int16_t), 4, df);
+                }
+                fclose(df);
+            }
+        }
         fm_cvbs_demod_t d;
         fm_cvbs_init(&d, 15360000u, 1);
         int fields = fm_cvbs_process_i16(&d, iq, nsamp);
@@ -881,6 +899,56 @@ int main(int argc, char **argv)
         if (fields < 2 || d.detected_std != CVBS_STD_NTSC || d.out_h != 240 ||
             d.hsync_count < 600 || psnr < 22.0) {
             fprintf(stderr, "FAIL TEST16\n");
+            failures++;
+        }
+        free(iq);
+    }
+
+    /* Test 17: PAL vertical calibration.  A smooth reference cannot see a
+     * one-row shift (TEST12 passes at 26.4 dB either way).  Use a step at row
+     * 144 plus a single white marker row at 200 and require shift 0. */
+    {
+        static uint32_t ref_step[640 * 288];
+        for (int y = 0; y < 288; y++) {
+            int g = (y < 144) ? 40 : 220;
+            if (y == 200) g = 255;
+            for (int x = 0; x < 640; x++)
+                ref_step[y * 640 + x] = 0xff000000u | ((uint32_t)g << 16) |
+                                        ((uint32_t)g << 8) | (uint32_t)g;
+        }
+        uint32_t nsamp = 0;
+        int16_t *iq = synthesize_pal_fm_iq(ref_step, 15360000u, 4, 25.0f, 0.0f,
+                                           4000000.0f, 1, &nsamp);
+        fm_cvbs_demod_t d;
+        fm_cvbs_init(&d, 15360000u, 1);
+        int fields = fm_cvbs_process_i16(&d, iq, nsamp);
+        double rowmean[288];
+        for (int y = 0; y < 288; y++) {
+            double sum = 0.0;
+            for (int x = 0; x < 640; x++)
+                sum += (double)((d.fb[y * 640 + x] >> 16) & 0xffu);
+            rowmean[y] = sum / 640.0;
+        }
+        int best = 0;
+        double bestmse = 1e18;
+        for (int sh = -6; sh <= 6; sh++) {
+            double mse = 0.0;
+            int n = 0;
+            for (int y = 10; y < 278; y++) {
+                int ry = y + sh;
+                if (ry < 0 || ry >= 288) continue;
+                double want = (ry < 144) ? 40.0 : (ry == 200 ? 255.0 : 220.0);
+                double diff = rowmean[y] - want;
+                mse += diff * diff;
+                n++;
+            }
+            mse /= (n ? n : 1);
+            if (mse < bestmse) { bestmse = mse; best = sh; }
+        }
+        printf("TEST17 PAL VERTICAL STEP:            fields=%d std=%d shift=%+d mse=%.1f\n",
+               fields, (int)d.detected_std, best, bestmse);
+        if (fields < 3 || d.detected_std != CVBS_STD_PAL || best != 0) {
+            fprintf(stderr, "FAIL TEST17 vertical shift %+d\n", best);
             failures++;
         }
         free(iq);

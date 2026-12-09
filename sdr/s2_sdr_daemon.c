@@ -1029,6 +1029,46 @@ static void gate_scan_tick(int fd)
                           g_gate_buf, (size_t)(g_gate_pos - g_gate_buf));
 }
 
+/* ---- slot-watch: L1C2 per-slot receive-window counters ---------------------
+ * The 507 ms cycle is suspected to be 50 air frames counted by the L1C2 slot
+ * scheduler (`cmp #50` at 0x7302a2c2).  Sample slot 0's f18/f1a, the status
+ * halfword at 0x2000006e and the mode byte at 0x200070a0 once per analog loop
+ * so a ~101 ms / ~506 ms wrap is visible.  Read-only. */
+static u32  g_slot_left = 0u;
+static u64  g_slot_t0 = 0u;
+static char g_slot_buf[32768];
+static char *g_slot_pos = g_slot_buf;
+
+static void slot_watch_start(u32 n)
+{
+    if (n == 0u) n = 300u;
+    if (n > 600u) n = 600u;
+    g_slot_left = n;
+    g_slot_t0 = now_us();
+    g_slot_pos = g_slot_buf;
+    g_slot_pos = buf_str(g_slot_pos, "# t_ms f18 f1a status mode\n");
+}
+
+static void slot_watch_tick(int fd)
+{
+    if (g_slot_left == 0u) return;
+    u32 f18f1a = 0u, st = 0u, mode = 0u;
+    s2_r32(fd, 0x2004c3a0u, &f18f1a);   /* slot 0: f18 (u16), f1a (u16) */
+    s2_r32(fd, 0x2000006cu, &st);       /* 0x2000006e is the high half */
+    s2_r32(fd, 0x200070a0u, &mode);
+    char *p = g_slot_pos;
+    p = buf_u64(p, (now_us() - g_slot_t0) / 1000u);
+    p = buf_str(p, " "); p = buf_u64(p, f18f1a & 0xffffu);
+    p = buf_str(p, " "); p = buf_u64(p, (f18f1a >> 16) & 0xffffu);
+    p = buf_str(p, " "); p = buf_u64(p, (st >> 16) & 0xffffu);
+    p = buf_str(p, " "); p = buf_u64(p, mode & 0xffu);
+    p = buf_str(p, "\n");
+    g_slot_pos = p;
+    if (--g_slot_left == 0u)
+        write_file_atomic(ODJI_DIR "/slot-watch.tmp", ODJI_DIR "/slot-watch.txt",
+                          g_slot_buf, (size_t)(g_slot_pos - g_slot_buf));
+}
+
 /* ---- Capture-stall watchdog -------------------------------------------------
  * The RX-dump DMA write pointer (0x5002005c) drops to 0 and stays there when the
  * capture path wedges.  Detection is cheap; recovery is a best effort because a wedged
@@ -2052,6 +2092,12 @@ int c_main(int argc, char **argv)
                             while (*a == ' ') a++;
                             if (*a >= '0' && *a <= '9') n = (u32)parse_dec(a);
                             gate_scan_start(n);
+                        } else if (starts_with(line, "slot-watch")) {
+                            u32 n = 300u;
+                            const char *a = line + 10;
+                            while (*a == ' ') a++;
+                            if (*a >= '0' && *a <= '9') n = (u32)parse_dec(a);
+                            slot_watch_start(n);
                         } else if (starts_with(line, "capture")) {
                             if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x000f0000u, g_ant_mask, 0xffffu,
                                        &rsp, g_iq_buf, sizeof(g_iq_buf), 5000) == 0) {
@@ -2193,6 +2239,7 @@ int c_main(int argc, char **argv)
             /* Stall watchdog: a register read every 16 windows (~0.5 s) is cheap and
              * catches the wedge before the canvas just freezes. */
             if (ok && g_gate_left > 0u) gate_scan_tick(fd);
+            if (ok && g_slot_left > 0u) slot_watch_tick(fd);
             if (ok && (++stall_tick & 15u) == 0u && stall_check(fd) && !g_stall) {
                 /* One in-daemon attempt before flagging: restore the stock scan,
                  * re-tune and re-read the pointer.  A wedged dump engine usually
@@ -2204,6 +2251,12 @@ int c_main(int argc, char **argv)
                 if (nf_r) {
                     u32 tres[2] = {0};
                     s2_cmd(fd, CMD_TUNE_5G, nf_r, 0, 0, 0, &rsp, tres, sizeof(tres), 3000);
+                }
+                /* RESTORE_DIGITAL leaves the stock 20 MHz slot; re-apply the
+                 * 10 MHz analog bandwidth or the next window is half-length. */
+                {
+                    u32 bw = 0u;
+                    s2_cmd(fd, CMD_SET_BW, 4u, 0, 0, 0, &rsp, &bw, 4u, 3000);
                 }
                 sleep_ms(300);
                 u32 p2 = 1u;
