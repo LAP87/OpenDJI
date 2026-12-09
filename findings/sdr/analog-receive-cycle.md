@@ -139,3 +139,19 @@ the measurement that is still missing.
 - The cycle itself and the stall are radio-side and remain open. They are not addressable
   from `fm_cvbs_demod.c`.
 
+---
+
+## 5. Open leads reported by other groups (unverified)
+
+Recorded from public discussion, not measured here. Each is a mechanism worth testing on our
+own unit, not a result.
+
+| Lead | Why it matters for OpenDJI |
+|---|---|
+| Radio USB driver polls five `2 KiB` pool buffers and sends a ZLP per transfer, capping at ~`31 MB/s`. Repointing those pool buffers into unused LK SRAM and raising the capacity was reported to give ~`94 MB/s` with `8 KiB` frames and ~`190 MB/s` with `64 KiB` writes. | Bigger I/Q transfers mean fewer capture windows and smaller gaps, which directly reduces the work `fm_cvbs_reset_line()` has to hide. Worth checking whether the same buffer repoint applies to our `CMD_IQ_STREAM_RAW` path. |
+| Stock AGC steps the gain every ~`15 ms` by `1–3 dB`; forcing a change costs a few ms of picture. | Matches the gain-state byte seen at `0x71216180` (`+0x27`) and the `0x0a → 0x2b → 0xec` cycle. A gain lock with a smooth ramp is the likely fix for the strong-signal banding. |
+| The S2 DSP can be programmed from the S2 ARM, so the FM demod could run on the DSP instead of the E3T. | Would free the E3T and may remove the per-window hand-over cost that limits the picture rate. |
+| ~`0.7 ms` of live I/Q (`~22k` samples at `30.72 MS/s`) was observed at `0x72048800`, looking like an analog buffer; freezes followed. | Could be a residual capture buffer or the source of the stall. Read it with `r32` during a stall. |
+| Only `10 MHz` and `20 MHz` channel bandwidth modes were found; no `14 MHz`. | Constrains the analog channel plan. `20 MHz` was reported to be too heavy for the radio CPU with two-antenna combining. |
+
+
