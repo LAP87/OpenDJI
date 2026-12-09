@@ -1,9 +1,18 @@
-# sdr-view — ODJI Live Sparrow2 RF Spectrum / Scanner Overlay
+# sdr-view — ODJI Live Sparrow2 RF Spectrum / Analog Video Overlay
 
-Companion `odji-mods` module for DJI Goggles N3 that renders the live 640×360 ARGB
-RF spectrum, waterfall, Raceband R1–R8 channel scanner bars, and FM discriminator
-baseband scope produced by `tools/sparrow2_sdr/s2_sdr_daemon` directly into N3's
-1920×1080 ARGB display dmabuf surfaces (2× centered 1280×720 with cyan frame).
+Companion `odji-mods` module for DJI Goggles N3/G3 that renders the live 640×360
+ARGB canvas produced by `sdr/s2_sdr_daemon` directly into the 1920×1080 ARGB
+display dmabuf surfaces (2× centered 1280×720 with cyan frame).
+
+The daemon now has a **sticky video** state: once the FM-CVBS demod produces a
+field, it keeps publishing the analog video canvas (last frame, with `HOLD` in
+the HUD during a transient unlock) instead of flashing back to the spectrum /
+meters canvas.  Channel/search/digital changes reset the state, so a new tune
+shows the scanner until it locks again.
+
+The viewer polls at **60 Hz** (16 ms) and the daemon's canvas floor is now
+16 ms, so the analog stream is not throttled to 33 Hz.  The mod version is
+`0.2.0`; the sticky decision is tested in `sdr/test_video_state.c`.
 
 ## Zero-Collision Coexistence with `analog-menu` & `menu-inject`
 - Never calls `odji_display_hook_set_pre_push` (owned exclusively by `mod_analog_menu.so`).

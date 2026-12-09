@@ -1,0 +1,19 @@
+# rf-motion live observation, G3 B8 (5866 MHz), 2026-12-08
+
+Observed while the VTX was on B8 and the daemon was in `host16` / `div`:
+
+```text
+ODJI RF motion  route=host16  ant=div  signal=-93 dBm  hsync=75  cvbs=0
+motion [####################] 1.00
+rms_var=263.65 dB^2  hsync_var=634.61  scan_delta=0.0  samples=10
+
+ODJI RF motion  route=host16  ant=div  signal=-39 dBm  hsync=30  cvbs=0
+motion [####################] 1.00
+rms_var=350.36 dB^2  hsync_var=589.81  scan_delta=0.0  samples=10
+```
+
+The first formula saturated at 1.0 for this much VTX/AGC movement.  The current
+app clamps each term before weighting (`50%` level variance, `30%` H-sync
+variance, `20%` per-chain scan change), so the same fluctuation lands around
+`0.6` instead of pinning the bar.  The live metric is intentionally sensitive;
+use `--window` and the weights in `apps/rf-motion/rf_motion.py` to tune it.

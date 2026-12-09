@@ -33,6 +33,8 @@ typedef unsigned long      size_t;
 
 #include "fm_cvbs_demod.h"
 #include "analog_routes.h"
+#include "iq_wrap.h"
+#include "video_state.h"
 
 /* ---- Linux aarch64 syscall numbers ---- */
 #define SYS_unlinkat      35
@@ -46,6 +48,8 @@ typedef unsigned long      size_t;
 #define SYS_clock_gettime 113
 #define SYS_renameat      38
 #define SYS_mkdirat       34
+#define SYS_ftruncate     46
+#define SYS_pwrite64      68
 #define SYS_exit_group    94
 
 #define AT_FDCWD          (-100)
@@ -169,6 +173,8 @@ static s64 sys_getdents64(int fd, void *b, size_t n) { return sc6(SYS_getdents64
 static s64 sys_rename(const char *o, const char *n) { return sc6(SYS_renameat, (u64)AT_FDCWD, (u64)o, (u64)AT_FDCWD, (u64)n, 0, 0); }
 static s64 sys_unlink(const char *p) { return sc6(SYS_unlinkat, (u64)AT_FDCWD, (u64)p, 0, 0, 0, 0); }
 static s64 sys_mkdir(const char *p, int m) { return sc6(SYS_mkdirat, (u64)AT_FDCWD, (u64)p, (u64)m, 0, 0, 0); }
+static s64 sys_ftruncate(int fd, s64 len) { return sc6(SYS_ftruncate, (u64)fd, (u64)len, 0, 0, 0, 0); }
+static s64 sys_pwrite(int fd, const void *b, size_t n, s64 off) { return sc6(SYS_pwrite64, (u64)fd, (u64)b, (u64)n, (u64)off, 0, 0); }
 
 static void sleep_ms(u32 ms)
 {
@@ -388,8 +394,12 @@ static int bulk_read_exact(int fd, u8 *dst, u32 total, u32 timeout_ms)
     return 0;
 }
 
-static int s2_cmd(int fd, u32 cmd, u32 a0, u32 a1, u32 a2, u32 a3,
-                  struct odji_rsp *rsp, void *payload, u32 max_len, u32 tmo)
+#ifdef ODJI_PROFILE
+static u64 g_prof_usb_us;   /* defined early: s2_cmd() accumulates into it */
+#endif
+
+static int s2_cmd_impl(int fd, u32 cmd, u32 a0, u32 a1, u32 a2, u32 a3,
+                       struct odji_rsp *rsp, void *payload, u32 max_len, u32 tmo)
 {
     struct odji_req req = { ODJI_MAGIC, cmd, a0, a1, a2, a3 };
     if (bulk_xfer(fd, EP_OUT, &req, sizeof(req), 2000) != (s64)sizeof(req)) return -1;
@@ -401,6 +411,21 @@ static int s2_cmd(int fd, u32 cmd, u32 a0, u32 a1, u32 a2, u32 a3,
     }
     return 0;
 }
+
+#ifdef ODJI_PROFILE
+/* Attribute USB round-trip + bulk transfer time separately from the demod, so
+ * analog.status can say whether a slow loop is the link or the CPU. */
+static int s2_cmd(int fd, u32 cmd, u32 a0, u32 a1, u32 a2, u32 a3,
+                  struct odji_rsp *rsp, void *payload, u32 max_len, u32 tmo)
+{
+    u64 t0 = now_us();
+    int rc = s2_cmd_impl(fd, cmd, a0, a1, a2, a3, rsp, payload, max_len, tmo);
+    g_prof_usb_us += now_us() - t0;
+    return rc;
+}
+#else
+#define s2_cmd s2_cmd_impl
+#endif
 
 /* ---- Read E3T CPU/SoC temperature in Celsius ---- */
 static s32 read_soc_temp_c(void)
@@ -530,9 +555,55 @@ static struct {
     u32 pixels[CANVAS_W * CANVAS_H];
 } g_canvas;
 
+/* Publish the canvas through one persistent fd instead of
+ * open/write/close/rename every frame.  The rename path created a new inode
+ * per frame (f2fs metadata churn + write amplification); the fd path overwrites
+ * the same inode.  A seqlock in the header lets the reader detect a torn frame.
+ * On any short write we close the fd and let the caller fall back to the atomic
+ * path, so a broken persistent fd can never leave a stale canvas behind. */
+static s64 g_canvas_fd  = -1;
+static u32 g_canvas_seq = 0u;
+
+static int canvas_publish(void)
+{
+    const u32 seq = g_canvas_seq + 2u;
+    g_canvas_seq = seq;                 /* advance even if we fall back below */
+    g_canvas.hdr.reserved[0] = 1u;      /* protocol: seqlock in seq */
+    g_canvas.hdr.seq = seq;             /* even: a complete frame */
+    if (g_canvas_fd < 0) {
+        g_canvas_fd = sys_open(PATH_CANVAS_BIN, O_RDWR | O_CREAT, 0644);
+        if (g_canvas_fd < 0) return -1;
+        if (sys_ftruncate((int)g_canvas_fd, (s64)sizeof(g_canvas)) != 0) {
+            sys_close((int)g_canvas_fd);
+            g_canvas_fd = -1;
+            return -1;
+        }
+    }
+    g_canvas.hdr.seq = seq | 1u;        /* odd: writer active */
+    if (sys_pwrite((int)g_canvas_fd, &g_canvas.hdr, sizeof(g_canvas.hdr), 0)
+            != (s64)sizeof(g_canvas.hdr)) goto fail;
+    if (sys_pwrite((int)g_canvas_fd, g_canvas.pixels, sizeof(g_canvas.pixels),
+                   (s64)sizeof(g_canvas.hdr)) != (s64)sizeof(g_canvas.pixels)) goto fail;
+    g_canvas.hdr.seq = seq;             /* even: frame complete */
+    if (sys_pwrite((int)g_canvas_fd, &g_canvas.hdr, sizeof(g_canvas.hdr), 0)
+            != (s64)sizeof(g_canvas.hdr)) goto fail;
+    return 0;
+fail:
+    g_canvas.hdr.seq = seq;             /* leave a valid even header for the fallback */
+    sys_close((int)g_canvas_fd);
+    g_canvas_fd = -1;
+    return -1;
+}
+
 /* Analog route / antenna selection (toggles exposed via analog.cmd, CLI and menu). */
 static int             g_target_g3 = 0;
 static odji_route_t    g_route = ODJI_ROUTE_HOST_I16;
+/* G3's pair captures are safer at half the N3 snapshot size: the 1.9 MiB
+ * 2-lane frame is ~12.5 ms and can lap the DMA ring before USB drains it. */
+static u32 analog_iq_bytes(void)
+{
+    return g_target_g3 ? 0x000f0000u : ANALOG_IQ_BYTES;
+}
 static odji_ant_mode_t g_ant_mode = ODJI_ANT_AUTO;
 static u32             g_ant_mask = 0x0cu;   /* effective hardware mask */
 static u32             g_ant_word = 0u;      /* effective lane for single-chain routes */
@@ -541,9 +612,88 @@ static u32             g_ant_auto_word = 0u;
 static u32             g_ant_scan_rms[8];    /* last AUTO scan, per probed mask */
 static u32             g_ant_scan_mask[8];   /* mask for each g_ant_scan_rms entry */
 static u32             g_ant_scan_n = 0u;
+/* Full antenna survey: every single chain + every 2-chain pair. */
+#define ANT_SURVEY_MAX 16u
+static u32             g_survey_mask[ANT_SURVEY_MAX];
+static u32             g_survey_kind[ANT_SURVEY_MAX]; /* 0 = single, 1 = pair */
+static u32             g_survey_rms0[ANT_SURVEY_MAX];
+static u32             g_survey_rms1[ANT_SURVEY_MAX];
+static s32             g_survey_corr[ANT_SURVEY_MAX]; /* permille, -1000..1000 */
+static s32             g_survey_sign[ANT_SURVEY_MAX];
+static u32             g_survey_n = 0u;
+static u32             g_survey_best_mask = 0u;
+static u32             g_survey_best_rms = 0u;
 static u32             g_demod_rate = 15360000u;
+/* User-selected standard: 0 = AUTO, 1 = NTSC, 2 = PAL (analog.cmd set-standard). */
+static u32             g_std_sel = 0u;
 static u32             g_last_hsync = 0u;
+
+/* (Re)initialise the demod at a route's sample rate while preserving the
+ * user's standard choice: fm_cvbs_init() resets force_std to AUTO. */
+static void demod_init(u32 rate)
+{
+    fm_cvbs_init(&g_demod, rate, 1);
+    g_demod_inited = 1;
+    g_demod_rate = rate;
+    if (g_std_sel != 0u)
+        fm_cvbs_set_std(&g_demod, (g_std_sel == 2u) ? CVBS_STD_PAL : CVBS_STD_NTSC);
+}
+
 static u32             g_last_cvbs = 0u;
+/* Once the analog demod has produced a video field, keep showing the video
+ * canvas (last frame) instead of falling back to the spectrum/meters canvas
+ * on a transient unlock.  Reset on channel/search/digital changes. */
+static int             g_video_sticky = 0;
+static int             g_video_live = 0;
+/* sdr-view polls sdr-canvas.bin every 16 ms, so producing a new 921 KB canvas
+ * faster than that only burns memcpy + file I/O the consumer never sees. */
+static u64             g_canvas_last_us = 0u;
+/* sdr-view polls every 16 ms.  Keep the canvas floor at 16 ms (62.5 Hz) so a
+ * locked analog field is published without an artificial 20/33 Hz ceiling. */
+#define CANVAS_MIN_INTERVAL_US 16000u
+
+#ifdef ODJI_PROFILE
+/* On-device stage timing.  Build with -DODJI_PROFILE and the analog loop
+ * reports where the wall time goes in analog.status (cpu_busy / cpu_canvas /
+ * loop_ms / in_mbps).  This is the measurement the FINDINGS_LOG has been
+ * missing: it separates USB+capture from demod from canvas I/O. */
+static u64 g_prof_busy_us, g_prof_canvas_us, g_prof_loop_us, g_prof_last_us;
+static u32 g_prof_busy_pct, g_prof_canvas_pct, g_prof_usb_pct, g_prof_demod_pct;
+static u32 g_prof_loop_ms, g_prof_mbps_x10;
+static u32 g_prof_n;
+static u64 g_prof_bytes;
+
+static void prof_tick(u64 busy_us, u64 canvas_us, u64 bytes)
+{
+    u64 t = now_us();
+    u64 period = g_prof_last_us ? (t - g_prof_last_us) : 0u;
+    g_prof_last_us = t;
+    g_prof_busy_us   += busy_us;
+    g_prof_canvas_us += canvas_us;
+    g_prof_loop_us   += period;
+    g_prof_bytes     += bytes;
+    if (++g_prof_n >= 16u) {
+        u64 lp = g_prof_loop_us ? g_prof_loop_us : 1u;
+        g_prof_busy_pct   = (u32)((g_prof_busy_us * 100u) / lp);
+        g_prof_canvas_pct = (u32)((g_prof_canvas_us * 100u) / lp);
+        g_prof_usb_pct    = (u32)((g_prof_usb_us * 100u) / lp);
+        /* Everything in the route that is not USB command time: unroll, DC,
+         * demod, FFT.  Split it further by comparing ap8 vs host16. */
+        g_prof_demod_pct  = (g_prof_busy_pct > g_prof_usb_pct)
+                                ? (g_prof_busy_pct - g_prof_usb_pct) : 0u;
+        g_prof_loop_ms    = (u32)(g_prof_loop_us / g_prof_n / 1000u);
+        g_prof_mbps_x10   = (u32)((g_prof_bytes * 10u) / lp);
+        g_prof_busy_us = g_prof_canvas_us = g_prof_loop_us = g_prof_usb_us = g_prof_bytes = 0;
+        g_prof_n = 0;
+    }
+}
+#endif
+/* Capture-stall watchdog.  The RX-dump DMA write pointer at 0x5002005c drops to 0 and
+ * stays there when the capture path wedges; only a full bring-up clears it. */
+static u32             g_dma_ptr = 1u;
+static u32             g_stall = 0u;
+static u32             g_stall_hits = 0u;
+static u32             g_stall_checks = 0u;
 
 /* Tiny 5x7 ASCII bitmap font (uppercase + digits + symbols) for canvas HUD */
 static u8 font5x7_row(char c, int r)
@@ -645,8 +795,10 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
         p = buf_str(p, g_demod.color_locked ? "CLR | H" : "BW | H");
         p = buf_u64(p, g_demod.hsync_count);
         p = buf_str(p, " V"); p = buf_u64(p, g_demod.vsync_count);
+        if (!g_video_live) p = buf_str(p, " HOLD");
         px_text(8, 8, hud, 0xffe8f7ff);
-        write_file_atomic(PATH_CANVAS_TMP, PATH_CANVAS_BIN, &g_canvas, sizeof(g_canvas));
+        if (canvas_publish() != 0)
+            write_file_atomic(PATH_CANVAS_TMP, PATH_CANVAS_BIN, &g_canvas, sizeof(g_canvas));
         return;
     }
 
@@ -727,7 +879,8 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
         px_fill(538, y + 12u, bw, 10, bcol);
     }
 
-    write_file_atomic(PATH_CANVAS_TMP, PATH_CANVAS_BIN, &g_canvas, sizeof(g_canvas));
+    if (canvas_publish() != 0)
+        write_file_atomic(PATH_CANVAS_TMP, PATH_CANVAS_BIN, &g_canvas, sizeof(g_canvas));
 }
 
 static void save_canvas_ppm(const char *path)
@@ -770,7 +923,7 @@ static void update_scan_mask_hex(void)
 /* ---- Write atomic /data/local/tmp/odji/analog.status ---- */
 static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_s)
 {
-    char buf[512], *p = buf;
+    char buf[1536], *p = buf;
     s32 tc = read_soc_temp_c();
     p = buf_str(p, "link=");      p = buf_u64(p, (u64)(link ? 1 : 0)); p = buf_str(p, "\n");
     p = buf_str(p, "armed=0\n");
@@ -779,6 +932,15 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "frames=");    p = buf_u64(p, frames);              p = buf_str(p, "\n");
     p = buf_str(p, "uptime_s=");  p = buf_u64(p, uptime_s);            p = buf_str(p, "\n");
     p = buf_str(p, "die=Sparrow2-USB3-5G\n");
+#ifdef ODJI_PROFILE
+    p = buf_str(p, "cpu_busy=");   p = buf_u64(p, g_prof_busy_pct);   p = buf_str(p, "\n");
+    p = buf_str(p, "cpu_usb=");    p = buf_u64(p, g_prof_usb_pct);    p = buf_str(p, "\n");
+    p = buf_str(p, "cpu_demod=");  p = buf_u64(p, g_prof_demod_pct);  p = buf_str(p, "\n");
+    p = buf_str(p, "cpu_canvas="); p = buf_u64(p, g_prof_canvas_pct); p = buf_str(p, "\n");
+    p = buf_str(p, "loop_ms=");    p = buf_u64(p, g_prof_loop_ms);    p = buf_str(p, "\n");
+    p = buf_str(p, "in_mbps=");    p = buf_u64(p, g_prof_mbps_x10 / 10u);
+    p = buf_str(p, ".");           p = buf_u64(p, g_prof_mbps_x10 % 10u); p = buf_str(p, "\n");
+#endif
     p = buf_str(p, "route=");     p = buf_str(p, odji_route_name(g_route)); p = buf_str(p, "\n");
     p = buf_str(p, "ant_mode=");  p = buf_str(p, odji_ant_name(g_ant_mode)); p = buf_str(p, "\n");
     p = buf_str(p, "ant_mask=0x"); p = buf_hex16(p, g_ant_mask); p = buf_str(p, "\n");
@@ -796,13 +958,95 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
         if (i + 1u < g_ant_scan_n) p = buf_str(p, ";");
     }
     p = buf_str(p, "\n");
+    p = buf_str(p, "ant_role=");
+    p = buf_str(p, odji_ant_role_name(odji_ant_role_for(g_ant_mode)));
+    p = buf_str(p, "\n");
+    p = buf_str(p, "ant_survey_n="); p = buf_u64(p, g_survey_n); p = buf_str(p, "\n");
+    p = buf_str(p, "ant_survey_best=0x"); p = buf_hex16(p, g_survey_best_mask);
+    p = buf_str(p, ":"); p = buf_u64(p, g_survey_best_rms); p = buf_str(p, "\n");
+    p = buf_str(p, "standard="); p = buf_str(p, g_std_sel == 2u ? "pal" : (g_std_sel == 1u ? "ntsc" : "auto")); p = buf_str(p, "\n");
+    p = buf_str(p, "detected="); p = buf_str(p, g_demod.detected_std == CVBS_STD_PAL ? "pal" : "ntsc"); p = buf_str(p, "\n");
     p = buf_str(p, "hsync="); p = buf_u64(p, g_last_hsync); p = buf_str(p, "\n");
     p = buf_str(p, "cvbs="); p = buf_u64(p, g_last_cvbs); p = buf_str(p, "\n");
+    p = buf_str(p, "video_sticky="); p = buf_u64(p, g_video_sticky ? 1 : 0); p = buf_str(p, "\n");
+    p = buf_str(p, "video_live="); p = buf_u64(p, g_video_live ? 1 : 0); p = buf_str(p, "\n");
+    p = buf_str(p, "stall="); p = buf_u64(p, g_stall); p = buf_str(p, "\n");
+    p = buf_str(p, "stall_checks="); p = buf_u64(p, g_stall_checks); p = buf_str(p, "\n");
+    p = buf_str(p, "dma_ptr="); p = buf_u64(p, g_dma_ptr); p = buf_str(p, "\n");
     p = buf_str(p, "air_model=Sparrow2-Internal-SDR\n");
     p = buf_str(p, "air_sw=s2-ap-hook-b4\n");
     p = buf_str(p, "air_hw=Sparrow2-RXDFE\n");
     p = buf_str(p, "scan_mask="); p = buf_str(p, g_scan_mask_hex);     p = buf_str(p, "\n");
     write_file_atomic(PATH_ANALOG_TMP, PATH_ANALOG_ST, buf, (size_t)(p - buf));
+}
+
+/* ---- Single register read through the AP hook (CMD_R32) ---- */
+static int s2_r32(int fd, u32 addr, u32 *out)
+{
+    struct odji_rsp rsp;
+    u32 val = 0u;
+    if (s2_cmd(fd, CMD_R32, addr, 1u, 0u, 0u, &rsp, &val, sizeof(val), 2000) != 0) return -1;
+    *out = val;
+    return 0;
+}
+
+/* ---- gate-scan: sample the receiver across the receive cycle --------------------
+ * The registers are only meaningful right after a capture, so sampling runs from the
+ * capture loop (one line per window) instead of blocking it.  A flat ~507 ms pattern
+ * with a deep low third is the "dead third"; a DMA pointer that reads 0 is the stall. */
+static u32  g_gate_left = 0u;
+static u64  g_gate_t0 = 0u;
+static char g_gate_buf[32768];
+static char *g_gate_pos = g_gate_buf;
+
+static void gate_scan_start(u32 n)
+{
+    if (n == 0u) n = 120u;
+    if (n > 300u) n = 300u;
+    g_gate_left = n;
+    g_gate_t0 = now_us();
+    g_gate_pos = g_gate_buf;
+    g_gate_pos = buf_str(g_gate_pos,
+        "# t_ms c0 c1 c2 c3 c3hi dma\n");
+}
+
+static void gate_scan_tick(int fd)
+{
+    if (g_gate_left == 0u) return;
+    static const u32 addr[6] = {
+        0x52041018u, 0x52042018u, 0x52043018u, 0x52044018u, 0x5204401cu, 0x5002005cu
+    };
+    u32 v[6];
+    for (int i = 0; i < 6; i++) { v[i] = 0u; s2_r32(fd, addr[i], &v[i]); }
+    char *p = g_gate_pos;
+    p = buf_u64(p, (now_us() - g_gate_t0) / 1000u);
+    for (int i = 0; i < 6; i++) { p = buf_str(p, " "); p = buf_u64(p, v[i]); }
+    p = buf_str(p, "\n");
+    g_gate_pos = p;
+    g_gate_left--;
+    if (g_gate_left == 0u)
+        write_file_atomic(ODJI_DIR "/gate-scan.tmp", ODJI_DIR "/gate-scan.txt",
+                          g_gate_buf, (size_t)(g_gate_pos - g_gate_buf));
+}
+
+/* ---- Capture-stall watchdog -------------------------------------------------
+ * The RX-dump DMA write pointer (0x5002005c) drops to 0 and stays there when the
+ * capture path wedges.  Detection is cheap; recovery is a best effort because a wedged
+ * dump engine usually needs the full bring-up.  Returns 1 when the pointer has read 0
+ * for three checks in a row. */
+static int stall_check(int fd)
+{
+    u32 ptr = 0u;
+    g_stall_checks++;
+    if (s2_r32(fd, 0x5002005cu, &ptr) != 0) return 0;
+    g_dma_ptr = ptr;
+    if (ptr == 0u) {
+        if (g_stall_hits < 8u) g_stall_hits++;
+    } else {
+        g_stall_hits = 0u;
+        g_stall = 0u;
+    }
+    return (g_stall_hits >= 3u);
 }
 
 /* ---- Unroll wrapped circular DMA snapshot in-place if needed ---- */
@@ -828,17 +1072,21 @@ static void unroll_iq_buf(u32 nbytes, u32 st_reg)
 static u32 chain_rms_x10(const u8 *raw, u32 nbytes, u32 word)
 {
     u32 npairs = nbytes / 8u;
-    if (npairs < 64u) return 0u;
-    u32 n = npairs > 8192u ? 8192u : npairs;
+    if (npairs < 256u) return 0u;
+    /* Use the last quarter: ring priming/stale single-lane data sits earlier. */
+    u32 n = npairs / 4u;
+    u32 start = npairs - n;
+    if (n == 0u) return 0u;
+    if (n > 8192u) n = 8192u;
     const s16 *s = (const s16 *)raw;
     s64 si = 0, sq = 0;
-    for (u32 k = 0; k < n; k++) {
+    for (u32 k = start; k < start + n; k++) {
         si += s[4u * k + word * 2u + 0u];
         sq += s[4u * k + word * 2u + 1u];
     }
     s32 mi = (s32)(si / (s64)n), mq = (s32)(sq / (s64)n);
     u64 e = 0;
-    for (u32 k = 0; k < n; k++) {
+    for (u32 k = start; k < start + n; k++) {
         s32 di = (s32)s[4u * k + word * 2u + 0u] - mi;
         s32 dq = (s32)s[4u * k + word * 2u + 1u] - mq;
         e += (u64)(di * di + dq * dq);
@@ -848,25 +1096,88 @@ static u32 chain_rms_x10(const u8 *raw, u32 nbytes, u32 word)
 
 /* Probe each available RXDFE chain at the current frequency and return the
  * strongest single-chain mask.  The caller then uses it as the AUTO choice. */
-static u32 ant_scan(int fd, u32 *out_word, u32 *out_rms)
+static u32 ant_scan(int fd, u32 freq_mhz, u32 *out_word, u32 *out_rms)
 {
     struct odji_rsp rsp;
     u32 masks[8];
     int n = odji_ant_scan_masks(g_target_g3, masks, 8);
     u32 best_mask = 0u, best_rms = 0u;
 
+    /* Fast path: when every probed chain is ANT2/ANT3, one CMD_SCAN_CH capture
+     * (the M7 computes both RMS values) replaces up to four captures per chain
+     * plus the bandwidth settle.  G3's RX0/RX1 masks fall through to the loop. */
+    if (odji_ant_scan_is_23(masks, n)) {
+        u32 nf = mhz_to_nf(freq_mhz);
+        u32 res[8] = {0};
+        if (nf != 0u &&
+            s2_cmd(fd, CMD_SCAN_CH, nf, 0x0003c000u, 0, 0, &rsp, res, sizeof(res), 4000) == 0 &&
+            rsp.status == 0u) {
+            u32 r2 = res[4] / 10u;   /* rms_x100 -> rms_x10 */
+            u32 r3 = res[6] / 10u;
+            g_ant_scan_n = 0u;
+            for (int i = 0; i < n; i++) {
+                u32 r = (masks[i] == 0x04u) ? r2 : r3;
+                if (g_ant_scan_n < 8u) {
+                    g_ant_scan_mask[g_ant_scan_n] = masks[i];
+                    g_ant_scan_rms[g_ant_scan_n++] = r;
+                }
+                if (r > best_rms) { best_rms = r; best_mask = masks[i]; }
+            }
+            if (best_mask == 0u) best_mask = 0x04u;
+            if (out_word) *out_word = 0u;
+            if (out_rms)  *out_rms  = best_rms;
+            return best_mask;
+        }
+    }
+
     u32 bw = 0u;
     s2_cmd(fd, CMD_SET_BW, 4u, 0, 0, 0, &rsp, &bw, 4u, 3000);
+    sleep_ms(50); /* let RFIC/AGC settle after the bandwidth change */
 
     g_ant_scan_n = 0u;
     for (int i = 0; i < n; i++) {
-        if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x0003c000u, masks[i], 0xffffu,
-                   &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) != 0) {
-            continue;
+        u32 vals[4];
+        int nv = 0;
+        u32 first_rms = 0u;
+        /* The stock RF duty cycle is ~51 ms on / ~60 ms off; retry so a short
+         * capture does not land entirely in the off window.  The first capture
+         * after a mask change also absorbs the AGC/RFIC transient, so it is
+         * only a fallback. */
+        for (int tries = 0; tries < 4; tries++) {
+            if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x000f0000u, masks[i], 0xffffu,
+                       &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) != 0) {
+                break;
+            }
+            /* A single-chain mask lands in lane 0; lane 1 may hold stale
+             * pair-capture data, so do not let it win the scan. */
+            u32 r = chain_rms_x10(g_iq_buf, rsp.len, 0u);
+            if (tries == 0) first_rms = r;
+            else if (nv < 4) vals[nv++] = r;
+            sleep_ms(50);
         }
-        u32 rms = chain_rms_x10(g_iq_buf, rsp.len, 0u);
-        u32 rms1 = chain_rms_x10(g_iq_buf, rsp.len, 1u);
-        if (rms1 > rms) rms = rms1;
+        /* A strong VTX can produce saturated outliers (e.g. 15000) and the
+         * stock duty cycle can produce off-window noise (e.g. 30).  Use the
+         * median of the plausible values instead of the maximum. */
+        u32 valid[4];
+        int nvalid = 0;
+        for (int k = 0; k < nv; k++) {
+            if (vals[k] >= 100u && vals[k] <= 8000u) valid[nvalid++] = vals[k];
+        }
+        u32 rms = 0u;
+        if (nvalid > 0) {
+            for (int a = 1; a < nvalid; a++) {
+                u32 v = valid[a];
+                int b = a - 1;
+                while (b >= 0 && valid[b] > v) { valid[b + 1] = valid[b]; b--; }
+                valid[b + 1] = v;
+            }
+            rms = valid[nvalid / 2];
+        } else if (nv > 0) {
+            rms = vals[0];
+            for (int k = 1; k < nv; k++) if (vals[k] > rms) rms = vals[k];
+        } else {
+            rms = first_rms;
+        }
         if (g_ant_scan_n < 8u) {
             g_ant_scan_mask[g_ant_scan_n] = masks[i];
             g_ant_scan_rms[g_ant_scan_n++] = rms;
@@ -877,6 +1188,134 @@ static u32 ant_scan(int fd, u32 *out_word, u32 *out_rms)
     if (out_word) *out_word = 0u;
     if (out_rms)  *out_rms  = best_rms;
     return best_mask;
+}
+
+/* Full antenna survey: every single RXDFE chain plus every capturable 2-chain
+ * pair.  For pairs it also reports the DC-removed lane powers, the normalized
+ * cross-lane correlation and the 0/180-degree alignment sign.  Writes
+ * /data/local/tmp/odji/ant-survey.csv so the host can diff runs. */
+static void ant_survey(int fd, u32 freq)
+{
+    struct odji_rsp rsp;
+    u32 bw = 0u;
+    s2_cmd(fd, CMD_SET_BW, 4u, 0, 0, 0, &rsp, &bw, 4u, 3000);
+    sleep_ms(50); /* let RFIC/AGC settle after the bandwidth change */
+
+    g_survey_n = 0u;
+    g_survey_best_mask = 0u;
+    g_survey_best_rms = 0u;
+
+    u32 singles[8], pairs[8];
+    int ns = odji_ant_scan_masks(g_target_g3, singles, 8);
+    int np = odji_ant_pair_masks(g_target_g3, pairs, 8);
+
+    typedef struct { u32 r0, r1, rmax; s32 corr, sign; } ant_cand_t;
+
+    for (int pass = 0; pass < 2; pass++) {
+        int count = pass ? np : ns;
+        const u32 *list = pass ? pairs : singles;
+        for (int i = 0; i < count; i++) {
+            ant_cand_t cand[4];
+            ant_cand_t warm = { 0u, 0u, 0u, 0, 0 };
+            int nc = 0;
+            /* Retry short captures so the stock ~51/60 ms RF duty cycle cannot
+             * hide a chain.  The first capture after a mask change absorbs the
+             * AGC/RFIC transient and is only used as a fallback. */
+            for (int tries = 0; tries < 4; tries++) {
+                if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x000f0000u, list[i], 0xffffu,
+                           &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) != 0) {
+                    break;
+                }
+                if (rsp.len < 4096u) { sleep_ms(50); continue; }
+                u32 r0 = chain_rms_x10(g_iq_buf, rsp.len, 0u);
+                u32 r1 = pass ? chain_rms_x10(g_iq_buf, rsp.len, 1u) : 0u;
+                s32 corr = 0, sign = 0;
+                if (pass) {
+                    uint64_t p0 = 0, p1 = 0;
+                    int64_t dot = 0;
+                    int sgn = 1;
+                    odji_pair_stats((const int16_t *)g_iq_buf, rsp.len / 8u,
+                                    &p0, &p1, &dot, &sgn);
+                    sign = sgn;
+                    if (p0 && p1) {
+                        int sh = 0;
+                        while (((p0 >> sh) > 0xffffffffULL) || ((p1 >> sh) > 0xffffffffULL)) sh++;
+                        u32 q0 = isqrt32((u32)(p0 >> sh));
+                        u32 q1 = isqrt32((u32)(p1 >> sh));
+                        uint64_t den = (uint64_t)q0 * (uint64_t)q1;
+                        if (den) {
+                            int64_t c = ((dot >> sh) * 1000) / (int64_t)den;
+                            if (c > 1000) c = 1000;
+                            if (c < -1000) c = -1000;
+                            corr = (s32)c;
+                        }
+                    }
+                }
+                u32 rmax = r1 > r0 ? r1 : r0;
+                ant_cand_t c = { r0, r1, rmax, corr, sign };
+                if (tries == 0) warm = c;
+                else if (nc < 4) cand[nc++] = c;
+                sleep_ms(50);
+            }
+            /* Pick the median plausible attempt.  Saturated (strong VTX) and
+             * off-window (duty-cycle) outliers are rejected. */
+            ant_cand_t pick = warm;
+            if (nc > 0) {
+                int idx[4], ni = 0;
+                for (int k = 0; k < nc; k++) {
+                    if (cand[k].rmax >= 100u && cand[k].rmax <= 8000u) idx[ni++] = k;
+                }
+                if (ni > 0) {
+                    for (int a = 1; a < ni; a++) {
+                        int v = idx[a];
+                        int b = a - 1;
+                        while (b >= 0 && cand[idx[b]].rmax > cand[v].rmax) {
+                            idx[b + 1] = idx[b];
+                            b--;
+                        }
+                        idx[b + 1] = v;
+                    }
+                    pick = cand[idx[ni / 2]];
+                } else {
+                    pick = cand[0];
+                    for (int k = 1; k < nc; k++) if (cand[k].rmax > pick.rmax) pick = cand[k];
+                }
+            }
+            u32 best0 = pick.r0, best1 = pick.r1, best_max = pick.rmax;
+            s32 best_corr = pick.corr, best_sign = pick.sign;
+            if (g_survey_n < ANT_SURVEY_MAX) {
+                u32 k = g_survey_n++;
+                g_survey_mask[k] = list[i];
+                g_survey_kind[k] = pass ? 1u : 0u;
+                g_survey_rms0[k] = best0;
+                g_survey_rms1[k] = best1;
+                g_survey_corr[k] = best_corr;
+                g_survey_sign[k] = best_sign;
+                if (best_max > g_survey_best_rms) {
+                    g_survey_best_rms = best_max;
+                    g_survey_best_mask = list[i];
+                }
+            }
+        }
+    }
+
+    static char csv[2048];
+    char *p = csv;
+    p = buf_str(p, "# ODJI antenna survey freq=");
+    p = buf_u64(p, freq);
+    p = buf_str(p, " target=");
+    p = buf_str(p, g_target_g3 ? "g3" : "n3");
+    p = buf_str(p, "\nmask,kind,rms0,rms1,corr_permille,sign\n");
+    for (u32 i = 0; i < g_survey_n; i++) {
+        p = buf_str(p, "0x"); p = buf_hex16(p, g_survey_mask[i]);
+        p = buf_str(p, g_survey_kind[i] ? ",pair," : ",single,");
+        p = buf_u64(p, g_survey_rms0[i]); p = buf_str(p, ",");
+        p = buf_u64(p, g_survey_rms1[i]); p = buf_str(p, ",");
+        p = buf_s64(p, g_survey_corr[i]); p = buf_str(p, ",");
+        p = buf_s64(p, g_survey_sign[i]); p = buf_str(p, "\n");
+    }
+    write_file_atomic(ODJI_DIR "/ant-survey.tmp", ODJI_DIR "/ant-survey.csv",
+                      csv, (size_t)(p - csv));
 }
 
 static void resolve_ant(void)
@@ -923,12 +1362,9 @@ static s32 process_i8_frame(const u8 *raw, u32 nbytes, u32 *out_hsync, int *out_
     }
     u32 rms_x10 = isqrt32((u32)((e * 100ULL) / n));
 
-    if (!g_demod_inited || g_demod_rate != 7680000u) {
-        fm_cvbs_init(&g_demod, 7680000u, 1);
-        g_demod_inited = 1;
-        g_demod_rate = 7680000u;
-    }
+    if (!g_demod_inited || g_demod_rate != 7680000u) demod_init(7680000u);
     u32 h_before = g_demod.hsync_count;
+    fm_cvbs_reset_line(&g_demod);   /* new capture window: rows before the first V-sync are staged */
     fm_cvbs_process_i8(&g_demod, s, npairs);
     u32 h_gain = g_demod.hsync_count - h_before;
     int cvbs_ok = (h_gain >= 20u || (g_demod.hsync_locked && g_demod.hsync_count >= 50u));
@@ -952,12 +1388,9 @@ static s32 process_phase_frame(const u8 *raw, u32 nbytes, u32 *out_hsync, int *o
     for (u32 k = 0; k < n; k++) e += (u64)((s32)ph[k] * (s32)ph[k]);
     u32 rms_x10 = isqrt32((u32)((e * 100ULL) / n));
 
-    if (!g_demod_inited || g_demod_rate != 15360000u) {
-        fm_cvbs_init(&g_demod, 15360000u, 1);
-        g_demod_inited = 1;
-        g_demod_rate = 15360000u;
-    }
+    if (!g_demod_inited || g_demod_rate != 15360000u) demod_init(15360000u);
     u32 h_before = g_demod.hsync_count;
+    fm_cvbs_reset_line(&g_demod);
     fm_cvbs_process_phase_i8(&g_demod, ph, nbytes);
     u32 h_gain = g_demod.hsync_count - h_before;
     int cvbs_ok = (h_gain >= 20u || (g_demod.hsync_locked && g_demod.hsync_count >= 50u));
@@ -971,7 +1404,7 @@ static s32 process_phase_frame(const u8 *raw, u32 nbytes, u32 *out_hsync, int *o
 
 /* ---- Process live I/Q buffer: FFT + Waterfall + FM Discriminator + FM-CVBS Video + RSSI ---- */
 static s32 process_iq_frame(const u8 *raw, u32 nbytes, int pair_capture, int force_chain,
-                            int combine, u32 *out_hsync, int *out_cvbs_ok)
+                            int combine, u32 wrap_off, u32 *out_hsync, int *out_cvbs_ok)
 {
     u32 npairs = nbytes / 8u;
     if (npairs < 512u) {
@@ -979,23 +1412,45 @@ static s32 process_iq_frame(const u8 *raw, u32 nbytes, int pair_capture, int for
         if (out_cvbs_ok) *out_cvbs_ok = 0;
         return -110;
     }
-    const s16 *s = (const s16 *)raw;
+    /* A circular DMA snapshot is read as two contiguous, time-ordered segments
+     * (raw+wrap_off .. end, then raw .. wrap_off) instead of rotating the whole
+     * 1.9 MB buffer first.  wrap_off == 0 makes the second segment empty. */
+    u32 seg1_pairs;
+    u32 seg0_pairs = iq_seg_pairs(nbytes, wrap_off, &seg1_pairs);
+    const s16 *seg0 = (const s16 *)(raw + wrap_off);
+    const s16 *seg1 = (const s16 *)raw;
 
     /* Measure RMS & DC on first 4096 samples */
     u32 n_meas = npairs < 4096u ? npairs : 4096u;
     s64 si2 = 0, sq2 = 0, si3 = 0, sq3 = 0;
-    for (u32 k = 0; k < n_meas; k++) {
-        si2 += s[4u * k + 0u]; sq2 += s[4u * k + 1u];
-        si3 += s[4u * k + 2u]; sq3 += s[4u * k + 3u];
+    {
+        u32 take = seg0_pairs < n_meas ? seg0_pairs : n_meas;
+        for (u32 k = 0; k < take; k++) {
+            si2 += seg0[4u * k + 0u]; sq2 += seg0[4u * k + 1u];
+            si3 += seg0[4u * k + 2u]; sq3 += seg0[4u * k + 3u];
+        }
+        for (u32 k = 0; k < n_meas - take; k++) {
+            si2 += seg1[4u * k + 0u]; sq2 += seg1[4u * k + 1u];
+            si3 += seg1[4u * k + 2u]; sq3 += seg1[4u * k + 3u];
+        }
     }
     s32 mi2 = (s32)(si2 / (s64)n_meas), mq2 = (s32)(sq2 / (s64)n_meas);
     s32 mi3 = (s32)(si3 / (s64)n_meas), mq3 = (s32)(sq3 / (s64)n_meas);
     u64 e2 = 0, e3 = 0;
-    for (u32 k = 0; k < n_meas; k++) {
-        s32 di2 = s[4u * k + 0u] - mi2, dq2 = s[4u * k + 1u] - mq2;
-        s32 di3 = s[4u * k + 2u] - mi3, dq3 = s[4u * k + 3u] - mq3;
-        e2 += (u64)(di2 * di2 + dq2 * dq2);
-        e3 += (u64)(di3 * di3 + dq3 * dq3);
+    {
+        u32 take = seg0_pairs < n_meas ? seg0_pairs : n_meas;
+        for (u32 k = 0; k < take; k++) {
+            s32 di2 = seg0[4u * k + 0u] - mi2, dq2 = seg0[4u * k + 1u] - mq2;
+            s32 di3 = seg0[4u * k + 2u] - mi3, dq3 = seg0[4u * k + 3u] - mq3;
+            e2 += (u64)(di2 * di2 + dq2 * dq2);
+            e3 += (u64)(di3 * di3 + dq3 * dq3);
+        }
+        for (u32 k = 0; k < n_meas - take; k++) {
+            s32 di2 = seg1[4u * k + 0u] - mi2, dq2 = seg1[4u * k + 1u] - mq2;
+            s32 di3 = seg1[4u * k + 2u] - mi3, dq3 = seg1[4u * k + 3u] - mq3;
+            e2 += (u64)(di2 * di2 + dq2 * dq2);
+            e3 += (u64)(di3 * di3 + dq3 * dq3);
+        }
     }
     u32 rms2 = isqrt32((u32)((e2 * 100ULL) / n_meas)); /* x10 */
     u32 rms3 = isqrt32((u32)((e3 * 100ULL) / n_meas));
@@ -1008,10 +1463,7 @@ static s32 process_iq_frame(const u8 *raw, u32 nbytes, int pair_capture, int for
     /* Run real-time FM-CVBS demodulator on single-antenna un-duplicated 15.36 MSPS stream */
     int cvbs_ok = 0;
     if (npairs <= 245760u && rms_x10 >= 800u) {
-        if (!g_demod_inited) {
-            fm_cvbs_init(&g_demod, 15360000u, 1);
-            g_demod_inited = 1;
-        }
+        if (!g_demod_inited) demod_init(15360000u);
         if (combine && pair_capture) {
             int32_t dot = 0;
             int sign = odji_combine_sign((const int16_t *)raw,
@@ -1019,22 +1471,38 @@ static s32 process_iq_frame(const u8 *raw, u32 nbytes, int pair_capture, int for
             odji_combine_i16((const int16_t *)raw, npairs, sign, g_demod_iq);
         } else {
             s64 full_si = 0, full_sq = 0;
-            for (u32 k = 0; k < npairs; k++) {
-                full_si += s[4u * k + 0u];
-                full_sq += s[4u * k + 1u];
+            for (u32 k = 0; k < seg0_pairs; k++) {
+                full_si += seg0[4u * k + 0u];
+                full_sq += seg0[4u * k + 1u];
+            }
+            for (u32 k = 0; k < seg1_pairs; k++) {
+                full_si += seg1[4u * k + 0u];
+                full_sq += seg1[4u * k + 1u];
             }
             s32 fmi = (s32)(full_si / (s64)npairs);
             s32 fmq = (s32)(full_sq / (s64)npairs);
-            for (u32 k = 0; k < npairs; k++) {
-                s32 vi = (s32)s[4u * k + 0u] - fmi;
-                s32 vq = (s32)s[4u * k + 1u] - fmq;
+            u32 out = 0;
+            for (u32 k = 0; k < seg0_pairs; k++) {
+                s32 vi = (s32)seg0[4u * k + 0u] - fmi;
+                s32 vq = (s32)seg0[4u * k + 1u] - fmq;
                 if (vi >  32767) vi =  32767; else if (vi < -32768) vi = -32768;
                 if (vq >  32767) vq =  32767; else if (vq < -32768) vq = -32768;
-                g_demod_iq[2u * k + 0u] = (s16)vi;
-                g_demod_iq[2u * k + 1u] = (s16)vq;
+                g_demod_iq[2u * out + 0u] = (s16)vi;
+                g_demod_iq[2u * out + 1u] = (s16)vq;
+                out++;
+            }
+            for (u32 k = 0; k < seg1_pairs; k++) {
+                s32 vi = (s32)seg1[4u * k + 0u] - fmi;
+                s32 vq = (s32)seg1[4u * k + 1u] - fmq;
+                if (vi >  32767) vi =  32767; else if (vi < -32768) vi = -32768;
+                if (vq >  32767) vq =  32767; else if (vq < -32768) vq = -32768;
+                g_demod_iq[2u * out + 0u] = (s16)vi;
+                g_demod_iq[2u * out + 1u] = (s16)vq;
+                out++;
             }
         }
         u32 h_before = g_demod.hsync_count;
+        fm_cvbs_reset_line(&g_demod);
         fm_cvbs_process_i16(&g_demod, g_demod_iq, npairs);
         u32 h_gain = g_demod.hsync_count - h_before;
         if (h_gain >= 20u || (g_demod.hsync_locked && g_demod.hsync_count >= 50u)) {
@@ -1043,55 +1511,63 @@ static s32 process_iq_frame(const u8 *raw, u32 nbytes, int pair_capture, int for
     }
     if (out_cvbs_ok) *out_cvbs_ok = cvbs_ok;
 
-    /* Averaged 256-point FFT across up to 16 non-overlapping blocks */
-    u32 nblks = npairs / 256u;
-    if (nblks > 16u) nblks = 16u;
-    u64 psd_acc[256];
-    mset(psd_acc, 0, sizeof(psd_acc));
-    for (u32 b = 0; b < nblks; b++) {
-        s32 re[256], im[256];
-        for (u32 k = 0; k < 256u; k++) {
-            u32 idx = b * 256u + k;
-            /* Hann window: (1 - cos(2*pi*k/256))/2 */
-            s32 w = (32768 - (s32)lut_cos(k)) >> 1; /* 0..32767 */
-            re[k] = (((s32)s[4u * idx + off]     - mi) * w) >> 11;
-            im[k] = (((s32)s[4u * idx + off + 1] - mq) * w) >> 11;
+    /* While a video field is locked the canvas only shows the decoded picture,
+     * so the spectrum/waterfall and the FM-scope preview are dead weight: skip
+     * the FFT and the 2048-sample discriminator entirely. */
+    if (!cvbs_ok) {
+        /* Averaged 256-point FFT across up to 16 non-overlapping blocks */
+        u32 nblks = npairs / 256u;
+        if (nblks > 16u) nblks = 16u;
+        u64 psd_acc[256];
+        mset(psd_acc, 0, sizeof(psd_acc));
+        for (u32 b = 0; b < nblks; b++) {
+            s32 re[256], im[256];
+            for (u32 k = 0; k < 256u; k++) {
+                u32 idx = b * 256u + k;
+                /* Hann window: (1 - cos(2*pi*k/256))/2 */
+                s32 w = (32768 - (s32)lut_cos(k)) >> 1; /* 0..32767 */
+                re[k] = (((s32)iq_s16_at(raw, nbytes, wrap_off, idx, off)     - mi) * w) >> 11;
+                im[k] = (((s32)iq_s16_at(raw, nbytes, wrap_off, idx, off + 1u) - mq) * w) >> 11;
+            }
+            fft256(re, im);
+            for (u32 k = 0; k < 256u; k++) {
+                u32 sk = (k + 128u) & 255u; /* fftshift */
+                psd_acc[sk] += (u64)((s64)re[k] * re[k] + (s64)im[k] * im[k]);
+            }
         }
-        fft256(re, im);
         for (u32 k = 0; k < 256u; k++) {
-            u32 sk = (k + 128u) & 255u; /* fftshift */
-            psd_acc[sk] += (u64)((s64)re[k] * re[k] + (s64)im[k] * im[k]);
+            u32 pavg = (u32)(psd_acc[k] / (nblks ? nblks : 1u));
+            u32 mag  = isqrt32(pavg);
+            u32 db   = (u32)approx_20log10(mag + 1u);
+            if (db > 100u) db = 100u;
+            g_psd_db[k] = db;
+            if (db > g_psd_peak[k]) g_psd_peak[k] = db;
+            else if (g_psd_peak[k] > 0) g_psd_peak[k]--;
+            u32 wf = (db * 255u) / 85u;
+            g_waterfall[g_wf_row][k] = (u8)(wf > 255u ? 255u : wf);
         }
+        g_wf_row = (g_wf_row + 1u) % 120u;
     }
-    for (u32 k = 0; k < 256u; k++) {
-        u32 pavg = (u32)(psd_acc[k] / (nblks ? nblks : 1u));
-        u32 mag  = isqrt32(pavg);
-        u32 db   = (u32)approx_20log10(mag + 1u);
-        if (db > 100u) db = 100u;
-        g_psd_db[k] = db;
-        if (db > g_psd_peak[k]) g_psd_peak[k] = db;
-        else if (g_psd_peak[k] > 0) g_psd_peak[k]--;
-        u32 wf = (db * 255u) / 85u;
-        g_waterfall[g_wf_row][k] = (u8)(wf > 255u ? 255u : wf);
-    }
-    g_wf_row = (g_wf_row + 1u) % 120u;
 
-    /* Fast FM discriminator over 2048 samples -> 512-pt decimated baseband scope + H-sync score */
-    u32 n_fm = npairs < 2048u ? npairs : 2048u;
-    s32 pi = s[off] - mi, pq = s[off + 1u] - mq;
-    u32 sync_dips = 0;
-    for (u32 k = 1u; k < n_fm; k++) {
-        s32 ci = s[4u * k + off] - mi, cq = s[4u * k + off + 1u] - mq;
-        s32 f  = fast_fm_discrim(pi, pq, ci, cq);
-        pi = ci; pq = cq;
-        if (f < -75) sync_dips++;
-        if ((k & 3u) == 0u && (k >> 2) < 512u) g_fm_scope[k >> 2] = (s8)f;
-    }
     if (out_hsync) {
         if (cvbs_ok) {
             u32 sc = g_demod.hsync_count > 100u ? 100u : g_demod.hsync_count;
             *out_hsync = sc;
         } else {
+            /* Fast FM discriminator over 2048 samples -> 512-pt decimated baseband
+             * scope + H-sync score (fallback when no full video field is locked). */
+            u32 n_fm = npairs < 2048u ? npairs : 2048u;
+            s32 pi = iq_s16_at(raw, nbytes, wrap_off, 0u, off) - mi;
+            s32 pq = iq_s16_at(raw, nbytes, wrap_off, 0u, off + 1u) - mq;
+            u32 sync_dips = 0;
+            for (u32 k = 1u; k < n_fm; k++) {
+                s32 ci = iq_s16_at(raw, nbytes, wrap_off, k, off) - mi;
+                s32 cq = iq_s16_at(raw, nbytes, wrap_off, k, off + 1u) - mq;
+                s32 f  = fast_fm_discrim(pi, pq, ci, cq);
+                pi = ci; pq = cq;
+                if (f < -75) sync_dips++;
+                if ((k & 3u) == 0u && (k >> 2) < 512u) g_fm_scope[k >> 2] = (s8)f;
+            }
             u32 sc = (sync_dips * 100u) / 160u;
             *out_hsync = sc > 100u ? 100u : sc;
         }
@@ -1279,9 +1755,15 @@ int c_main(int argc, char **argv)
         } else if (streq(argv[i], "--target") && i + 1 < argc) {
             const char *t = argv[++i];
             g_target_g3 = (t[0] == 'g' || t[0] == 'G') ? 1 : 0;
+        } else if (streq(argv[i], "--std") && i + 1 < argc) {
+            const char *s = argv[++i];
+            if (streq(s, "pal") || streq(s, "PAL")) g_std_sel = 2u;
+            else if (streq(s, "ntsc") || streq(s, "NTSC")) g_std_sel = 1u;
+            else g_std_sel = 0u;
         } else if (streq(argv[i], "--help") || streq(argv[i], "-h")) {
             out_str("Usage: s2_sdr_daemon [--daemon | --scan-once [common|all] | --analog <MHz> [--frames N] [--ppm file]]\n"
-                    "       [--route host16|host8|ap8|raw] [--ant auto|ant2|ant3|rx0|rx1|mimo|div] [--target n3|g3]\n");
+                    "       [--route host16|host8|ap8|raw] [--ant auto|ant2|ant3|rx0|rx1|mimo|div] [--target n3|g3]\n"
+                    "       [--std auto|ntsc|pal]\n");
             return 0;
         }
     }
@@ -1316,7 +1798,8 @@ int c_main(int argc, char **argv)
         int cvbs_ok = 0;
         if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x0003c000u, 0x0cu, 0xffffu,
                    &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) == 0) {
-            bdb = process_iq_frame(g_iq_buf, rsp.len, 1, -1, 0, &hsync, &cvbs_ok);
+            bdb = process_iq_frame(g_iq_buf, rsp.len, 1, -1, 0,
+                                     iq_wrap_offset(rsp.status, rsp.len), &hsync, &cvbs_ok);
             g_last_hsync = hsync; g_last_cvbs = (u32)cvbs_ok;
         }
         render_canvas(1u, BAND_FREQ[bb][bc], BAND_NAMES[bb], bc + 1u, bdb, 0u, hsync, 1u, cvbs_ok);
@@ -1335,20 +1818,24 @@ int c_main(int argc, char **argv)
         s2_cmd(fd, CMD_TUNE_5G, nf, 0, 0, 0, &rsp, tres, sizeof(tres), 3000);
         if (g_ant_mode == ODJI_ANT_AUTO) {
             u32 aw = 0u, ar = 0u;
-            g_ant_auto_mask = ant_scan(fd, &aw, &ar);
+            g_ant_auto_mask = ant_scan(fd, test_freq, &aw, &ar);
             g_ant_auto_word = aw;
             resolve_ant();
         }
         int pair = odji_ant_is_pair(g_ant_mode) ? 1 : 0;
-        int force = (g_ant_mode == ODJI_ANT_DIV) ? -1 : 0;
+        int force = (odji_ant_role_for(g_ant_mode) == ODJI_ANT_ROLE_DIV) ? -1 : 0;
+        int comb  = (odji_ant_role_for(g_ant_mode) == ODJI_ANT_ROLE_COMBINE) ? 1 : 0;
         s32 dbm = -105; u32 hsync = 0; int cvbs_ok = 0;
         for (u32 f = 1u; f <= test_frames; f++) {
             s32 f_dbm = -110;
             for (int tries = 0; tries < 3; tries++) {
-                if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, ANALOG_IQ_BYTES, g_ant_mask, 0xffffu,
+                if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, analog_iq_bytes(), g_ant_mask, 0xffffu,
                            &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) == 0) {
-                    unroll_iq_buf(rsp.len, rsp.status);
-                    f_dbm = process_iq_frame(g_iq_buf, rsp.len, pair, force, (g_ant_mode == ODJI_ANT_COMBINE), &hsync, &cvbs_ok);
+                    u32 wrap_off = 0u;
+                    if (comb) unroll_iq_buf(rsp.len, rsp.status);
+                    else wrap_off = iq_wrap_offset(rsp.status, rsp.len);
+                    f_dbm = process_iq_frame(g_iq_buf, rsp.len, pair, force, comb,
+                                             wrap_off, &hsync, &cvbs_ok);
                     if (f_dbm > -75) break;
                 }
                 sleep_ms(35);
@@ -1386,13 +1873,17 @@ int c_main(int argc, char **argv)
     u32 status_tick = 0u;
     size_t cmd_pos = 0u;
 
-    /* Initialize cmd_pos to current end of analog.cmd so stale commands aren't replayed */
+    /* Initialize cmd_pos to current end of analog.cmd so stale commands aren't
+     * replayed.  Read to EOF: the file can exceed one buffer across sessions. */
     {
         static char tmpc[8192];
         s64 cfd = sys_open(PATH_ANALOG_CMD, O_RDONLY, 0);
         if (cfd >= 0) {
-            s64 n = sys_read((int)cfd, tmpc, sizeof(tmpc));
-            if (n > 0) cmd_pos = (size_t)n;
+            for (;;) {
+                s64 n = sys_read((int)cfd, tmpc, sizeof(tmpc));
+                if (n <= 0) break;
+                cmd_pos += (size_t)n;
+            }
             sys_close((int)cfd);
         }
     }
@@ -1462,10 +1953,12 @@ int c_main(int argc, char **argv)
                                 cur_mode = 1;
                                 mset(g_psd_peak, 0, sizeof(g_psd_peak));
                                 g_demod_inited = 0;
+                                g_video_sticky = 0;
+                                g_video_live = 0;
                                 resolve_ant();
                                 if (g_ant_mode == ODJI_ANT_AUTO) {
                                     u32 aw = 0u, ar = 0u;
-                                    g_ant_auto_mask = ant_scan(fd, &aw, &ar);
+                                    g_ant_auto_mask = ant_scan(fd, cur_freq, &aw, &ar);
                                     g_ant_auto_word = aw;
                                     resolve_ant();
                                 }
@@ -1473,6 +1966,8 @@ int c_main(int argc, char **argv)
                         } else if (starts_with(line, "set-mode digital")) {
                             cur_mode = 0;
                             g_demod_inited = 0;
+                            g_video_sticky = 0;
+                            g_video_live = 0;
                             restore_digital_mode(fd);
                             render_canvas(0u, cur_freq, BAND_NAMES[cur_band], cur_ch, -110, (u32)g_ant_mode, 0u, ++frames, 0);
                         } else if (starts_with(line, "search ")) {
@@ -1487,10 +1982,12 @@ int c_main(int argc, char **argv)
                             }
                             if (g_ant_mode == ODJI_ANT_AUTO && cur_mode == 1) {
                                 u32 aw = 0u, ar = 0u;
-                                g_ant_auto_mask = ant_scan(fd, &aw, &ar);
+                                g_ant_auto_mask = ant_scan(fd, cur_freq, &aw, &ar);
                                 g_ant_auto_word = aw;
                                 resolve_ant();
                             }
+                            g_video_sticky = 0;
+                            g_video_live = 0;
                             render_canvas(cur_mode ? 1u : 2u, cur_freq, BAND_NAMES[cur_band], cur_ch,
                                           cur_dbm, (u32)g_ant_mode, hsync, ++frames, 0);
                         } else if (starts_with(line, "set-antenna ")) {
@@ -1501,12 +1998,13 @@ int c_main(int argc, char **argv)
                                 resolve_ant();
                                 if (am == ODJI_ANT_AUTO && cur_mode == 1) {
                                     u32 aw = 0u, ar = 0u;
-                                    g_ant_auto_mask = ant_scan(fd, &aw, &ar);
+                                    g_ant_auto_mask = ant_scan(fd, cur_freq, &aw, &ar);
                                     g_ant_auto_word = aw;
                                     resolve_ant();
                                 }
                                 render_canvas(cur_mode ? 1u : 2u, cur_freq, BAND_NAMES[cur_band], cur_ch,
-                                              cur_dbm, (u32)g_ant_mode, hsync, ++frames, 0);
+                                              cur_dbm, (u32)g_ant_mode, hsync, ++frames,
+                                              (g_video_sticky && cur_mode) ? 1u : 0u);
                                 write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
                                                     (u32)((now_us() - t_start) / 1000000ULL));
                             }
@@ -1515,12 +2013,27 @@ int c_main(int argc, char **argv)
                             if (rr < ODJI_ROUTE_COUNT) {
                                 g_route = rr;
                                 g_demod_inited = 0;
+                                g_video_sticky = 0;
+                                g_video_live = 0;
                                 write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
                                                     (u32)((now_us() - t_start) / 1000000ULL));
                             }
+                        } else if (starts_with(line, "set-standard ")) {
+                            /* Menu STANDARD row: 0 AUTO, 1 NTSC, 2 PAL. */
+                            u32 v = (u32)parse_dec(line + 13);
+                            g_std_sel = (v > 2u) ? 0u : v;
+                            if (g_demod_inited) {
+                                fm_cvbs_set_std(&g_demod,
+                                    (g_std_sel == 2u) ? CVBS_STD_PAL :
+                                    (g_std_sel == 1u) ? CVBS_STD_NTSC : CVBS_STD_AUTO);
+                            }
+                            g_video_sticky = 0;
+                            g_video_live = 0;
+                            write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
+                                                (u32)((now_us() - t_start) / 1000000ULL));
                         } else if (starts_with(line, "ant-scan")) {
                             u32 aw = 0u, ar = 0u;
-                            g_ant_auto_mask = ant_scan(fd, &aw, &ar);
+                            g_ant_auto_mask = ant_scan(fd, cur_freq, &aw, &ar);
                             g_ant_auto_word = aw;
                             resolve_ant();
                             cur_dbm = phase_rms_to_dbm(ar);
@@ -1528,8 +2041,19 @@ int c_main(int argc, char **argv)
                                           cur_dbm, (u32)g_ant_mode, hsync, ++frames, 0);
                             write_analog_status(cur_dbm > -80 ? 1 : 0, cur_dbm, frames,
                                                 (u32)((now_us() - t_start) / 1000000ULL));
+                        } else if (starts_with(line, "ant-survey")) {
+                            ant_survey(fd, cur_freq);
+                            cur_dbm = phase_rms_to_dbm(g_survey_best_rms);
+                            write_analog_status(cur_dbm > -80 ? 1 : 0, cur_dbm, frames,
+                                                (u32)((now_us() - t_start) / 1000000ULL));
+                        } else if (starts_with(line, "gate-scan")) {
+                            u32 n = 200u;
+                            const char *a = line + 9;
+                            while (*a == ' ') a++;
+                            if (*a >= '0' && *a <= '9') n = (u32)parse_dec(a);
+                            gate_scan_start(n);
                         } else if (starts_with(line, "capture")) {
-                            if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x000f0000u, 0x0cu, 0xffffu,
+                            if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x000f0000u, g_ant_mask, 0xffffu,
                                        &rsp, g_iq_buf, sizeof(g_iq_buf), 5000) == 0) {
                                 char cpath[96], *cp = cpath;
                                 cp = buf_str(cp, ODJI_DIR "/capture_");
@@ -1550,27 +2074,40 @@ int c_main(int argc, char **argv)
         /* 3. If in ANALOG mode, run the selected route + antenna mode. */
         if (cur_mode == 1) {
             int ok = 0, cvbs_ok = 0;
+            const u32 fields_before = g_demod.frames_completed;
+            static u32 stall_tick;
+#ifdef ODJI_PROFILE
+            const u64 prof_t0 = now_us();
+#endif
+            int ant_pair = odji_ant_is_pair(g_ant_mode) ? 1 : 0;
+            int ant_div  = odji_ant_role_for(g_ant_mode) == ODJI_ANT_ROLE_DIV;
+            int ant_comb = odji_ant_role_for(g_ant_mode) == ODJI_ANT_ROLE_COMBINE;
             if (g_route == ODJI_ROUTE_HOST_I16) {
-                int pair  = odji_ant_is_pair(g_ant_mode) ? 1 : 0;
-                int force = (g_ant_mode == ODJI_ANT_DIV) ? -1 : 0;
-                if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, ANALOG_IQ_BYTES, g_ant_mask, 0xffffu,
+                int force = ant_div ? -1 : 0;
+                if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, analog_iq_bytes(), g_ant_mask, 0xffffu,
                            &rsp, g_iq_buf, sizeof(g_iq_buf), 3000) == 0) {
-                    unroll_iq_buf(rsp.len, rsp.status);
-                    cur_dbm = process_iq_frame(g_iq_buf, rsp.len, pair, force, (g_ant_mode == ODJI_ANT_COMBINE), &hsync, &cvbs_ok);
+                    u32 wrap_off = 0u;
+                    if (ant_comb) {
+                        /* Phase-aligned combine needs a linear buffer. */
+                        unroll_iq_buf(rsp.len, rsp.status);
+                    } else {
+                        wrap_off = iq_wrap_offset(rsp.status, rsp.len);
+                    }
+                    cur_dbm = process_iq_frame(g_iq_buf, rsp.len, ant_pair, force, ant_comb,
+                                               wrap_off, &hsync, &cvbs_ok);
                     ok = 1;
                 }
             } else if (g_route == ODJI_ROUTE_HOST_I16_RAW) {
-                int pair  = odji_ant_is_pair(g_ant_mode) ? 1 : 0;
-                int force = (g_ant_mode == ODJI_ANT_DIV) ? -1 : 0;
-                if (s2_cmd(fd, CMD_IQ_STREAM_RAW, ANALOG_IQ_BYTES, g_ant_mask, 0u, 1u,
+                int force = ant_div ? -1 : 0;
+                if (s2_cmd(fd, CMD_IQ_STREAM_RAW, analog_iq_bytes(), g_ant_mask, 0u, 1u,
                            &rsp, g_iq_buf, sizeof(g_iq_buf), 6000) == 0) {
-                    cur_dbm = process_iq_frame(g_iq_buf, rsp.len, pair, force,
-                                               (g_ant_mode == ODJI_ANT_COMBINE), &hsync, &cvbs_ok);
+                    cur_dbm = process_iq_frame(g_iq_buf, rsp.len, ant_pair, force,
+                                               ant_comb, 0u, &hsync, &cvbs_ok);
                     ok = 1;
                 }
             } else if (g_route == ODJI_ROUTE_HOST_I8) {
                 u32 word = g_ant_word;
-                if (g_ant_mode == ODJI_ANT_DIV || g_ant_mode == ODJI_ANT_COMBINE) {
+                if (ant_div || ant_comb) {
                     if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x0003c000u, g_ant_mask, 0xffffu,
                                &rsp, g_iq_buf, sizeof(g_iq_buf), 3000) == 0) {
                         uint64_t p0 = 0, p1 = 0;
@@ -1578,14 +2115,14 @@ int c_main(int argc, char **argv)
                     }
                 }
                 u32 ant_sel = (g_ant_mask & 0xffu) | ((word & 1u) << 8);
-                if (s2_cmd(fd, CMD_IQ_STREAM_I8, ant_sel, 2u, ANALOG_IQ_BYTES, 0u,
+                if (s2_cmd(fd, CMD_IQ_STREAM_I8, ant_sel, 2u, analog_iq_bytes(), 0u,
                            &rsp, g_iq_buf, sizeof(g_iq_buf), 6000) == 0) {
                     cur_dbm = process_i8_frame(g_iq_buf, rsp.len, &hsync, &cvbs_ok);
                     ok = 1;
                 }
             } else if (g_route == ODJI_ROUTE_AP_S8) {
                 u32 word = g_ant_word;
-                if (g_ant_mode == ODJI_ANT_DIV || g_ant_mode == ODJI_ANT_COMBINE) {
+                if (ant_div || ant_comb) {
                     if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x0003c000u, g_ant_mask, 0xffffu,
                                &rsp, g_iq_buf, sizeof(g_iq_buf), 3000) == 0) {
                         uint64_t p0 = 0, p1 = 0;
@@ -1593,7 +2130,13 @@ int c_main(int argc, char **argv)
                     }
                 }
                 u32 flags = (word & 1u); /* bit8=0 -> post-filter */
-                if (s2_cmd(fd, CMD_IQ_DEMOD_S8, 0x00040000u, g_ant_mask, 4u, flags,
+                /* Large contiguous window: 1.5 MB = ~102 ms of phase per request.
+                 * The AP ring buffers ~122 ms and the bulk read outruns the
+                 * producer, so the demod state sees near-continuous signal; its
+                 * flywheel bridges the short processing gap and the lock holds
+                 * (small 256 KB windows left ~150 ms dead time per 8 ms of RF,
+                 * which flapped the video/scope canvas every other redraw). */
+                if (s2_cmd(fd, CMD_IQ_DEMOD_S8, 0x00180000u, g_ant_mask, 4u, flags,
                            &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) == 0) {
                     cur_dbm = process_phase_frame(g_iq_buf, rsp.len, &hsync, &cvbs_ok);
                     ok = 1;
@@ -1606,17 +2149,38 @@ int c_main(int argc, char **argv)
                     cp = buf_u64(cp, cur_freq);
                     cp = buf_str(cp, "MHz.iq");
                     write_file_atomic(ODJI_DIR "/capture.tmp", cpath, g_iq_buf, rsp.len);
-                    cur_dbm = phase_rms_to_dbm(chain_rms_x10(g_iq_buf, rsp.len, g_ant_word));
+                    u32 r0 = chain_rms_x10(g_iq_buf, rsp.len, 0u);
+                    u32 r1 = chain_rms_x10(g_iq_buf, rsp.len, 1u);
+                    cur_dbm = phase_rms_to_dbm(ant_pair && r1 > r0 ? r1 : r0);
                     hsync = 0;
                     cvbs_ok = 0;
                     ok = 1;
                 }
             }
+#ifdef ODJI_PROFILE
+            const u64 prof_t1 = now_us();
+            const u64 prof_bytes = ok ? (u64)rsp.len : 0u;
+#endif
             if (ok) {
-                if (cur_dbm > -75 || cvbs_ok) {
+                g_video_live = cvbs_ok ? 1 : 0;
+                if (cvbs_ok) g_video_sticky = 1;
+                int use_video = odji_video_use_video(g_video_sticky, cvbs_ok);
+                if (cur_dbm > -75 || cvbs_ok || g_video_sticky) {
                     frames++;
-                    render_canvas(1u, cur_freq, BAND_NAMES[cur_band], cur_ch, cur_dbm,
-                                  (u32)g_ant_mode, hsync, frames, cvbs_ok);
+                    /* In video mode the canvas only changes when a field completes.
+                     * Rewriting the 921 KB canvas on every capture window (including
+                     * windows that produced no new field) was pure I/O and memcpy
+                     * cost.  Spectrum mode still needs every update.
+                     * Once sticky, a transient unlock holds the last video frame
+                     * instead of flashing the spectrum/meters canvas. */
+                    int field_new = (g_demod.frames_completed != fields_before);
+                    u64 tnow = now_us();
+                    int canvas_due = (tnow - g_canvas_last_us) >= CANVAS_MIN_INTERVAL_US;
+                    if (odji_video_render_now(use_video, field_new) && canvas_due) {
+                        g_canvas_last_us = tnow;
+                        render_canvas(1u, cur_freq, BAND_NAMES[cur_band], cur_ch, cur_dbm,
+                                      (u32)g_ant_mode, hsync, frames, use_video);
+                    }
                 }
             } else {
                 /* Reopen USB handle cleanly if Sparrow2 re-enumerated */
@@ -1626,6 +2190,32 @@ int c_main(int argc, char **argv)
             }
             g_last_hsync = hsync;
             g_last_cvbs = (u32)cvbs_ok;
+            /* Stall watchdog: a register read every 16 windows (~0.5 s) is cheap and
+             * catches the wedge before the canvas just freezes. */
+            if (ok && g_gate_left > 0u) gate_scan_tick(fd);
+            if (ok && (++stall_tick & 15u) == 0u && stall_check(fd) && !g_stall) {
+                /* One in-daemon attempt before flagging: restore the stock scan,
+                 * re-tune and re-read the pointer.  A wedged dump engine usually
+                 * survives this, so the flag still matters. */
+                u32 rb = 0u;
+                s2_cmd(fd, CMD_RESTORE_DIGITAL, 0, 0, 0, 0, &rsp, &rb, 4u, 3000);
+                sleep_ms(300);
+                u32 nf_r = mhz_to_nf(cur_freq);
+                if (nf_r) {
+                    u32 tres[2] = {0};
+                    s2_cmd(fd, CMD_TUNE_5G, nf_r, 0, 0, 0, &rsp, tres, sizeof(tres), 3000);
+                }
+                sleep_ms(300);
+                u32 p2 = 1u;
+                if (s2_r32(fd, 0x5002005cu, &p2) == 0 && p2 != 0u) {
+                    g_stall_hits = 0u;
+                } else {
+                    g_stall = 1u;
+                    write_file_atomic(ODJI_DIR "/stall.tmp", ODJI_DIR "/stall.flag",
+                                      "stall\n", 6u);
+                    write_analog_status(0, -110, 0u, 0u);
+                }
+            }
             /* Status must reflect route/antenna even when the channel is quiet. */
             if ((++status_tick & 3u) == 0u) {
                 write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
@@ -1634,11 +2224,20 @@ int c_main(int argc, char **argv)
             /* AUTO antenna: re-probe periodically so a fading chain is abandoned. */
             if (g_ant_mode == ODJI_ANT_AUTO && (++auto_tick % 90u) == 0u) {
                 u32 aw = 0u, ar = 0u;
-                g_ant_auto_mask = ant_scan(fd, &aw, &ar);
+                g_ant_auto_mask = ant_scan(fd, cur_freq, &aw, &ar);
                 g_ant_auto_word = aw;
                 resolve_ant();
             }
-            sleep_ms(30);
+#ifdef ODJI_PROFILE
+            {
+                const u64 prof_t2 = now_us();
+                prof_tick(prof_t1 - prof_t0, prof_t2 - prof_t1, prof_bytes);
+            }
+#endif
+            /* Keep the analog video stream moving: the USB transfer and demod
+             * already pace the loop, so a long sleep here only lowers the field
+             * rate.  Fall back to the relaxed 30 ms when no video is held. */
+            sleep_ms(g_video_sticky ? 5 : 30);
         } else {
             /* Digital mode: lightweight idle poll + periodic status heartbeat */
             static u32 idle_ticks;

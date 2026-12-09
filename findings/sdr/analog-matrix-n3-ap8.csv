@@ -1,0 +1,7 @@
+route,antenna,route_status,ant_mode,ant_mask,ant_word,signal_db,frames,hsync,cvbs,ant_scan,match
+ap8,auto,ap8,auto,0x0008,0,-71,25,19,0,0x0004:1152;0x0008:2078,yes
+ap8,ant2,ap8,ant2,0x0004,0,-71,50,1,0,0x0004:1152;0x0008:2078,yes
+ap8,ant3,ap8,ant3,0x0008,0,-72,74,39,0,0x0004:1152;0x0008:2078,yes
+ap8,mimo,ap8,mimo,0x000c,0,-73,95,0,0,0x0004:1152;0x0008:2078,yes
+ap8,div,ap8,div,0x000c,0,-71,116,100,0,0x0004:1152;0x0008:2078,yes
+ap8,combine,ap8,combine,0x000c,0,-72,137,0,0,0x0004:1152;0x0008:2078,yes

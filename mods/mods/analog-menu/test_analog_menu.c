@@ -185,7 +185,7 @@ int main(int argc, char **argv)
     CHECK(s2.brightness == -15 && s2.contrast == 120 && s2.aspect == 2 &&
           s2.antenna == 8 && s2.route == 4 && s2.gain == 7, "settings values");
     am_settings_parse("antenna=99\nroute=99\n", &s2);
-    CHECK(s2.antenna == 8 && s2.route == 4, "antenna/route clamp");
+    CHECK(s2.antenna == 22 && s2.route == 4, "antenna/route clamp");
     am_settings_parse("dvr_quality=5\n", &s2);
     CHECK(s2.dvr_quality == 6, "dvr quality snaps to 4/6/8");
 

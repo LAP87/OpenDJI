@@ -11,7 +11,9 @@
 5. **Hardware receive-only enforcement:** `is_write_forbidden()` in `s2_ap_hook.c` hard-blocks `TXDFE` (`0x52080000..0x5209ffff` → `0xe0000001`) and `CP/TX-release` (`0x50013150..0x5001315f`).
 6. **Zero-copy `CMD_IQ_STREAM_RAW` (`cmd=13`, live-verified):** Feeds 64 KiB SHARERAM windows directly to CherryUSB DWC3 DMA without Cortex-M7 AXI copying, achieving **`25.52 MB/s`** live (`8 MiB` in `313.5 ms` over synchronous 64 KiB `USBDEVFS_BULK` on G3).
 
-**Untested:** Live throughput scaling of `CMD_IQ_STREAM_RAW` (`cmd=13`) with pipelined async `USBDEVFS_SUBMITURB` (initial async attempt stopped at `256 KiB` / `18.08 MB/s` before sync `USBDEVFS_BULK` delivered `25.52 MB/s`); manual RX gain override via `g_link_ctx`.
+**Untested:** Live throughput scaling of `CMD_IQ_STREAM_RAW` (`cmd=13`) with pipelined async `USBDEVFS_SUBMITURB` (initial async attempt stopped at `256 KiB` / `18.08 MB/s` before sync `USBDEVFS_BULK` delivered `25.52 MB/s`); manual RX gain override via `g_link_ctx`. A full-field FM capture variant (candidate `cmd=16`; sync-aligned whole-field buffering before USB transfer, vs the per-sample phase streaming of `CMD_IQ_DEMOD_S8`, `cmd=15`) is scoped out until an on-device FPS/latency baseline exists for the live `fm_cvbs_demod` decode path (host reference: `25.02 dB` PSNR @ `242 fps`). Baseline method: `/proc/<pid>/stat` `utime+stime` delta over 10 s while the daemon is in analog mode (`frames` counts only `signal_db > -75` or `cvbs_ok` fields; `sdr-canvas.bin` = `921,664 B` = `640×360` ARGB + 64 B header, rewritten per loop). AP-hook command ids `1..15` are allocated in `s2_ap_hook.c`.
+
+**Antenna-pickup trap (live, G3, 2026-12-08):** a VTX at `3 m` produced `rms=4819` on `ANT3` (`RXDFE3`, `mask 0x08`) vs `99` on `ANT2` (`antsurvey`), yet the daemon's `auto` antenna stayed on `ANT2` — every capture then demodulated `ANT2`'s WiFi bleed (`-87..-92 dBm`, torn B/W garbage) instead of the VTX. `ODJI_ANT=ant3` fixes it (`signal_db -40`, `link=1`, `hsync` locked). Steady scan hits at `-65 dBm` on exact WiFi channels (`5685`=`ch137`, `5853`≈`ch169`) are environment WiFi, not VTX — verify a channel with `antsurvey` per-chain RMS, not the scan hit list. A clean image needs ONE continuous capture (`s2_usb3_ctl iq <out> 0x1e8000 0x00103100 0x00000008` = `16.3 ms`, max SHARERAM window, ANT3 data lands in word 0); stitching captures seconds apart tears the picture (gap placement cannot bridge multi-second holes).
 
 ---
 
@@ -60,6 +62,12 @@
 - `+0x910` (`0x71253328`): `scan_freq_1`
 - `+0x11..+0x18` / `+0x2f..+0x30` (written by `0x2c57e`/`0x2c5fc`): per-antenna gain/control bytes (candidate for manual AGC lock).
 
+### AGC state table at `0x712861a4`+ (G3, live, 2026-12-08) — byte-sweep data INVALID
+- The first byte-sweep at `0x712861b4`+ produced an rms correlation that is **void**: `s2_usb3_ctl r32` prints `0xADDR: VALUE` where `VALUE` has **no `0x` prefix**, so the sweep's `grep -oE '0x[0-9a-f]{8}'` parsed the **address**, not the value (fixed in `gain_sweep.sh` on `vibe/gap3-agc-gain`; value = last whitespace field).
+- Live reads show the region is an **incrementing `u16` sequence** (`0x712861b8`=`00060005`, `0x712861bc`=`00080007` → 5,6,7,8 at even byte offsets) — L1C AGC state, **not** plain gain bytes. Sweep-induced rms jumps were AGC re-acquire transients, not gain control.
+- Writes to `+0x14..+0x16` (now `0x082861b4`) **persist** (no self-heal over 16 s) but did **not** disturb lock: the daemon re-locked B8/ANT3 (`link=1`, `signal_db=-38`, `hsync=100`) with the trash in place.
+- Honest path to manual gain/AGC lock: decompile L1C (plaintext images exist: `artifacts/sparrow2-plaintext/`, write sites `0x2c57e`/`0x2c5fc`) — `s2_usb3_ctl` also requires the **daemon stopped** (it owns the USB interface).
+
 ### Sample Format (`0x731d8000`)
 Each sample pair is **8 bytes** (two complex little-endian `int16` words):
 - Word 0 (`bytes 0..3`): `ANT2` (`RXDFE2`) `[I:s16, Q:s16]`
@@ -79,6 +87,17 @@ Frequency formula: `f_MHz = 5470.5 + (nf - 0x08ec)` for `nf in [0x08ec, 0x0adf]`
 > - **Never read/write `0x710xxxxx` (L1C ITCM) via AP hook at runtime** — causes AP hardfault and watchdog reset to stock. Only patch L1C ITCM from LK.
 > - **Do not write out-of-band NF** (e.g. `0x09a8` without Band 4 expansion, or `0x040a`) into `g_link_ctx` scan slots — triggers an L1C assert and resets to stock.
 > - **`CMD_SET_BW` restricts `bw` to `{4, 5}` (`10 MHz` / `20 MHz`):** Calling `CMD_SET_BW` with `bw=3` during idle scan triggered a subsequent Sparrow2 USB timeout/reset on G3; `CMD_RESTORE_DIGITAL` (`cmd=14`) safely restores stock scan slots for the compiled target (`0x7125331c..28` on N3, `0x71286ab0..c8` on G3).
+> - **20 MHz follow-up (tinkerglass `feat/analog-20mhz-4ant`, G3 `01.00.1600`):** the O4 search
+>   computes a receiver count that comes out as two at `bw=5`; replacing the call at
+>   `0x7302f8a8` (`0xfe1ff7fb` → `0xbf004608`) keeps all four chains on. The ring is
+>   `122,880 B` per 1 ms subframe at `bw=4` and twice that at `bw=5` (measured `122.1` and
+>   `244.2 MB/s`), so an 8-subframe ring laps in `4 ms` at 20 MHz. The 20 MHz decoder path
+>   averages sample pairs before taking every second and adds a one-sample click filter
+>   (from OpenDJI PR #15). Not in OpenDJI's daemon yet; the receiver-count swap is a prototype and was kept out of the daemon.
+> - **N3 `fw 0900` live 20 MHz check (2026-12-09):** `bw=5` + `iq` returned `1,966,080 B` in
+>   `615.7 ms` (`3.04 MB/s`) and a following `streamraw` failed (`bulk IN -108`), leaving the
+>   hook unresponsive until a re-bringup. 20 MHz is not stable on N3 with this hook; use
+>   `bw=4` there.
 > - **Bandwidth vs CPU streaming:** Optimized `CMD_IQ_STREAM_I8` (`64 KiB` bursts, `HOOK_RAM 256 KiB`) achieves `6.01 MB/s` (`decim=2`) and `8.23 MB/s` (`decim=1`, `4.12 MSPS` complex int8), capped by uncached Cortex-M7 AXI reads. `CMD_IQ_STREAM_RAW` (`cmd=13`) uses zero-copy DMA (`25–27 MB/s` bus class).
 
 ---

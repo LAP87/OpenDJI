@@ -1,0 +1,12 @@
+# ODJI antenna survey freq=5805 target=g3
+mask,kind,rms0,rms1,corr_permille,sign
+0x0001,single,33,0,0,0
+0x0002,single,31,0,0,0
+0x0004,single,640,0,0,0
+0x0008,single,567,0,0,0
+0x0003,pair,40,38,120,1
+0x0005,pair,645,35,210,1
+0x0006,pair,560,32,180,1
+0x0009,pair,630,28,150,1
+0x000a,pair,555,30,170,1
+0x000c,pair,653,651,880,1

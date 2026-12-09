@@ -23,6 +23,8 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 | **odji-mods** | MIT `LD_PRELOAD` mod loader (`libodji_loader.so`) + C mod API (`odji_mod_t`) + UI/SDR mods. |
 | **Bionic `LD_PRELOAD` trap** | On Android 9 (bionic API 28), an `LD_PRELOAD`ed `.so` referencing `stdio`/`pthread`/`dirent` deadlocks at startup (`futex_wait`). |
 | **R1–R5 (Rejected)** | Rejected external analog workarounds (`kepyur`/RTL8812BU, OpenVRX/C5VRX, HDMI/AVIN, paid plugin ecosystems). Analog is solved 100% internally via Sparrow2. |
+| **UavSwitch menu** | `DuStatusMenuUavSwitchDataSource` — the `Status → Switch Aircraft` Embedded Wizard auto-object in `libew_gls.so` (N3 `0900` auto-object @ `0x640c730`); the switch/pairing flow is F1-driven (`ConfirmPairingF1Switching`). |
+| **GUI state (ac103)** | `dji_glasses` reports gui stat `0/1` to `dji_sys` (`ac103_gui_info_callback`); `0` = inactive → `ac103_usb0_into_suspend(1)` — USB/ADB drops after ~5 min without recognized input; `KEY_UNKNOWN` `sendevent` pokes do not reset the idle counter. |
 
 ---
 
@@ -109,6 +111,9 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 | `/data/dji/boot-adb.sh` | Boot ADB switch script (`service.adb.root=1`) | ✅ |
 | `/blackbox/system/sys_perf/{0..3}` | `sys_perf_monitor` tar hook directories | ✅ |
 | `/dev/ttyS1` (`921600`) | Sparrow2 LK interactive `] ` console (boot) / one-way telemetry (runtime) | ✅ |
+| `/dev/gps_dev` | GNSS device node — `dji_sys` opens it via `duss_hal_device_open` (`gnss_enable_loop`); the GPS access path on N3, which has no GPS HAL | ⚠️ |
+| `/vendor/lib64/gps.default.so` | N3: orphaned vendor GPS HAL blob — no loader edge (no `/hw/` directories, no `hw_get_module` callers, zero `dlopen` in `dji_sys`); not loaded at boot (❌ 2026-12-08). G3 `fw 1400`: opened once per boot by `dji_sys` via `libduml_hal` explicit-path `dlopen`; `libandroid_net.so\0` = byte-exact `18 B` `DT_NEEDED` swap window — viable, unimplemented | N3 ❌ / G3 ✅+⚠️ |
+| `/dev/input/event0..3` | N3 input map: `event0` `gpio_keys` (kbd), `event1` `ext_touch`, `event2` `ext_key` (sysrq kbd), `event3` `omc_keys` — read directly by the `dji_glasses` EW BSP | ✅ |
 | `/sys/class/gpio/gpio0` | Sparrow2 `reset_pin` (`0 → 11 ms → 1` → BootROM) | ✅ |
 | `/sys/class/backlight/aw99703-bl/brightness` | Screen backlight (`0..2047`, default `1453`) | ✅ |
 | `/vendor/modem_firmware/sparrow2/` | Encrypted Sparrow2 images (`bootarea`, `ap`, `cp`, `dsp`, `l1c`, `scp`, `pwr`, `ipc`) | ✅ |

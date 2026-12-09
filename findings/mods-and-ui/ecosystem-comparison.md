@@ -23,3 +23,33 @@ OpenDJI is MIT and owner-controlled end to end. It does not integrate device-loc
 account-gated plugin platforms, and it redistributes no vendor binaries: everything in this
 repository is either original code or public protocol documentation, and mods run through
 the loader described in `mods/README.md`.
+
+---
+
+## Analog-receiver work built on OpenDJI
+
+Several forks and one independent project extend the analog receive path. They are listed
+here for landscape tracking only; no code, note or asset from them is copied into this
+repository. Where a claim is unproven on the originator's own hardware, it is marked so.
+
+| Project | What it adds | Licence | Status on its own hardware |
+|---|---|---|---|
+| SlayMedia fork (`feat/sdr-safety-guards`) | `line_ok[]` + nearest-good-row interpolation; AGC override that rewrites a link-context gain byte every 1 ms; overloaded-frame drop; per-line antenna diversity; 16 ms → 8 ms capture window | MIT (OpenDJI) | Host tests only; the gain-byte offset and link-context base are unverified |
+| FelipeCris PR #6 (`analog-v2`) | Demod rewrite: 5-tap video FIR, sync-height tracking, sub-sample H-sync edge interpolation, PAL swinging burst + one-line delay; lower gate threshold; holdover with snow on fades; `IQ_FLAG_WAIT_ACTIVE` + post-freeze wrap fix | MIT (OpenDJI) | Host tests only; the hook change is "pending hardware test" |
+| MacieGx PR #5 / G3 `1600` recon | Live NTSC decode on G3 `01.00.1600` at `-38 dBm`, FFT fallback at `-66 dBm` | MIT (OpenDJI) | Live, one unit |
+| free-visor / `fuck-visor` (independent) | Colour-killer rewrite, interlace relock, VBI blanking, capture-gap staging; daemon variants with workers, on-radio FM demod, antenna-pair pick and fast read; ESP32-S3 test transmitter; offline simulator | MIT + GPL-3.0 (`sim/`, `transmitter/`) | Mixed: some fixes live on air, several marked "built, not run live", one unit, fw `1600` |
+
+Two things this comparison changed in OpenDJI:
+
+1. **Decoder gap handling.** A capture window starts mid-field, so the lines decoded before
+   its first V-sync cannot be addressed by row. OpenDJI now stages them and places them from
+   that V-sync (`fm_cvbs_reset_line()`); the same mechanism gives a large luma-PSNR gain in the
+   host test for a simulated `4 ms` gap.
+2. **Colour killer.** A real radio chain can attenuate the `3.58 MHz` burst well below the
+   nominal `40 IRE`, so a fixed amplitude window drops colour. OpenDJI now gates the burst on
+   power measured against the noise in the same window, with hysteresis and a bounded chroma
+   gain compensation.
+
+The radio-side limits those projects report (a `507 ms` receive cycle and a capture stall)
+are recorded in [`analog-receive-cycle.md`](analog-receive-cycle.md) and are upstream of the
+decoder.

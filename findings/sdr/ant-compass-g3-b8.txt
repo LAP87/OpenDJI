@@ -1,0 +1,10 @@
+ODJI antenna compass  pair=0x000c 23 (ANT2+ANT3)
+freq=5866.0 MHz  baseline=25.8 mm  phase=-62.7 deg  coherence=0.72
+rms0=1564.4  rms1=692.3  bearing=-20.2 deg
+
+  *  
+ NW|NE 
+W-+-E
+ SW|SE 
+  S  
+needle: N  (coherence 0.72, high confidence)
