@@ -22,12 +22,30 @@
 #
 # Platform variants ac202/ac203/ac205/hg212 register the same gui_user_status
 # subscription, so the same node/name is expected across goggle generations.
+#
+# SECOND mechanism — auto power-OFF (observed live 2026-12-09: beep at night,
+# then full shutdown): dji_sys charger/RTC state machine ->
+# ac103_enable_shutdown_lock + ac103_shutdown thread. BOTH check
+# duss_access_file("/data/sysmode/ac103_disable_shutdown") and return early
+# when it exists (string also present in G3 fw 1400 dji_sys). Touching that
+# file kills the auto power-off without touching manual power-off (the two
+# call sites are the only ones). /data persists across reboots.
 NODE=/sys/class/typec_usb_0/typec_usb/otg_state
 PIDFILE=/data/local/tmp/keep_awake.pid
+MARKER=/data/sysmode/ac103_disable_shutdown
 
 [ -f "$NODE" ] || { echo "keep_awake: $NODE missing" >&2; exit 1; }
 BASE=$(cat "$NODE" 2>/dev/null)
 case "$BASE" in ''|*[!0-9]*) echo "keep_awake: bad base state" >&2; exit 1;; esac
+
+mkdir -p /data/sysmode 2>/dev/null
+if [ -f "$MARKER" ]; then
+    echo "keep_awake: shutdown already disabled ($MARKER exists)"
+elif touch "$MARKER" 2>/dev/null; then
+    echo "keep_awake: auto power-off disabled ($MARKER armed)"
+else
+    echo "keep_awake: WARNING could not arm $MARKER (root?); USB hold only" >&2
+fi
 
 echo $$ > "$PIDFILE"
 echo "keep_awake: holding otg_state=$BASE (pid $$)"
