@@ -93,6 +93,7 @@ static void fm_cvbs_apply_std(fm_cvbs_demod_t *d)
     d->cb0   = (int)(5.3f * us);
     d->cb1   = (int)(7.8f * us);
 
+    d->first_active = is_pal ? 24 : 20;  /* PAL fields are 312.5H: +1 VBI edge */
     d->act_start = (is_pal ? 10.6f : 9.75f) * us;
     d->step      = ((is_pal ? 52.0f : 52.4f) * us) / (float)CVBS_OUT_W;
 
@@ -230,7 +231,7 @@ static void fill_black(uint32_t *dst)
 static __attribute__((noinline)) void place_staged(fm_cvbs_demod_t *d)
 {
     const int is_pal      = (d->detected_std == CVBS_STD_PAL);
-    const int first_active = is_pal ? 24 : 20;
+    const int first_active = d->first_active;
     const int active_h     = is_pal ? 288 : 240;
 
     int n = d->stage_n;
@@ -305,7 +306,7 @@ static __attribute__((noinline)) void interpolate_missing(fm_cvbs_demod_t *d)
 static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
 {
     const int is_pal = (d->detected_std == CVBS_STD_PAL);
-    const int first_active = is_pal ? 24 : 20;
+    const int first_active = d->first_active;
     const int active_h     = is_pal ? 288 : 240;
     d->out_h = active_h;
     /* PAL parity alternates every line even when the burst is rejected; the burst

@@ -706,6 +706,12 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     uint32_t prev_st = 0u;
     uint32_t wrapped = 0u;
     uint32_t settle = 0u;
+    /* The dump engine can sit on 0 through the whole dead phase; without this
+     * the loop burns the full timeout and the caller ships stale bytes.  Allow
+     * 60 ms for the first sample, then abort after 15 ms with no progress. */
+    uint32_t last_move = 0u;
+    uint32_t stalled = 0u;
+    uint32_t moved = 0u;
     for (uint32_t t = 0; t < timeout_ms; t++) {
         st = REG32(base + 0x5cu);
         if (st >= IQ_DUMP_DST) {
@@ -726,6 +732,13 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
             }
             prev_st = st;
         }
+        if (st != last_move) {
+            last_move = st;
+            stalled = 0u;
+            if (st > IQ_DUMP_DST) moved = 1u;
+        } else if (++stalled >= (moved ? 15u : 60u)) {
+            break;
+        }
         VTASK_DELAY(1);
     }
 
@@ -735,7 +748,12 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
 
     if (out_st) *out_st = wrapped ? (st | 1u) : st;
-    return len;
+    /* Report what actually landed, not what was asked for: a dead window must
+     * not make the host demodulate the previous capture.  Whole 8-byte pairs. */
+    uint32_t filled = wrapped ? len
+                    : (st >= IQ_DUMP_DST) ? (st - IQ_DUMP_DST) : 0u;
+    if (filled > len) filled = len;
+    return filled & ~7u;
 }
 
 static void odji_sdr_task(void *arg)
@@ -911,8 +929,9 @@ static void odji_sdr_task(void *arg)
             uint32_t cap_len = req->a1 ? req->a1 : 0x0003c000u; /* 2 ms @ 10 MHz (or 1 ms @ 20 MHz) */
             if (cap_len > 0x000f0000u) cap_len = 0x000f0000u;
             uint32_t st = 0u;
-            run_iq_capture(0x00103100u, cap_len, 0x0cu, 2u, 80u, &st);
-            uint32_t valid = (st > IQ_DUMP_DST && (st & 1u) == 0u) ? ((st - IQ_DUMP_DST) & ~7u) : cap_len;
+            /* Use the length the engine actually filled; a dead window returns 0
+             * instead of making the RMS fall back to the previous capture. */
+            uint32_t valid = run_iq_capture(0x00103100u, cap_len, 0x0cu, 2u, 80u, &st);
             if (valid > cap_len) valid = cap_len;
             uint32_t nsamp = valid / 8u;
             /* Pass 1: mean DC (32-bit safe for up to 16384 samples) */

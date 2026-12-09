@@ -104,6 +104,7 @@ typedef struct {
     float    step;             /* line_buf samples per output pixel */
     float    sc_half_f;        /* 0.5*fs/fsc, fractional half-subcarrier */
     int      sc_margin;
+    int      first_active;     /* first active field line (NTSC 20, PAL 24) */
     int      bp_s0, bp_s1;     /* back-porch window */
     int      st_s0, st_s1;     /* sync-tip window */
     int      cb0, cb1;         /* colour-burst window */
