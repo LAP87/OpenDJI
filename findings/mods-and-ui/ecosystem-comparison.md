@@ -53,3 +53,7 @@ Two things this comparison changed in OpenDJI:
 The radio-side limits those projects report (a `507 ms` receive cycle and a capture stall)
 are recorded in [`analog-receive-cycle.md`](analog-receive-cycle.md) and are upstream of the
 decoder.
+
+A wider survey — tinkerglass PR #84, `tinkerglass-upstream` and AnalG3N — with the licence
+boundary and a ranked list of what to adopt, is in
+[`analog-ecosystem-and-borrowables.md`](analog-ecosystem-and-borrowables.md).

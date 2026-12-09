@@ -4,6 +4,13 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-09
+
+| Finding | Status | Source |
+|---|---|---|
+| **Analog ecosystem survey and a gate-scan analyser.** Read tinkerglass PR #84 (AGPL, ideas only), `tinkerglass-upstream`, AnalG3N (MIT fork) and the MacieGx fork docs. The survey ranks what to re-implement clean-room: a mod contract with cross-processor `build.images`, safety invariants + recovery ladder, a single device contract, a compatibility matrix, a latency budget; and features: panel pacing to the camera field rate, per-ms antenna pick, torn-line replacement, QUALITY/FAST modes, 10/20 MHz, H.264 recording, USB transfer-size repoint. `tools/gate_stats.py` turns a `gate-scan.txt` into period/duty/lockstep/stall with an offline selftest (`500 ms` synthetic cycle). | ⚠️ survey + host test | [analog-ecosystem-and-borrowables](mods-and-ui/analog-ecosystem-and-borrowables.md), [gate_stats](../tools/gate_stats.py) |
+| **USB OTG hosting and a standalone field controller.** The Orange Pi 5's USB-C port is a dual-role dwc3 (`fc000000.usb`); forcing `/sys/kernel/debug/usb/fc000000.usb/mode` to `host` brings up `xhci-hcd.11`, but the Type-C TCPM bypass leaves `vbus5v0_typec` off, so a USB-A port is the reliable host. The N3 enumerated in the stock composition `2ca3:0020` with RNDIS (`enx42037fa50b88`), mass storage (`sda`) and the DUML bulk endpoint, before the rooted `acm,adb` composition. `tools/field/odji_field.py` wraps detect/root/bring-up/status/cmd/mods and serves a phone page over HTTP; verified on the Pi. | ⚠️ host-side | [otg-host-and-field-control](protocol/otg-host-and-field-control.md) |
+
 ## 2026-12-08
 
 | Finding | Status | Source |
