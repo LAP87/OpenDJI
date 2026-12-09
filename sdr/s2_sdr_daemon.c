@@ -2130,7 +2130,13 @@ int c_main(int argc, char **argv)
                     }
                 }
                 u32 flags = (word & 1u); /* bit8=0 -> post-filter */
-                if (s2_cmd(fd, CMD_IQ_DEMOD_S8, 0x00040000u, g_ant_mask, 4u, flags,
+                /* Large contiguous window: 1.5 MB = ~102 ms of phase per request.
+                 * The AP ring buffers ~122 ms and the bulk read outruns the
+                 * producer, so the demod state sees near-continuous signal; its
+                 * flywheel bridges the short processing gap and the lock holds
+                 * (small 256 KB windows left ~150 ms dead time per 8 ms of RF,
+                 * which flapped the video/scope canvas every other redraw). */
+                if (s2_cmd(fd, CMD_IQ_DEMOD_S8, 0x00180000u, g_ant_mask, 4u, flags,
                            &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) == 0) {
                     cur_dbm = process_phase_frame(g_iq_buf, rsp.len, &hsync, &cvbs_ok);
                     ok = 1;
