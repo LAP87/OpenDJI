@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-09
+
+| Finding | Status | Source |
+|---|---|---|
+| **USB OTG hosting and a standalone field controller.** The Orange Pi 5's USB-C port is a dual-role dwc3 (`fc000000.usb`); forcing `/sys/kernel/debug/usb/fc000000.usb/mode` to `host` brings up `xhci-hcd.11`, but the Type-C TCPM bypass leaves `vbus5v0_typec` off, so a USB-A port is the reliable host. The N3 enumerated in the stock composition `2ca3:0020` (`Goggles_N3 -8HAXMBF00136JX`) with RNDIS (`enx42037fa50b88`), mass storage (`sda`) and the DUML bulk endpoint, before the rooted `acm,adb` composition. `tools/field/odji_field.py` wraps detect/root/bring-up/status/cmd/mods and serves a phone page over HTTP; verified on the Pi. | ⚠️ host-side | [otg-host-and-field-control](protocol/otg-host-and-field-control.md) |
+
 ## 2026-12-08
 
 | Finding | Status | Source |
