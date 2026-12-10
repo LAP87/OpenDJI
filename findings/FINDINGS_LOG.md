@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`, live G3 @ X8 5200) — 11
+
+| Finding | Status | Source |
+|---|---|---|
+| **507 ms dead phase reproduces on a second channel (X8 5200):** gate-scan dma_ptr=0 runs of 449–513 ms, same as 5865 — the cycle is channel-independent (L1C2 slot scheduler, not RF). Canvas at −61 dBm cvbs=1 shows structured picture (luma std 44.8). WLM video path note: I-frames from the die are staged via `wlm_shm_write_i_frm_req` / share_info shm on the E3T side — the die→E3T video leg remains iface-4 bulkmt → agent → wlm → shm/mdc. | ✅ live | gs_5200.txt, canvas_live5200.bin 2026-12-11 |
+
 ## 2026-12-11 (worktree `vibe/d32r2-demod-poc`) — 10
 
 | Finding | Status | Source |
