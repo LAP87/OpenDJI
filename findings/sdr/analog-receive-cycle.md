@@ -1,17 +1,13 @@
 # Sparrow2 Analog Receive Cycle, Capture Stall & Gain Table
 
-**Status: ⚠️ cycle period reproduced on OpenDJI hardware; the rest is an external report.**
+**Status: ✅ cycle, 3-way phase split, search-hold, gain/DC tables, and `wm1695` comparison reproduced on OpenDJI hardware (`za530_pro` & `wm1695`, fw `01.00.1600`); capture stall remains external-reported / un-reproduced in short runs.**
 
-The ~`507 ms` receive cycle is now measured on our own Goggles 3 (`e3t_zv902`,
-fw `01.00.1400` / build `32055`) with `gate-scan` in `s2_sdr_daemon`. The fine three-way
-split, the capture stall, the gain-table writer and the dead-phase antenna numbers are
-still from an independent OpenDJI-derived project on its own unit (fw `01.00.1600`) and
-are **not** reproduced here. Those parts are marked as reported.
+The ~`507 ms` receive cycle was initially measured at ~`10 Hz` on Goggles 3 (`e3t_zv902`, fw `01.00.1400` / build `32055`) via `gate-scan`, and has now been resolved at ~`200 Hz` on Goggles 3 (`e3t_zv902`, fw `01.00.1600` / build `38460`) for both `za530_pro` and `wm1695` image sets, alongside live verification of O4 search-hold and per-band gain/DC table writes on `za530_pro`.
 
 What it changes for us: the analog receive path is not limited by the decoder alone. The stock
 radio firmware gates the receiver on its own schedule, and the I/Q capture path can stall
 after a few minutes. Both are upstream of `fm_cvbs_demod.c`, so decoder work cannot remove
-them.
+them directly without radio-side hold control.
 
 ---
 
@@ -35,7 +31,25 @@ two unrelated frequencies with the same period and the same one-third duty. At `
 sampling the three phases cannot be separated cleanly; the `dead / weak / strong` split
 below is still the external report's, and a faster sampler is needed to confirm it here.
 
-### Reported structure (external, fw `01.00.1600`)
+Measured at ~`200 Hz` (`~5 ms/sample`, `300` samples / `1509 ms`) on `e3t_zv902` (`01.00.1600` / build `38460`, `za530_pro`) tuned to `5806 MHz` (`bw=4`, `0x0a3b`) plus `25×` `scan 0a3b`:
+
+| Phase | Duration | `0x52041018` / `0x5204101c` | `scan 0a3b` `rms2` / `rms3` | Share |
+|---|---|---|---|---|
+| Strong | `168–171 ms` | `~18k–45k` (med `~20.4k–22.1k`) / `~14k–47k` | `87.36–102.12` / `105.20–113.00` | `105/300` (`35.0%`), `8/25` scans |
+| Low A | `~166 ms` | `~252–479` (med `263–449`) / `~42–276` | `2.68–4.44` / `3.08–3.44` | ~`1/3` |
+| Low B | `~165 ms` | `~137–582` / `~206–285` | `5.72–7.08` / `3.92–4.32` | ~`1/3` |
+
+- **Cycle period**: rising edges on `0x52041018` at `263`, `773`, `1277 ms` (`510 ms` / `504 ms`, nominal `~507 ms`).
+- **Four-chain lockstep**: in an `80`-sample multi-register trace (`3244 ms`), all four RXDFE chains (`0x52041018`..`0x52044018`) drop in lockstep every cycle.
+- **`za530_pro` L1C2 root cause** (`0x73018000..0x73060000`, verified identical on `32055` and `38460`):
+  - Switch table at `0x7302a688..0x7302a692`: Case 4 (`0x7302a690: e146` → `0x7302a920` slot switch) and Case 5 (`0x7302a692: e027` → `0x7302a6e4` active search).
+  - Case 5 (`0x7302a6fc..0x7302a79a`) computes `(([r4+4] / 10) % 48) >> 4`, stepping `0 → 1 → 2` every `160` ticks (`480` ticks `≈ 507 ms`). On phase transition (`0x7302a89e..0x7302a8b4`) L1C2 writes `#0xae` (close RX window) and re-arms search with the next AGC step; when unchanged (`0x7302a8ca`) it writes `#0xad`/`#0xb0` (keep RX window open).
+  - Additionally, `0x7302f8a8` (`fe1ff7fb` → `bl 0x7302b4ea`) clamps `[r4+0xa9]` to `2` RX chains whenever `mode == 5 && ant_cnt > 2`.
+- **`wm1695` (`38460`) baseline & L1C2 static dump** (resolves lead #5 below):
+  - Baseline `200 Hz` trace (`300` samples / `1595 ms`, `5806 MHz`, `bw=4`): strong windows last `176–186 ms` (`r1018` up to `13095`), rising-edge intervals `493 / 528 / 543 ms`, duty `90/300` (`30.0%`, `9/25` `scan` strong). This directly accounts for the `~525 ms` vs `~507 ms` difference reported between image sets.
+  - Dumped the live `wm1695` L1C2 overlay (`0x73190000`, `256 KiB`). Static disassembly finds the analogous `tbb` search state machine at `0x731a13bc` / Case 2 `0x731a1522` (`([r4+4]/10 % 48) >> 4`, opening at `0x731a15f6` vs closing `#0xbb` at `0x731a1580`). Not live-patched yet (`wm1695` leaves `0x7302a690`/`0x7302f8a8` at `0x00000000`).
+
+### Legacy/external reference (fw `01.00.1600`, prior report)
 
 | Observation | Reported value |
 |---|---|
@@ -106,37 +120,38 @@ dead phase.
 This is consistent with the static gain-table surface already recorded in
 [`sparrow2-g3-live-surface-scan.md`](sparrow2-g3-live-surface-scan.md).
 
-**Writer and usable layout (MacieG's tinkerglass analog mod, G3 `01.00.1600`).** The
-mod does not touch the 88-record `0x71216180` table. It writes the five per-band
+**Writer, usable layout, and OpenDJI live verification (`38460` `za530_pro`).** Rather than editing the 88-record `0x71216180` table, manual gain control writes the five per-band
 gain-control tables that the O4 search reads when it opens a receive window, and keeps the
 window with the search hold:
 
 | Item | Value |
 |---|---|
-| Gain-control tables | `0x71277468`, `0x712775a4`, `0x712776e0`, `0x7127781c`, `0x71277958` |
-| Word `a` (stock) | `0x0aec1900` (the three gain bytes are `g0` at `+2`, `g1` at `+3`) |
-| Word `b` (stock) | `0x06121e2d` (gains `g2` at `+0`; last table `0x06121e28`) |
-| DC-correction words | `0x7120ebd4`, `0x7120ebf0`, `0x7120ec0c`, `0x7120ec28`, `0x7120ec44`, `0x7120ec60`, `0x7120ec7c`, `0x7120ec98` |
+| Gain-control tables (`za530_pro`) | `0x71277468`, `0x712775a4`, `0x712776e0`, `0x7127781c`, `0x71277958` |
+| Word `a` (stock, verified all 5) | `0x0aec1900` (`g0` at byte `+2`, `g1` at byte `+3`) |
+| Word `b` (stock, verified) | `0x06121e2d` (`g2` at byte `+0`; 4th table `0x7127781c + 4` = `0x06121e28`) |
+| DC-correction words (`za530_pro`) | `0x7120ebd4`..`0x7120ec98` (`8×` stride `0x1c`, all stock `0x01000100`) |
 | DC stock / slow | `0x01000100` → `0x00000100` (slow tracking only; the quick estimate takes 14–55 % of the signal) |
-| Search word | `0x7302a690`: `0xe027e146` stock → `0xe11ae11b` hold |
+| Search-hold words (`za530_pro`) | `0x7302a690`: `0xe027e146` → `0xe11ae11b`; `0x7302f8a8`: `0xfe1ff7fb` → `0xbf004608` |
 
-All three gains become the wanted dB value, the search is released for one request so a new
-window opens with them, then it is held again. A change costs `6–30 ms` of picture, so the
-mod's `gain.h` only changes when another gain would have saved more than that over the last
-second (level/peak damage model, `150 ms` cost, `1.5×` hysteresis upward). The hook and
-gain-table writer are in the tinkerglass PR #84; the algorithm is `mods/analog/view/gain.h`
-there. Not ported to OpenDJI yet.
+Live gain & DC sweep on held `za530_pro` (`38460`, `5806 MHz`, release + `250 ms` reopen between steps):
+- `G = 0x14` (`20 dB`): `0x52041018` median `823` (`761..898`), `scan rms2` median `14.98` (`10/10`).
+- `G = 0x2c` (`44 dB`): `0x52041018` median `20,852` (`14048..26148`), `scan rms2` median `92.48` (`10/10`).
+- `G = 0x2c` + slow DC (`0x00000100` on all 8 words): `0x52041018` median `20,883`, `scan rms2` median `90.96` (`10/10`).
+- Note: on `wm1695` (`38460`), `0x71277468..958` and `0x7120ebd4..c98` read `0` / unrelated data (`0x712775a4` = `0x00000001 0x4805900c`), so both search-hold and gain commands verify the stock words before writing.
 
-## 4. Antenna behaviour during the dead phase
+(Background note from MacieG's tinkerglass analog mod PR #84 / `mods/analog/view/gain.h`: a gain change briefly drops `6–30 ms` of picture on reopen, so closed-loop gain control in that mod gates updates with a `150 ms` damage window and `1.5×` upward hysteresis.)
 
-- `ANT2` and `ANT3` are both `82–86 %` empty during `0xec`; `ANT2` was the best single chain
-  at about `7.6–7.9` picture windows/s.
-- A claim from another fork that `ANT3` avoids the gap did **not** reproduce on that unit.
-- `ANT0`/`ANT1` and the combined masks were not reached by that project's first attempt.
+## 4. Antenna behaviour during the dead phase & under search-hold
 
-OpenDJI already has all 23 capturable modes mapped in
-[`antenna-paths-and-combos.md`](antenna-paths-and-combos.md); the dead-phase share per mode is
-the measurement that is still missing.
+Baseline vs `search-hold` (`0x7302a690 = 0xe11ae11b` + `0x7302f8a8 = 0xbf004608`) on `za530_pro` (`38460`, `5806 MHz`):
+
+- **Fast trace (`300` samples, `1495 ms`):** `105/300` (`35.0%`) strong before hold → **`300/300` (`100.0%`)** strong (`0x52041018` `16,530..54,467`, median `22,502`).
+- **`scan 0a3b` (`25` samples):** `8/25` strong before (`rms2` `2.68..102.12`) → **`25/25` strong** (`rms2` `84.88..271.12`, `rms3` `103.04..244.76`).
+- **`ant 0 g3` single-chain probe:** `37..40` RMS in dead phase before → **`1478..1559`** across all 4 chains (`0x01`, `0x02`, `0x04`, `0x08`).
+- **`antsurvey 0 g3` 2-chain pairs:** pairs `0x03`/`0x05`/`0x09`/`0x06` (`ANT0`/`ANT1`) were clamped (`24..26` RMS) before unlocking `0x7302f8a8` → **`1520..2039` RMS** across all 6 pairs (`80/80` samples locked high across all 4 RXDFE chains in `multi` trace).
+- **Clean release:** restoring stock `0x7302a690`, `0x7302f8a8`, gain tables, and DC words plus `CMD_RESTORE_DIGITAL` immediately resumed O4 digital hopping (`0x71248f7c` hopped between `0x0a00` and `0x0856`).
+
+OpenDJI has all 23 capturable modes mapped in [`antenna-paths-and-combos.md`](antenna-paths-and-combos.md).
 
 ---
 
@@ -180,6 +195,8 @@ means 10 ms / 50 ms.
 
 ### Stage 0 probe (no patch)
 
+> **Resolution note (live G3 `01.00.1600`, `za530_pro`):** `slot-watch` requires AP-bus L1C DTCM addresses (`0x7124c3a0`, `0x7120006c`, `0x712070a0`, fixed from AP-local `0x200xxxxx`), and the 3-phase `~507 ms` cycle was subsequently resolved live via the Case 5 `0x7302a688..92` switch table in §1 and §4 (see live hold results above).
+
 `slot-watch [n]` in `analog.cmd` samples, once per analog loop:
 
 | Field | Address |
@@ -212,26 +229,12 @@ per test; a full bring-up (~45 s) restores stock.
 
 ## What OpenDJI does about it
 
-- The decoder now survives the capture gaps that the cycle and the windowed USB reads create:
-  lines decoded before a window's first V-sync are staged and placed from that V-sync instead
-  of being written to a guessed row (`fm_cvbs_reset_line()`, see
-  [`analog-fm-cvbs-and-ui.md`](analog-fm-cvbs-and-ui.md)).
-- `s2_sdr_daemon` can now measure the cycle on our own units. `gate-scan [n]` in
-  `analog.cmd` samples `0x52041018` / `0x5204101c` and the `0x5002005c` DMA pointer every
-  `5 ms` for `n` samples (default `200`, max `300`) and writes `gate-scan.txt`. That is the
-  measurement needed to turn this page from an external report into an OpenDJI finding.
-- The daemon also watches `0x5002005c` every ~`0.5 s` while capturing. Three zero reads in a
-  row trigger one in-daemon `RESTORE_DIGITAL` + re-tune; if the pointer is still `0` the daemon
-  publishes `stall=1` and `dma_ptr=0` in `analog.status` and writes `stall.flag`. A full
-  bring-up is still required to clear a wedged dump engine, but the failure is now explicit
-  and fast instead of a silently frozen canvas.
-- **O4 search hold (prototype, not merged).** MacieG's tinkerglass mod writes the G3
-  search branch word at `0x7302a690` (`0xe027e146` → `0xe11ae11b`) and the receiver-count
-  word at `0x7302f8a8` (`0xfe1ff7fb` → `0xbf004608`) to keep the receiver on the tuned
-  slot. This is recorded as a lead; the OpenDJI `CMD_SEARCH_HOLD`/`set-hold` prototype was
-  kept out of the daemon until it has more live evidence.
-  **N3 `fw 0900` is not the same layout:** the same two addresses read `0x21062001` and
-  `0x71aaf204` on an N3 (`e3t_zv300`, live `r32` 2026-12-09), so the G3 words are refused.
-- The cycle itself and the stall are radio-side and remain open. They are not addressable
-  from `fm_cvbs_demod.c`.
+- **Optical / baseband resilience:** `fm_cvbs_demod.c` stages lines before a window's first V-sync so brief capture gaps do not corrupt rows (`fm_cvbs_reset_line()`, see [`analog-fm-cvbs-and-ui.md`](analog-fm-cvbs-and-ui.md)).
+- **Diagnostic sampling (`gate-scan` & `slot-watch`):** `gate-scan [n]` samples `0x52041018`..`0x52044018` + `0x5002005c` DMA pointer. `slot-watch` now reads the AP-bus L1C DTCM addresses (`0x7124c3a0`, `0x7120006c`, `0x712070a0`, fixed from AP-local `0x200xxxxx`).
+- **Stall watchdog:** watches `0x5002005c` every ~`0.5 s`, triggers one `CMD_RESTORE_DIGITAL` + re-tune recovery attempt before publishing `stall=1`.
+- **Guarded G3 `za530_pro` `CMD_SEARCH_HOLD` & `CMD_SET_GAIN` (opt-in):**
+  - `s2_ap_hook.c` exposes `CMD_SEARCH_HOLD` (`17`) and `CMD_SET_GAIN` (`18`), validating exact stock/patched `0x7302a690` / `0x7302f8a8` and `0x71277468..958` / `0x7120ebd4..c98` signatures (`ODJI_ERR_UNSUPPORTED_LAYOUT = 0xe0000005` on N3 `fw 0900` and G3 `wm1695` so non-matching images are never written).
+  - `tune_5g_sync()` and `restore_digital_stock()` automatically release/re-hold cleanly so tuning and returning to digital mode stay glitch-free.
+  - Exposed in `s2_usb3_ctl` (`hold [on|off|status]`, `gain <db|stock> [slowdc|stockdc]`) and opt-in daemon commands (`set-hold <0|1>`, `set-gain <db|0> [0|1]`, default OFF).
+- The capture stall remains open and is not addressable from `fm_cvbs_demod.c`.
 

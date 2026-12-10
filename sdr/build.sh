@@ -86,6 +86,12 @@ if [ -f video_state.h ] && [ -f test_video_state.c ] && command -v gcc >/dev/nul
     rm -f /tmp/test_video_state_build
 fi
 
+if [ -f search_hold_proto.h ] && [ -f test_search_hold.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra test_search_hold.c -o /tmp/test_search_hold_build
+    /tmp/test_search_hold_build
+    rm -f /tmp/test_search_hold_build
+fi
+
 if [ -f fm_s8_ap.h ] && [ -f test_fm_s8_ap.c ] && command -v gcc >/dev/null 2>&1; then
     gcc -O2 -Wall -Wextra test_fm_s8_ap.c -lm -o /tmp/test_fm_s8_ap_build
     /tmp/test_fm_s8_ap_build

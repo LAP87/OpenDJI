@@ -112,6 +112,8 @@ struct linux_dirent64 {
 #define CMD_IQ_DEMOD_S8      15u
 #define CMD_SET_BW_EX        16u
 #define BW_EX_MAGIC          0x0D1B0003u
+#define CMD_SEARCH_HOLD      17u
+#define CMD_SET_GAIN         18u
 
 struct __attribute__((packed)) odji_req {
     u32 magic, cmd, a0, a1, a2, a3;
@@ -931,6 +933,8 @@ static void update_scan_mask_hex(void)
     g_scan_mask_hex[22] = 0;
 }
 
+static u32 g_search_hold = 0u, g_gain_db = 0u, g_slow_dc = 0u;
+
 /* ---- Write atomic /data/local/tmp/odji/analog.status ---- */
 static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_s)
 {
@@ -991,6 +995,9 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "air_model=Sparrow2-Internal-SDR\n");
     p = buf_str(p, "air_sw=s2-ap-hook-b4\n");
     p = buf_str(p, "air_hw=Sparrow2-RXDFE\n");
+    p = buf_str(p, "hold=");      p = buf_u64(p, g_search_hold); p = buf_str(p, "\n");
+    p = buf_str(p, "gain_db=");   p = buf_u64(p, g_gain_db);     p = buf_str(p, "\n");
+    p = buf_str(p, "slow_dc=");   p = buf_u64(p, g_slow_dc);     p = buf_str(p, "\n");
     p = buf_str(p, "scan_mask="); p = buf_str(p, g_scan_mask_hex);     p = buf_str(p, "\n");
     write_file_atomic(PATH_ANALOG_TMP, PATH_ANALOG_ST, buf, (size_t)(p - buf));
 }
@@ -1045,10 +1052,9 @@ static void gate_scan_tick(int fd)
 }
 
 /* ---- slot-watch: L1C2 per-slot receive-window counters ---------------------
- * The 507 ms cycle is suspected to be 50 air frames counted by the L1C2 slot
- * scheduler (`cmp #50` at 0x7302a2c2).  Sample slot 0's f18/f1a, the status
- * halfword at 0x2000006e and the mode byte at 0x200070a0 once per analog loop
- * so a ~101 ms / ~506 ms wrap is visible.  Read-only. */
+ * Sample the AP-bus L1C DTCM mapping (0x71200000 + local offset, NOT AP's
+ * own 0x20000000 SRAM) for slot 0's f18/f1a, status halfword (+0x006e), and
+ * mode byte (+0x70a0) once per analog loop.  Read-only. */
 static u32  g_slot_left = 0u;
 static u64  g_slot_t0 = 0u;
 static char g_slot_buf[32768];
@@ -1068,9 +1074,9 @@ static void slot_watch_tick(int fd)
 {
     if (g_slot_left == 0u) return;
     u32 f18f1a = 0u, st = 0u, mode = 0u;
-    s2_r32(fd, 0x2004c3a0u, &f18f1a);   /* slot 0: f18 (u16), f1a (u16) */
-    s2_r32(fd, 0x2000006cu, &st);       /* 0x2000006e is the high half */
-    s2_r32(fd, 0x200070a0u, &mode);
+    s2_r32(fd, 0x7124c3a0u, &f18f1a);   /* AP-bus L1C DTCM slot 0: f18 (u16), f1a (u16) */
+    s2_r32(fd, 0x7120006cu, &st);       /* 0x7120006e is the high half */
+    s2_r32(fd, 0x712070a0u, &mode);
     char *p = g_slot_pos;
     p = buf_u64(p, (now_us() - g_slot_t0) / 1000u);
     p = buf_str(p, " "); p = buf_u64(p, f18f1a & 0xffffu);
@@ -1639,6 +1645,11 @@ static u32 run_live_scan(int fd, int scan_all, u32 *out_best_b, u32 *out_best_c,
 {
     struct odji_rsp rsp;
     u32 rb = 0;
+    u32 held_before = g_search_hold;
+    if (held_before) {
+        u32 hres[4] = {0};
+        s2_cmd(fd, CMD_SEARCH_HOLD, 0u, 0u, 0u, 0u, &rsp, hres, sizeof(hres), 3000);
+    }
     /* Set 10 MHz BW (bw=4, 15.36 MSPS) for optimal 8 MHz analog channel selectivity */
     s2_cmd(fd, CMD_SET_BW_EX, 4u, BW_EX_MAGIC, 0, 0, &rsp, &rb, 4u, 3000);
 
@@ -1721,6 +1732,13 @@ static u32 run_live_scan(int fd, int scan_all, u32 *out_best_b, u32 *out_best_c,
     sp = buf_s64(sp, best_db); sp = buf_str(sp, "dBm) mask="); sp = buf_str(sp, g_scan_mask_hex);
     sp = buf_str(sp, "\n");
     out_str(summary);
+    if (held_before) {
+        u32 hres[4] = {0};
+        if (s2_cmd(fd, CMD_SEARCH_HOLD, 1u, 1u, 0u, 0u, &rsp, hres, sizeof(hres), 3000) != 0 ||
+            rsp.status != 0u) {
+            g_search_hold = 0u;
+        }
+    }
     return scanned;
 }
 
@@ -2031,6 +2049,9 @@ int c_main(int argc, char **argv)
                             g_demod_inited = 0;
                             g_video_sticky = 0;
                             g_video_live = 0;
+                            g_search_hold = 0u;
+                            g_gain_db = 0u;
+                            g_slow_dc = 0u;
                             restore_digital_mode(fd);
                             render_canvas(0u, cur_freq, BAND_NAMES[cur_band], cur_ch, -110, (u32)g_ant_mode, 0u, ++frames, 0);
                         } else if (starts_with(line, "search ")) {
@@ -2129,6 +2150,34 @@ int c_main(int argc, char **argv)
                             g_video_live = 0;
                             write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
                                                 (u32)((now_us() - t_start) / 1000000ULL));
+                        } else if (starts_with(line, "set-hold ")) {
+                            const char *a = line + 9;
+                            while (*a == ' ') a++;
+                            u32 en = (*a >= '0' && *a <= '9' && parse_dec(a) != 0u) ? 1u : 0u;
+                            u32 hres[4] = {0};
+                            if (s2_cmd(fd, CMD_SEARCH_HOLD, en, en ? 1u : 0u, 0u, 0u,
+                                       &rsp, hres, sizeof(hres), 3000) == 0 && rsp.status == 0u) {
+                                g_search_hold = en;
+                            }
+                            write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
+                                                (u32)((now_us() - t_start) / 1000000ULL));
+                        } else if (starts_with(line, "set-gain ")) {
+                            const char *a = line + 9;
+                            while (*a == ' ') a++;
+                            if (*a >= '0' && *a <= '9') {
+                                u32 gdb = parse_dec(a);
+                                while (*a && *a != ' ') a++;
+                                while (*a == ' ') a++;
+                                u32 sdc = (*a >= '0' && *a <= '9' && parse_dec(a) != 0u) ? 1u : 0u;
+                                u32 gres[4] = {0};
+                                if (s2_cmd(fd, CMD_SET_GAIN, gdb, sdc, 0u, 0u,
+                                           &rsp, gres, sizeof(gres), 3000) == 0 && rsp.status == 0u) {
+                                    g_gain_db = gdb;
+                                    g_slow_dc = sdc;
+                                }
+                                write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
+                                                    (u32)((now_us() - t_start) / 1000000ULL));
+                            }
                         } else if (starts_with(line, "ant-scan")) {
                             u32 aw = 0u, ar = 0u;
                             g_ant_auto_mask = ant_scan(fd, cur_freq, &aw, &ar);
@@ -2305,6 +2354,9 @@ int c_main(int argc, char **argv)
                  * re-tune and re-read the pointer.  A wedged dump engine usually
                  * survives this, so the flag still matters. */
                 u32 rb = 0u;
+                g_search_hold = 0u;
+                g_gain_db = 0u;
+                g_slow_dc = 0u;
                 s2_cmd(fd, CMD_RESTORE_DIGITAL, 0, 0, 0, 0, &rsp, &rb, 4u, 3000);
                 sleep_ms(300);
                 u32 nf_r = mhz_to_nf(cur_freq);
