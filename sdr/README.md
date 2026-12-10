@@ -45,6 +45,13 @@ launcher environment.
 | `ant-scan` | action | probe the chains and update the AUTO choice |
 | `ant-survey` | action | probe every single chain + every pair, write `ant-survey.csv` |
 
+### Build knobs
+
+`ODJI_FAST_MATH=1` adds `-ffast-math` (host suite validates it), `ODJI_LTO=1`
+links with LTO (`-flto -fuse-ld=lld -Wl,-u,c_main`, ~238 KB), and
+`ODJI_PGO=<profdata>` applies a host-generated PGO profile to the demod. The
+default keeps strict IEEE, no LTO and no PGO.
+
 ### Analog intake contract
 
 `fm_cvbs_push_i16/i8/phase_i8(d, data, n, seq)` accepts arbitrary-length chunks;
