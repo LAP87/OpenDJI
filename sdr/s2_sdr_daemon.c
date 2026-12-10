@@ -625,6 +625,7 @@ static u32             g_survey_best_mask = 0u;
 static u32             g_survey_best_rms = 0u;
 static u32             g_demod_rate = 15360000u;
 static u32             g_demod_seq = 0u;   /* continuous-intake sequence */
+static u32             g_phase_decim = 0u; /* AP8: keep every 2nd phase byte */
 /* User-selected standard: 0 = AUTO, 1 = NTSC, 2 = PAL (analog.cmd set-standard). */
 static u32             g_std_sel = 0u;
 static u32             g_last_hsync = 0u;
@@ -966,6 +967,7 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "ant_survey_best=0x"); p = buf_hex16(p, g_survey_best_mask);
     p = buf_str(p, ":"); p = buf_u64(p, g_survey_best_rms); p = buf_str(p, "\n");
     p = buf_str(p, "standard="); p = buf_str(p, g_std_sel == 2u ? "pal" : (g_std_sel == 1u ? "ntsc" : "auto")); p = buf_str(p, "\n");
+    p = buf_str(p, "decim="); p = buf_u64(p, g_phase_decim); p = buf_str(p, "\n");
     p = buf_str(p, "detected="); p = buf_str(p, g_demod.detected_std == CVBS_STD_PAL ? "pal" : "ntsc"); p = buf_str(p, "\n");
     p = buf_str(p, "snr_db="); p = buf_s64(p, (s64)(g_demod.est_snr_db + 0.5f)); p = buf_str(p, "\n");
     p = buf_str(p, "hsync="); p = buf_u64(p, g_last_hsync); p = buf_str(p, "\n");
@@ -1429,7 +1431,8 @@ static s32 process_phase_frame(const u8 *raw, u32 nbytes, u32 *out_hsync, int *o
     for (u32 k = 0; k < n; k++) e += (u64)((s32)ph[k] * (s32)ph[k]);
     u32 rms_x10 = isqrt32((u32)((e * 100ULL) / n));
 
-    if (!g_demod_inited || g_demod_rate != 15360000u) demod_init(15360000u);
+    const u32 phase_rate = g_phase_decim ? 7680000u : 15360000u;
+    if (!g_demod_inited || g_demod_rate != phase_rate) demod_init(phase_rate);
     u32 h_before = g_demod.hsync_count;
     fm_cvbs_push_phase_i8(&g_demod, ph, nbytes, ++g_demod_seq);
     u32 h_gain = g_demod.hsync_count - h_before;
@@ -1800,10 +1803,12 @@ int c_main(int argc, char **argv)
             if (streq(s, "pal") || streq(s, "PAL")) g_std_sel = 2u;
             else if (streq(s, "ntsc") || streq(s, "NTSC")) g_std_sel = 1u;
             else g_std_sel = 0u;
+        } else if (streq(argv[i], "--decim") && i + 1 < argc) {
+            g_phase_decim = parse_dec(argv[++i]) ? 1u : 0u;
         } else if (streq(argv[i], "--help") || streq(argv[i], "-h")) {
             out_str("Usage: s2_sdr_daemon [--daemon | --scan-once [common|all] | --analog <MHz> [--frames N] [--ppm file]]\n"
                     "       [--route host16|host8|ap8|raw] [--ant auto|ant2|ant3|rx0|rx1|mimo|div] [--target n3|g3]\n"
-                    "       [--std auto|ntsc|pal]\n");
+                    "       [--std auto|ntsc|pal] [--decim 0|1]\n");
             return 0;
         }
     }
@@ -2072,6 +2077,13 @@ int c_main(int argc, char **argv)
                             g_video_live = 0;
                             write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
                                                 (u32)((now_us() - t_start) / 1000000ULL));
+                        } else if (starts_with(line, "set-decim ")) {
+                            g_phase_decim = parse_dec(line + 10) ? 1u : 0u;
+                            g_demod_inited = 0;   /* re-init at the new rate */
+                            g_video_sticky = 0;
+                            g_video_live = 0;
+                            write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
+                                                (u32)((now_us() - t_start) / 1000000ULL));
                         } else if (starts_with(line, "ant-scan")) {
                             u32 aw = 0u, ar = 0u;
                             g_ant_auto_mask = ant_scan(fd, cur_freq, &aw, &ar);
@@ -2178,14 +2190,14 @@ int c_main(int argc, char **argv)
                         word = (u32)odji_div_choose((const int16_t *)g_iq_buf, rsp.len / 8u, &p0, &p1);
                     }
                 }
-                u32 flags = (word & 1u); /* bit8=0 -> post-filter */
-                /* Large contiguous window: 1.5 MB = ~102 ms of phase per request.
+                u32 flags = (word & 1u) | (g_phase_decim ? 0x1000000u : 0u);
+                /* Large contiguous window: 1.5 MB of input (~102 ms of phase).
+                 * With decim the output is 768 KB (7.68 MSPS) from the same
+                 * 1.5 MB of input; without it the output is 1.5 MB (15.36 MSPS).
                  * The AP ring buffers ~122 ms and the bulk read outruns the
-                 * producer, so the demod state sees near-continuous signal; its
-                 * flywheel bridges the short processing gap and the lock holds
-                 * (small 256 KB windows left ~150 ms dead time per 8 ms of RF,
-                 * which flapped the video/scope canvas every other redraw). */
-                if (s2_cmd(fd, CMD_IQ_DEMOD_S8, 0x00180000u, g_ant_mask, 4u, flags,
+                 * producer, so the demod state sees near-continuous signal. */
+                u32 dem_bytes = g_phase_decim ? 0x000c0000u : 0x00180000u;
+                if (s2_cmd(fd, CMD_IQ_DEMOD_S8, dem_bytes, g_ant_mask, 4u, flags,
                            &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) == 0) {
                     cur_dbm = process_phase_frame(g_iq_buf, rsp.len, &hsync, &cvbs_ok);
                     ok = 1;

@@ -433,6 +433,7 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
     uint32_t word_off = word_tap_inv & 1u;
     uint32_t tap = ((word_tap_inv >> 8) & 1u) ? 0u : 1u; /* default post-filter */
     uint32_t invert = (word_tap_inv >> 16) & 1u;
+    uint32_t decim  = (word_tap_inv >> 24) & 1u;  /* 1 = keep every 2nd phase byte */
     if (bw_code >= 1u && bw_code <= 6u) (void)set_bw_code(bw_code);
 
     const uint32_t ring_base = IQ_DUMP_DST;
@@ -498,14 +499,18 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
         }
         stalls = 0u;
 
-        uint32_t max_samples = total_out_bytes - out_sent;
-        if (max_samples > 65536u) max_samples = 65536u;
-        uint32_t avail_samples = avail / 8u;
-        if (max_samples > avail_samples) max_samples = avail_samples;
-        if (max_samples == 0u) continue;
+        /* max_out is the output byte count; decim reads `step` input samples
+         * per output byte, so the discriminator still sees every sample. */
+        const uint32_t step = decim ? 2u : 1u;
+        uint32_t max_out = total_out_bytes - out_sent;
+        if (max_out > 65536u) max_out = 65536u;
+        uint32_t avail_out = (avail / 8u) / step;
+        if (max_out > avail_out) max_out = avail_out;
+        if (max_out == 0u) continue;
 
         int8_t *dst = (int8_t *)g_stream_buf;
-        for (uint32_t k = 0; k < max_samples; k++) {
+        uint32_t out_n = 0;
+        for (uint32_t k = 0; k < max_out * step; k++) {
             uint32_t w = *(const volatile uint32_t *)(uintptr_t)(ring_base + rd_off + word_off * 4u);
             int16_t ci = (int16_t)(w & 0xffffu);
             int16_t cq = (int16_t)(w >> 16);
@@ -519,12 +524,12 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
             }
             pi = ci;
             pq = cq;
-            dst[k] = ph;
+            if ((k % step) == 0u) dst[out_n++] = ph;
             rd_off += 8u;
             if (rd_off >= ring_len) rd_off = 0u;
         }
-        if (usb_send_all(dev, g_stream_buf, max_samples) < 0) break;
-        out_sent += max_samples;
+        if (usb_send_all(dev, g_stream_buf, out_n) < 0) break;
+        out_sent += out_n;
     }
 
 stop_s8:
