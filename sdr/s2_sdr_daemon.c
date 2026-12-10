@@ -600,11 +600,17 @@ fail:
 /* Analog route / antenna selection (toggles exposed via analog.cmd, CLI and menu). */
 static int             g_target_g3 = 0;
 static odji_route_t    g_route = ODJI_ROUTE_HOST_I16;
-/* G3's pair captures are safer at half the N3 snapshot size: the 1.9 MiB
- * 2-lane frame is ~12.5 ms and can lap the DMA ring before USB drains it. */
+/* G3's pair captures default to half the N3 snapshot size: the 1.9 MiB
+ * 2-lane frame is ~12.5 ms and can lap the DMA ring before USB drains it.
+ * `set-window` overrides this at runtime for measurement. */
+static u32             g_iq_window = 0u;   /* capture window override in bytes (0 = per-target default) */
 static u32 analog_iq_bytes(void)
 {
-    return g_target_g3 ? 0x000f0000u : ANALOG_IQ_BYTES;
+    u32 want = g_iq_window ? g_iq_window
+                           : (g_target_g3 ? 0x000f0000u : ANALOG_IQ_BYTES);
+    if (want > sizeof(g_iq_buf)) want = sizeof(g_iq_buf);
+    if (want < 0x4000u)          want = 0x4000u;
+    return want & ~0xffu;   /* whole 8-byte I/Q pairs, 256-byte aligned */
 }
 static odji_ant_mode_t g_ant_mode = ODJI_ANT_AUTO;
 static u32             g_ant_mask = 0x0cu;   /* effective hardware mask */
@@ -972,6 +978,7 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "standard="); p = buf_str(p, g_std_sel == 2u ? "pal" : (g_std_sel == 1u ? "ntsc" : "auto")); p = buf_str(p, "\n");
     p = buf_str(p, "decim="); p = buf_u64(p, g_phase_decim); p = buf_str(p, "\n");
     p = buf_str(p, "bw="); p = buf_u64(p, g_bw_code); p = buf_str(p, "\n");
+    p = buf_str(p, "window="); p = buf_u64(p, analog_iq_bytes()); p = buf_str(p, "\n");
     p = buf_str(p, "detected="); p = buf_str(p, g_demod.detected_std == CVBS_STD_PAL ? "pal" : "ntsc"); p = buf_str(p, "\n");
     p = buf_str(p, "snr_db="); p = buf_s64(p, (s64)(g_demod.est_snr_db + 0.5f)); p = buf_str(p, "\n");
     p = buf_str(p, "hsync="); p = buf_u64(p, g_last_hsync); p = buf_str(p, "\n");
@@ -1813,10 +1820,13 @@ int c_main(int argc, char **argv)
         } else if (streq(argv[i], "--bw") && i + 1 < argc) {
             u32 v = (u32)parse_dec(argv[++i]);
             if (v == 3u || v == 4u) { g_bw_code = v; if (v == 3u) g_phase_decim = 0; }
+        } else if (streq(argv[i], "--window") && i + 1 < argc) {
+            s32 v = parse_dec(argv[++i]);
+            g_iq_window = (v > 0) ? (u32)v : 0u;
         } else if (streq(argv[i], "--help") || streq(argv[i], "-h")) {
             out_str("Usage: s2_sdr_daemon [--daemon | --scan-once [common|all] | --analog <MHz> [--frames N] [--ppm file]]\n"
                     "       [--route host16|host8|ap8|raw] [--ant auto|ant2|ant3|rx0|rx1|mimo|div] [--target n3|g3]\n"
-                    "       [--std auto|ntsc|pal] [--decim 0|1] [--bw 3|4|5]\n");
+                    "       [--std auto|ntsc|pal] [--decim 0|1] [--bw 3|4|5] [--window BYTES]\n");
             return 0;
         }
     }
@@ -2103,6 +2113,18 @@ int c_main(int argc, char **argv)
                             g_phase_decim = parse_dec(line + 10) ? 1u : 0u;
                             if (g_phase_decim) g_bw_code = 4u;
                             g_demod_inited = 0;   /* re-init at the new rate */
+                            g_video_sticky = 0;
+                            g_video_live = 0;
+                            write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
+                                                (u32)((now_us() - t_start) / 1000000ULL));
+                        } else if (starts_with(line, "set-window ")) {
+                            /* Capture window in bytes (decimal or 0x). 0 restores
+                             * the per-target default. The loop cost is dominated
+                             * by arm/stop + USB round-trip, not by the fill, so a
+                             * bigger window amortises the overhead. */
+                            s32 v = parse_dec(line + 11);
+                            g_iq_window = (v > 0) ? (u32)v : 0u;
+                            g_demod_inited = 0;
                             g_video_sticky = 0;
                             g_video_live = 0;
                             write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
