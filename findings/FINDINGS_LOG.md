@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`) — 7
+
+| Finding | Status | Source |
+|---|---|---|
+| **Iface-4 (`/bulk/s2`) scoped: DUML-framed muxed stream; native video rides the agent's liveview relay.** The die→E3T bulk pipe carries DUML v1 frames (`0x55` sync, u16 len, crc8 seed 0x77, crc16 seed 0x3692, ≤1023 B — `duml-and-duss.md`), muxed/demuxed by `libduml_async_remux.so` (`duss_mux_packet`/`duss_demux_packet`). In `dji_sdrs_agent` (pulled live from G3 1400) the O4 video is relayed by `sa_relay_task_liveview_trx` over `libwlm_channel` "liveview" (`relay libwlm_channel_recv liveview`). So injecting demodded analog frames into the stock UI = speaking the agent's liveview relay cmd/payload on iface 4 — needs RE of `sa_relay_task_liveview_trx` + wlm channel format (not in the N3 dji_agent decomp campaign; next step: analyze `artifacts/g3-1400/bin/dji_sdrs_agent`). No UVC shortcut exists (all die ifaces `ff/43/01`). | ⚠️ static (binaries pulled live) | [duml-and-duss.md](protocol/duml-and-duss.md), /tmp/agent + /tmp/remux.so strings |
+
 ## 2026-12-11 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 6
 
 | Finding | Status | Source |
