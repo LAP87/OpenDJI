@@ -986,6 +986,37 @@ int main(int argc, char **argv)
         free(iq);
     }
 
+    /* Test 18: measured line length separates PAL from NTSC without trusting
+     * the configured geometry.  PAL is 983.04 samples/line at 15.36 MSPS and
+     * NTSC 976.21; line_avg_x100 must land on 98304 / 97621 (+-40 = 0.04 %). */
+    {
+        static uint32_t ref_flat[640 * 288];
+        for (int y = 0; y < 288; y++)
+            for (int x = 0; x < 640; x++)
+                ref_flat[y * 640 + x] = 0xff000000u | (uint32_t)(40 + (y & 7) * 20) << 16;
+        uint32_t nsamp = 0;
+        int16_t *iq = synthesize_pal_fm_iq(ref_flat, 15360000u, 16, 30.0f, 0.0f,
+                                           4000000.0f, 1, &nsamp);
+        fm_cvbs_demod_t d;
+        fm_cvbs_init(&d, 15360000u, 1);
+        fm_cvbs_process_i16(&d, iq, nsamp);
+        int pal_ok = (d.line_avg_x100 >= 98264u && d.line_avg_x100 <= 98344u);
+        printf("TEST18 PAL LINE LENGTH:              lines=%u avg_x100=%u (want 98304) %s\n",
+               d.line_n, d.line_avg_x100, pal_ok ? "ok" : "FAIL");
+        if (!pal_ok) { fprintf(stderr, "FAIL TEST18 pal line_avg=%u\n", d.line_avg_x100); failures++; }
+        free(iq);
+
+        iq = synthesize_ntsc_fm_iq(ref_flat, 15360000u, 18, 30.0f, 0.0f,
+                                   4000000.0f, 1, &nsamp);
+        fm_cvbs_init(&d, 15360000u, 1);
+        fm_cvbs_process_i16(&d, iq, nsamp);
+        int ntsc_ok = (d.line_avg_x100 >= 97581u && d.line_avg_x100 <= 97661u);
+        printf("TEST19 NTSC LINE LENGTH:             lines=%u avg_x100=%u (want 97621) %s\n",
+               d.line_n, d.line_avg_x100, ntsc_ok ? "ok" : "FAIL");
+        if (!ntsc_ok) { fprintf(stderr, "FAIL TEST19 ntsc line_avg=%u\n", d.line_avg_x100); failures++; }
+        free(iq);
+    }
+
     if (ppm_out) {
         save_quad_ppm(ppm_out, ref_img, out_25db, out_10db, out_768m);
         printf("Wrote 4-panel visual verification PPM: %s\n", ppm_out);

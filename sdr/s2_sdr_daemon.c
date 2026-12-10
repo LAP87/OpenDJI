@@ -1053,6 +1053,8 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
         p = buf_str(p, "hsync_hz="); p = buf_u64(p, hz); p = buf_str(p, "\n");
     }
     p = buf_str(p, "nom_line="); p = buf_u64(p, (u64)(g_demod.nom_line_samples + 0.5f)); p = buf_str(p, "\n");
+    /* Measured mean line length * 100 (PAL 98304, NTSC 97621 @ 15.36 MSPS). */
+    p = buf_str(p, "line_avg="); p = buf_u64(p, g_demod.line_avg_x100); p = buf_str(p, "\n");
     p = buf_str(p, "fields="); p = buf_u64(p, g_demod.frames_completed); p = buf_str(p, "\n");
     p = buf_str(p, "snr_db="); p = buf_s64(p, (s64)(g_demod.est_snr_db + 0.5f)); p = buf_str(p, "\n");
     p = buf_str(p, "hsync="); p = buf_u64(p, g_last_hsync); p = buf_str(p, "\n");
