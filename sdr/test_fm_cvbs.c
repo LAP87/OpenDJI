@@ -428,9 +428,41 @@ static double now_ms(void)
     return ts.tv_sec * 1000.0 + ts.tv_nsec * 1e-6;
 }
 
+/* Degradation sweep: the published "where does colour let go, where does luma
+ * hold" curve.  Runs NTSC 15.36 MSPS at 30..0 dB in 1 dB steps and writes one
+ * CSV row per point.  Enabled by ODJI_SWEEP_CSV=<path>; no hardware needed. */
+static int run_sweep(const char *csv_path)
+{
+    static uint32_t ref[640 * 240];
+    make_ref_image(ref);
+    FILE *f = fopen(csv_path, "w");
+    if (!f) return 1;
+    fprintf(f, "snr_db,psnr_luma,chroma_mae,color_locked,chroma_gain,est_snr_db,chroma_stage,hsync\n");
+    for (int snr = 30; snr >= 0; snr--) {
+        uint32_t nsamp = 0;
+        int16_t *iq = synthesize_ntsc_fm_iq(ref, 15360000u, 3, (float)snr, 0.0f,
+                                            4000000.0f, 0, &nsamp);
+        if (!iq) break;
+        fm_cvbs_demod_t d;
+        fm_cvbs_init(&d, 15360000u, 1);
+        fm_cvbs_process_i16(&d, iq, nsamp);
+        double psnr = compute_luma_psnr(ref, d.fb);
+        double mae = compute_chroma_mae(ref, d.fb);
+        fprintf(f, "%d,%.2f,%.3f,%d,%.2f,%.1f,%d,%u\n",
+                snr, psnr, mae, d.color_locked, d.chroma_gain,
+                d.est_snr_db, d.chroma_stage, d.hsync_count);
+        free(iq);
+    }
+    fclose(f);
+    printf("sweep written: %s (NTSC 15.36 MSPS, 30..0 dB, no fading)\n", csv_path);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *ppm_out = (argc > 1) ? argv[1] : NULL;
+    const char *sweep_csv = getenv("ODJI_SWEEP_CSV");
+    if (sweep_csv) return run_sweep(sweep_csv);
 
     static uint32_t ref_img[640 * 240];
     static uint32_t out_25db[640 * 240];

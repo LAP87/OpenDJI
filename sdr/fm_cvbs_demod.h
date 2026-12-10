@@ -142,6 +142,13 @@ typedef struct {
     float    chroma_gain;      /* current chroma gain (telemetry) */
     int      colour_hold;      /* consecutive usable bursts, decays on a bad line */
     int      pal_odd;          /* PAL: V is inverted on this line (burst swung +45) */
+    /* Progressive chroma: vertical U/V averaging over 2/4 lines as the SNR
+     * drops, instead of an all-or-nothing colour gate.  Stage 0 full, 1 half
+     * (2-line), 2 quarter (4-line), 3 mono. */
+    int      chroma_stage;
+    int      chroma_hist;      /* 1 once a colour line has filled the history */
+    int      chroma_hist_idx;  /* ring slot of the current line */
+    float    u_hist[4][CVBS_OUT_W], v_hist[4][CVBS_OUT_W];
 
     /* Telemetry / lock diagnostics */
     uint32_t hsync_count;
@@ -153,6 +160,8 @@ typedef struct {
     int      color_locked;
     float    last_burst_amp;
     float    est_snr_db;
+    uint32_t last_seq;         /* continuous-intake sequence */
+    int      seq_valid;
 } fm_cvbs_demod_t;
 
 /* Initialize demodulator state for a given sample rate (e.g. 15360000 or 7680000). */
@@ -178,6 +187,13 @@ int fm_cvbs_process_i8(fm_cvbs_demod_t *d, const int8_t *iq, uint32_t count);
  * 127 codes == pi radians (the AP FM-S8 contract).  Skips the discriminator
  * and feeds the same baseband/sync/colour pipeline. */
 int fm_cvbs_process_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t count);
+
+/* Continuous intake: arbitrary-length chunks.  seq must increase by one for
+ * contiguous data; any other value declares a gap and re-locks the PLL.  The
+ * first call after init (seq_valid == 0) also re-locks. */
+int fm_cvbs_push_i16(fm_cvbs_demod_t *d, const int16_t *iq, uint32_t count, uint32_t seq);
+int fm_cvbs_push_i8(fm_cvbs_demod_t *d, const int8_t *iq, uint32_t count, uint32_t seq);
+int fm_cvbs_push_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t count, uint32_t seq);
 
 /* Convenience helper: scale active field (640 x out_h) into a target 640x360 ARGB canvas. */
 void fm_cvbs_blit_640x360(const fm_cvbs_demod_t *d, uint32_t *dst_argb, int dst_stride_px);
