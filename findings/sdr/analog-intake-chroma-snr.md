@@ -131,3 +131,30 @@ ODJI_DUMP_PAL_CVBS=/tmp/pal_cvbs.bin ODJI_DUMP_PAL_IQ16=/tmp/pal_iq16.bin /tmp/t
 `ODJI_FAST_MATH=1 ./build.sh` builds the daemon and the host suite with
 `-ffast-math` (PSNR unchanged in the suite); the default keeps strict IEEE
 semantics.
+
+
+---
+
+## 6. AP8 phase decimation (NTSC)
+
+`set-decim 1` (`--decim 1`) makes the M7 keep every second phase byte in
+`CMD_IQ_DEMOD_S8` (bit 24 of `a3`). The discriminator still reads and updates on
+**every** input sample; only the output is decimated, so the phase stays
+continuous and the flywheel is unaffected.
+
+| | decim 0 | decim 1 |
+|---|---:|---:|
+| Phase output | 15.36 MB/s | **7.68 MB/s** |
+| Requested output | 1.5 MB | **768 KB** |
+| Input read (M7) | 1.5 MB | 1.5 MB |
+| Host rate | 15.36 MSPS | **7.68 MSPS** |
+| Host baseband | ~1.35 ms/field | **~0.7 ms/field** |
+
+**NTSC only.** At 7.68 MSPS the band is ±3.84 MHz: luma loses its top 0.36 MHz
+(slight softening), the 3.58 MHz chroma carrier is in band with a truncated upper
+sideband. PAL chroma at 4.43 MHz aliases, so keep `decim 0` for PAL.
+
+Live check (AP8 route): `set-decim 1`, then `analog.status` should show
+`decim=1`, `in_mbps≈7.7`, and `cpu_demod` roughly halved while the NTSC picture
+holds. `set-decim 0` restores 15.36 MSPS. The M7 hook is volatile; a bad image
+resets the radio to stock (re-bringup ~45 s).

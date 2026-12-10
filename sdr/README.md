@@ -38,6 +38,7 @@ launcher environment.
 |---|---|---|
 | `--route` / `set-route` | `host16`, `host16raw`, `host8`, `ap8`, `raw` | where the FM discriminator runs |
 | `--std` / `set-standard` | `auto`, `ntsc`, `pal` (`0`/`1`/`2`) | force the video standard instead of auto-detecting it; `auto` resumes detection at the next V-sync |
+| `--decim` / `set-decim` | `0`, `1` | AP8 only: keep every 2nd phase byte (7.68 MSPS) so the USB and the A55 baseband halve; NTSC luma, PAL chroma aliases |
 | `--ant` / `set-antenna` | `auto`, `ant2`, `ant3`, `rx0`, `rx1`, `mimo`, `div`, `combine`, `mimo01`..`mimo13`, `div01`..`div13`, `combine01`..`combine13`, `0xNN`, `mask:0xNN`, `div:0xNN`, `combine:0xNN` | which RXDFE chain(s) feed the dump engine, and how a pair is used |
 | `--target` | `n3`, `g3` | 2-chain (N3) or 4-chain (G3) AUTO scan |
 | `ant-scan` | action | probe the chains and update the AUTO choice |
