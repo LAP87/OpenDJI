@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 6
+
+| Finding | Status | Source |
+|---|---|---|
+| **L1C2 patch candidates NOT re-confirmed on the live unit — treat §5 P1–P3 as stale until re-derived.** Reading the L1C2 overlay live via the hook (r32 at `0x73029ae0`/`0x7302a290`/`0x73027ea0`) and disassembling (capstone, Thumb) shows the bytes at the documented counter sites (`0x7302a2b2..0x7302a2c8`) do **not** decode to the doc's `cbz/ldrh/adds/cmp #10/cmp #50` sequence in this running build — the overlay layout differs from the RE'd image. `memscan` over `0x2004c000..500`, `0x20052a00`, `0x20000000` (linked and unlinked) shows only `0x20000020` and `0x2000007c` changing — the slot counters are not in the documented AP slot table. The **507 ms dead phase itself is confirmed live** (gate-scan: dma_ptr=0 windows 449–519 ms). Live disc A/B with carrier on: `set-disc 0↔1` stable, hsync fluctuates with the intermittent paint source in both modes (no mode-specific instability). | ⚠️ live-negative (patch offsets) / ✅ live (dead phase, disc plumbing) | [analog-receive-cycle.md](sdr/analog-receive-cycle.md) §5, code dumps + memscan 2026-12-11 |
+
 ## 2026-12-11 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 5
 
 | Finding | Status | Source |
