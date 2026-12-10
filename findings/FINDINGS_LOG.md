@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-10 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 3
+
+| Finding | Status | Source |
+|---|---|---|
+| **507 ms dead phase re-confirmed live on our G3 via `gate-scan`:** `dma_ptr` (0x5002005c) drops to 0 in windows of **449–519 ms** (12 runs in 19 s, avg ~485 ms), recurring every ~0.95–1.07 s (occasionally 2–3 s gaps) in analog mode @ 5865 — i.e. the external "507 ms cycle" is a ~0.5 s dead window per ~1 s here (two 10.13 ms air frames ≈ 506.5 ms). The daemon's stall watchdog did not fire (needs 3 zero reads at 0.5 s spacing; the pointer recovers first). **Stage-0 `slot-watch` probe does NOT confirm the documented L1C2 counter offsets on this build:** `r32 0x2004c3a0` reads a static pointer `0x2004c360` (f18=0xC370/f1a=0x2004 constant over 300 samples), and a 28-word dump of the slot table `0x2004c388..0x2004c438` is byte-identical across passes — no ramping c0/c1 at the documented slot-0 offsets; the L1C2 patch candidates P1–P3 (`analog-receive-cycle.md` §5) need re-derivation for this variant before any LK patch. `test_disp` exists on G3 but prints no usage without a proper subcommand and each bare invocation leaves an orphaned process — plane-6 validation still pending (left alone to not disturb the running display). | ✅ live (gate-scan) / ⚠️ live-negative (slot-watch) | [analog-receive-cycle.md](sdr/analog-receive-cycle.md) §4–5, gate-scan.txt/slot-watch.txt captures 2026-12-10 |
+
 ## 2026-12-10 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 2
 
 | Finding | Status | Source |
