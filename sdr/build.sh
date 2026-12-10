@@ -17,37 +17,54 @@ PGO_FLAG=""
 
 CFLAGS="-mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -nostdlib -Wall -Wextra"
 
-arm-none-eabi-gcc $CFLAGS -T s2_sdr.ld s2_sdr_agent.c -o s2_sdr_agent.elf
-arm-none-eabi-objcopy -O binary s2_sdr_agent.elf s2_sdr_agent.bin
+if command -v arm-none-eabi-gcc >/dev/null 2>&1; then
+    ARM_CC="arm-none-eabi-gcc"
+    ARM_OBJCOPY="arm-none-eabi-objcopy"
+    ARM_NM="arm-none-eabi-nm"
+elif command -v clang >/dev/null 2>&1 && command -v llvm-objcopy >/dev/null 2>&1; then
+    ARM_CC="clang --target=arm-none-eabi -fuse-ld=lld"
+    ARM_OBJCOPY="llvm-objcopy"
+    ARM_NM="llvm-nm"
+else
+    echo "ERROR: need arm-none-eabi-gcc or clang+lld+llvm-objcopy for Cortex-M7 builds" >&2
+    exit 1
+fi
+
+$ARM_CC $CFLAGS -T s2_sdr.ld s2_sdr_agent.c -o s2_sdr_agent.elf
+$ARM_OBJCOPY -O binary s2_sdr_agent.elf s2_sdr_agent.bin
 echo "Built s2_sdr_agent.bin ($(stat -c%s s2_sdr_agent.bin) bytes)"
 
-arm-none-eabi-gcc $CFLAGS -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook.elf
-arm-none-eabi-objcopy -O binary s2_ap_hook.elf s2_ap_hook.bin
+$ARM_CC $CFLAGS -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook.elf
+$ARM_OBJCOPY -O binary s2_ap_hook.elf s2_ap_hook.bin
 echo "Built s2_ap_hook.bin ($(stat -c%s s2_ap_hook.bin) bytes)"
 
 # Check entry symbol is exact 0x00051000
-arm-none-eabi-nm s2_ap_hook.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
+$ARM_NM s2_ap_hook.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 
-arm-none-eabi-gcc $CFLAGS -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_g3.elf
+$ARM_CC $CFLAGS -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_g3.elf
+$ARM_OBJCOPY -O binary s2_ap_hook_g3.elf s2_ap_hook_g3.bin
+echo "Built s2_ap_hook_g3.bin ($(stat -c%s s2_ap_hook_g3.bin) bytes)"
+
+$ARM_NM s2_ap_hook_g3.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 
 # Transmit-path variant: same hook with the TXDFE guard lifted.
 # ODJI_TX_ENABLE=1 ./build.sh builds s2_ap_hook_tx.bin / s2_ap_hook_g3_tx.bin.
 if [ -n "${ODJI_TX_ENABLE:-}" ]; then
-    arm-none-eabi-gcc $CFLAGS -DODJI_TX_ENABLE -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_tx.elf
-    arm-none-eabi-objcopy -O binary s2_ap_hook_tx.elf s2_ap_hook_tx.bin
+    $ARM_CC $CFLAGS -DODJI_TX_ENABLE -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_tx.elf
+    $ARM_OBJCOPY -O binary s2_ap_hook_tx.elf s2_ap_hook_tx.bin
     echo "Built s2_ap_hook_tx.bin ($(stat -c%s s2_ap_hook_tx.bin) bytes, TXDFE writable)"
-    arm-none-eabi-gcc $CFLAGS -DODJI_TX_ENABLE -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_g3_tx.elf
-    arm-none-eabi-objcopy -O binary s2_ap_hook_g3_tx.elf s2_ap_hook_g3_tx.bin
+    $ARM_CC $CFLAGS -DODJI_TX_ENABLE -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_g3_tx.elf
+    $ARM_OBJCOPY -O binary s2_ap_hook_g3_tx.elf s2_ap_hook_g3_tx.bin
     echo "Built s2_ap_hook_g3_tx.bin ($(stat -c%s s2_ap_hook_g3_tx.bin) bytes, TXDFE writable)"
 fi
-arm-none-eabi-objcopy -O binary s2_ap_hook_g3.elf s2_ap_hook_g3.bin
-echo "Built s2_ap_hook_g3.bin ($(stat -c%s s2_ap_hook_g3.bin) bytes)"
-
-arm-none-eabi-nm s2_ap_hook_g3.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 
 # Cross-compile freestanding static aarch64 USB 3.0 client & SDR daemon for N3 E3T Linux
 if command -v clang >/dev/null 2>&1; then
-    AARCH64_FLAGS="--target=aarch64-linux-gnu -mcpu=cortex-a53 -O2 -Wall -Wextra -fno-stack-protector -nostdlib -nostdinc -fno-builtin -static -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096"
+    AARCH64_LD=""
+    if ! command -v aarch64-linux-gnu-ld >/dev/null 2>&1 && command -v ld.lld >/dev/null 2>&1; then
+        AARCH64_LD="-fuse-ld=lld"
+    fi
+    AARCH64_FLAGS="--target=aarch64-linux-gnu -mcpu=cortex-a53 -O2 -Wall -Wextra -fno-stack-protector -nostdlib -nostdinc -fno-builtin -static $AARCH64_LD -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096"
     if [ -f s2_usb3_ctl.c ]; then
         clang $AARCH64_FLAGS -o s2_usb3_ctl s2_usb3_ctl.c
         echo "Built s2_usb3_ctl ($(stat -c%s s2_usb3_ctl) bytes)"
@@ -58,7 +75,7 @@ if command -v clang >/dev/null 2>&1; then
         PROFILE_FLAG=""
         [ -n "${ODJI_PROFILE:-}" ] && PROFILE_FLAG="-DODJI_PROFILE"
         # -mtune=cortex-a55 schedules for the E3T A55 while keeping the A53 ISA.
-        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $PROFILE_FLAG $MATH_FLAG $LTO_FLAG $PGO_FLAG -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c
+        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $PROFILE_FLAG $MATH_FLAG $LTO_FLAG $PGO_FLAG -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static $AARCH64_LD -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c
         echo "Built s2_sdr_daemon ($(stat -c%s s2_sdr_daemon) bytes)"
     fi
     if [ -f fm_cvbs_demod.c ]; then
