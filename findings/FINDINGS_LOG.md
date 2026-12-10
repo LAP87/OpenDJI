@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-10 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 2
+
+| Finding | Status | Source |
+|---|---|---|
+| **Live on-device A/B of the D32-R2 discriminator works and is stable; video-quality delta not measurable without a real FM-CVBS VTX on air.** The worktree daemon adds `set-disc 0|1` to `analog.cmd` + `disc=` in `analog.status` (default 0 = `fast_atan2f`). Swapped live on the G3 (old daemon killed, hook re-attached via `s2_ap_bringup_new.py --stage-dir /data/local/tmp/odji-stage`): `disc=0↔1` switches on the running daemon, `hsync` 97–100 in both modes whenever the test carrier was present, no stalls, `in_mbps` 18 MB/s at `loop_ms=54` on host16. The only on-air signal was the intermittent ESP32-C5 rfprobe paint (wideband, `cvbs=0` both modes), so no PSNR delta could be measured live — host TEST18 already covers that (−0.5…−1.5 dB vs atan2). Bring-up gotcha: `/data/local/tmp/s2_ap_hook.bin`/`s2_usb3_ctl` exist with a label even `u:r:su:s0` cannot stat → `adb push` and the script's b64 fallback both fail there; `--stage-dir /data/local/tmp/odji-stage` works. | ✅ live (plumbing) / ⚠️ host (quality) | [s2_sdr_daemon.c](../sdr/s2_sdr_daemon.c), [test_fm_cvbs.c](../sdr/test_fm_cvbs.c) TEST18 |
+
 ## 2026-12-10 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`)
 
 | Finding | Status | Source |

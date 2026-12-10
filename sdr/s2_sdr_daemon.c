@@ -637,6 +637,9 @@ static u32             g_phase_decim = 0u; /* AP8: keep every 2nd phase byte */
 static u32             g_bw_code = 4u;     /* analog DFE bandwidth: 3=7.68, 4=15.36, 5=30.72 MSPS */
 /* User-selected standard: 0 = AUTO, 1 = NTSC, 2 = PAL (analog.cmd set-standard). */
 static u32             g_std_sel = 0u;
+/* FM discriminator selection: 0 = fast_atan2f (default), 1 = D32-R2
+ * 32-sector + click suppression (see fm_cvbs_demod.c). */
+static int             g_disc_mode = 0;
 static u32             g_last_hsync = 0u;
 
 /* (Re)initialise the demod at a route's sample rate while preserving the
@@ -644,6 +647,7 @@ static u32             g_last_hsync = 0u;
 static void demod_init(u32 rate)
 {
     fm_cvbs_init(&g_demod, rate, 1);
+    fm_cvbs_set_disc_mode(&g_demod, g_disc_mode);
     g_demod_inited = 1;
     g_demod_rate = rate;
     if (g_std_sel != 0u)
@@ -976,6 +980,7 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "ant_survey_best=0x"); p = buf_hex16(p, g_survey_best_mask);
     p = buf_str(p, ":"); p = buf_u64(p, g_survey_best_rms); p = buf_str(p, "\n");
     p = buf_str(p, "standard="); p = buf_str(p, g_std_sel == 2u ? "pal" : (g_std_sel == 1u ? "ntsc" : "auto")); p = buf_str(p, "\n");
+    p = buf_str(p, "disc="); p = buf_u64(p, (u64)g_disc_mode); p = buf_str(p, "\n");
     p = buf_str(p, "decim="); p = buf_u64(p, g_phase_decim); p = buf_str(p, "\n");
     p = buf_str(p, "bw="); p = buf_u64(p, g_bw_code); p = buf_str(p, "\n");
     p = buf_str(p, "window="); p = buf_u64(p, analog_iq_bytes()); p = buf_str(p, "\n");
@@ -2095,6 +2100,11 @@ int c_main(int argc, char **argv)
                                 write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
                                                     (u32)((now_us() - t_start) / 1000000ULL));
                             }
+                        } else if (starts_with(line, "set-disc ")) {
+                            g_disc_mode = (line[9] == '1') ? 1 : 0;
+                            g_demod_inited = 0;
+                            write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
+                                                (u32)((now_us() - t_start) / 1000000ULL));
                         } else if (starts_with(line, "set-route ")) {
                             odji_route_t rr = odji_route_parse(line + 10);
                             if (rr < ODJI_ROUTE_COUNT) {
