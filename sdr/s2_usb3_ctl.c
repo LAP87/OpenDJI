@@ -115,6 +115,9 @@ struct linux_dirent64 {
 #define CMD_IQ_STREAM_RAW    13u
 #define CMD_RESTORE_DIGITAL  14u
 #define CMD_IQ_DEMOD_S8      15u
+/* 16u = CMD_SET_BW_EX */
+#define CMD_SEARCH_HOLD      17u
+#define CMD_SET_GAIN         18u
 
 struct __attribute__((packed)) odji_req {
     u32 magic, cmd, a0, a1, a2, a3;
@@ -436,10 +439,12 @@ static void print_rate(u64 bytes, u64 dt_us)
 int c_main(int argc, char **argv)
 {
     if (argc < 2) {
-        err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|restore|bench> ...\n"
+        err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|hold|gain|restore|bench> ...\n"
                 "  ant [nf_hex] [n3|g3]                 probe RXDFE chains (RMS)\n"
                 "  antsurvey [nf_hex] [n3|g3]           every chain + every pair, with correlation\n"
-                "  demods8 [total_hex] [ant_mask] [word] [out|-]  AP FM-S8 phase stream\n");
+                "  demods8 [total_hex] [ant_mask] [word] [out|-]  AP FM-S8 phase stream\n"
+                "  hold [on|off|status]                 G3 za530_pro O4 search-hold toggle/query\n"
+                "  gain <db_dec|stock> [slowdc|stockdc] G3 za530_pro manual RX gain + slow DC\n");
         return 2;
     }
 
@@ -833,6 +838,46 @@ int c_main(int argc, char **argv)
             if (write_file_all(outpath, g_xfer_buf, rsp.len) != 0) { rc = 1; goto out; }
             out_str(" -> "); out_str(outpath); out_str("\n");
         }
+    } else if (streq(op, "hold")) {
+        u32 mode = 2u;
+        if (argc >= 3) {
+            if (streq(argv[2], "on")) mode = 1u;
+            else if (streq(argv[2], "off")) mode = 0u;
+            else if (streq(argv[2], "status")) mode = 2u;
+            else { err_str("Usage: s2_usb3_ctl hold [on|off|status]\n"); rc = 2; goto out; }
+        }
+        struct odji_rsp rsp;
+        u32 res[4] = {0};
+        if (send_cmd_hdr(fd, CMD_SEARCH_HOLD, mode, (mode == 1u) ? 1u : 0u, 0u, 0u, &rsp, 3000) != 0 ||
+            rsp.len > sizeof(res) ||
+            bulk_read_exact(fd, (u8 *)res, rsp.len, 3000) != 0) { rc = 1; goto out; }
+        out_str("HOLD active="); out_u64(res[0]);
+        out_str(" status=0x"); out_hex32(rsp.status);
+        out_str(" branch=0x"); out_hex32(res[1]);
+        out_str(" clamp=0x"); out_hex32(res[2]);
+        out_str(" rxpwr=0x"); out_hex32(res[3]); out_str("\n");
+        if (rsp.status != 0) rc = 1;
+    } else if (streq(op, "gain") && argc >= 3) {
+        u32 db = 0u, slow_dc = 0u;
+        if (streq(argv[2], "stock")) db = 0u;
+        else if (argv[2][0] >= '0' && argv[2][0] <= '9') db = parse_dec(argv[2]);
+        else { err_str("Usage: s2_usb3_ctl gain <db_dec|stock> [slowdc|stockdc]\n"); rc = 2; goto out; }
+        if (argc >= 4) {
+            if (streq(argv[3], "slowdc")) slow_dc = 1u;
+            else if (streq(argv[3], "stockdc")) slow_dc = 0u;
+            else { err_str("Usage: s2_usb3_ctl gain <db_dec|stock> [slowdc|stockdc]\n"); rc = 2; goto out; }
+        }
+        struct odji_rsp rsp;
+        u32 res[4] = {0};
+        if (send_cmd_hdr(fd, CMD_SET_GAIN, db, slow_dc, 0u, 0u, &rsp, 3000) != 0 ||
+            rsp.len > sizeof(res) ||
+            bulk_read_exact(fd, (u8 *)res, rsp.len, 3000) != 0) { rc = 1; goto out; }
+        out_str("GAIN db="); out_u64(res[0]);
+        out_str(" slow_dc="); out_u64(res[1]);
+        out_str(" status=0x"); out_hex32(rsp.status);
+        out_str(" tbl0_a=0x"); out_hex32(res[2]);
+        out_str(" tbl0_b=0x"); out_hex32(res[3]); out_str("\n");
+        if (rsp.status != 0) rc = 1;
     } else if (streq(op, "restore")) {
         struct odji_rsp rsp;
         u32 rb = 0;
