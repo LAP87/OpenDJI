@@ -32,7 +32,18 @@ typedef void    *(*dev_open_id_fn)(uint32_t dev_id, uint16_t flags);
 typedef int      (*dev_read_fn)(void *dev, uint32_t off, void *buf, uint32_t len);
 typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint32_t len);
 
-#ifdef TARGET_G3_1400
+#if defined(TARGET_G3_WM1695)
+/* ---- Verified G3 wm1695 (e3t_zv902, fw 01.00.1600) AP Thumb-2 symbols (bit0 = 1) ---- */
+#define STOCK_OMC_INIT   ((omc_init_fn)0x00027a21u)
+#define AP_LOG           ((ap_log_fn)0x000058d5u)
+#define KAL_TASK_CREATE  ((kal_task_create_fn)0x00022aa1u)
+#define VTASK_DELAY      ((vtask_delay_fn)0x00038341u)
+#define XTASK_GET_TICK   ((xtask_tick_fn)0x0003c2c9u)
+#define DEV_FIND_NAME    ((dev_find_name_fn)0x0000f919u)
+#define DEV_OPEN_ID      ((dev_open_id_fn)0x0000f975u)
+#define DEV_READ         ((dev_read_fn)0x0000f9a1u)
+#define DEV_WRITE        ((dev_write_fn)0x0000fa2du)
+#elif defined(TARGET_G3_1400)
 /* ---- Verified G3 (e3t_zv902, fw 01.00.1400) AP Thumb-2 symbols (bit0 = 1) ---- */
 #define STOCK_OMC_INIT   ((omc_init_fn)0x0000a625u)
 #define AP_LOG           ((ap_log_fn)0x00006409u)
@@ -63,7 +74,11 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define MPU_RBAR  0xe000ed9cu
 #define MPU_RASR  0xe000eda0u
 
-#ifdef TARGET_G3_1400
+#if defined(TARGET_G3_WM1695)
+/* Live L1C dump base pointer (AP view of L1C DTCM 0x20001ec8), RXDFE_DUMP_CTRL & I/Q DMA buffer */
+#define L1C_DUMP_BASE_PTR  0x71201ec8u
+#define L1C_RXDFE_DUMP_CTL 0x71202eacu
+#elif defined(TARGET_G3_1400)
 /* Live L1C dump base pointer (AP view of L1C DTCM 0x20002780), RXDFE_DUMP_CTRL & I/Q DMA buffer */
 #define L1C_DUMP_BASE_PTR  0x71202780u
 #define L1C_RXDFE_DUMP_CTL 0x71203634u
@@ -95,7 +110,12 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_IQ_DEMOD_S8      15u  /* a0=bytes, a1=ant_mask, a2=bw(0=keep), a3=word|tap<<8 */
 #define CMD_SET_BW_EX        16u  /* a0=bw(3/4/5), a1=0x0D1B0003 magic; stops the dump first */
 
-#ifdef TARGET_G3_1400
+#if defined(TARGET_G3_WM1695)
+#define L1C_SCAN_BW          0x71254c54u  /* bits[23:16]=bw (stock 0x00040402) */
+#define L1C_SCAN_SLOT0       0x71254c5cu  /* nf0 << 16 | ... (stock 0x03fc0200) */
+#define L1C_SCAN_SLOT1       0x71254c60u  /* flag << 16 | nf1 (stock 0x00010a00) */
+#define L1C_RF_CUR_NF        0x7124f034u  /* cur_nf in low16 (cur_bw @ +0x10) */
+#elif defined(TARGET_G3_1400)
 #define G3_SCAN_SLOT0_A      0x71286ab0u  /* bw0 << 16 | nf0 (stock 0x00040a00) */
 #define G3_SCAN_SLOT1_A      0x71286ab8u  /* nf1 << 16 | flag (stock 0x08560001) */
 #define G3_SCAN_SLOT1_BW     0x71286abcu  /* bw1 (stock 0x00000005) */
@@ -216,7 +236,11 @@ static uint32_t set_bw_code(uint32_t bw)
 
 static void restore_digital_stock(void)
 {
-#ifdef TARGET_G3_1400
+#if defined(TARGET_G3_WM1695)
+    set_bw_code(4u);
+    REG32(L1C_SCAN_SLOT0) = 0x03fc0200u;
+    REG32(L1C_SCAN_SLOT1) = 0x00010a00u;
+#elif defined(TARGET_G3_1400)
     REG32(G3_SCAN_SLOT0_A)  = 0x00040a00u;
     REG32(G3_SCAN_SLOT1_A)  = 0x08560001u;
     REG32(G3_SCAN_SLOT1_BW) = 0x00000005u;
@@ -250,7 +274,7 @@ static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
     uint32_t cur = 0u;
     uint32_t ms = 0u;
     for (; ms < 800u; ms++) {
-#ifdef TARGET_G3_1400
+#if defined(TARGET_G3_1400) || defined(TARGET_G3_WM1695)
         cur = REG32(L1C_RF_CUR_NF) & 0xffffu;
 #else
         cur = (REG32(L1C_RF_CUR_NF) >> 16) & 0xffffu;
