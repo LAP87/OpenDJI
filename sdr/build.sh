@@ -7,6 +7,13 @@ cd "$(dirname "$0")"
 # shipped binary keeps strict IEEE semantics unless the operator opts in.
 MATH_FLAG=""
 [ -n "${ODJI_FAST_MATH:-}" ] && MATH_FLAG="-ffast-math"
+# ODJI_LTO=1 links the daemon with LTO (inlines the demod into the daemon;
+# ~231 KB vs ~195 KB).  -Wl,-u,c_main keeps the naked _start reference.
+LTO_FLAG=""
+[ -n "${ODJI_LTO:-}" ] && LTO_FLAG="-flto -fuse-ld=lld -Wl,-u,c_main"
+# ODJI_PGO=<profdata> applies a host-generated profile to the demod.
+PGO_FLAG=""
+[ -n "${ODJI_PGO:-}" ] && PGO_FLAG="-fprofile-instr-use=${ODJI_PGO}"
 
 CFLAGS="-mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -nostdlib -Wall -Wextra"
 
@@ -51,11 +58,11 @@ if command -v clang >/dev/null 2>&1; then
         PROFILE_FLAG=""
         [ -n "${ODJI_PROFILE:-}" ] && PROFILE_FLAG="-DODJI_PROFILE"
         # -mtune=cortex-a55 schedules for the E3T A55 while keeping the A53 ISA.
-        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $PROFILE_FLAG $MATH_FLAG -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c
+        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $PROFILE_FLAG $MATH_FLAG $LTO_FLAG $PGO_FLAG -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c
         echo "Built s2_sdr_daemon ($(stat -c%s s2_sdr_daemon) bytes)"
     fi
     if [ -f fm_cvbs_demod.c ]; then
-        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $MATH_FLAG -ffreestanding -fno-builtin -c fm_cvbs_demod.c -o /tmp/fm_cvbs_demod_aarch64.o
+        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $MATH_FLAG $PGO_FLAG -ffreestanding -fno-builtin -c fm_cvbs_demod.c -o /tmp/fm_cvbs_demod_aarch64.o
         echo "Verified aarch64 cross-compile of fm_cvbs_demod.c ($(stat -c%s /tmp/fm_cvbs_demod_aarch64.o) bytes)"
         rm -f /tmp/fm_cvbs_demod_aarch64.o
     fi

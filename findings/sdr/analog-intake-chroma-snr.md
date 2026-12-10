@@ -224,3 +224,49 @@ Host bench (`sdr/bench.sh`, shared/noisy host): decode (colour) ~0.39–0.44
 ms/field, decode (luma) ~0.35–0.43 ms/field. The luma path is now branch-free
 and separate; the measured delta is small on x86 and the structural benefit is
 the isolation of the serial chroma stage.
+
+
+---
+
+## 9. LTO and PGO (ranked #5)
+
+`build.sh` now has two optional knobs:
+
+- **`ODJI_LTO=1`** — `-flto -fuse-ld=lld -Wl,-u,c_main`. The demod is inlined
+  into the daemon; the binary grows **199,576 → 238,544 B**. The `-u c_main` is
+  required because the naked `_start` references `c_main` from asm, which LTO
+  would otherwise internalize. Needs device measurement before shipping.
+- **`ODJI_PGO=<profdata>`** — a host-generated profile (`-fprofile-instr-generate`
+  on the host suite, `llvm-profdata merge`) applies to `fm_cvbs_demod.c`; clang
+  warns *"no profile data"* for the daemon/`analog_routes` TUs (expected). The
+  daemon is **203,496 B**. Needs device measurement; the host profile's branch
+  weights may not match the device workload.
+
+The default remains strict IEEE, no LTO, no PGO.
+
+---
+
+## 10. Display plane 6 takeover (ranked #3, hardware-gated)
+
+The display memo found the compositor is event-driven and the 20 Hz repush is a
+direct plane latch; the CPU is the 2-surface blit (~442 MB/s of stores, 7–12 %
+of CPU3). The real fix is to push the 640×360 canvas to **plane 6 (GRAPH1)** and
+let the VOP scale/blend:
+
+- `duss_hal_display_aquire_plane(disp, 6, &plane)`
+- `plane_scale_set` (ioctl `0xc4204476`, `{enable, vsfirst, type, hsize=1280, vsize=720}`)
+- `plane_crop_set` (ioctl `0xc4204472`, x=320 y=180 w=1280 h=720)
+- `push_frame`
+
+Validate with the stock `test_disp` first (zero code):
+
+```sh
+test_disp setorder ...
+test_disp scale 6 1 0 0 1280 720
+test_disp planecrop 6 1 320 180 1280 720
+test_disp pushframe /data/local/tmp/odji/canvas.raw 6 13 640 360
+```
+
+Caveat: the 1920×1080 dmabufs `sdr-view` maps have no `duss_hal_mem` handle, so
+the plane path needs `dfb_alloc_buffer` + `aquire_plane`, not the current blit
+buffers. Not implemented until the `test_disp` validation runs on hardware.
