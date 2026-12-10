@@ -99,6 +99,13 @@ if [ -f fm_fe_m7.c ] && [ -f test_fm_fe_m7.c ] && command -v gcc >/dev/null 2>&1
     /tmp/test_fm_fe_m7_build
     rm -f /tmp/test_fm_fe_m7_build
 fi
+# Shared-memory canvas seqlock under real SMP concurrency (POC 1.6).
+if [ -f canvas_shm.h ] && [ -f test_canvas_shm_race.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra -I. test_canvas_shm_race.c -o /tmp/test_canvas_race_build
+    timeout 120 /tmp/test_canvas_race_build
+    rm -f /tmp/test_canvas_race_build
+fi
+
 if [ -f fm_fe_m7.c ] && command -v arm-none-eabi-gcc >/dev/null 2>&1; then
     arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -Wall -Wextra -c fm_fe_m7.c -o /tmp/fm_fe_m7_sf.o
     arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-sp-d16 -Os -ffreestanding -fno-builtin -Wall -Wextra -c fm_fe_m7.c -o /tmp/fm_fe_m7_hf.o

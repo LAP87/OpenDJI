@@ -13,6 +13,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 | **ZV900 (Goggles 2) root vector mapped from the public GxVRX source:** DUML SSID set (`0x1b`, set `07/08`) interpolates the network name unescaped into a shell command; payload `'`+newline+`touch /data/enable_uvc`+newline+`'` leaves a marker file that keeps root ADB **across reboots**. Version-gated: V01.05 (build `10.00.70.96`) affected, V01.14 not. Three commands to port onto our Python DUML client; radio-die family unknown until a unit lands on the bench. | ⚠️ static | [zv900-goggles2-recon](root-and-security/zv900-goggles2-recon.md) |
 | **Shared-die concurrency observed:** a parallel session's `s2_sdr_daemon` (host16) held interface 10 through most of the evening; two bring-up dances crossing on the same die left it flapping (enumerate → BootROM → gone). The febench measurement needs one free claim window; the sequence recoverable and the bringup script re-runs from any die state, but serialize the sessions for clean measurements. | ✅ live | [sparrow2-architecture](sdr/sparrow2-architecture.md) |
 
+## 2026-12-10
+
+| Finding | Status | Source |
+|---|---|---|
+| **Shm-canvas lands (POC 1.6, first half):** `sdr/canvas_shm.h` = fence-correct seqlock over one mmap'd 921 KB region (freestanding, no includes, `_Static_assert`-pinned 64 B header identical to the `OSDR` `.bin` layout); the daemon publishes through it with `--canvas-shm` (plain memory stores, zero syscalls per field, automatic `.bin` fallback on any setup failure) and `mod_sdr_view` maps it read-only at startup, falling back to the file path for older daemons. Proven under real SMP concurrency (separate publisher/reader processes: 500 snaps, 0 torn, ~every poll succeeds at the 62 Hz cadence; a barrier-to-barrier tight writer legitimately starves the reader — pacing matches the real cadence). Replaces ~55 MB/s of per-field file I/O the moment realtime decode lands. | ⚠️ host-proven, on-device pending | [poc-backlog](sdr/poc-backlog.md) §1.6, [cpu-budget-and-fast-path](sdr/cpu-budget-and-fast-path.md) §9 Q5 |
+
 ## 2026-12-08
 
 | Finding | Status | Source |
