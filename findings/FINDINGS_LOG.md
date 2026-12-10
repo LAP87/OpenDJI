@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 5
+
+| Finding | Status | Source |
+|---|---|---|
+| **`memscan` diagnostic added to the daemon** (`memscan <hexaddr> <cnt>` in `analog.cmd`: samples cnt words 8× ~120 ms apart inside the analog loop, logs every changed word to `memscan.txt`). Blind scan in analog mode @ 5865 found **no ramping counters** in `0x2004c000..0x2004c500`, `0x20052000`, `0x20048000`, `0x20070000`, `0x20040000`, `0x73050000`, `0x73060000` — only `0x20000020` (`0x7028→0x7410`) and `0x2000007c` (`0x2301→0x2401`, near the documented status halfword `0x2000006e`). The L1C2 slot counters are not in the AP slot table on this build; finding them needs code-level RE, not memory scanning. Live route A/B with carrier present (−64…−72 dBm): host16 `in_mbps=12.0`, `loop_ms=81`, `cpu_usb=60 %`; ap8 `in_mbps=3.0`, `loop_ms=516`, `cpu_usb=68 %` — again ~4× less USB on ap8. (`fields` counter is not comparable across routes; `cvbs` stayed 0 — the on-air source is the wideband C5 paint, not FM-CVBS.) | ✅ live | [s2_sdr_daemon.c](../sdr/s2_sdr_daemon.c) `memscan`, memscan captures 2026-12-11 |
+
 ## 2026-12-10 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 4
 
 | Finding | Status | Source |

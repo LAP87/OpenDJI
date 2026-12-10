@@ -2192,6 +2192,44 @@ int c_main(int argc, char **argv)
                             while (*a == ' ') a++;
                             if (*a >= '0' && *a <= '9') n = (u32)parse_dec(a);
                             slot_watch_start(n);
+                        } else if (starts_with(line, "memscan ")) {
+                            /* memscan <hexaddr> <cnt>: sample cnt words 8x ~120 ms apart,
+                             * log every word that changed (t_ms addr old new) to memscan.txt */
+                            const char *q = line + 8;
+                            u32 base = parse_hex(q);
+                            while (*q && *q != ' ') q++;
+                            while (*q == ' ') q++;
+                            u32 cnt = (u32)parse_dec(q);
+                            if (cnt == 0u) cnt = 1u;
+                            if (cnt > 128u) cnt = 128u;
+                            u32 prev[128];
+                            char sbuf[12288], *sp = sbuf;
+                            sp = buf_str(sp, "# t_ms addr old new\n");
+                            for (u32 i = 0; i < cnt; i++) {
+                                prev[i] = 0u;
+                                s2_r32(fd, base + i * 4u, &prev[i]);
+                            }
+                            for (int pass = 1; pass < 8; pass++) {
+                                u64 t0 = now_us();
+                                while (now_us() - t0 < 120000ULL) { }
+                                for (u32 i = 0; i < cnt; i++) {
+                                    u32 v = 0u;
+                                    s2_r32(fd, base + i * 4u, &v);
+                                    if (v != prev[i]) {
+                                        sp = buf_u64(sp, (now_us() - t_start) / 1000u);
+                                        sp = buf_str(sp, " 0x");
+                                        sp = buf_hex16(sp, base + i * 4u);
+                                        sp = buf_str(sp, " 0x");
+                                        sp = buf_hex16(sp, prev[i]);
+                                        sp = buf_str(sp, " 0x");
+                                        sp = buf_hex16(sp, v);
+                                        sp = buf_str(sp, "\n");
+                                        prev[i] = v;
+                                    }
+                                }
+                            }
+                            write_file_atomic(ODJI_DIR "/memscan.tmp", ODJI_DIR "/memscan.txt",
+                                              sbuf, (size_t)(sp - sbuf));
                         } else if (starts_with(line, "capture")) {
                             if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x000f0000u, g_ant_mask, 0xffffu,
                                        &rsp, g_iq_buf, sizeof(g_iq_buf), 5000) == 0) {
