@@ -624,6 +624,7 @@ static u32             g_survey_n = 0u;
 static u32             g_survey_best_mask = 0u;
 static u32             g_survey_best_rms = 0u;
 static u32             g_demod_rate = 15360000u;
+static u32             g_demod_seq = 0u;   /* continuous-intake sequence */
 /* User-selected standard: 0 = AUTO, 1 = NTSC, 2 = PAL (analog.cmd set-standard). */
 static u32             g_std_sel = 0u;
 static u32             g_last_hsync = 0u;
@@ -966,6 +967,7 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, ":"); p = buf_u64(p, g_survey_best_rms); p = buf_str(p, "\n");
     p = buf_str(p, "standard="); p = buf_str(p, g_std_sel == 2u ? "pal" : (g_std_sel == 1u ? "ntsc" : "auto")); p = buf_str(p, "\n");
     p = buf_str(p, "detected="); p = buf_str(p, g_demod.detected_std == CVBS_STD_PAL ? "pal" : "ntsc"); p = buf_str(p, "\n");
+    p = buf_str(p, "snr_db="); p = buf_s64(p, (s64)(g_demod.est_snr_db + 0.5f)); p = buf_str(p, "\n");
     p = buf_str(p, "hsync="); p = buf_u64(p, g_last_hsync); p = buf_str(p, "\n");
     p = buf_str(p, "cvbs="); p = buf_u64(p, g_last_cvbs); p = buf_str(p, "\n");
     p = buf_str(p, "video_sticky="); p = buf_u64(p, g_video_sticky ? 1 : 0); p = buf_str(p, "\n");
@@ -1404,8 +1406,7 @@ static s32 process_i8_frame(const u8 *raw, u32 nbytes, u32 *out_hsync, int *out_
 
     if (!g_demod_inited || g_demod_rate != 7680000u) demod_init(7680000u);
     u32 h_before = g_demod.hsync_count;
-    fm_cvbs_reset_line(&g_demod);   /* new capture window: rows before the first V-sync are staged */
-    fm_cvbs_process_i8(&g_demod, s, npairs);
+    fm_cvbs_push_i8(&g_demod, s, npairs, ++g_demod_seq);
     u32 h_gain = g_demod.hsync_count - h_before;
     int cvbs_ok = (h_gain >= 20u || (g_demod.hsync_locked && g_demod.hsync_count >= 50u));
     if (out_cvbs_ok) *out_cvbs_ok = cvbs_ok;
@@ -1430,8 +1431,7 @@ static s32 process_phase_frame(const u8 *raw, u32 nbytes, u32 *out_hsync, int *o
 
     if (!g_demod_inited || g_demod_rate != 15360000u) demod_init(15360000u);
     u32 h_before = g_demod.hsync_count;
-    fm_cvbs_reset_line(&g_demod);
-    fm_cvbs_process_phase_i8(&g_demod, ph, nbytes);
+    fm_cvbs_push_phase_i8(&g_demod, ph, nbytes, ++g_demod_seq);
     u32 h_gain = g_demod.hsync_count - h_before;
     int cvbs_ok = (h_gain >= 20u || (g_demod.hsync_locked && g_demod.hsync_count >= 50u));
     if (out_cvbs_ok) *out_cvbs_ok = cvbs_ok;
@@ -2066,6 +2066,7 @@ int c_main(int argc, char **argv)
                                 fm_cvbs_set_std(&g_demod,
                                     (g_std_sel == 2u) ? CVBS_STD_PAL :
                                     (g_std_sel == 1u) ? CVBS_STD_NTSC : CVBS_STD_AUTO);
+                                g_demod.seq_valid = 0;   /* re-lock on the new geometry */
                             }
                             g_video_sticky = 0;
                             g_video_live = 0;
@@ -2076,6 +2077,7 @@ int c_main(int argc, char **argv)
                             g_ant_auto_mask = ant_scan(fd, cur_freq, &aw, &ar);
                             g_ant_auto_word = aw;
                             resolve_ant();
+                            g_demod.seq_valid = 0;
                             cur_dbm = phase_rms_to_dbm(ar);
                             render_canvas(cur_mode ? 1u : 2u, cur_freq, BAND_NAMES[cur_band], cur_ch,
                                           cur_dbm, (u32)g_ant_mode, hsync, ++frames, 0);
@@ -2083,6 +2085,7 @@ int c_main(int argc, char **argv)
                                                 (u32)((now_us() - t_start) / 1000000ULL));
                         } else if (starts_with(line, "ant-survey")) {
                             ant_survey(fd, cur_freq);
+                            g_demod.seq_valid = 0;
                             cur_dbm = phase_rms_to_dbm(g_survey_best_rms);
                             write_analog_status(cur_dbm > -80 ? 1 : 0, cur_dbm, frames,
                                                 (u32)((now_us() - t_start) / 1000000ULL));

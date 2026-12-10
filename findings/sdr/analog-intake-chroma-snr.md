@@ -1,0 +1,133 @@
+# Analog intake, SNR sweep and progressive chroma
+
+**Scope:** the host-side analog intake contract, the first published
+SNR-degradation curve for the FM-CVBS decoder, and the progressive chroma stage
+that replaces the old all-or-nothing colour gate. All numbers are host-measured
+with the synthetic FM-IQ generator in `sdr/test_fm_cvbs.c`; no hardware is needed
+to reproduce them.
+
+---
+
+## 1. Intake contract
+
+The demodulator is **stateful across samples**. A caller must tell it where the
+signal is discontinuous, and may feed arbitrary-length chunks.
+
+| Item | Contract |
+|---|---|
+| Window (one-shot capture) | `analog_iq_bytes()` = `0x1e0000` (N3, 16 ms @ 15.36 MSPS) or `0x000f0000` (G3, 8 ms). Windows are separated by a daemon sleep, so they are **not** contiguous. |
+| Gap | `fm_cvbs_reset_line()` is called on a real discontinuity (new window, tune, antenna, standard, route). Lines decoded before the first V-sync are staged and placed backwards from that V-sync; an overflow is discarded, never guessed. A window that ends before a V-sync loses its staged tail. |
+| Continuous intake | `fm_cvbs_push_i16/i8/phase_i8(d, data, n, seq)` accepts arbitrary `n`. `seq` must increase by one for contiguous data; any other value, or `seq_valid == 0`, calls `fm_cvbs_reset_line()`. The streaming routes (`ap8`, `host8`) use this; the one-shot `host16` keeps the explicit reset. |
+| Sample counters | `hsync_count`, `vsync_count`, `frames_completed`, `lines_last_field`, `field_len_hint`. The daemon's `frames` counts **published canvases**, not decoded fields. |
+| Telemetry | `est_snr_db` is the smoothed burst-power / back-porch-noise ratio (a control signal, **not** the RF SNR). `chroma_stage` is 0 full, 1 half (2-line), 2 quarter (4-line), 3 mono. |
+
+The push API is the "variable bit intake" boundary: a front-end (USB capture,
+file replay, phase bytes) only has to say whether the next chunk continues the
+previous one. The demod no longer invents a window policy per route.
+
+---
+
+## 2. `est_snr_db` (real, not a placeholder)
+
+`est_snr_db` was declared but never computed. It is now derived in the burst
+block from the same quantities the colour gate already measures:
+
+```
+snr_lin = amp2 * cn / (4 * noise_p)
+est_snr_db = 10*log10(snr_lin)          (smoothed 0.9/0.1 per line)
+```
+
+`amp2` is the burst power, `noise_p` the residual noise power in the burst
+window, `cn` the burst sample count. `fast_log10f` (exponent + atanh series) keeps
+it libm-free. The estimate is **compressed relative to the RF SNR**:
+
+| synthetic SNR | `est_snr_db` |
+|---:|---:|
+| 30 dB | 25.0 |
+| 20 dB | 21.5 |
+| 10 dB | 14.2 |
+| 0 dB | 0.8 |
+
+It is monotonic and stable, which is what the chroma stage needs; it is not a
+calibrated RF SNR.
+
+---
+
+## 3. Published SNR sweep
+
+`ODJI_SWEEP_CSV=<path>` runs NTSC 15.36 MSPS at 30..0 dB in 1 dB steps (no
+fading, zero LO offset) and writes one row per point. The CSV is
+[`fm-cvbs-snr-sweep.csv`](fm-cvbs-snr-sweep.csv).
+
+| SNR | luma PSNR | chroma MAE | colour | stage |
+|---:|---:|---:|---|---:|
+| 30 | 25.08 | 0.139 | locked | 0 |
+| 25 | 24.86 | 0.140 | locked | 0 |
+| 20 | 24.64 | 0.144 | locked | 0 |
+| 18 | 24.53 | 0.138 | locked | 1 |
+| 15 | 24.40 | 0.145 | locked | 1 |
+| 12 | 23.61 | 0.145 | locked | 2 |
+| 10 | 23.23 | 0.144 | locked | 2 |
+| 8  | 21.80 | 0.155 | locked | 2 |
+| 7  | 20.79 | 0.479 | mono   | 3 |
+| 5  | 14.41 | 0.479 | mono   | 3 |
+| 2  | 7.60  | 0.485 | mono   | 3 |
+| 1  | 5.45  | 0.480 | unlocked | 3 |
+
+Reading: **luma holds to ~7 dB** (the knee is 8→7 dB: 21.8→20.8), **colour
+degrades smoothly from 18 dB and goes mono at 7 dB**, and **H-sync collapses at
+~5 dB** (776 → 483). The old binary gate held "colour locked" down to 2 dB,
+i.e. it kept painting noisy colour long after luma had fallen apart.
+
+The sweep is the first open degradation curve for this decoder: it answers
+"where does colour let go, where does luma hold" with a reproducible file.
+
+---
+
+## 4. Progressive chroma
+
+The old gate was binary: burst power vs measured noise, `CK_SNR_K=3.0`,
+hysteresis 0.35, 4-line hold — colour on or off.
+
+The new stage is driven by `est_snr_db` with 2 dB hysteresis (improving a stage
+needs +2 dB):
+
+| Stage | `est_snr_db` | Chroma |
+|---|---:|---|
+| 0 | ≥ 20 | full (per-line LPF) |
+| 1 | 15..20 | 2-line vertical average |
+| 2 | 10..15 | 4-line vertical average |
+| 3 | < 10 | mono |
+
+The vertical history is a 4-slot ring (`u_hist[4][640]`, `v_hist[4][640]`), so
+there is no per-line shift. The high-SNR path (`stage 0`) skips the history
+stores entirely.
+
+**Measured effect** (same sweep, chroma MAE lower is better):
+
+| SNR | binary gate | progressive | delta |
+|---:|---:|---:|---:|
+| 12 dB | 0.169 | 0.145 | −0.024 |
+| 10 dB | 0.174 | 0.144 | −0.030 |
+| 9 dB  | 0.179 | 0.143 | −0.036 |
+| 8 dB  | 0.198 | 0.155 | −0.043 |
+| 7 dB  | 0.208 | mono  | colour dropped |
+
+The weak-burst host test also improved: TEST7 chroma MAE 0.207 → 0.203 and luma
+PSNR 24.77 → 24.86 dB.
+
+---
+
+## 5. Reproduce
+
+```sh
+cd sdr
+gcc -O3 -DODJI_FM_CVBS_TEST fm_cvbs_demod.c test_fm_cvbs.c -lm -o /tmp/t
+ODJI_SWEEP_CSV=/tmp/sweep.csv /tmp/t
+# PAL test image:
+ODJI_DUMP_PAL_CVBS=/tmp/pal_cvbs.bin ODJI_DUMP_PAL_IQ16=/tmp/pal_iq16.bin /tmp/t
+```
+
+`ODJI_FAST_MATH=1 ./build.sh` builds the daemon and the host suite with
+`-ffast-math` (PSNR unchanged in the suite); the default keeps strict IEEE
+semantics.
