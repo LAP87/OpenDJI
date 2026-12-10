@@ -350,3 +350,57 @@ Two consequences:
   `hsync` is below threshold.
 
 Artifact: `assets/g3-pal-noise-5865-2026-12-10.png` (8-field average).
+
+---
+
+## 13. PAL over the air on G3, and the capture-window trade-off (2026-12-10)
+
+With a real PAL transmitter on A1 (`5865 MHz`) the G3 decodes an actual picture:
+`detected=pal`, `hsync=100`, `cvbs=1`, OSD `PAL BW … HOLD`, and a six-field
+average shows the scene (a dark object in the middle, texture at the top, a
+bright surface at the bottom) instead of noise. This is the first **OTA PAL**
+decode on G3; §12 had only the timing path, and the earlier OTA runs were NTSC.
+
+Two bench findings came out of the same run.
+
+### 13.1 Co-channel test transmitter
+
+The ESP32-C5 `rfprobe` (§`esp32-c5-test-vtx.md`) was still powered and painting
+on 5865 MHz. With it on, the PAL picture carried a stable diagonal
+checkerboard; unplugging it removed that pattern and left only ordinary snow.
+Any future OTA measurement must have the C5 unplugged, or run on another
+channel.
+
+### 13.2 Capture window: 2× field rate or stable lock, not both
+
+`set-window <bytes>` (new) overrides `analog_iq_bytes()` at runtime and
+`window=` in `analog.status` shows the effective value. Measured on G3 with the
+profiled daemon, PAL VTX, `host16`, `bw=4`:
+
+| Window | `loop_ms` | `in_mbps` | fields/s | `cvbs` duty | `signal_db` |
+|---|---:|---:|---:|---:|---:|
+| `0x000f0000` (983,040 B) | 69 | 14.1 | ~14 | mostly 0 | −40 |
+| `0x001e0000` (1,966,080 B) | 129 | 15.1 | ~7.6 | ~50 % | −63 |
+
+The loop is dominated by fixed per-window cost (arm/stop + USB round-trip), so
+the small window roughly doubles the field rate. But the small window also
+drops vertical lock: its snapshots lap the DMA ring and the field-sync
+flywheel never sees a clean gap. The large window holds lock about half the
+time at half the rate.
+
+**`signal_db` is not a calibrated RSSI.** The same transmitter reads −40 dBm at
+983 kB and −63 dBm at 1.9 MB. The reported level depends on the capture length
+(partial-fill vs. full-window RMS), so a 20 dB difference here says nothing
+about the RF. Calibrating it — or at least reporting `filled/len` — is a
+prerequisite for any gain or AGC work.
+
+### 13.3 Killing the daemon strands the AP hook
+
+Twice in this run, `kill <daemon>` was followed by `ERROR: Sparrow2 AP hook ping
+failed`; only a fresh `s2_ap_bringup.py` recovered the link. The hook should
+either survive a client disconnect (it is a separate task on the AP) or the
+daemon should re-arm it instead of exiting. Until then, restart the daemon only
+through `odji_analog_start.sh`, and expect a bring-up after any hard kill.
+
+Artifact: `assets/g3-pal-live-5865-2026-12-10.png` (six-field average, C5
+unplugged).
