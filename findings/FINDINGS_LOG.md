@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`) — 9
+
+| Finding | Status | Source |
+|---|---|---|
+| **Native-injection point named: the mdc liveview channel.** The goggles UI's liveview pipe (`/etc/app_liveview_pipe.json`) reads `zv900_liveview_lcdc_chn` (`channel_id:1, device:local_mdc, type:0`) through `OMX.dji.video_reader.mdc`; that mdc channel is fed by the wlm **"liveview" channel (type 0)** which `dji_sdrs_agent` relays from the die (`sa_relay_task_liveview_trx`). The die→agent leg is the bulk-multichannel v2 stream (`sdrs_bulkmt_v2_channel_read`, 0x14-B per-channel header, ch_id at +4) on iface 4. So the concrete injection target for analog frames without raw-USB bulk is the wlm liveview / mdc `channel_id 1` writer path — next step: find the writer API (`libwlm_channel_send`/mdc write) and the frame header format on that channel. | ⚠️ static | `/etc/app_liveview_pipe.json` (live G3), `dji_sdrs_agent.c` `sdrs_bulkmt_v2_channel_read` |
+
 ## 2026-12-11 (worktree `vibe/d32r2-demod-poc`, live G3, real FM-CVBS @ X8 5200 MHz) — 8
 
 | Finding | Status | Source |
