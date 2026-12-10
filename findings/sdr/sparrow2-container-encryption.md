@@ -134,4 +134,5 @@ This covers the radio-layer TBIE container only. Out of scope, by layer: SoC-sid
 (`normal/tos/scp`) for either product; TA files; UFIE `2805` modules (fw `1100`/`1300`); the
 `bootarea.img` outer BootROM container (custom header, not `IM*H`; separate parser needed);
 N3-generation radio-layer containers; and RF air-interface (link-layer AES-CCM) keys —
-a separate layer, out of scope per the RX-only policy.
+a separate layer, out of scope for this document; scope for transmit work now lives with
+[`tx-path.md`](tx-path.md).
