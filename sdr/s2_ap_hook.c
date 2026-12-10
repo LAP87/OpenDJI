@@ -21,6 +21,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "fm_s8_ap.h"
+#include "search_hold_proto.h"
 
 typedef int      (*omc_init_fn)(void);
 typedef void     (*ap_log_fn)(int level, const char *fmt, ...);
@@ -94,6 +95,8 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_RESTORE_DIGITAL  14u
 #define CMD_IQ_DEMOD_S8      15u  /* a0=bytes, a1=ant_mask, a2=bw(0=keep), a3=word|tap<<8 */
 #define CMD_SET_BW_EX        16u  /* a0=bw(3/4/5), a1=0x0D1B0003 magic; stops the dump first */
+#define CMD_SEARCH_HOLD      17u  /* a0=0:off/1:on/2:query, a1=bit0:wait active RX phase */
+#define CMD_SET_GAIN         18u  /* a0=0:stock/1..63:gain dB, a1=0:stock DC/1:slow DC */
 
 #ifdef TARGET_G3_1400
 #define G3_SCAN_SLOT0_A      0x71286ab0u  /* bw0 << 16 | nf0 (stock 0x00040a00) */
@@ -142,6 +145,12 @@ static void    *g_task_handle;
 static uint32_t g_mmio_buf[512];   /* 2 KiB scratch for safe 32-bit MMIO reads */
 static uint8_t  g_rx_buf[2048];
 static uint8_t  g_stream_buf[65536]; /* 64 KiB TX packing buffer in former LK SRAM 0x61180000 */
+static uint32_t g_search_held;
+static uint32_t g_gain_saved;
+static uint32_t g_gain_patched;
+static uint32_t g_gain_orig_a[ODJI_G3_GAIN_TABLE_COUNT];
+static uint32_t g_gain_orig_b[ODJI_G3_GAIN_TABLE_COUNT];
+static uint32_t g_dc_orig[ODJI_G3_DC_WORD_COUNT];
 
 static int usb_send_all(void *dev, const uint8_t *src, uint32_t len);
 
@@ -214,8 +223,172 @@ static uint32_t set_bw_code(uint32_t bw)
     return REG32(L1C_SCAN_BW);
 }
 
+static uint32_t read_cur_nf(void)
+{
+#ifdef TARGET_G3_1400
+    return REG32(L1C_RF_CUR_NF) & 0xffffu;
+#else
+    return (REG32(L1C_RF_CUR_NF) >> 16) & 0xffffu;
+#endif
+}
+
+static void wait_active_rx_phase(uint32_t max_ms)
+{
+    for (uint32_t ms = 0u; ms < max_ms; ms += 5u) {
+        if (REG32(ODJI_G3_RX_PWR_REG) >= ODJI_G3_RX_ACTIVE_THRESH) break;
+        VTASK_DELAY(5);
+    }
+}
+
+static void hold_write_stock(void)
+{
+    REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_STOCK;
+    REG32(ODJI_G3_ANT_CLAMP_ADDR)   = ODJI_G3_ANT_CLAMP_STOCK;
+    __asm__ volatile("dsb sy\n\t" ::: "memory");
+    g_search_held = 0u;
+}
+
+static void gain_dc_restore_orig(void)
+{
+    for (uint32_t i = 0u; i < ODJI_G3_GAIN_TABLE_COUNT; i++) {
+        uint32_t base = ODJI_G3_GAIN_TABLE_BASE + i * ODJI_G3_GAIN_TABLE_STRIDE;
+        REG32(base)      = g_gain_orig_a[i];
+        REG32(base + 4u) = g_gain_orig_b[i];
+    }
+    for (uint32_t i = 0u; i < ODJI_G3_DC_WORD_COUNT; i++) {
+        REG32(ODJI_G3_DC_WORD_BASE + i * ODJI_G3_DC_WORD_STRIDE) = g_dc_orig[i];
+    }
+    __asm__ volatile("dsb sy\n\t" ::: "memory");
+    g_gain_patched = 0u;
+}
+
+static uint32_t search_hold_apply(uint32_t mode, uint32_t flags, uint32_t out[4])
+{
+    uint32_t bw = REG32(ODJI_G3_HOLD_BRANCH_ADDR);
+    uint32_t cw = REG32(ODJI_G3_ANT_CLAMP_ADDR);
+    if (!odji_hold_words_valid(bw, cw)) {
+        out[0] = 0u;
+        out[1] = bw;
+        out[2] = cw;
+        out[3] = REG32(ODJI_G3_RX_PWR_REG);
+        return ODJI_ERR_UNSUPPORTED_LAYOUT;
+    }
+    if (mode == 2u) {
+        out[0] = (uint32_t)odji_hold_is_active(bw, cw);
+        out[1] = bw;
+        out[2] = cw;
+        out[3] = REG32(ODJI_G3_RX_PWR_REG);
+        return 0u;
+    }
+    if (mode == 1u) {
+        REG32(ODJI_G3_ANT_CLAMP_ADDR) = ODJI_G3_ANT_CLAMP_PATCH;
+        __asm__ volatile("dsb sy\n\t" ::: "memory");
+        if ((flags & 1u) != 0u) {
+            if (bw == ODJI_G3_HOLD_BRANCH_PATCH &&
+                REG32(ODJI_G3_RX_PWR_REG) < ODJI_G3_RX_ACTIVE_THRESH) {
+                REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_STOCK;
+                __asm__ volatile("dsb sy\n\t" ::: "memory");
+            }
+            wait_active_rx_phase(600u);
+        }
+        REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_PATCH;
+        __asm__ volatile("dsb sy\n\t" ::: "memory");
+        g_search_held = 1u;
+    } else if (mode == 0u) {
+        hold_write_stock();
+    } else {
+        out[0] = out[1] = out[2] = out[3] = 0u;
+        return 0xe0000004u;
+    }
+    bw = REG32(ODJI_G3_HOLD_BRANCH_ADDR);
+    cw = REG32(ODJI_G3_ANT_CLAMP_ADDR);
+    out[0] = (uint32_t)odji_hold_is_active(bw, cw);
+    out[1] = bw;
+    out[2] = cw;
+    out[3] = REG32(ODJI_G3_RX_PWR_REG);
+    return 0u;
+}
+
+static uint32_t gain_dc_apply(uint32_t gain_db, uint32_t slow_dc, uint32_t out[4])
+{
+    if (!odji_gain_db_valid(gain_db) || slow_dc > 1u) {
+        out[0] = out[1] = out[2] = out[3] = 0u;
+        return 0xe0000004u;
+    }
+    if (!g_gain_saved) {
+        uint32_t cur_a[ODJI_G3_GAIN_TABLE_COUNT];
+        uint32_t cur_b[ODJI_G3_GAIN_TABLE_COUNT];
+        uint32_t cur_dc[ODJI_G3_DC_WORD_COUNT];
+        for (uint32_t i = 0u; i < ODJI_G3_GAIN_TABLE_COUNT; i++) {
+            uint32_t base = ODJI_G3_GAIN_TABLE_BASE + i * ODJI_G3_GAIN_TABLE_STRIDE;
+            cur_a[i] = REG32(base);
+            cur_b[i] = REG32(base + 4u);
+        }
+        for (uint32_t i = 0u; i < ODJI_G3_DC_WORD_COUNT; i++) {
+            cur_dc[i] = REG32(ODJI_G3_DC_WORD_BASE + i * ODJI_G3_DC_WORD_STRIDE);
+        }
+        if (!odji_gain_tables_stock_valid(cur_a) || !odji_dc_words_valid(cur_dc)) {
+            out[0] = 0u;
+            out[1] = 0u;
+            out[2] = cur_a[0];
+            out[3] = cur_b[0];
+            return ODJI_ERR_UNSUPPORTED_LAYOUT;
+        }
+        for (uint32_t i = 0u; i < ODJI_G3_GAIN_TABLE_COUNT; i++) {
+            g_gain_orig_a[i] = cur_a[i];
+            g_gain_orig_b[i] = cur_b[i];
+        }
+        for (uint32_t i = 0u; i < ODJI_G3_DC_WORD_COUNT; i++) {
+            g_dc_orig[i] = cur_dc[i];
+        }
+        g_gain_saved = 1u;
+    }
+
+    if (gain_db == 0u && slow_dc == 0u) {
+        gain_dc_restore_orig();
+    } else {
+        for (uint32_t i = 0u; i < ODJI_G3_GAIN_TABLE_COUNT; i++) {
+            uint32_t base = ODJI_G3_GAIN_TABLE_BASE + i * ODJI_G3_GAIN_TABLE_STRIDE;
+            if (gain_db > 0u) {
+                REG32(base)      = odji_gain_pack_a(g_gain_orig_a[i], (uint8_t)gain_db);
+                REG32(base + 4u) = odji_gain_pack_b(g_gain_orig_b[i], (uint8_t)gain_db);
+            } else {
+                REG32(base)      = g_gain_orig_a[i];
+                REG32(base + 4u) = g_gain_orig_b[i];
+            }
+        }
+        uint32_t dc_val = slow_dc ? ODJI_G3_DC_SLOW : ODJI_G3_DC_STOCK;
+        for (uint32_t i = 0u; i < ODJI_G3_DC_WORD_COUNT; i++) {
+            REG32(ODJI_G3_DC_WORD_BASE + i * ODJI_G3_DC_WORD_STRIDE) = dc_val;
+        }
+        __asm__ volatile("dsb sy\n\t" ::: "memory");
+        g_gain_patched = 1u;
+    }
+
+    if (g_search_held) {
+        REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_STOCK;
+        __asm__ volatile("dsb sy\n\t" ::: "memory");
+        VTASK_DELAY(220);
+        wait_active_rx_phase(600u);
+        REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_PATCH;
+        __asm__ volatile("dsb sy\n\t" ::: "memory");
+    }
+
+    out[0] = gain_db;
+    out[1] = slow_dc;
+    out[2] = REG32(ODJI_G3_GAIN_TABLE_BASE);
+    out[3] = REG32(ODJI_G3_GAIN_TABLE_BASE + 4u);
+    return 0u;
+}
+
 static void restore_digital_stock(void)
 {
+    if (g_gain_patched && g_gain_saved) {
+        gain_dc_restore_orig();
+    }
+    if (g_search_held) {
+        hold_write_stock();
+    }
 #ifdef TARGET_G3_1400
     REG32(G3_SCAN_SLOT0_A)  = 0x00040a00u;
     REG32(G3_SCAN_SLOT1_A)  = 0x08560001u;
@@ -232,6 +405,12 @@ static void restore_digital_stock(void)
 
 static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
 {
+    int rehold = 0;
+    if (g_search_held && read_cur_nf() != nf) {
+        REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_STOCK;
+        __asm__ volatile("dsb sy\n\t" ::: "memory");
+        rehold = 1;
+    }
 #ifdef TARGET_G3_1400
     uint32_t bw0 = REG32(G3_SCAN_SLOT0_A) & 0xffff0000u;
     uint32_t bw1 = REG32(G3_SCAN_SLOT1_B) & 0xffff0000u;
@@ -250,16 +429,17 @@ static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
     uint32_t cur = 0u;
     uint32_t ms = 0u;
     for (; ms < 800u; ms++) {
-#ifdef TARGET_G3_1400
-        cur = REG32(L1C_RF_CUR_NF) & 0xffffu;
-#else
-        cur = (REG32(L1C_RF_CUR_NF) >> 16) & 0xffffu;
-#endif
+        cur = read_cur_nf();
         if (cur == nf) break;
         VTASK_DELAY(1);
     }
     if (cur == nf && ms > 0u) {
         VTASK_DELAY(35); /* RFIC PLL/AGC stays muted ~15-30 ms after CUR_NF updates */
+    }
+    if (rehold) {
+        wait_active_rx_phase(600u);
+        REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_PATCH;
+        __asm__ volatile("dsb sy\n\t" ::: "memory");
     }
     if (out_ms) *out_ms = ms;
     return cur;
@@ -1035,6 +1215,18 @@ static void odji_sdr_task(void *arg)
         }
         case CMD_IQ_DEMOD_S8: {
             run_iq_demod_s8(opened, req->a0, req->a1, req->a2, req->a3);
+            break;
+        }
+        case CMD_SEARCH_HOLD: {
+            uint32_t res[4] = {0u, 0u, 0u, 0u};
+            uint32_t st = search_hold_apply(req->a0, req->a1, res);
+            send_rsp(opened, CMD_SEARCH_HOLD, st, res, sizeof(res));
+            break;
+        }
+        case CMD_SET_GAIN: {
+            uint32_t res[4] = {0u, 0u, 0u, 0u};
+            uint32_t st = gain_dc_apply(req->a0, req->a1, res);
+            send_rsp(opened, CMD_SET_GAIN, st, res, sizeof(res));
             break;
         }
         default:
