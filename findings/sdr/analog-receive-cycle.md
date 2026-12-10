@@ -140,6 +140,76 @@ the measurement that is still missing.
 
 ---
 
+## 5. Static RE: the L1C2 slot scheduler (the 507 ms origin)
+
+The cycle is **not a timer constant**. It is a frame-counted state machine in the
+L1C2 overlay (`0x73018000`), in the per-slot receive-window scheduler. Addresses
+below are load addresses; file offset = address − `0x73018000`.
+
+| Address | File offset | Role |
+|---|---|---|
+| `0x73027eac` | `0xfeac` | slot dispatcher, invoked by function pointer (no `bl` in the image) |
+| `0x73029b22` | `0x11b22` | per-slot worker, called once from `0x73027f12` |
+| `0x2004c388` | — | slot context table, stride `0xa0`, five slots (`idx*5*32`) |
+
+Counters at `0x7302a2aa`–`0x7302a2c4`:
+
+```
+7302a2b2  cbz r0,->skip          ; enable flag
+7302a2b4  ldrh r0,[r4,#24]       ; c0 = slot->f18
+7302a2b6  adds r0,#1
+7302a2bc  cmp  r0,#10            ; c0 >= 10 -> re-arm the receive window
+7302a2c0  ldrh r0,[r4,#26]       ; c1 = slot->f1a
+7302a2c2  cmp  r0,#50            ; c1 >= 50 -> the 507 ms branch
+```
+
+- **50 × 10.13 ms = 506.5 ms** → the external 507 ms (our live `511/519 ms` is
+  within unit/clock tolerance).
+- **10 × 10.13 ms = 101.3 ms** → the `~110 ms` O4 idle-scan gate already measured
+  in [`rxdfe-and-iq-streaming.md`](rxdfe-and-iq-streaming.md) §4.
+- The `c1 >= 50` branch reads a hardware status halfword at `0x2000006e`
+  (`ldrh r0,[r8]`), extracts bits 8..11 (`ubfx r0,r0,#8,#4`) and only re-arms if
+  that field `!= 4`.
+- The three ~169 ms dead/weak/strong phases are **not** explained by this code;
+  they are an RFE/AGC re-acquisition consequence (`0x52041800 + 0x1000·n`,
+  configured by `0x73018da0`), not a separate timer.
+
+**Confidence: medium-high (0.6–0.7).** The unverified premise is that the worker
+runs once per air frame (10.13 ms); if it runs per 1 ms sub-slot, the same code
+means 10 ms / 50 ms.
+
+### Stage 0 probe (no patch)
+
+`slot-watch [n]` in `analog.cmd` samples, once per analog loop:
+
+| Field | Address |
+|---|---|
+| slot 0 `f18` (u16) | `0x2004c3a0` low half |
+| slot 0 `f1a` (u16) | `0x2004c3a0` high half |
+| status halfword | `0x2000006e` (read `0x2000006c`, high half) |
+| mode byte | `0x200070a0` |
+
+Expected if the hypothesis is right: `f18` ramps 0→9 and wraps at **~101 ms**,
+`f1a` ramps 0→49 and wraps at **~506 ms**, both 1:1 with the `gate-scan` phase
+edges. If `f18` wraps at ~10 ms, the cadence is 1 ms and the patch candidates are
+wrong — stop.
+
+### Patch candidates (L1C2, LK/bring-up only)
+
+| # | Site | Change | Effect if right |
+|---|---|---|---|
+| P1 | `0x7302a2c2` `cmp r0,#50` (file `0x122c2`) | `0x32` → `0x02` | outer period collapses to ~20 ms |
+| P2 | `0x7302a2bc` `cmp r0,#10` (file `0x122bc`) | `0x0a` → `0x01` | 101 ms re-arm becomes every frame |
+| P3 | `0x7302a2b2` `cbz r0` (file `0x122b2`) | NOP the counter block | no periodic re-arm at all |
+
+Risks: `c1` is saturating and never reset in this branch, so P1 makes the
+force-re-arm path permanent and the state machine may never return to idle
+(`RESTORE_DIGITAL`/stock scan could stop working until reboot). Patch L1C2 at
+LK/bring-up, not runtime; test analog-only with the stock agent stopped; one word
+per test; a full bring-up (~45 s) restores stock.
+
+---
+
 ## What OpenDJI does about it
 
 - The decoder now survives the capture gaps that the cycle and the windowed USB reads create:
