@@ -35,7 +35,7 @@ tooling or open the tracks it implies.
 | # | POC | Goal | Approach | State |
 |---|---|---|---|---|
 | 2.1 | **TXDFE carrier bring-up** | first proof that the TX chain radiates at all | `s2_ap_hook_g3_tx.bin` build exists (`ODJI_TX_ENABLE=1`); minimal TX descriptor per the mapped builder (L1C `0x71018298`), lowest `pwr.bin` step, TX DMA `0x52081000` trigger `+0x64`; dummy load + attenuator, verify on a reference receiver | ☐ |
-| 2.2 | **FEM/PA GPIO map** | find the front-end enables `dji_sdrs_agent` holds | `/sys/kernel/debug/gpio` inventory during analog mode + static RE of the agent; unlocks both TX power stages and RX LNA steps | ☐ |
+| 2.2 | **FEM/PA GPIO map** | find the front-end enables `dji_sdrs_agent` holds | static half done: `fem_power_pin` G3/P0/I3 + `sys_power_pin` G3/P0/I0 from `dji.json` (`sa_rf_power_pin_ctrl`), plus the P1/S1/hub reset surface ([sdrs-agent-surface.md](sdrs-agent-surface.md)); bench half pending | 🔄 |
 | 2.3 | **`pwr.bin` re-point** | establish TX power control granularity | write a custom power table at `0x73000000 + k*0x2000` (15 × 8192 int8, `-100` sentinel) and observe whether CP loads it; also dump/analyze the 15 stock tables | ☐ |
 | 2.4 | **Cross-bench** | calibrate our RX against an independent TX and vice versa | replay `ODJI_DUMP_CVBS`/`ODJI_DUMP_IQ16` files (built for exactly this) on community TX hardware; run our TXDFE against `C5VRX`-class receivers | ☐ |
 
