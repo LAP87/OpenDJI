@@ -70,13 +70,38 @@ PROFILES = {
             (0x7104940C, 0x02270000),  # band[5].count = 0, preserve band[6].count = 0x227
         ],
     },
+    "e3t_zv902_wm1695": {
+        "label": "Goggles 3 (e3t_zv902, fw 01.00.1600, wm1695)",
+        "hook_bin": ROOT / "s2_ap_hook_g3_wm1695.bin",
+        "omc_check_addr": 0x88C,
+        "omc_slot": 0x890,
+        "expected_omc": "00027a21",
+        "l1c_band4_check": 0x71047158,
+        "l1c_band4_patches": [
+            (0x7104714C, 0x00000000),  # disable uncal entry[3]
+            (0x71047158, 0x0ADF08EC),  # entry[4]: nf 2284..2783 (5470.5..5969.5 MHz)
+            (0x7104715C, 0x00537924),  # base_khz = 5470500 (exact match @2539)
+            (0x71047164, 0x00000000),  # disable uncal entry[5]
+            (0x7104AA90, 0x00000888),  # band[2].start=0x888, band[3].start = 0
+            (0x7104AA94, 0x000008EC),  # band[4].start = 2284, band[5].start = 0
+            (0x7104AAA0, 0x00000064),  # band[2].count = 0x64, band[3].count = 0
+            (0x7104AAA4, 0x000001F4),  # band[4].count = 500, band[5].count = 0
+        ],
+    },
 }
 USB3_CTL = ROOT / "s2_usb3_ctl"
 LOCAL_DIE_PROBE = ROOT / "die-usb" / "die_probe"
 DEFAULT_STAGE_DIR = "/data/local/tmp"
 STAGE_DIR_RE = re.compile(r"^/[A-Za-z0-9_./-]+$")
 VENDOR_MODEM_ROOT = "/vendor/modem_firmware/sparrow2"
-EXPECTED_AP_SIZES = {"e3t_zv300": 298688, "e3t_zv902": 317344}
+# Exact ap.img sizes of the verified image sets, keyed by product and by
+# product:variant when a vendor subdirectory holds a different build.
+EXPECTED_AP_SIZES = {
+    "e3t_zv300": 298688,
+    "e3t_zv902": 317344,
+    "e3t_zv902:za530_pro": 317344,
+    "e3t_zv902:wm1695": 309600,
+}
 VARIANT_RE = re.compile(r"^[A-Za-z0-9_]+$")
 VARIANT_PARTS = {
     "modem-sparrow-scp": "scp.img",
@@ -168,7 +193,7 @@ def evaluate_modem_preflight(
     l1c_str = f"{l1c_size}B({l1c_md5 or '?'})" if l1c_size is not None else "missing"
     summary = f"pigeon_current_type={pigeon_str} ap.img={ap_str} l1c.img={l1c_str}"
 
-    expected_sz = EXPECTED_AP_SIZES.get(product)
+    expected_sz = EXPECTED_AP_SIZES.get(f"{product}:{variant}") if variant else EXPECTED_AP_SIZES.get(product)
     if expected_sz is None or ap_size is None or ap_size == expected_sz:
         return True, summary
 
@@ -262,6 +287,19 @@ def push_device_file(transport: str, local: Path, remote: str) -> None:
     push_via_shell_b64(transport, local, remote)
 
 
+def select_profile(product: str, variant: str | None = None) -> dict:
+    """Select the Sparrow2 hook/Band-4 profile for a product and optional modem variant."""
+    if variant is not None:
+        variant = validate_variant_name(variant)
+    if product == "e3t_zv902" and variant == "wm1695":
+        return PROFILES["e3t_zv902_wm1695"]
+    if variant == "wm1695":
+        raise ValueError(f"Variant {variant!r} is only supported on e3t_zv902, not {product!r}")
+    if product not in PROFILES:
+        raise ValueError(f"Unsupported goggles product {product!r}")
+    return PROFILES[product]
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse CLI options for s2_ap_bringup.py."""
     ap = argparse.ArgumentParser(
@@ -270,7 +308,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument(
         "--variant",
         default=os.environ.get("ODJI_MODEM_VARIANT") or None,
-        help="Sparrow2 subdir under /vendor/modem_firmware/sparrow2 (e.g. za530_pro)",
+        help="Sparrow2 subdir under /vendor/modem_firmware/sparrow2 (e.g. za530_pro, wm1695)",
     )
     ap.add_argument(
         "--product",
@@ -321,10 +359,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     transport, product = s2.detect_goggles_transport(args.product)
-    if product not in PROFILES:
-        print(f"ERROR: Unsupported goggles product {product!r}", file=sys.stderr)
+    try:
+        prof = select_profile(product, args.variant)
+    except ValueError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
         return 1
-    prof = PROFILES[product]
     hook_bin: Path = prof["hook_bin"]
 
     print(f"[*] Target {prof['label']} detected at adb transport {transport}", flush=True)
@@ -408,7 +447,7 @@ def main(argv: list[str] | None = None) -> int:
         for part, path in stages:
             out = s2.run_adb(
                 transport,
-                f"DIE_PROBE_ALLOW_SEND=1 {die_probe} {lk_node} fbflash {part} {path}",
+                f"DIE_PROBE_ALLOW_SEND=1 {die_probe} {lk_node} fbflash {part} {shlex.quote(path)}",
                 timeout=30.0,
             )
             if "OKAY" not in out:
@@ -467,7 +506,8 @@ def main(argv: list[str] | None = None) -> int:
         dsp_img_path = stage_path(stages, "modem-sparrow-dsp")
         out = s2.run_adb(
             transport,
-            f"DIE_PROBE_ALLOW_SEND=1 {die_probe} {lk_node} fbflash modem-sparrow-dsp {dsp_img_path}",
+            f"DIE_PROBE_ALLOW_SEND=1 {shlex.quote(die_probe)} {shlex.quote(lk_node)} "
+            f"fbflash modem-sparrow-dsp {shlex.quote(dsp_img_path)}",
             timeout=15.0,
         )
         print(f"[*] Trigger fbflash result: {out.strip()}", flush=True)

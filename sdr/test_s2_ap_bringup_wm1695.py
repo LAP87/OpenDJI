@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Offline unit tests for Goggles 3 wm1695 profile, Band 4 expansion, and variant helpers."""
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SDR_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SDR_DIR))
+
+import s2_ap_bringup as bringup  # noqa: E402
+
+
+class TestWm1695Bringup(unittest.TestCase):
+    def test_wm1695_profile_metadata_and_alignment(self) -> None:
+        prof = bringup.PROFILES["e3t_zv902_wm1695"]
+        self.assertEqual(prof["label"], "Goggles 3 (e3t_zv902, fw 01.00.1600, wm1695)")
+        self.assertEqual(prof["hook_bin"], SDR_DIR / "s2_ap_hook_g3_wm1695.bin")
+        self.assertEqual(prof["omc_check_addr"], 0x88C)
+        self.assertEqual(prof["omc_slot"], 0x890)
+        self.assertEqual(prof["expected_omc"], "00027a21")
+        self.assertEqual(prof["l1c_band4_check"], 0x71047158)
+
+        patches = dict(prof["l1c_band4_patches"])
+        self.assertEqual(len(patches), 8)
+        for addr in patches:
+            self.assertEqual(addr % 4, 0)
+
+        # Uncalibrated entries 3 and 5 zeroed
+        self.assertEqual(patches[0x7104714C], 0)
+        self.assertEqual(patches[0x71047164], 0)
+
+        # Calibrated Band 4 entry[4]: NF [0x08ec, 0x0adf], base_khz = 5470500
+        nf_range = patches[0x71047158]
+        nf_lo = nf_range & 0xFFFF
+        nf_hi = (nf_range >> 16) & 0xFFFF
+        base_khz = patches[0x7104715C]
+        self.assertEqual(nf_lo, 0x08EC)
+        self.assertEqual(nf_hi, 0x0ADF)
+        self.assertEqual(nf_hi - nf_lo + 1, 500)
+        self.assertEqual(base_khz, 5470500)
+        # Stock channel 0x09eb (2539) must remain at exact 5725.5 MHz
+        self.assertEqual(base_khz + (0x09EB - nf_lo) * 1000, 5725500)
+
+        # Even-halfword aligned start/count tables (0x7104AA8C base)
+        starts_lo = patches[0x7104AA90]
+        starts_hi = patches[0x7104AA94]
+        counts_lo = patches[0x7104AAA0]
+        counts_hi = patches[0x7104AAA4]
+        self.assertEqual(starts_lo & 0xFFFF, 0x0888)  # preserve band[2].start
+        self.assertEqual(starts_lo >> 16, 0)          # band[3].start = 0
+        self.assertEqual(starts_hi & 0xFFFF, 0x08EC)  # band[4].start = 2284
+        self.assertEqual(starts_hi >> 16, 0)          # band[5].start = 0
+        self.assertEqual(counts_lo & 0xFFFF, 0x0064)  # preserve band[2].count
+        self.assertEqual(counts_lo >> 16, 0)          # band[3].count = 0
+        self.assertEqual(counts_hi & 0xFFFF, 500)     # band[4].count = 500
+        self.assertEqual(counts_hi >> 16, 0)          # band[5].count = 0
+
+    def test_select_profile(self) -> None:
+        self.assertIs(bringup.select_profile("e3t_zv300"), bringup.PROFILES["e3t_zv300"])
+        self.assertIs(bringup.select_profile("e3t_zv902"), bringup.PROFILES["e3t_zv902"])
+        self.assertIs(
+            bringup.select_profile("e3t_zv902", "za530_pro"),
+            bringup.PROFILES["e3t_zv902"],
+        )
+        self.assertIs(
+            bringup.select_profile("e3t_zv902", "wm1695"),
+            bringup.PROFILES["e3t_zv902_wm1695"],
+        )
+        with self.assertRaises(ValueError):
+            bringup.select_profile("e3t_zv300", "wm1695")
+        with self.assertRaises(ValueError):
+            bringup.select_profile("unknown_board")
+        with self.assertRaises(ValueError):
+            bringup.select_profile("e3t_zv902", "../wm1695")
+
+    def test_build_stages_wm1695(self) -> None:
+        default_stages = bringup.build_stages()
+        self.assertEqual(default_stages, bringup.STAGES)
+        self.assertEqual(
+            bringup.stage_path(default_stages, "modem-sparrow-dsp"),
+            "/vendor/modem_firmware/sparrow2/dsp.img",
+        )
+
+        wm_stages = bringup.build_stages("wm1695")
+        self.assertEqual(len(wm_stages), 12)
+        self.assertEqual(
+            bringup.stage_path(wm_stages, "modem-pub_key"),
+            "/vendor/modem_firmware/sparrow2/bootarea.img",
+        )
+        self.assertEqual(
+            bringup.stage_path(wm_stages, "modem-sparrow-info"),
+            "/cali/sdr/nvram/share_info.bin",
+        )
+        self.assertEqual(
+            bringup.stage_path(wm_stages, "modem-sparrow-dsp"),
+            "/vendor/modem_firmware/sparrow2/wm1695/dsp.img",
+        )
+        self.assertEqual(
+            bringup.stage_path(wm_stages, "modem-sparrow-l1c"),
+            "/vendor/modem_firmware/sparrow2/wm1695/l1c.img",
+        )
+        self.assertEqual(
+            bringup.stage_path(wm_stages, "modem-sparrow-ap"),
+            "/vendor/modem_firmware/sparrow2/wm1695/ap.img",
+        )
+
+    def test_validate_variant_name_rejects_unsafe(self) -> None:
+        for bad in ("", "..", "../wm1695", "wm1695/sub", "wm1695;id", "wm1695 test"):
+            with self.assertRaises(ValueError):
+                bringup.validate_variant_name(bad)
+        self.assertEqual(bringup.validate_variant_name("wm1695"), "wm1695")
+        self.assertEqual(bringup.validate_variant_name("za530_pro"), "za530_pro")
+
+    def test_parse_args_cli_and_env(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(bringup.parse_args([]).variant)
+            self.assertEqual(bringup.parse_args(["--variant", "wm1695"]).variant, "wm1695")
+        with mock.patch.dict(os.environ, {"ODJI_MODEM_VARIANT": "wm1695"}, clear=True):
+            self.assertEqual(bringup.parse_args([]).variant, "wm1695")
+
+
+if __name__ == "__main__":
+    unittest.main()
