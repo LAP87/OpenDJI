@@ -199,3 +199,28 @@ prerequisite for full-rate benefit.
 Live check: `set-bw 3`, then `analog.status` should show `bw=3`, `in_mbps≈7.7`,
 `cpu_demod` roughly halved, and the NTSC picture holding. `set-bw 4` restores
 15.36 MSPS and PAL colour.
+
+
+---
+
+## 8. decode_scanline split (ranked #4)
+
+`decode_scanline` now has three explicit paths:
+
+- **luma/comb, fast** (precomputed `px_*` grid): no chroma IIR and no vertical
+  history, so the per-pixel work is independent;
+- **luma/comb, scalar** (short/noisy line, clamped positions);
+- **chroma** (serial `u_filt`/`v_filt` IIR + the progressive 4-slot ring).
+
+The split removes the per-pixel `use_chroma` branch and isolates the serial
+chroma recurrence. The luma loop is independent, but clang's cost model still
+declines to vectorise it (`-Rpass`: *"the cost-model indicates that
+vectorization is not beneficial"*): the sample positions are **gather loads**
+(`lb[px_idx[x]]`, ~1.25 samples per pixel) and Cortex-A55 has no SVE gather.
+A real SIMD win needs a restructure (process the active window at the sample
+rate, then downsample), not just the loop split.
+
+Host bench (`sdr/bench.sh`, shared/noisy host): decode (colour) ~0.39–0.44
+ms/field, decode (luma) ~0.35–0.43 ms/field. The luma path is now branch-free
+and separate; the measured delta is small on x86 and the structural benefit is
+the isolation of the serial chroma stage.

@@ -554,6 +554,51 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
      * reduced-bandwidth stage is active (or about to become active). */
     const int store_hist = (stage > 0 || d->chroma_stage > 0);
 
+    /* Luma-only path: no chroma IIR and no vertical history, so the per-pixel
+     * work is independent and the compiler can vectorise it.  Used whenever
+     * colour is off or the progressive stage has reached mono. */
+    if (!(use_chroma && stage < 3)) {
+        if (fast) {
+            for (int x = 0; x < CVBS_OUT_W; x++) {
+                int idx = d->px_idx[x];  float frac = d->px_frac[x];
+                int ip  = d->px_ip[x];   float fpf  = d->px_fpf[x];
+                int in_ = d->px_in[x];   float fnf  = d->px_fnf[x];
+                float raw = lb[idx] + frac * (lb[idx + 1] - lb[idx]);
+                float comp = (raw - blank_avg) * inv_video_span;
+                float rp = lb[ip] + fpf * (lb[ip + 1] - lb[ip]);
+                float rn = lb[in_] + fnf * (lb[in_ + 1] - lb[in_]);
+                float s_prev = (rp - blank_avg) * inv_video_span;
+                float s_next = (rn - blank_avg) * inv_video_span;
+                float y_val  = 0.5f * comp + 0.25f * (s_prev + s_next);
+                uint32_t g8 = (uint32_t)clamp_u8(y_val * 255.0f);
+                row[x] = 0xff000000u | (g8 << 16) | (g8 << 8) | g8;
+            }
+        } else {
+            for (int x = 0; x < CVBS_OUT_W; x++) {
+                float fpos = act_start + (float)x * step;
+                if (fpos < (float)sc_margin) fpos = (float)sc_margin;
+                if (fpos > (float)(d->line_len - sc_margin - 2))
+                    fpos = (float)(d->line_len - sc_margin - 2);
+                int idx = (int)fpos; float frac = fpos - (float)idx;
+                float fp = fpos - sc_half_f; int ip = (int)fp; float fpf = fp - (float)ip;
+                float fn = fpos + sc_half_f; int in_ = (int)fn; float fnf = fn - (float)in_;
+                float raw = lb[idx] + frac * (lb[idx + 1] - lb[idx]);
+                float comp = (raw - blank_avg) * inv_video_span;
+                float rp = lb[ip] + fpf * (lb[ip + 1] - lb[ip]);
+                float rn = lb[in_] + fnf * (lb[in_ + 1] - lb[in_]);
+                float s_prev = (rp - blank_avg) * inv_video_span;
+                float s_next = (rn - blank_avg) * inv_video_span;
+                float y_val  = 0.5f * comp + 0.25f * (s_prev + s_next);
+                uint32_t g8 = (uint32_t)clamp_u8(y_val * 255.0f);
+                row[x] = 0xff000000u | (g8 << 16) | (g8 << 8) | g8;
+            }
+        }
+        d->chroma_hist = 0;
+        d->chroma_stage = chroma_stage_for(d->est_snr_db, d->chroma_stage);
+        if (!d->line_unplaced) d->row_written[y] = 1;
+        return;
+    }
+
     for (int x = 0; x < CVBS_OUT_W; x++) {
         int idx, ip, in_;
         float frac, fpf, fnf;
