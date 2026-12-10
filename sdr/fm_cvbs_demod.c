@@ -711,6 +711,7 @@ void fm_cvbs_interp_test(fm_cvbs_demod_t *d)
 static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs_demod_t *d, float bb)
 {
     int field_done = 0;
+    d->sample_pos++;
     const float fs = (float)d->sample_rate_hz;   /* used only on H/V-sync edges */
 
     /* 1-pole video LPF (~5.6 MHz) + dedicated LM1881-style sync-separator LPF (~450 kHz) */
@@ -809,6 +810,11 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
         /* Broad V-sync pulse detection (>= 13.5 us continuous sync) */
         if (d->sync_run >= vsync_s && d->vsync_cooldown == 0) {
             d->vsync_count++;
+            if (d->last_vsync_pos != 0u && d->sample_pos > d->last_vsync_pos) {
+                uint64_t gap = d->sample_pos - d->last_vsync_pos;
+                d->vsync_gap_samples = (gap > 0xffffffffu) ? 0xffffffffu : (uint32_t)gap;
+            }
+            d->last_vsync_pos = d->sample_pos;
             if (d->line_unplaced) {
                 /* A window boundary left the row unknown: place the staged tail of the
                  * field that just ended, backwards from this V-sync. */

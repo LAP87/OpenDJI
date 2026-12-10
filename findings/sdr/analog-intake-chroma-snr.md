@@ -404,3 +404,47 @@ through `odji_analog_start.sh`, and expect a bring-up after any hard kill.
 
 Artifact: `assets/g3-pal-live-5865-2026-12-10.png` (six-field average, C5
 unplugged).
+
+---
+
+## 14. Channel identity and the PAL/NTSC question (2026-12-10)
+
+The bench VTX is set to **F7**. In the daemon's table that is **5860 MHz**
+(`BAND_FREQ[3][6]`), while `A1` is 5865 and `B8` is 5866 — and `search common`
+consistently lands on 5865/5866, i.e. 5–6 MHz high.
+
+Measured A/B on the same transmitter (weak, −67 dBm average):
+
+| Tuned | avg `signal_db` | `hsync` ≥ 90 | `cvbs` |
+|---|---:|---:|---:|
+| 5865 (A1) | −67 | 5/8 | 3/8 |
+| 5860 (F7) | −67 | 5/8 | 2/8 |
+
+A 25 mW FM-CVBS signal is ~10–20 MHz wide, so a 5 MHz tuning error is inside the
+passband and does not change the measured level. The goggles therefore **cannot
+tell F7 from A1 by signal strength**; the practical rule is to use whatever the
+VTX label maps to in the daemon table (F7 → 5860) and not trust `search`, which
+picks the strongest bin and lands 5 MHz high.
+
+### 14.1 Why PAL vs NTSC could not be settled here
+
+`detected` is not evidence: with `set-standard` it echoes the forced value, and
+the AUTO path only decides at a V-sync where `cur_line > 200 && < 350`.
+
+- A one-shot window is 4–8 ms of signal; a PAL field is 20 ms, so a window
+  never contains a whole field and `lines` stays 0 in this mode.
+- The streaming path (ap8) does see 100 ms chunks, but it loses samples at the
+  M7 ceiling (memo P2), so the measured V-sync gap came out 180k–604k samples
+  against the expected 307,200 (PAL) / 256,256 (NTSC).
+- Forcing NTSC (976 samples/line) versus PAL (983) at −57 dBm gave 3/12 versus
+  1/12 `cvbs` duty — inside the noise of a fading signal.
+
+New status fields make the question measurable instead of guessable:
+`lines` (lines counted in the last complete field), `out_h` (240/288),
+`vsync_gap` (samples between V-syncs), `hsync_hz` (long-run H-rate over every
+processed sample) and `nom_line` (geometry in use: 983 PAL / 976 NTSC).
+
+**The test that settles it:** at −45 dBm or better, let the daemon run ~1 s of
+captured samples and read `hsync_hz` — 15,625 is PAL, 15,734 is NTSC. At the
+−38 dBm level of §13 this would have been a one-minute measurement; at today's
+−67 dBm the ratio is biased low by unlocked lines.
