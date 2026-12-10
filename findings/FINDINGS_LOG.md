@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`, live G3, real FM-CVBS @ X8 5200 MHz) — 8
+
+| Finding | Status | Source |
+|---|---|---|
+| **Definitive live route A/B on a real FM-CVBS carrier (X8 5200, −56…−96 dBm fading, ant2):** ap8 `cvbs=1 hsync=100`, 3.1 MB/s USB, loop 495 ms, 102 fields/10 s; host8 `cvbs=1`, 3.6 MB/s, loop 267 ms, 142 fields/10 s; host16 16.0 MB/s, loop 61 ms but **cvbs=0 at −56 dBm** (stock gain cycle overloads the strong signal — matches the 12-09 tearing note). host8 delivers the most fields; ap8 the least USB. Live disc A/B (host8, `set-disc 0↔1`): no measurable difference — vsync/10 s ≈ 110–119 both modes, cvbs holds at −89 dBm in both; at −96 dBm both drop. Consistent with host TEST18: D32-R2 ≈ atan2 at real SNRs. Canvas snapshots (OSDR 640×360) captured per route/disc. | ✅ live | analog.status + canvas_*.bin captures 2026-12-11 00:2x |
+
 ## 2026-12-11 (worktree `vibe/d32r2-demod-poc`) — 7
 
 | Finding | Status | Source |
