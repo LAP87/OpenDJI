@@ -4,6 +4,14 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-10 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`)
+
+| Finding | Status | Source |
+|---|---|---|
+| **On-device route A/B (G3 live, `5865 MHz`, ant3 `0x0008`, `window=983040`): host16 moves 14.1 MB/s over USB (4 B/sample) at `loop_ms=69`, `cpu_usb=70 %`; host8 3.8 MB/s (2 B/sample) at `loop_ms=253`; ap8 2.9 MB/s (1 B/sample phase) at `loop_ms=539`. ap8 = discriminator on the die's M7 (`CMD_IQ_DEMOD_S8`) → ~5× less USB traffic than host16; video locked (`cvbs=1`, `hsync=100`) on host8/ap8 whenever the VTX was on air, host16 lost lock in the same windows (signal fluctuated −86…−60 dBm, intermittent test VTX). Per-field USB cost at 15.36 MSPS: host16 ≈ 1.03 MB/field, host8 ≈ 0.51, ap8 ≈ 0.26. ap8's loop is slower because the M7 DEMOD_S8 path is capped ~3–4 MSPS by uncached ring reads (matches `cpu-budget-and-fast-path.md` §2) — USB-light but rate-limited; host16 is USB-heavy but fast when the 25.5 MB/s link delivers. | ✅ live | [rxdfe-and-iq-streaming.md](sdr/rxdfe-and-iq-streaming.md), [cpu-budget-and-fast-path.md](sdr/cpu-budget-and-fast-path.md) |
+| **Internal DSP demod is not reachable; M7 AP hook is the internal execution surface.** The die's DSP core is a custom VLIW-ish ISA (image load `0x20730000`, 255 KB) inside a TBIE container verified against efuse keys at boot — no path to run our own code there. Internal demod therefore means the Cortex-M7 AP (`s2_ap_hook` in ITCM `0x00051000`), already live as the ap8 route. | ⚠️ static | [sparrow2-firmware-map.md](sdr/sparrow2-firmware-map.md) §1/§3.6, [sparrow2-container-encryption.md](sdr/sparrow2-container-encryption.md) |
+| **"Not over USB" has two readings, both scoped:** the die→E3T physical link is USB 3.0 only, so the practical levers are (a) fewer bytes on USB — ap8's 1 B/sample phase stream (measured above), or (b) riding the stock agent channel: ifaces `4` (`/bulk/s2`), `7`, `8`, `9` are held by `dji_sdrs_agent` (`sdr_agent_host_id 0x0e00`; `wlm_cfg.json`: SDR link 4,000 kbps, liveview ≥ 512 kbps) — injecting demodded frames there would display analog natively in the stock UI, but the iface-4 packet format is not yet mapped (open lead). | ⚠️ static+live | [sparrow2-architecture.md](sdr/sparrow2-architecture.md) §1, [radio-control-and-telemetry.md](sdr/radio-control-and-telemetry.md) |
+
 ## 2026-12-10 (worktree `vibe/d32r2-demod-poc`)
 
 | Finding | Status | Source |
