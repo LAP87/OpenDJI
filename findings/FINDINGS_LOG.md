@@ -4,6 +4,14 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-10 (worktree `vibe/d32r2-demod-poc`)
+
+| Finding | Status | Source |
+|---|---|---|
+| **D32-R2 sector discriminator ported as selectable mode — host verdict: keep `fast_atan2f` as default.** `fm_cvbs_set_disc_mode(d, 1)` switches the I/Q discriminator to a 32-sector quantized phase difference (4 sub-sectors from min/max ratio + the `fm_s8_ap.h` quadrant folds, one reciprocal, no atan2 polynomial) with click suppression (steps beyond `2π·7 MHz/fs` hold the last good value). TEST18 in `sdr/test_fm_cvbs.c` A/B-runs both modes on identical synth signals: 25 dB clean 24.52 vs 25.03 dB, 10 dB snowy 22.36 vs 21.86 dB (+0.5), click-injected (180° flips at 1e-4/1e-3) within −0.2..−0.4 dB, bw=3 22.27 vs 23.79 dB. Click suppression does **not** pay off here — the 450 kHz sync LPF and baseband LPF already crush impulse clicks; 32-sector quantization costs ~0.5–1.5 dB luma PSNR and buys no host fps. C5VRX's "41 % less colour noise" is a chroma claim on board captures that this luma-PSNR bench does not refute. Mode ships as opt-in for on-device A/B, default stays mode 0. All 18 host tests + analog_routes/video_state/fm_s8_ap/iq_wrap/fast_math suites pass; aarch64 cross-compile of the demod still clean. | ⚠️ host-verified | [fm_cvbs_demod.c](../sdr/fm_cvbs_demod.c), [test_fm_cvbs.c](../sdr/test_fm_cvbs.c) TEST18 |
+
+---
+
 ## 2026-12-08
 
 | Finding | Status | Source |

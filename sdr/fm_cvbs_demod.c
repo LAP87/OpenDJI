@@ -50,6 +50,52 @@ static inline float fast_atan2f(float y, float x)
     return r;
 }
 
+/* D32-R2 discriminator core: arg(x + i*y) quantized to 32 sectors (pi/16 step)
+ * computed without atan2 — 4 sub-sectors from the min/max ratio (one
+ * reciprocal), then the same quadrant folds as the AP-side atan LUT
+ * (fm_s8_ap.h): work in sector units s in [0,16] over [0, pi]. */
+static inline float d32r2_arg(float y, float x)
+{
+    float ay = y < 0.0f ? -y : y;
+    float ax = x < 0.0f ? -x : x;
+    float mn = ax < ay ? ax : ay;
+    float mx = ax > ay ? ax : ay;
+    int s;
+    if (mx < 1e-12f) {
+        s = 0;
+    } else {
+        float t = mn * fast_recip(mx);          /* [0,1] over the 45-deg octant */
+        int k = (int)(t * 4.0f + 0.5f);         /* 4 sub-sectors per octant */
+        if (k > 4) k = 4;
+        s = k;
+        if (ay > ax) s = 8 - s;                 /* 90 deg - angle */
+        if (x < 0.0f) s = 16 - s;               /* 180 deg - angle */
+    }
+    float a = (float)s * (PI_F / 16.0f);
+    if (y < 0.0f) a = -a;
+    return a;
+}
+
+/* Per-sample FM discriminator dispatch.  Mode 1 adds click suppression: a phase
+ * step beyond click_thr cannot come from the video carrier, so the last good
+ * value is held instead of letting the spike through to the baseband LPF. */
+static inline float disc_df(fm_cvbs_demod_t *d, float cross, float dot, float sign)
+{
+    if (d->disc_mode != 1)
+        return sign * fast_atan2f(cross, dot);
+    float df = d32r2_arg(cross, dot);
+    if (d->click_thr > 0.0f && (df > d->click_thr || df < -d->click_thr)) {
+        if (d->disc_prev_ok)
+            df = d->disc_prev;
+        else
+            df = df > 0.0f ? d->click_thr : -d->click_thr;
+    } else {
+        d->disc_prev = df;
+        d->disc_prev_ok = 1;
+    }
+    return sign * df;
+}
+
 /* O(1) fast sin/cos approximation via Bhaskara/parabolic polynomial for chroma LO */
 static inline float fast_sinf(float x)
 {
@@ -198,7 +244,21 @@ void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
     d->chroma_gain  = 2.45f;
     d->field_len_hint = 0;
 
+    /* Click threshold for D32-R2 mode: 2*pi*7 MHz / fs caps any legitimate
+     * per-sample phase step of an analog FPV carrier (~+/-6 MHz deviation). */
+    d->disc_mode   = 0;
+    d->click_thr  = TWO_PI_F * (7.0e6f / (float)sample_rate_hz);
+    if (d->click_thr > PI_F) d->click_thr = PI_F;
+    d->disc_prev   = 0.0f;
+    d->disc_prev_ok = 0;
+
     fm_cvbs_apply_std(d);
+}
+
+void fm_cvbs_set_disc_mode(fm_cvbs_demod_t *d, int mode)
+{
+    d->disc_mode = mode ? 1 : 0;
+    d->disc_prev_ok = 0;
 }
 
 /* Select NTSC/PAL by hand, or return to auto-detect (CVBS_STD_AUTO).
@@ -920,7 +980,7 @@ int fm_cvbs_process_i16(fm_cvbs_demod_t *d, const int16_t *iq, uint32_t count)
         float dot   = (float)(pi * ci + pq * cq);
         pi = ci;
         pq = cq;
-        float df = sign * fast_atan2f(cross, dot);
+        float df = disc_df(d, cross, dot, sign);
         fields += process_baseband_sample(d, df);
     }
     d->prev_i = pi;
@@ -942,7 +1002,7 @@ int fm_cvbs_process_i8(fm_cvbs_demod_t *d, const int8_t *iq, uint32_t count)
         float dot   = (float)(pi * ci + pq * cq);
         pi = ci;
         pq = cq;
-        float df = sign * fast_atan2f(cross, dot);
+        float df = disc_df(d, cross, dot, sign);
         fields += process_baseband_sample(d, df);
     }
     d->prev_i = pi;
