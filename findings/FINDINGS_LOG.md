@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-10 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 4
+
+| Finding | Status | Source |
+|---|---|---|
+| **Real-RF capture: ap8 (M7/S8 phase bytes, 1 B/sample) is transparent vs host16 (int16 IQ, 4 B/sample).** `capture_5865MHz.iq` (8 ms, 122,880 samples, live G3) decoded offline both ways via `analog_offline`: identical lock (`hsync=19 vsync=1` both), decoded frames differ by **62 dB PSNR, zero samples with |Δ|>8** — the M7-side 127-code phase quantization costs nothing visible on real RF while cutting die→E3T USB traffic 4×. `analog_offline` gained `ODJI_DISC=1` for discriminator A/B on captures. (D32-R2 vs atan2 on this weak capture diverges more — 16.9 dB — consistent with host TEST18: at low SNR the 32-sector quantization is the weaker discriminator.) | ✅ live capture + host decode | [analog_offline.c](../sdr/analog_offline.c), captures 2026-12-10 23:35 |
+
 ## 2026-12-10 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 3
 
 | Finding | Status | Source |
