@@ -308,3 +308,45 @@ they only reduce the A55 share.
   fresh `s2_ap_bringup.py` did. The `bw=3` exit path needs the same
   stop-dump/retune/restore sequence as the entry, or the daemon should re-issue
   `CMD_IQ_DEMOD_S8` after a short timeout.
+
+---
+
+## 12. PAL live on G3: timing path verified, but the source is not a VTX (2026-12-10)
+
+Follow-up to §11. The G3 was left running the PAL path (`set-standard pal`,
+AP8, `bw=4`, `decim=0`) on 5865 MHz and the canvas was pulled and analysed
+offline.
+
+| Probe | Result |
+|---|---|
+| `standard` / `detected` | `pal` / `pal` |
+| `hsync` / `cvbs` | 100 / 1 |
+| `snr_db` / `signal_db` | 0 / −71 dBm |
+| canvas | `0x5244534f`, 640×360, `seq` advancing 5354 → 5384 in ~9 s (~3.6 fields/s) |
+| OSD | `ODJI SDR A1 5865M | -74DBM | PAL BW | H1178035 U13904` |
+
+**The decoder path is live and healthy.** PAL sync, the line counter, the
+canvas seqlock and the OSD all run end-to-end at the expected field rate for a
+500 ms loop, with no stall (`stall=0`).
+
+**But there is no picture.** An 8-field temporal average is pure noise: the
+mean absolute luma difference between consecutive fields is 34–48 levels, and
+the average shows no stable structure. `snr_db=0` agrees. Tuning to an empty
+frequency (5800 MHz) drops the lock as it should (`hsync` 100 → 11,
+`cvbs` 1 → 0, `signal_db` −68), so the detector is reacting to the signal at
+5865 — that signal is the ESP32-C5 `rfprobe` wideband noise source from
+`esp32-c5-test-vtx.md`, not a CVBS transmitter. The PAL flywheel locks onto the
+line-rate periodicity in that noise and renders it.
+
+Two consequences:
+
+- **PAL OTA picture quality is still unverified.** What this run proves is the
+  PAL *timing* path on G3; a real PAL VTX is needed for the 24.04 dB host
+  figure to be reproduced over the air.
+- **`detected` is not a signal indicator.** At 5800 MHz with `hsync=11` and
+  `cvbs=0` the status still reported `detected=pal`, i.e. it echoes the forced
+  `standard` rather than re-detecting. Signal truth should be read from
+  `hsync`/`cvbs`; the daemon should report `detected=unknown` when
+  `hsync` is below threshold.
+
+Artifact: `assets/g3-pal-noise-5865-2026-12-10.png` (8-field average).
