@@ -270,3 +270,41 @@ test_disp pushframe /data/local/tmp/odji/canvas.raw 6 13 640 360
 Caveat: the 1920×1080 dmabufs `sdr-view` maps have no `duss_hal_mem` handle, so
 the plane path needs `dfb_alloc_buffer` + `aquire_plane`, not the current blit
 buffers. Not implemented until the `test_disp` validation runs on hardware.
+
+
+---
+
+## 11. On-device G3 measurement (2026-12-10)
+
+G3 `e3t_zv902` fw `01.00.1400`, Sparrow2 brought up with the new hook, **AP8**
+route, PAL VTX on Band A ch 1 (`5865 MHz`, `-70 dBm`, `hsync=100`, `cvbs=1`).
+The daemon was built with `ODJI_PROFILE=1`; the percentages are of the analog
+loop period.
+
+| Config | `loop_ms` | `in_mbps` | `cpu_usb` | `cpu_demod` | `cvbs` |
+|---|---:|---:|---:|---:|---:|
+| `bw=4`, `decim=0` (baseline) | 545 | 2.8 | 74 % | 24 % | 1 |
+| `bw=4`, `decim=1` | 529 | 2.6 | 75 % | 23 % | 1 |
+| `bw=3`, `decim=0` | 655 | 1.1 | 84 % | 12 % | **0** |
+
+**The loop is USB/M7-bound, not A55-bound.** `cpu_usb` is 74–84 % and
+`cpu_demod` 12–24 %; `in_mbps` is 1.1–2.9 MB/s, far below the 15.36 MB/s the DFE
+produces. The M7's per-sample uncached 32-bit ring read (memo P2) is the
+ceiling. `decim` and `bw=3` therefore do not raise the frame rate on this unit;
+they only reduce the A55 share.
+
+- `decim=1` keeps the PAL luma locked (`cvbs=1`) and halves the A55 baseband
+  work per output byte, but the loop stays ~530 ms because the M7 still reads
+  every sample.
+- `bw=3` halves `cpu_demod` (24 → 12 %) but **loses PAL lock** (`cvbs=0`) on
+  this PAL VTX: at 7.68 MSPS the 4.43 MHz PAL chroma aliases and the stream is
+  too gappy for the flywheel. It is an NTSC-luma mode only; an NTSC VTX is
+  needed to confirm the luma path.
+- `est_snr_db` reads 0–5 on this `-70 dBm` signal, so the progressive chroma
+  sits at mono. The estimate is compressed at low SNR and needs a calibration
+  point per standard before it drives the stage thresholds.
+- **Robustness:** after `bw=3` → `bw=4`, the AP8 stream wedged (`in_mbps=0`,
+  `cvbs=0`, `loop_ms=1050`) and the daemon's watchdog did not recover it; a
+  fresh `s2_ap_bringup.py` did. The `bw=3` exit path needs the same
+  stop-dump/retune/restore sequence as the entry, or the daemon should re-issue
+  `CMD_IQ_DEMOD_S8` after a short timeout.
