@@ -21,6 +21,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "fm_s8_ap.h"
+#include "fm_fe_m7.h"
 
 typedef int      (*omc_init_fn)(void);
 typedef void     (*ap_log_fn)(int level, const char *fmt, ...);
@@ -94,6 +95,8 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_RESTORE_DIGITAL  14u
 #define CMD_IQ_DEMOD_S8      15u  /* a0=bytes, a1=ant_mask, a2=bw(0=keep), a3=word|tap<<8 */
 #define CMD_SET_BW_EX        16u  /* a0=bw(3/4/5), a1=0x0D1B0003 magic; stops the dump first */
+/* 17..31 reserved for the concurrent bring-up branch (search-hold / gain). */
+#define CMD_FM_FE_BENCH      64u  /* a0=iters, a1=samples: run fm_fe_m7 over the live I/Q buffer, report DWT cycles (poc-backlog 1.2) */
 
 #ifdef TARGET_G3_1400
 #define G3_SCAN_SLOT0_A      0x71286ab0u  /* bw0 << 16 | nf0 (stock 0x00040a00) */
@@ -1035,6 +1038,49 @@ static void odji_sdr_task(void *arg)
         }
         case CMD_IQ_DEMOD_S8: {
             run_iq_demod_s8(opened, req->a0, req->a1, req->a2, req->a3);
+            break;
+        }
+        case CMD_FM_FE_BENCH: {
+            /* On-die fm_fe_m7 benchmark (poc-backlog 1.2).  Reads the live
+             * SHARERAM I/Q buffer (content-agnostic: zero buffer is a valid
+             * timing run), times the front-end with the DWT cycle counter
+             * and returns cycles/samples so the host can derive the
+             * real-time ceiling.  No radio state is touched. */
+            uint32_t iters = req->a0 ? req->a0 : 4u;
+            uint32_t nsamp = req->a1 ? req->a1 : 16384u;
+            if (iters > 1024u) iters = 1024u;
+            if (nsamp > 262144u) nsamp = 262144u;   /* 1 MiB of the 1.95 MiB buffer */
+
+            REG32(0xe000edfcu) |= (1u << 24);       /* DEMCR: TRCENA */
+            REG32(0xe0001000u) |= 1u;               /* DWT_CTRL: CYCCNTENA */
+
+            fm_fe_m7_t fe;
+            fe.sample_rate_hz = 15360000u;
+            fe.dev_hz         = 4000000u;
+            fe.lpf_hz         = 2000000u;
+            fe.invert_fm      = 0;
+            fm_fe_m7_init(&fe);
+
+            const int16_t *src = (const int16_t *)(uintptr_t)IQ_DUMP_DST;
+            uint32_t c0 = REG32(0xe0001004u);
+            for (uint32_t it = 0; it < iters; it++) {
+                fm_fe_m7_run(&fe, src, nsamp, NULL, NULL);
+            }
+            uint32_t c1 = REG32(0xe0001004u);
+
+            struct {
+                uint32_t samples;
+                uint32_t iterations;
+                uint32_t cycles;
+                uint32_t sync_edges;
+                int32_t  last_cvbs;   /* final LPF state, sanity */
+            } rep;
+            rep.samples    = nsamp;
+            rep.iterations = iters;
+            rep.cycles     = c1 - c0;
+            rep.sync_edges = fe.sync_edges;
+            rep.last_cvbs  = fe.lpf_y;
+            send_rsp(opened, CMD_FM_FE_BENCH, 0u, &rep, sizeof(rep));
             break;
         }
         default:
