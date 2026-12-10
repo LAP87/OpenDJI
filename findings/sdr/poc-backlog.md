@@ -23,7 +23,7 @@ tooling or open the tracks it implies.
 
 | # | POC | Goal | Approach | State |
 |---|---|---|---|---|
-| 1.1 | **Fixed-point demod core for the M7** | run the FM-CVBS chain inside the die so only demodulated video crosses USB | freestanding, no-libc demod core derived from [`fm_cvbs_demod.c`](../../../sdr/fm_cvbs_demod.c) / `fm_s8_ap.h` LUT math; host test proves it on the synthetic VTX signal before any on-die run | 🔄 |
+| 1.1 | **Fixed-point demod core for the M7** | run the FM-CVBS chain inside the die so only demodulated video crosses USB | freestanding, no-libc demod core derived from [`fm_cvbs_demod.c`](../../../sdr/fm_cvbs_demod.c) / `fm_s8_ap.h` LUT math; host test proves it on the synthetic VTX signal before any on-die run | 🔄 core landed (`fm_fe_m7.c`: host test ALL PASS, 30/30 sync edges, track RMSE 0.28 %; 732 B / 0 B bss on Cortex-M7; hook cmd + on-die cycle measurement pending) |
 | 1.2 | **M7 hook plumbing for demod output** | stream demodulated CVBS (not I/Q) over `usb0bulk10` | extend [`s2_ap_hook.c`](../../../sdr/s2_ap_hook.c) (command ids 1..15 allocated, `16` reserved for full-field FM capture): hook reads the RXDFE DMA buffer directly, runs 1.1, emits compact video | ☐ |
 | 1.3 | **AGC / gain-state ride** | kill the dead phase of the ~507 ms cycle without touching the scheduler | freeze or rewrite the gain-state byte (`0x0a→0x2b→0xec`, table `0x71216180`, 88×0x38, gain byte `+0x27`) during the strong phase; measure with `gate-scan` | ☐ |
 | 1.4 | **L1C2 scheduler rewrite (volatile)** | shorten the ~507–519 ms receive cycle at the source | patch the L1C2 scheduler in RAM via the proven LK staging path; target <100 ms cycle; verify with `gate-scan` (511/519 ms baselines recorded) | ☐ |

@@ -92,6 +92,21 @@ if [ -f fm_s8_ap.h ] && [ -f test_fm_s8_ap.c ] && command -v gcc >/dev/null 2>&1
     rm -f /tmp/test_fm_s8_ap_build
 fi
 
+# M7 on-die FM front-end POC (poc-backlog.md 1.1): host test, then a
+# Cortex-M7 cross-compile size check (both float ABIs) for the die budget.
+if [ -f fm_fe_m7.c ] && [ -f test_fm_fe_m7.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra fm_fe_m7.c test_fm_fe_m7.c -lm -o /tmp/test_fm_fe_m7_build
+    /tmp/test_fm_fe_m7_build
+    rm -f /tmp/test_fm_fe_m7_build
+fi
+if [ -f fm_fe_m7.c ] && command -v arm-none-eabi-gcc >/dev/null 2>&1; then
+    arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -Wall -Wextra -c fm_fe_m7.c -o /tmp/fm_fe_m7_sf.o
+    arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-sp-d16 -Os -ffreestanding -fno-builtin -Wall -Wextra -c fm_fe_m7.c -o /tmp/fm_fe_m7_hf.o
+    arm-none-eabi-size /tmp/fm_fe_m7_sf.o /tmp/fm_fe_m7_hf.o | tail -3
+    echo "Verified Cortex-M7 cross-compile of fm_fe_m7.c (soft+hard float)"
+    rm -f /tmp/fm_fe_m7_sf.o /tmp/fm_fe_m7_hf.o
+fi
+
 # Circular DMA snapshot: two-segment read must be bit-identical to rotating.
 if [ -f iq_wrap.h ] && [ -f test_iq_wrap.c ] && command -v gcc >/dev/null 2>&1; then
     gcc -O3 -Wall -Wextra -I. test_iq_wrap.c -o /tmp/test_iq_wrap_build
