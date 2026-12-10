@@ -43,7 +43,7 @@ tooling or open the tracks it implies.
 
 | # | POC | Goal | Approach | State |
 |---|---|---|---|---|
-| 3.1 | **ZV900 (Goggles 2) recon** | extend the stack to the third goggle | public root-ADB exists for fw `V01.05` (GxVRX browser tool); port the DUML client + LK methodology, dump the radio die, identify the Sparrow2 generation | ☐ |
+| 3.1 | **ZV900 (Goggles 2) recon** | extend the stack to the third goggle | public root-ADB exists for fw `V01.05` (GxVRX browser tool); port the DUML client + LK methodology, dump the radio die, identify the Sparrow2 generation | 🔄 static recon done: SSID-injection vector + command table mapped (`zv900-goggles2-recon.md`); hardware pending |
 
 ---
 
