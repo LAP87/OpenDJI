@@ -93,6 +93,7 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_IQ_STREAM_RAW    13u  /* a0=bytes, a1=ant_mask(4/8/0xc), a2=bw(0=keep,3=7.68M,4=15.36M), a3=tap(0/1=post,2=adc) */
 #define CMD_RESTORE_DIGITAL  14u
 #define CMD_IQ_DEMOD_S8      15u  /* a0=bytes, a1=ant_mask, a2=bw(0=keep), a3=word|tap<<8 */
+#define CMD_SET_BW_EX        16u  /* a0=bw(3/4/5), a1=0x0D1B0003 magic; stops the dump first */
 
 #ifdef TARGET_G3_1400
 #define G3_SCAN_SLOT0_A      0x71286ab0u  /* bw0 << 16 | nf0 (stock 0x00040a00) */
@@ -434,7 +435,6 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
     uint32_t tap = ((word_tap_inv >> 8) & 1u) ? 0u : 1u; /* default post-filter */
     uint32_t invert = (word_tap_inv >> 16) & 1u;
     uint32_t decim  = (word_tap_inv >> 24) & 1u;  /* 1 = keep every 2nd phase byte */
-    if (bw_code >= 1u && bw_code <= 6u) (void)set_bw_code(bw_code);
 
     const uint32_t ring_base = IQ_DUMP_DST;
     const uint32_t ring_len  = 0x001e0000u; /* 1,966,080 B (16 ms @ 10 MHz) */
@@ -444,6 +444,8 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
     REG32(base + 0x38u) = 1u;
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
     REG32(base + 0x38u) = 0u;
+    /* The dump is stopped; changing bw here cannot land on an armed engine. */
+    if (bw_code >= 1u && bw_code <= 6u) (void)set_bw_code(bw_code);
     REG32(base + 0x20u) = 0x55aau;
     REG32(base + 0x24u) = (tap ? 0x00103100u : 0x00123100u);
     REG32(base + 0x28u) = ring_len;
@@ -551,10 +553,6 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
     if (ant_mask == 0u)        ant_mask        = 0x04u;       /* ANT2 single-ant default */
     uint32_t tap = (tap_sel == 2u) ? 0u : 1u;
 
-    if (bw_code >= 1u && bw_code <= 6u) {
-        (void)set_bw_code(bw_code);
-    }
-
     const uint32_t ring_base = IQ_DUMP_DST;
     const uint32_t ring_len  = 0x00180000u; /* 1.5 MiB = 24 x 64 KiB aligned */
 
@@ -564,6 +562,7 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
     VTASK_DELAY(2);
 
     REG32(base + 0x38u) = 0u;
+    if (bw_code >= 1u && bw_code <= 6u) (void)set_bw_code(bw_code);
     REG32(base + 0x20u) = 0x55aau;
     REG32(base + 0x24u) = (tap ? 0x00103100u : 0x00123100u);
     REG32(base + 0x28u) = ring_len;
@@ -935,6 +934,25 @@ static void odji_sdr_task(void *arg)
             }
             uint32_t rb = set_bw_code(bw);
             send_rsp(opened, CMD_SET_BW, 0u, &rb, 4u);
+            break;
+        }
+        case CMD_SET_BW_EX: {
+            /* Magic-gated bandwidth change for bw=3 (7.68 MSPS).  The stock
+             * guard on CMD_SET_BW stays {4,5}; this path stops the dump first
+             * because a bw change alters the subframe size. */
+            uint32_t bw = req->a0 & 0xffffu;
+            if (req->a1 != 0x0D1B0003u || bw < 3u || bw > 5u) {
+                uint32_t err = 0xe0000004u;
+                send_rsp(opened, CMD_SET_BW_EX, err, &err, 4u);
+                break;
+            }
+            uint32_t base = get_live_dump_base();
+            REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
+            REG32(base + 0x38u) = 1u;
+            __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+            REG32(base + 0x38u) = 0u;
+            uint32_t rb = set_bw_code(bw);
+            send_rsp(opened, CMD_SET_BW_EX, 0u, &rb, 4u);
             break;
         }
         case CMD_SCAN_CH: {

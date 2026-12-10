@@ -158,3 +158,44 @@ Live check (AP8 route): `set-decim 1`, then `analog.status` should show
 `decim=1`, `in_mbps≈7.7`, and `cpu_demod` roughly halved while the NTSC picture
 holds. `set-decim 0` restores 15.36 MSPS. The M7 hook is volatile; a bad image
 resets the radio to stock (re-bringup ~45 s).
+
+
+---
+
+## 7. bw=3 (7.68 MSPS) — magic-gated DFE bandwidth
+
+`CMD_SET_BW` (cmd 10) intentionally accepts only `{4,5}`: `set_bw_code()` rewrites
+the stock O4 scan slots, and feeding `3` into stock code that has only seen 4/5/6
+caused a Sparrow2 USB timeout on G3 (recovery is a full bring-up, ~45 s). The
+guard stays.
+
+`CMD_SET_BW_EX` (cmd 16) adds `bw=3` behind a magic word (`a1 = 0x0D1B0003`) and
+does the safe order in one call:
+
+```
+stop the dump engine (L1C_RXDFE_DUMP_CTL+0x00 = 0, release +0x38)
+set_bw_code(3)
+```
+
+The daemon applies it **after** the tune (`CMD_TUNE_5G` already waits 35 ms for
+the RFIC PLL/AGC), and restores `bw=4` on `ant-scan`, `ant-survey`,
+`RESTORE_DIGITAL`, mode exit and the stall watchdog.
+
+| | bw=4 | bw=3 |
+|---|---:|---:|
+| DFE rate | 15.36 MSPS | **7.68 MSPS** |
+| AP8 phase output | 15.36 MB/s | **7.68 MB/s** |
+| Host baseband | ~1.35 ms/field | **~0.7 ms/field** |
+| Band | ±7.68 MHz | **±3.84 MHz** |
+
+**NTSC:** luma loses its top 0.36 MHz (slight softening); the 3.58 MHz chroma
+carrier is in band with a truncated upper sideband. **PAL:** chroma at 4.43 MHz
+plus sidebands is outside ±3.84 MHz — keep `bw=4` for PAL colour.
+
+The M7 still caps around 4 MSPS on the uncached ring read, so `bw=3` halves the
+laps but does not remove them; the LDRD read fix (ranked path, memo §P2) is the
+prerequisite for full-rate benefit.
+
+Live check: `set-bw 3`, then `analog.status` should show `bw=3`, `in_mbps≈7.7`,
+`cpu_demod` roughly halved, and the NTSC picture holding. `set-bw 4` restores
+15.36 MSPS and PAL colour.
