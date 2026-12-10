@@ -154,12 +154,28 @@ static void map_shareram_mpu_r12(void)
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
 }
 
-/* Receive-only address write guard (adv25 F6): forbid TXDFE and CP/TX reset/release regs */
+/* Address write guard (adv25 F6).
+ *
+ * Default build: receive-only.  TXDFE and the CP/TX release registers are the
+ * two places where a write makes the die radiate, so they are refused with
+ * 0xe0000001 and nothing else is restricted.
+ *
+ * Build with -DODJI_TX_ENABLE when the research target is the transmit path.
+ * The guard then keeps only the CP/TX reset window (0x50013150..5f), because
+ * releasing the TX core from under a running CP corrupts the die; the whole
+ * TXDFE window becomes writable.  Register map and open questions:
+ * findings/sdr/tx-path.md. */
 static int is_write_forbidden(uint32_t addr)
 {
+#ifdef ODJI_TX_ENABLE
+    if (addr >= 0x50013150u && addr < 0x50013160u) return 1; /* CP/TX core release regs */
+    (void)addr;
+    return 0;
+#else
     if (addr >= 0x52080000u && addr < 0x520a0000u) return 1; /* TXDFETOP/TXDFE/TXSRP/TXBRP */
     if (addr >= 0x50013150u && addr < 0x50013160u) return 1; /* CP/TX core release regs */
     return 0;
+#endif
 }
 
 static uint32_t get_live_dump_base(void)

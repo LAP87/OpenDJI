@@ -16,6 +16,17 @@ echo "Built s2_ap_hook.bin ($(stat -c%s s2_ap_hook.bin) bytes)"
 arm-none-eabi-nm s2_ap_hook.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 
 arm-none-eabi-gcc $CFLAGS -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_g3.elf
+
+# Transmit-path variant: same hook with the TXDFE guard lifted.
+# ODJI_TX_ENABLE=1 ./build.sh builds s2_ap_hook_tx.bin / s2_ap_hook_g3_tx.bin.
+if [ -n "${ODJI_TX_ENABLE:-}" ]; then
+    arm-none-eabi-gcc $CFLAGS -DODJI_TX_ENABLE -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_tx.elf
+    arm-none-eabi-objcopy -O binary s2_ap_hook_tx.elf s2_ap_hook_tx.bin
+    echo "Built s2_ap_hook_tx.bin ($(stat -c%s s2_ap_hook_tx.bin) bytes, TXDFE writable)"
+    arm-none-eabi-gcc $CFLAGS -DODJI_TX_ENABLE -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_g3_tx.elf
+    arm-none-eabi-objcopy -O binary s2_ap_hook_g3_tx.elf s2_ap_hook_g3_tx.bin
+    echo "Built s2_ap_hook_g3_tx.bin ($(stat -c%s s2_ap_hook_g3_tx.bin) bytes, TXDFE writable)"
+fi
 arm-none-eabi-objcopy -O binary s2_ap_hook_g3.elf s2_ap_hook_g3.bin
 echo "Built s2_ap_hook_g3.bin ($(stat -c%s s2_ap_hook_g3.bin) bytes)"
 
