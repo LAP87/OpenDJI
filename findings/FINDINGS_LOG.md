@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`) — 10
+
+| Finding | Status | Source |
+|---|---|---|
+| **Live capture @ X8 5200 decoded offline in both disc modes:** `capture_5200MHz.iq` (8 ms, −89 dBm fading) via `analog_offline` host16: atan2 vs D32-R2 outputs differ 19.7 dB (weak-signal divergence, no reference), mean luma 14.5 vs 13.9 — consistent with host TEST18 (quantization costs more at low SNR); at strong SNR both lock identically (live vsync A/B earlier). | ✅ live capture + host decode | capture_5200MHz.iq 2026-12-11 00:29 |
+
 ## 2026-12-11 (worktree `vibe/d32r2-demod-poc`) — 9
 
 | Finding | Status | Source |
