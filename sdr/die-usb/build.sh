@@ -5,9 +5,14 @@
 set -e
 cd "$(dirname "$0")"
 
+AARCH64_LD=""
+if ! command -v aarch64-linux-gnu-ld >/dev/null 2>&1 && command -v ld.lld >/dev/null 2>&1; then
+    AARCH64_LD="-fuse-ld=lld"
+fi
+
 clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -O2 -Wall \
     -fno-stack-protector -nostdlib -nostdinc -fno-builtin \
-    -static -Wl,--build-id=none \
+    -static $AARCH64_LD -Wl,--build-id=none \
     -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 \
     -o die_probe die_probe.c
 # NB: max-page-size=4096 is REQUIRED on the goggles (E3T zv300) — their

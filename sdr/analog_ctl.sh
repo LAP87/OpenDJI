@@ -10,11 +10,11 @@
 #   ./sdr/analog_ctl.sh status
 #   ./sdr/analog_ctl.sh matrix [analog_matrix.sh args...]
 #
-# Writes only /data/local/tmp/odji/analog.cmd and reads analog.status.
+# Writes only $ODJI_DIR/analog.cmd (default /data/local/tmp/odji) and reads analog.status.
 
 set -euo pipefail
 ADB="${ADB:-adb}"
-DIR="/data/local/tmp/odji"
+DIR="${ODJI_DIR:-/data/local/tmp/odji}"
 
 usage() {
     sed -n '2,13p' "$0"

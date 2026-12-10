@@ -121,15 +121,10 @@ struct __attribute__((packed)) odji_rsp {
 };
 
 /* ---- IPC file paths (100% compatible with analog-menu v0.3.0 & menu-inject) ---- */
-#define ODJI_DIR         "/data/local/tmp/odji"
-#define PATH_ANALOG_ON   ODJI_DIR "/analog-on"
-#define PATH_ANALOG_CMD  ODJI_DIR "/analog.cmd"
-#define PATH_ANALOG_ST   ODJI_DIR "/analog.status"
-#define PATH_ANALOG_TMP  ODJI_DIR "/analog.status.tmp"
-#define PATH_MENU_CMD    ODJI_DIR "/menu.cmd"
-#define PATH_SCAN_TXT    ODJI_DIR "/scan-results.txt"
-#define PATH_CANVAS_BIN  ODJI_DIR "/sdr-canvas.bin"
-#define PATH_CANVAS_TMP  ODJI_DIR "/sdr-canvas.bin.tmp"
+#define ODJI_DEFAULT_DIR "/data/local/tmp/odji"
+#define ODJI_DIR_MAX     192u
+
+static char g_odji_dir[ODJI_DIR_MAX] = ODJI_DEFAULT_DIR;
 
 /* Shared live canvas header (read by mods/mods/sdr-view/mod_sdr_view.so) */
 #define SDR_CANVAS_MAGIC 0x5244534fu /* "OSDR" */
@@ -206,6 +201,35 @@ static void out_str(const char *s) { sys_write(1, s, slen(s)); }
 static void err_str(const char *s) { sys_write(2, s, slen(s)); }
 
 static char *buf_str(char *p, const char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
+
+/* Configure the runtime IPC directory after validating against traversal/overflow. */
+static int set_odji_dir(const char *dir)
+{
+    if (!dir || dir[0] != '/') return -1;
+    size_t len = slen(dir);
+    while (len > 1u && dir[len - 1u] == '/') len--;
+    if (len == 0u || len >= ODJI_DIR_MAX - 32u) return -1;
+    for (size_t i = 0u; i < len; ) {
+        while (i < len && dir[i] == '/') i++;
+        size_t seg = i;
+        while (i < len && dir[i] != '/') i++;
+        if (i - seg == 2u && dir[seg] == '.' && dir[seg + 1u] == '.') return -1;
+    }
+    for (size_t i = 0u; i < len; i++) g_odji_dir[i] = dir[i];
+    g_odji_dir[len] = 0;
+    return 0;
+}
+
+/* Format <g_odji_dir>/<leaf> safely within out[0..cap-1]. */
+static void odji_path(char *out, size_t cap, const char *leaf)
+{
+    if (!cap) return;
+    size_t n = 0u;
+    for (const char *s = g_odji_dir; *s && n + 1u < cap; s++) out[n++] = *s;
+    if (n > 0u && out[n - 1u] != '/' && n + 1u < cap) out[n++] = '/';
+    for (const char *s = leaf; *s && n + 1u < cap; s++) out[n++] = *s;
+    out[n] = 0;
+}
 static char *buf_u64(char *p, u64 v)
 {
     char t[24]; int i = 0;
@@ -458,6 +482,26 @@ static int write_file_atomic(const char *tmp_path, const char *final_path, const
     return 0;
 }
 
+/* Write atomically to <g_odji_dir>/<final_leaf> via <g_odji_dir>/<tmp_leaf>. */
+static int odji_write_atomic(const char *tmp_leaf, const char *final_leaf, const void *buf, size_t len)
+{
+    char tpath[ODJI_DIR_MAX + 32u];
+    char fpath[ODJI_DIR_MAX + 32u];
+    odji_path(tpath, sizeof(tpath), tmp_leaf);
+    odji_path(fpath, sizeof(fpath), final_leaf);
+    return write_file_atomic(tpath, fpath, buf, len);
+}
+
+/* Save an I/Q capture buffer under <g_odji_dir>/capture_<freq>MHz.iq. */
+static void save_iq_capture(u32 freq, const void *buf, size_t len)
+{
+    char leaf[48], *lp = leaf;
+    lp = buf_str(lp, "capture_");
+    lp = buf_u64(lp, freq);
+    buf_str(lp, "MHz.iq");
+    odji_write_atomic("capture.tmp", leaf, buf, len);
+}
+
 /* ---- Fixed-point 256-point Radix-2 FFT + FM Discriminator ---- */
 /* Q15 sin table for angles 0..64 (0..pi/2), generated with round(32767*sin(k*pi/128)) */
 static const s16 SIN_Q15[65] = {
@@ -573,7 +617,9 @@ static int canvas_publish(void)
     g_canvas.hdr.reserved[0] = 1u;      /* protocol: seqlock in seq */
     g_canvas.hdr.seq = seq;             /* even: a complete frame */
     if (g_canvas_fd < 0) {
-        g_canvas_fd = sys_open(PATH_CANVAS_BIN, O_RDWR | O_CREAT, 0644);
+        char cpath[ODJI_DIR_MAX + 32u];
+        odji_path(cpath, sizeof(cpath), "sdr-canvas.bin");
+        g_canvas_fd = sys_open(cpath, O_RDWR | O_CREAT, 0644);
         if (g_canvas_fd < 0) return -1;
         if (sys_ftruncate((int)g_canvas_fd, (s64)sizeof(g_canvas)) != 0) {
             sys_close((int)g_canvas_fd);
@@ -809,7 +855,7 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
         if (!g_video_live) p = buf_str(p, " HOLD");
         px_text(8, 8, hud, 0xffe8f7ff);
         if (canvas_publish() != 0)
-            write_file_atomic(PATH_CANVAS_TMP, PATH_CANVAS_BIN, &g_canvas, sizeof(g_canvas));
+            odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
         return;
     }
 
@@ -891,7 +937,7 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
     }
 
     if (canvas_publish() != 0)
-        write_file_atomic(PATH_CANVAS_TMP, PATH_CANVAS_BIN, &g_canvas, sizeof(g_canvas));
+        odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
 }
 
 static void save_canvas_ppm(const char *path)
@@ -992,7 +1038,7 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "air_sw=s2-ap-hook-b4\n");
     p = buf_str(p, "air_hw=Sparrow2-RXDFE\n");
     p = buf_str(p, "scan_mask="); p = buf_str(p, g_scan_mask_hex);     p = buf_str(p, "\n");
-    write_file_atomic(PATH_ANALOG_TMP, PATH_ANALOG_ST, buf, (size_t)(p - buf));
+    odji_write_atomic("analog.status.tmp", "analog.status", buf, (size_t)(p - buf));
 }
 
 /* ---- Single register read through the AP hook (CMD_R32) ---- */
@@ -1040,7 +1086,7 @@ static void gate_scan_tick(int fd)
     g_gate_pos = p;
     g_gate_left--;
     if (g_gate_left == 0u)
-        write_file_atomic(ODJI_DIR "/gate-scan.tmp", ODJI_DIR "/gate-scan.txt",
+        odji_write_atomic("gate-scan.tmp", "gate-scan.txt",
                           g_gate_buf, (size_t)(g_gate_pos - g_gate_buf));
 }
 
@@ -1080,7 +1126,7 @@ static void slot_watch_tick(int fd)
     p = buf_str(p, "\n");
     g_slot_pos = p;
     if (--g_slot_left == 0u)
-        write_file_atomic(ODJI_DIR "/slot-watch.tmp", ODJI_DIR "/slot-watch.txt",
+        odji_write_atomic("slot-watch.tmp", "slot-watch.txt",
                           g_slot_buf, (size_t)(g_slot_pos - g_slot_buf));
 }
 
@@ -1369,7 +1415,7 @@ static void ant_survey(int fd, u32 freq)
         p = buf_s64(p, g_survey_corr[i]); p = buf_str(p, ",");
         p = buf_s64(p, g_survey_sign[i]); p = buf_str(p, "\n");
     }
-    write_file_atomic(ODJI_DIR "/ant-survey.tmp", ODJI_DIR "/ant-survey.csv",
+    odji_write_atomic("ant-survey.tmp", "ant-survey.csv",
                       csv, (size_t)(p - csv));
 }
 
@@ -1706,7 +1752,7 @@ static u32 run_live_scan(int fd, int scan_all, u32 *out_best_b, u32 *out_best_c,
         }
     }
     update_scan_mask_hex();
-    write_file_atomic(ODJI_DIR "/scan-results.txt.tmp", PATH_SCAN_TXT, report, (size_t)(rp - report));
+    odji_write_atomic("scan-results.txt.tmp", "scan-results.txt", report, (size_t)(rp - report));
 
     if (out_best_b) *out_best_b = best_b;
     if (out_best_c) *out_best_c = best_c;
@@ -1736,7 +1782,9 @@ static void restore_digital_mode(int fd)
 static void load_saved_scan_results(void)
 {
     static char buf[8192];
-    s64 fd = sys_open(PATH_SCAN_TXT, O_RDONLY, 0);
+    char spath[ODJI_DIR_MAX + 32u];
+    odji_path(spath, sizeof(spath), "scan-results.txt");
+    s64 fd = sys_open(spath, O_RDONLY, 0);
     if (fd < 0) return;
     s64 n = sys_read((int)fd, buf, sizeof(buf) - 1);
     sys_close((int)fd);
@@ -1778,9 +1826,6 @@ static void load_saved_scan_results(void)
 /* ---- Main entry point ---- */
 int c_main(int argc, char **argv)
 {
-    sys_mkdir(ODJI_DIR, 0777);
-    load_saved_scan_results();
-
     int mode_scan_once = 0;
     int scan_all = 0;
     int mode_analog_test = 0;
@@ -1823,14 +1868,25 @@ int c_main(int argc, char **argv)
         } else if (streq(argv[i], "--window") && i + 1 < argc) {
             s32 v = parse_dec(argv[++i]);
             g_iq_window = (v > 0) ? (u32)v : 0u;
+        } else if (streq(argv[i], "--dir")) {
+            if (i + 1 >= argc) {
+                err_str("ERROR: --dir requires a path\n");
+                return 2;
+            }
+            if (set_odji_dir(argv[++i]) != 0) {
+                err_str("ERROR: invalid --dir path\n");
+                return 2;
+            }
         } else if (streq(argv[i], "--help") || streq(argv[i], "-h")) {
             out_str("Usage: s2_sdr_daemon [--daemon | --scan-once [common|all] | --analog <MHz> [--frames N] [--ppm file]]\n"
                     "       [--route host16|host8|ap8|raw] [--ant auto|ant2|ant3|rx0|rx1|mimo|div] [--target n3|g3]\n"
-                    "       [--std auto|ntsc|pal] [--decim 0|1] [--bw 3|4|5] [--window BYTES]\n");
+                    "       [--std auto|ntsc|pal] [--decim 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>]\n");
             return 0;
         }
     }
 
+    sys_mkdir(g_odji_dir, 0777);
+    load_saved_scan_results();
     resolve_ant();
 
     int fd = open_sparrow2_bulk10();
@@ -1936,11 +1992,18 @@ int c_main(int argc, char **argv)
     u32 status_tick = 0u;
     size_t cmd_pos = 0u;
 
+    char analog_cmd_path[ODJI_DIR_MAX + 32u];
+    char menu_cmd_path[ODJI_DIR_MAX + 32u];
+    char analog_on_path[ODJI_DIR_MAX + 32u];
+    odji_path(analog_cmd_path, sizeof(analog_cmd_path), "analog.cmd");
+    odji_path(menu_cmd_path, sizeof(menu_cmd_path), "menu.cmd");
+    odji_path(analog_on_path, sizeof(analog_on_path), "analog-on");
+
     /* Initialize cmd_pos to current end of analog.cmd so stale commands aren't
      * replayed.  Read to EOF: the file can exceed one buffer across sessions. */
     {
         static char tmpc[8192];
-        s64 cfd = sys_open(PATH_ANALOG_CMD, O_RDONLY, 0);
+        s64 cfd = sys_open(analog_cmd_path, O_RDONLY, 0);
         if (cfd >= 0) {
             for (;;) {
                 s64 n = sys_read((int)cfd, tmpc, sizeof(tmpc));
@@ -1953,21 +2016,21 @@ int c_main(int argc, char **argv)
     write_analog_status(0, cur_dbm, 0u, 0u);
 
     for (;;) {
-        /* 1. Check /data/local/tmp/odji/menu.cmd (from native "ODJI" sidebar entry via mod_menu_inject) */
+        /* 1. Check menu.cmd (from native "ODJI" sidebar entry via mod_menu_inject) */
         {
             char mbuf[64];
-            s64 mfd = sys_open(PATH_MENU_CMD, O_RDONLY, 0);
+            s64 mfd = sys_open(menu_cmd_path, O_RDONLY, 0);
             if (mfd >= 0) {
                 s64 mn = sys_read((int)mfd, mbuf, sizeof(mbuf) - 1);
                 sys_close((int)mfd);
-                sys_unlink(PATH_MENU_CMD);
+                sys_unlink(menu_cmd_path);
                 if (mn > 0) {
                     mbuf[mn] = 0;
                     if (starts_with(mbuf, "analog") || starts_with(mbuf, "open")) {
-                        s64 tfd = sys_open(PATH_ANALOG_ON, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+                        s64 tfd = sys_open(analog_on_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
                         if (tfd >= 0) sys_close((int)tfd);
                     } else if (starts_with(mbuf, "close")) {
-                        sys_unlink(PATH_ANALOG_ON);
+                        sys_unlink(analog_on_path);
                     } else if (starts_with(mbuf, "status")) {
                         write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
                                             (u32)((now_us() - t_start) / 1000000ULL));
@@ -1976,10 +2039,10 @@ int c_main(int argc, char **argv)
             }
         }
 
-        /* 2. Check /data/local/tmp/odji/analog.cmd for new lines */
+        /* 2. Check analog.cmd for new lines */
         {
             static char cbuf[16384];
-            s64 cfd = sys_open(PATH_ANALOG_CMD, O_RDONLY, 0);
+            s64 cfd = sys_open(analog_cmd_path, O_RDONLY, 0);
             if (cfd >= 0) {
                 s64 cn = sys_read((int)cfd, cbuf, sizeof(cbuf) - 1);
                 sys_close((int)cfd);
@@ -2161,11 +2224,7 @@ int c_main(int argc, char **argv)
                         } else if (starts_with(line, "capture")) {
                             if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x000f0000u, g_ant_mask, 0xffffu,
                                        &rsp, g_iq_buf, sizeof(g_iq_buf), 5000) == 0) {
-                                char cpath[96], *cp = cpath;
-                                cp = buf_str(cp, ODJI_DIR "/capture_");
-                                cp = buf_u64(cp, cur_freq);
-                                cp = buf_str(cp, "MHz.iq");
-                                write_file_atomic(ODJI_DIR "/capture.tmp", cpath, g_iq_buf, rsp.len);
+                                save_iq_capture(cur_freq, g_iq_buf, rsp.len);
                             }
                         }
                         if (!saved) break;
@@ -2250,11 +2309,7 @@ int c_main(int argc, char **argv)
             } else { /* ODJI_ROUTE_RAW: capture only, no live demod */
                 if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x000f0000u, g_ant_mask, 0xffffu,
                            &rsp, g_iq_buf, sizeof(g_iq_buf), 5000) == 0) {
-                    char cpath[96], *cp = cpath;
-                    cp = buf_str(cp, ODJI_DIR "/capture_");
-                    cp = buf_u64(cp, cur_freq);
-                    cp = buf_str(cp, "MHz.iq");
-                    write_file_atomic(ODJI_DIR "/capture.tmp", cpath, g_iq_buf, rsp.len);
+                    save_iq_capture(cur_freq, g_iq_buf, rsp.len);
                     u32 r0 = chain_rms_x10(g_iq_buf, rsp.len, 0u);
                     u32 r1 = chain_rms_x10(g_iq_buf, rsp.len, 1u);
                     cur_dbm = phase_rms_to_dbm(ant_pair && r1 > r0 ? r1 : r0);
@@ -2324,8 +2379,7 @@ int c_main(int argc, char **argv)
                     g_stall_hits = 0u;
                 } else {
                     g_stall = 1u;
-                    write_file_atomic(ODJI_DIR "/stall.tmp", ODJI_DIR "/stall.flag",
-                                      "stall\n", 6u);
+                    odji_write_atomic("stall.tmp", "stall.flag", "stall\n", 6u);
                     write_analog_status(0, -110, 0u, 0u);
                 }
             }
