@@ -154,6 +154,13 @@ typedef struct {
     uint32_t hsync_count;
     uint32_t vsync_count;
     uint32_t frames_completed;
+    /* Samples between the last two V-syncs.  This is the only measurement that
+     * separates 50 Hz PAL (20.00 ms) from 59.94 Hz NTSC (16.68 ms) without
+     * needing a full field in one buffer: the gap is in demod-rate samples, so
+     * PAL = 307,200 and NTSC = 256,256 at 15.36 MSPS. */
+    uint64_t sample_pos;
+    uint64_t last_vsync_pos;
+    uint32_t vsync_gap_samples;
     uint32_t vbi_blanked;      /* vertical-interval lines drawn black */
     uint32_t interp_rows;      /* rows rebuilt from neighbours at field end */
     uint8_t  row_written[CVBS_OUT_H_MAX];  /* rows written in the current field */

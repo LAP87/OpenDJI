@@ -980,6 +980,30 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "bw="); p = buf_u64(p, g_bw_code); p = buf_str(p, "\n");
     p = buf_str(p, "window="); p = buf_u64(p, analog_iq_bytes()); p = buf_str(p, "\n");
     p = buf_str(p, "detected="); p = buf_str(p, g_demod.detected_std == CVBS_STD_PAL ? "pal" : "ntsc"); p = buf_str(p, "\n");
+    /* Raw evidence behind `detected`: lines counted in the last complete field
+     * (312 PAL / 262 NTSC) and the active height the decoder is rendering.
+     * With a forced standard these only prove the geometry, not the source. */
+    p = buf_str(p, "lines="); p = buf_u64(p, (u64)g_demod.field_len_hint); p = buf_str(p, "\n");
+    p = buf_str(p, "out_h="); p = buf_u64(p, (u64)g_demod.out_h); p = buf_str(p, "\n");
+    /* V-sync and completed-field counters.  Their rate is the only reliable
+     * PAL/NTSC discriminator in this capture regime: a 4-8 ms one-shot window
+     * never contains a whole field, but the streaming routes see contiguous
+     * data, so 50/s = PAL and 59.94/s = NTSC. */
+    p = buf_str(p, "vsync="); p = buf_u64(p, g_demod.vsync_count); p = buf_str(p, "\n");
+    p = buf_str(p, "vsync_gap="); p = buf_u64(p, g_demod.vsync_gap_samples); p = buf_str(p, "\n");
+    /* Long-run H-sync rate over every sample the demod has processed.  Both
+     * counters advance only on processed samples, so capture gaps cancel out:
+     * PAL = 15,625 Hz, NTSC = 15,734.27 Hz.  Needs ~1 s of captured samples to
+     * resolve the 0.7 % difference. */
+    {
+        u64 hz = 0;
+        if (g_demod.sample_pos != 0u) {
+            hz = (u64)g_demod.hsync_count * (u64)g_demod.sample_rate_hz / g_demod.sample_pos;
+        }
+        p = buf_str(p, "hsync_hz="); p = buf_u64(p, hz); p = buf_str(p, "\n");
+    }
+    p = buf_str(p, "nom_line="); p = buf_u64(p, (u64)(g_demod.nom_line_samples + 0.5f)); p = buf_str(p, "\n");
+    p = buf_str(p, "fields="); p = buf_u64(p, g_demod.frames_completed); p = buf_str(p, "\n");
     p = buf_str(p, "snr_db="); p = buf_s64(p, (s64)(g_demod.est_snr_db + 0.5f)); p = buf_str(p, "\n");
     p = buf_str(p, "hsync="); p = buf_u64(p, g_last_hsync); p = buf_str(p, "\n");
     p = buf_str(p, "cvbs="); p = buf_u64(p, g_last_cvbs); p = buf_str(p, "\n");
