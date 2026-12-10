@@ -242,28 +242,60 @@ code change; all are reversible. If step 4 breaks the analog canvas, restore
 
 ---
 
-## 10. The 507 ms receive cycle — what this RE did *not* find
+## 10. The 507 ms receive cycle — located after this pass
 
-The external report in
-[`../sdr/analog-receive-cycle.md`](../sdr/analog-receive-cycle.md) describes a steady
-507 ms receive cycle (three ~169 ms phases) that keeps running with the daemon stopped.
-It is radio-side, so it was worth a quick look in the Sparrow2 plaintext images
-(`artifacts/sparrow2-plaintext/{ap,cp,l1c}_bllk.bin`).
+The external report is now backed by a concrete code site. The cycle is a
+frame-counted state machine in the L1C2 slot scheduler (`0x73029b22`, slot table
+`0x2004c388`), with `cmp #50` at `0x7302a2c2` (50 × 10.13 ms = 506.5 ms) and
+`cmp #10` at `0x7302a2bc` (101.3 ms). Full addresses, the `slot-watch` probe and
+the one-word patch candidates are in
+[`../sdr/analog-receive-cycle.md`](../sdr/analog-receive-cycle.md) §5.
 
-- A raw scan for a `507 ms` timer value found `0x40E5` (= 507 ms at a 32.768 kHz tick)
-  twice in `l1c_bllk.bin` at `0x4baca` / `0x4bad2`. **They are not timers.** The
-  surrounding bytes (`… 0x40`, `… 0x0240`, `… 0x0340`, `… 0x0540` …) are a table of
-  IEEE-754 doubles; `0x40E5` is just part of a mantissa. The hit is recorded here so it
-  is not re-chased.
-- 507 ms ≈ **50 × 10.13 ms**, and the report itself notes the 10.13 ms / 5.634 ms frame
-  as a lead. The cycle is more likely a **protocol superframe / paging schedule** than
-  a single timer, which means patching it is a scheduler change in CP/L1C, not a
-  constant edit.
-- Starting points if this becomes a workstream: the AP `pwr_ctrl` state machine
-  (`dtx`/`tx0`/`tx1`/`pwr_level`, `eirp_power_tab`) and the L1C `g_link_ctx` gain bytes
-  (`+0x11..+0x18` / `+0x2f..+0x30`, the `0x0a → 0x2b → 0xec` steps in the report). The
-  gain-state triple is the most distinctive search key; it did not appear as a literal
-  byte sequence in the three images, so it is computed, not tabled.
+The earlier raw scan for `0x40E5` (507 ms at 32.768 kHz) in `l1c_bllk.bin` was a
+red herring: those bytes are inside a table of IEEE-754 doubles, not timers.
 
-This does not change the host-side plan in §8: the scheduling and sampler wins are
-independent of the radio cycle, and they are measurable tonight.
+---
+
+## 11. M7 offload: P1/P2/P4
+
+P0 is implemented (truthful capture length + no-progress abort, `CMD_SCAN_CH`
+using it, watchdog `bw=4`). The remaining ranked items:
+
+- **P1 — streaming header desync.** `run_iq_demod_s8` sends the 16-byte header
+  before the DMA-start wait. If the pointer never enters the ring, the host waits
+  the full 4 s timeout and reopens USB (~250 ms), so a stalled AP8/RAW/I8 window
+  costs ~4.75 s. Fix: send the header after the start, set `hdr.len = 0` if the
+  pointer never entered the ring, and for a mid-stream stall pad the remainder
+  with phase 0 plus a status bit (~60 ms instead of 4 s).
+- **P2 — M7 ring read is the ceiling.** `run_iq_demod_s8`'s inner loop is ~50
+  Thumb-2 instructions per sample with exactly one uncached 32-bit ring read
+  (`ldr.w r1, [sl, r3]` at `0x51f34`, 8-byte stride) plus one `udiv`; the measured
+  cap is ~4 MSPS. Replacing the per-sample read with an 8-byte `LDRD`, dropping
+  `volatile` from the sample loads and keeping one `dsb` per chunk should roughly
+  double the ceiling (~8 MSPS). That is the prerequisite for `bw=3` and
+  phase-decimation to reach full rate.
+- **P4 — per-line H/V metadata at 3.84 MSPS.** Feasible (15.7k H-sync/s × 4 B =
+  63 kB/s, 8 KiB ring, ~3–5 % CPU) but low value: 3.84 MSPS cannot decode video
+  (±1.92 MHz vs 4.2 MHz luma). Use a separate `CMD_IQ_SYNC` command returning
+  `{head, tail, n, laps, idx[n]}`; never interleave timestamps into the phase
+  stream (`0x00` is a legal phase code).
+
+---
+
+## 12. c2d / 2D engine — the wrong tool for the 2× blit
+
+`libc2d_eng.so` exposes `EwAddons::C2dEngine::doScale` (6-arg
+`(src, dst, x, y, w, h)`), and `openEngine()` opens `/dev/dji_c2d`. Under it,
+`libduml_hal.so` provides `duss_hal_2d_device_open` / `create_instance` / `draw`
+with draw ioctl `0xc2904302` and a 656-byte kernel command.
+
+Constraints: both src and dst must be `duss_frame_buffer`s with a `duss_hal_mem`
+handle at `+0x20` (format `+0x28`, w/h `+0x38/+0x3c`, stride `+0x40`); the
+1920×1080 dmabufs `sdr-view` maps have no mem handle, so they cannot be a c2d
+destination without allocating our own buffer (`dfb_alloc_buffer`).
+`c2d_software_draw` only implements blend mode.
+
+Conclusion: c2d is for **multi-layer blend into one buffer** (what `ComposerC2D`
+does), not for a 2× upscale — the VOP plane already has a scaler. The real display
+win is the plane 6 (GRAPH1) takeover documented in
+[`../sdr/analog-intake-chroma-snr.md`](../sdr/analog-intake-chroma-snr.md) §10.
