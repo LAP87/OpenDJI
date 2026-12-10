@@ -161,6 +161,14 @@ typedef struct {
     uint64_t sample_pos;
     uint64_t last_vsync_pos;
     uint32_t vsync_gap_samples;
+    /* Measured H-sync interval, averaged over many lines.  Independent of the
+     * configured geometry: PAL is 983.04 samples/line at 15.36 MSPS, NTSC
+     * 976.21 — a 0.7 % difference that needs ~1000 averaged lines to resolve.
+     * line_avg_x100 holds the mean line length * 100. */
+    uint64_t last_hsync_pos;
+    uint64_t line_sum;
+    uint32_t line_n;
+    uint32_t line_avg_x100;
     uint32_t vbi_blanked;      /* vertical-interval lines drawn black */
     uint32_t interp_rows;      /* rows rebuilt from neighbours at field end */
     uint8_t  row_written[CVBS_OUT_H_MAX];  /* rows written in the current field */

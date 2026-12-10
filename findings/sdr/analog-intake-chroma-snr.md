@@ -448,3 +448,22 @@ processed sample) and `nom_line` (geometry in use: 983 PAL / 976 NTSC).
 captured samples and read `hsync_hz` — 15,625 is PAL, 15,734 is NTSC. At the
 −38 dBm level of §13 this would have been a one-minute measurement; at today's
 −67 dBm the ratio is biased low by unlocked lines.
+
+### 14.2 Measured line length settles it
+
+`line_avg` in `analog.status` is the mean H-sync interval in samples x100,
+averaged over 4096 lines. It is measured from real sync edges, so it does not
+depend on which standard is forced or on the geometry in use.
+
+| Source | Expected @ 15.36 MSPS | Measured (host generator) |
+|---|---:|---:|
+| PAL | 98,304 | 98,296 |
+| NTSC | 97,621 | 97,621 |
+
+The 0.7 % gap between the standards is ~680 units, and the measurement
+reproduces the true value to ~8 units, so a single 4096-line block decides the
+question. Host tests TEST18/TEST19 pin both numbers.
+
+On device this needs only a locked signal: at 15,625 lines/s a 4096-line block
+is ~0.26 s of signal, a few seconds at the current 6 % capture duty. Read
+`line_avg` and compare: **98,3xx = PAL, 97,6xx = NTSC**.

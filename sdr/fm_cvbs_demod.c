@@ -800,6 +800,19 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
                 }
                 d->line_len = keep;
                 d->line_pos = (float)keep;
+                if (d->last_hsync_pos != 0u && d->sample_pos > d->last_hsync_pos) {
+                    uint64_t gap = d->sample_pos - d->last_hsync_pos;
+                    /* Drop a skipped line or a V-sync interval. */
+                    if (gap < (uint64_t)(d->nom_line_samples * 1.5f)) {
+                        d->line_sum += gap;
+                        if (++d->line_n >= 4096u) {
+                            d->line_avg_x100 = (uint32_t)((d->line_sum * 100u) / d->line_n);
+                            d->line_sum = 0u;
+                            d->line_n = 0u;
+                        }
+                    }
+                }
+                d->last_hsync_pos = d->sample_pos;
                 d->cur_line++;
                 d->hsync_count++;
                 d->hsync_locked = 1;
