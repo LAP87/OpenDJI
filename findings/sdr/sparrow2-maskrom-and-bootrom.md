@@ -5,7 +5,12 @@ Scope: the S2 ("Sparrow2") SDR die used in the Goggles 3 (`zv902`) and Goggles N
 firmware says about the on-chip mask ROM, and the tests that were run on hardware.
 
 Short version: **the AP's DRAM is readable; the on-chip mask ROM is not reachable in
-software on either unit.** The BootROM USB interface only accepts firmware downloads,
+software on either unit.**
+
+Scope: the Ghidra analysis was run on the **G3** LK (`g3-lk.bin`); the N3 LK was then
+compared against it byte for byte (see *N3 parity* below) rather than analysed
+separately. The live memory-probe tests were run on a **G3**; the AP DRAM read was
+verified on an **N3**. The BootROM USB interface only accepts firmware downloads,
 and the LK build has no ROM read primitive.
 
 ## Address map (G3 `zv902`, fw 01.00.1400 / N3 `zv300`, fw 01.00.0900)
@@ -128,6 +133,23 @@ not work there.
   ROM window is probably `0x0`, per the vector tables above).
 - The AP DRAM dump is obtainable now on the N3 and is the only software-only capture
   available on either unit.
+
+## N3 parity
+
+`n3-lk.bin` and `g3-lk.bin` are the same build lineage: identical vector table
+(`SP = 0x61116440`, `reset = 0x61100de1`), 1254 differing bytes out of 87 088 (1.4 %),
+and the G3 image is 144 bytes longer at the tail. The regions that carry the
+conclusion are **byte-identical**:
+
+| Region | Size | Differing bytes |
+|---|---|---|
+| efuse helpers `0x2d00-0x2f00` | 512 | 0 |
+| AES helpers `0xab00-0xb100` | 1536 | 0 |
+| key status `0xad00-0xad40` | 64 | 0 |
+
+So the efuse/OTP and hardware-AES finding holds for the N3 LK by byte equality, not by
+assumption. The live hard-fault tests were not repeated on the N3; what was verified
+there is that `/dev/mem` reads AP DRAM.
 
 ## Raw analysis output
 
