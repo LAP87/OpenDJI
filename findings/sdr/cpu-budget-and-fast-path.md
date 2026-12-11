@@ -373,9 +373,17 @@ assuming.
    any per-field timing; a 1.8→1.2 GHz drop inflates every number by 50 %.
 4. How much of the loop is the 500 ms `run_iq_capture` dead window, and can the M7
    return the real filled length?
-5. Is the display mod's 20 Hz poll the actual live-view rate, or can the compositor
-   take a 640×360 buffer and scale in hardware? Does it blit every discovered surface
-   or just the newest?
+5. ~~Is the display mod's 20 Hz poll the actual live-view rate...~~ **Answered from
+   source (2026-12-10):** `mod_sdr_view` polls at **60 Hz** (`usleep(16000)`), blits
+   **only when the canvas seqlock sequence changes**, into **every** discovered
+   1920×1080 surface (not just the newest), with the 2×-centered CPU blit; the daemon's
+   canvas floor is **16 ms (62.5 Hz)** — no artificial 20/33 Hz ceiling remains. The
+   live-view rate therefore equals the demod field rate today (the ~500 ms cycle
+   dominates). The real remaining cost is the **921 KB file round-trip per published
+   field**: trivial at today's ~2 fields/s, but it becomes the next ceiling (~55 MB/s
+   of file I/O at 60 fields/s) the moment the receive cycle is fixed — replace it with
+   a dmabuf hand-off before celebrating realtime (poc-backlog §1.6). Whether the
+   compositor can scale a 640×360 buffer in hardware stays open.
 6. ~~Does `unroll_iq_buf` fire on every `host16` window, and is the 3-pass rotate worth
    replacing?~~ Done: the two-segment path removes it for single-lane/div. Only COMBINE
    still rotates; measure whether that path matters.

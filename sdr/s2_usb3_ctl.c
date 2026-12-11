@@ -118,6 +118,7 @@ struct linux_dirent64 {
 /* 16u = CMD_SET_BW_EX */
 #define CMD_SEARCH_HOLD      17u
 #define CMD_SET_GAIN         18u
+#define CMD_FM_FE_BENCH      64u
 
 struct __attribute__((packed)) odji_req {
     u32 magic, cmd, a0, a1, a2, a3;
@@ -439,7 +440,7 @@ static void print_rate(u64 bytes, u64 dt_us)
 int c_main(int argc, char **argv)
 {
     if (argc < 2) {
-        err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|hold|gain|restore|bench> ...\n"
+        err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|hold|gain|restore|bench|febench> ...\n"
                 "  ant [nf_hex] [n3|g3]                 probe RXDFE chains (RMS)\n"
                 "  antsurvey [nf_hex] [n3|g3]           every chain + every pair, with correlation\n"
                 "  demods8 [total_hex] [ant_mask] [word] [out|-]  AP FM-S8 phase stream\n"
@@ -902,6 +903,42 @@ int c_main(int argc, char **argv)
         u64 dt = now_us() - t0;
         out_str("BENCH src=0x"); out_hex32(src); out_str(" bytes="); out_u64(got);
         out_str(" in "); print_rate(got, dt); out_str("\n");
+    } else if (streq(op, "febench")) {
+        /* On-die fm_fe_m7 benchmark: cycles/sample and the real-time ceiling.
+         * febench [iters_dec] [samples_hex] */
+        u32 iters = (argc >= 3) ? parse_dec(argv[2]) : 4u;
+        u32 nsamp = (argc >= 4) ? parse_hex(argv[3]) : 16384u;
+        struct odji_rsp rsp;
+        struct {
+            u32 samples;
+            u32 iterations;
+            u32 cycles;
+            u32 tick_ms;
+            u32 sync_edges;
+            u32 last_cvbs;
+        } rep = {0u, 0u, 0u, 0u, 0u, 0u};
+        if (send_cmd_hdr(fd, CMD_FM_FE_BENCH, iters, nsamp, 0, 0, &rsp, 10000) != 0 ||
+            bulk_read_exact(fd, (u8 *)&rep, rsp.len, 5000) != 0) { rc = 1; goto out; }
+        u32 total_samples = rep.samples * rep.iterations;
+        u32 cyc = rep.cycles;
+        /* cycles/sample in 1/100 units (integer print, no float in this tool) */
+        u32 cps_x100 = total_samples ? (u32)(((u64)cyc * 100u) / total_samples) : 0u;
+        out_str("FM_FE_BENCH samples="); out_u64(rep.samples);
+        out_str(" iters="); out_u64(rep.iterations);
+        out_str(" cycles="); out_u64(cyc);
+        out_str(" tick_ms="); out_u64(rep.tick_ms);
+        u32 clk_mhz = rep.tick_ms ? (u32)((u64)cyc / (u64)rep.tick_ms / 1000u) : 0u;
+        out_str(" -> AP core clock ~"); out_u64(clk_mhz); out_str(" MHz\n");
+        out_str(" sync_edges="); out_u64(rep.sync_edges);
+        out_str(" last_cvbs="); out_hex32((u32)rep.last_cvbs);
+        out_str("\n");
+        out_str("  cycles/sample="); out_u64(cps_x100 / 100u); out_str("."); out_u64(cps_x100 % 100u);
+        /* Min core clock (MHz) for real time at 15.36 / 7.68 MSPS:
+         * cps * fs(Hz) / 1e6 */
+        u32 mhz_1536 = (u32)(((u64)cps_x100 * 15360000u / 100u) / 1000000u);
+        u32 mhz_768  = (u32)(((u64)cps_x100 * 7680000u / 100u) / 1000000u);
+        out_str("  -> needs ~"); out_u64(mhz_1536); out_str(" MHz @ 15.36 MSPS, ");
+        out_u64(mhz_768); out_str(" MHz @ 7.68 MSPS\n");
     } else {
         err_str("Unknown op\n");
         rc = 2;

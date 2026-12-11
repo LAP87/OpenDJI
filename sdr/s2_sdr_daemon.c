@@ -48,6 +48,8 @@ typedef unsigned long      size_t;
 #define SYS_clock_gettime 113
 #define SYS_renameat      38
 #define SYS_mkdirat       34
+#define SYS_mmap          222
+#define SYS_munmap        215
 #define SYS_ftruncate     46
 #define SYS_pwrite64      68
 #define SYS_exit_group    94
@@ -59,6 +61,9 @@ typedef unsigned long      size_t;
 #define O_CREAT           0100
 #define O_TRUNC           01000
 #define O_DIRECTORY       040000
+#define PROT_READ         1
+#define PROT_WRITE        2
+#define MAP_SHARED        1
 #define CLOCK_MONOTONIC   1
 
 /* usbfs ioctls */
@@ -603,6 +608,39 @@ static struct {
     u32 pixels[CANVAS_W * CANVAS_H];
 } g_canvas;
 
+#include "canvas_shm.h"
+
+/* Shared-memory canvas (POC 1.6): with --canvas-shm the daemon renders into
+ * g_canvas as before and publishes with plain memory stores into one mmap'd
+ * region — no per-field write() of 921 KB.  The mod maps the same file and
+ * snaps complete frames through the same seqlock.  Any setup failure falls
+ * back to the persistent-fd/.bin path below. */
+static volatile odji_canvas_shm_t *g_canvas_shm = 0;
+static int             g_canvas_shm_mode = 0;
+static int canvas_shm_init(void)
+{
+    char shm_path[ODJI_DIR_MAX];
+    odji_path(shm_path, sizeof(shm_path), "sdr-canvas.shm");
+    s64 fd = sys_open(shm_path, O_RDWR | O_CREAT, 0644);
+    if (fd < 0) return -1;
+    if (sys_ftruncate((int)fd, (s64)sizeof(odji_canvas_shm_t)) != 0) {
+        sys_close((int)fd);
+        return -1;
+    }
+    s64 m = sc6(SYS_mmap, 0, (u64)sizeof(odji_canvas_shm_t),
+                (u64)(PROT_READ | PROT_WRITE), (u64)MAP_SHARED, (u64)fd, 0);
+    sys_close((int)fd);
+    if (m < 0) return -1;
+    g_canvas_shm = (volatile odji_canvas_shm_t *)(uintptr_t)m;
+    if (g_canvas_shm->hdr.magic != ODJI_CANVAS_MAGIC) {
+        g_canvas_shm->hdr.magic = ODJI_CANVAS_MAGIC;
+        g_canvas_shm->hdr.w = CANVAS_W;
+        g_canvas_shm->hdr.h = CANVAS_H;
+        g_canvas_shm->hdr.seq = 2u; /* even: idle, no frame yet */
+    }
+    return 0;
+}
+
 /* Publish the canvas through one persistent fd instead of
  * open/write/close/rename every frame.  The rename path created a new inode
  * per frame (f2fs metadata churn + write amplification); the fd path overwrites
@@ -614,6 +652,17 @@ static u32 g_canvas_seq = 0u;
 
 static int canvas_publish(void)
 {
+    if (g_canvas_shm_mode) {
+        if (!g_canvas_shm && canvas_shm_init() != 0) g_canvas_shm_mode = 0;
+        else {
+            odji_canvas_shm_publish(g_canvas_shm, g_canvas.hdr.mode,
+                                    g_canvas.hdr.freq_mhz, g_canvas.hdr.signal_db,
+                                    g_canvas.hdr.ant_sel, g_canvas.hdr.hsync_score,
+                                    g_canvas.pixels);
+            g_canvas_seq += 2u;
+            return 0;
+        }
+    }
     const u32 seq = g_canvas_seq + 2u;
     g_canvas_seq = seq;                 /* advance even if we fall back below */
     g_canvas.hdr.reserved[0] = 1u;      /* protocol: seqlock in seq */
@@ -1921,10 +1970,12 @@ int c_main(int argc, char **argv)
                 err_str("ERROR: invalid --dir path\n");
                 return 2;
             }
+        } else if (streq(argv[i], "--canvas-shm")) {
+            g_canvas_shm_mode = 1;   /* POC 1.6: publish through the mmap, not the file */
         } else if (streq(argv[i], "--help") || streq(argv[i], "-h")) {
             out_str("Usage: s2_sdr_daemon [--daemon | --scan-once [common|all] | --analog <MHz> [--frames N] [--ppm file]]\n"
                     "       [--route host16|host8|ap8|raw] [--ant auto|ant2|ant3|rx0|rx1|mimo|div] [--target n3|g3]\n"
-                    "       [--std auto|ntsc|pal] [--decim 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>]\n");
+                    "       [--std auto|ntsc|pal] [--decim 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>] [--canvas-shm]\n");
             return 0;
         }
     }

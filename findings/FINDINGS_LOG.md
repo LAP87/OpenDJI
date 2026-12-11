@@ -4,6 +4,22 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-10
+
+| Finding | Status | Source |
+|---|---|---|
+| **On-die M7 FM front-end (`fm_fe_m7.c`) built and host-proven (POC 1.1):** integer-only streaming front-end (int16 I/Q in → Q14-centered CVBS + per-sample sync flag out) reusing the `fm_s8_ap` atan LUT; ~40 B state, no libc, chunk-boundary-safe. Host test on a synthetic NTSC-rate signal: 30/30 qualified sync edges, active-video track RMSE 0.28 % of full scale (below the ~0.4 % LUT quantization floor), blanking level correct, zero-length call safe. Cortex-M7: 732 B text / 0 B bss (728 B hard-float); the full hook with the new command is 5.9 KB of the 24 KB ITCM budget. | ⚠️ host-proven | [poc-backlog](sdr/poc-backlog.md) §1.1 |
+| **`CMD_FM_FE_BENCH` (id 64) lands the DWT cycle measurement in the AP hook (POC 1.2):** runs the front-end over the live SHARERAM I/Q buffer N times under the DWT cycle counter and reports cycles/samples/sync-edges/last LPF state; the client (`s2_usb3_ctl febench`) derives cycles/sample and the minimum M7 core clock for real time at 15.36/7.68 MSPS. No radio state is touched. Id 64 chosen to stay clear of the concurrent bring-up branch's 17/31. | ⚠️ built, not yet run | [poc-backlog](sdr/poc-backlog.md) §1.2 |
+| **ZV900 (Goggles 2) root vector mapped from the public GxVRX source:** DUML SSID set (`0x1b`, set `07/08`) interpolates the network name unescaped into a shell command; payload `'`+newline+`touch /data/enable_uvc`+newline+`'` leaves a marker file that keeps root ADB **across reboots**. Version-gated: V01.05 (build `10.00.70.96`) affected, V01.14 not. Three commands to port onto our Python DUML client; radio-die family unknown until a unit lands on the bench. | ⚠️ static | [zv900-goggles2-recon](root-and-security/zv900-goggles2-recon.md) |
+| **Shared-die concurrency observed:** a parallel session's `s2_sdr_daemon` (host16) held interface 10 through most of the evening; two bring-up dances crossing on the same die left it flapping (enumerate → BootROM → gone). The febench measurement needs one free claim window; the sequence recoverable and the bringup script re-runs from any die state, but serialize the sessions for clean measurements. | ✅ live | [sparrow2-architecture](sdr/sparrow2-architecture.md) |
+
+## 2026-12-10
+
+| Finding | Status | Source |
+|---|---|---|
+| **On-die M7 clock and demod budget measured live (POC 1.2, `CMD_FM_FE_BENCH`):** the Sparrow2 AP (Cortex-M7) runs at **~622 MHz** (DWT cycles / `XTASK_GET_TICK` ms; reproducible across runs) — the first direct core-clock measurement of the die. Decomposed cost of the `fm_fe_m7` front-end: in-place **~189 cyc/sample**, of which the uncached SHARERAM read alone is **~130** and the cached processing **~35** (copy-only and process-only modes isolate the halves). **Conclusion: the read pattern, not the demod math, is the bottleneck. DMA-shaped reads (or batched bursts) plus cached processing land the whole chain inside the budget: ~35 cyc/sample = 15.36 MSPS on the 622 MHz core with ~26 % headroom, 7.68 MSPS comfortable.** Sync detection confirmed live (96 qualified edges per 16×32768 run). | ✅ live | [poc-backlog](sdr/poc-backlog.md) §1.2, [cpu-budget-and-fast-path](sdr/cpu-budget-and-fast-path.md) |
+| **Shm-canvas lands (POC 1.6, first half):** `sdr/canvas_shm.h` = fence-correct seqlock over one mmap'd 921 KB region (freestanding, no includes, `_Static_assert`-pinned 64 B header identical to the `OSDR` `.bin` layout); the daemon publishes through it with `--canvas-shm` (plain memory stores, zero syscalls per field, automatic `.bin` fallback on any setup failure) and `mod_sdr_view` maps it read-only at startup, falling back to the file path for older daemons. Proven under real SMP concurrency (separate publisher/reader processes: 500 snaps, 0 torn, ~every poll succeeds at the 62 Hz cadence; a barrier-to-barrier tight writer legitimately starves the reader — pacing matches the real cadence). Replaces ~55 MB/s of per-field file I/O the moment realtime decode lands. | ⚠️ host-proven, on-device pending | [poc-backlog](sdr/poc-backlog.md) §1.6, [cpu-budget-and-fast-path](sdr/cpu-budget-and-fast-path.md) §9 Q5 |
+
 ## 2026-12-08
 
 | Finding | Status | Source |

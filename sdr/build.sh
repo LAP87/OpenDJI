@@ -34,20 +34,21 @@ $ARM_CC $CFLAGS -T s2_sdr.ld s2_sdr_agent.c -o s2_sdr_agent.elf
 $ARM_OBJCOPY -O binary s2_sdr_agent.elf s2_sdr_agent.bin
 echo "Built s2_sdr_agent.bin ($(stat -c%s s2_sdr_agent.bin) bytes)"
 
-$ARM_CC $CFLAGS -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook.elf
+$ARM_CC $CFLAGS -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c -o s2_ap_hook.elf
 $ARM_OBJCOPY -O binary s2_ap_hook.elf s2_ap_hook.bin
 echo "Built s2_ap_hook.bin ($(stat -c%s s2_ap_hook.bin) bytes)"
 
 # Check entry symbol is exact 0x00051000
 $ARM_NM s2_ap_hook.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 
-$ARM_CC $CFLAGS -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_g3.elf
+$ARM_CC $CFLAGS -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c -o s2_ap_hook_g3.elf
+
 $ARM_OBJCOPY -O binary s2_ap_hook_g3.elf s2_ap_hook_g3.bin
 echo "Built s2_ap_hook_g3.bin ($(stat -c%s s2_ap_hook_g3.bin) bytes)"
 
 $ARM_NM s2_ap_hook_g3.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 
-$ARM_CC $CFLAGS -DTARGET_G3_WM1695 -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_g3_wm1695.elf
+$ARM_CC $CFLAGS -DTARGET_G3_WM1695 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c -o s2_ap_hook_g3_wm1695.elf
 $ARM_OBJCOPY -O binary s2_ap_hook_g3_wm1695.elf s2_ap_hook_g3_wm1695.bin
 echo "Built s2_ap_hook_g3_wm1695.bin ($(stat -c%s s2_ap_hook_g3_wm1695.bin) bytes)"
 
@@ -56,13 +57,13 @@ $ARM_NM s2_ap_hook_g3_wm1695.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 # Transmit-path variant: same hook with the TXDFE guard lifted.
 # ODJI_TX_ENABLE=1 ./build.sh builds s2_ap_hook_tx.bin / s2_ap_hook_g3_tx.bin / s2_ap_hook_g3_wm1695_tx.bin.
 if [ -n "${ODJI_TX_ENABLE:-}" ]; then
-    $ARM_CC $CFLAGS -DODJI_TX_ENABLE -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_tx.elf
+    $ARM_CC $CFLAGS -DODJI_TX_ENABLE -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c -o s2_ap_hook_tx.elf
     $ARM_OBJCOPY -O binary s2_ap_hook_tx.elf s2_ap_hook_tx.bin
     echo "Built s2_ap_hook_tx.bin ($(stat -c%s s2_ap_hook_tx.bin) bytes, TXDFE writable)"
-    $ARM_CC $CFLAGS -DODJI_TX_ENABLE -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_g3_tx.elf
+    $ARM_CC $CFLAGS -DODJI_TX_ENABLE -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c -o s2_ap_hook_g3_tx.elf
     $ARM_OBJCOPY -O binary s2_ap_hook_g3_tx.elf s2_ap_hook_g3_tx.bin
     echo "Built s2_ap_hook_g3_tx.bin ($(stat -c%s s2_ap_hook_g3_tx.bin) bytes, TXDFE writable)"
-    $ARM_CC $CFLAGS -DODJI_TX_ENABLE -DTARGET_G3_WM1695 -T s2_ap_hook.ld s2_ap_hook.c -o s2_ap_hook_g3_wm1695_tx.elf
+    $ARM_CC $CFLAGS -DODJI_TX_ENABLE -DTARGET_G3_WM1695 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c -o s2_ap_hook_g3_wm1695_tx.elf
     $ARM_OBJCOPY -O binary s2_ap_hook_g3_wm1695_tx.elf s2_ap_hook_g3_wm1695_tx.bin
     echo "Built s2_ap_hook_g3_wm1695_tx.bin ($(stat -c%s s2_ap_hook_g3_wm1695_tx.bin) bytes, TXDFE writable)"
 fi
@@ -122,6 +123,28 @@ if [ -f fm_s8_ap.h ] && [ -f test_fm_s8_ap.c ] && command -v gcc >/dev/null 2>&1
     gcc -O2 -Wall -Wextra test_fm_s8_ap.c -lm -o /tmp/test_fm_s8_ap_build
     /tmp/test_fm_s8_ap_build
     rm -f /tmp/test_fm_s8_ap_build
+fi
+
+# M7 on-die FM front-end POC (poc-backlog.md 1.1): host test, then a
+# Cortex-M7 cross-compile size check (both float ABIs) for the die budget.
+if [ -f fm_fe_m7.c ] && [ -f test_fm_fe_m7.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra fm_fe_m7.c test_fm_fe_m7.c -lm -o /tmp/test_fm_fe_m7_build
+    /tmp/test_fm_fe_m7_build
+    rm -f /tmp/test_fm_fe_m7_build
+fi
+# Shared-memory canvas seqlock under real SMP concurrency (POC 1.6).
+if [ -f canvas_shm.h ] && [ -f test_canvas_shm_race.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra -I. test_canvas_shm_race.c -o /tmp/test_canvas_race_build
+    timeout 120 /tmp/test_canvas_race_build
+    rm -f /tmp/test_canvas_race_build
+fi
+
+if [ -f fm_fe_m7.c ] && command -v arm-none-eabi-gcc >/dev/null 2>&1; then
+    arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -Wall -Wextra -c fm_fe_m7.c -o /tmp/fm_fe_m7_sf.o
+    arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-sp-d16 -Os -ffreestanding -fno-builtin -Wall -Wextra -c fm_fe_m7.c -o /tmp/fm_fe_m7_hf.o
+    arm-none-eabi-size /tmp/fm_fe_m7_sf.o /tmp/fm_fe_m7_hf.o | tail -3
+    echo "Verified Cortex-M7 cross-compile of fm_fe_m7.c (soft+hard float)"
+    rm -f /tmp/fm_fe_m7_sf.o /tmp/fm_fe_m7_hf.o
 fi
 
 # Circular DMA snapshot: two-segment read must be bit-identical to rotating.

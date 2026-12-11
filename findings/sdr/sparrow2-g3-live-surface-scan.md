@@ -55,6 +55,17 @@ Pulled live; all are `SDRH`-sectioned containers (see §3):
 - **Boot cmdline (full, live):** `chip_sn=0a1e50303542484350`, `board_sn=7A7XN9D00103LJ`,
   `production_sn=753XNAD702G1G8`, `hw_version=04.04.01.00`, `mp_state=production`,
   `verity=enforcing`, `secure_debug=0`, `slot_suffix=2` (B-slot active).
+- **Peripheral bus census (live, `/proc/device-tree`, 2026-12-10):** 16 I2C controllers
+  (`i2c0..i2c15`, including `vi_i2c0/1@f3304000/f3305000` for a video-input path and
+  `m0_i2c0@f5e46000`), 8 SPI controllers (`f802a000..f802f000`, plus `f3300000/1000`
+  next to the video-input I2Cs), 4 UARTs (`f8020000`, `f8021000`, `f8022000`,
+  `f8025000`) with **three enabled** (`f8020000`, `f8022000`, `f8025000`; only
+  `f8021000` disabled). **`csi_dev@f3500000` (MIPI CSI video input, with a
+  `csi-dev-vop-adapter` child) is `disabled`** — no enabled parallel/MIPI path exists
+  between the radio die and the SoC, so the die↔host transport remains USB-only and
+  an on-die demodulator must still emit its output over the USB bulk channels. This
+  settles the ELRS-report bus question: spare enabled UARTs/SPI/I2C exist in
+  abundance for external-module attach points.
 
 ## 4. Partition map (mmcblk0, 7.6 GB eMMC, 24 partitions)
 

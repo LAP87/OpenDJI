@@ -4,6 +4,11 @@
 What the transmit side of Sparrow2 consists of, what the repository does with it, and
 which links in the chain are still unverified.
 
+**Scope note (2026-12-10):** transmit experiments are in scope; the earlier RX-only
+framing is retired. Bench practice applies (lowest power first, dummy load/attenuator,
+no shared-spectrum runs live). The experiment queue lives in
+[poc-backlog.md](poc-backlog.md) §2.
+
 ---
 
 ## 1. The write guard is a build-time choice
@@ -32,7 +37,7 @@ is running corrupts the die, and it is not what enables the transmit path.
 | IRQ masks | `+0x10/+0x14`, `+0x24/+0x28`, `+0x38/+0x3c` | enable/disable per group |
 | Per-path status | `+0x1c` | 4 nibbles, one per TX path |
 | Power tables | `pwr.bin` → `0x73000000 + k*0x2000` | 15 tables × 8192 signed int8, per variant |
-| FEM/PA enables | GPIO pins held by `dji_sdrs_agent` | not mapped to a public interface |
+| FEM/PA enables | GPIO pins held by `dji_sdrs_agent` | mapped 2026-12-10: `fem_power_pin` G3/P0/I3, `sys_power_pin` G3/P0/I0 (`dji.json`, `sa_rf_power_pin_ctrl`) — see [sdrs-agent-surface.md](sdrs-agent-surface.md) §1 |
 | CP/TX release | `0x50013150..0x5001315f` | guarded in both builds |
 
 The four TX paths line up with the four RX chains (`RXDFE0..3`, `wa521` on G3).

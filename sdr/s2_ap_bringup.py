@@ -12,7 +12,7 @@ Uses battle-tested sparrow2_lk_dump helpers to:
    AP's do_system_init table (0x00000890: omc_init -> 0x00051001).
 5. Jump to AP via LK console (`chain 0x400`), re-enable sdrs_agent_service so stock
    USB 3.0 2ca3:1020 + 5.8 GHz RFIC + RXDFE0..3 come online cleanly.
-6. Verify USB 3.0 SuperSpeed bulk10 SDR channel via `/data/local/tmp/s2_usb3_ctl ping`!
+6. Verify USB 3.0 SuperSpeed bulk10 SDR channel via `/data/local/tmp/odji/s2_usb3_ctl_vibe ping`!
 
 100% volatile RAM only — power-cycle restores 100% stock firmware.
 """

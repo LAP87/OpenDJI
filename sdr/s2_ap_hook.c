@@ -22,6 +22,7 @@
 #include <stddef.h>
 #include "fm_s8_ap.h"
 #include "search_hold_proto.h"
+#include "fm_fe_m7.h"
 
 typedef int      (*omc_init_fn)(void);
 typedef void     (*ap_log_fn)(int level, const char *fmt, ...);
@@ -112,6 +113,7 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_SET_BW_EX        16u  /* a0=bw(3/4/5), a1=0x0D1B0003 magic; stops the dump first */
 #define CMD_SEARCH_HOLD      17u  /* a0=0:off/1:on/2:query, a1=bit0:wait active RX phase */
 #define CMD_SET_GAIN         18u  /* a0=0:stock/1..63:gain dB, a1=0:stock DC/1:slow DC */
+#define CMD_FM_FE_BENCH      64u  /* a0=iters, a1=samples: run fm_fe_m7 over the live I/Q buffer, report DWT cycles (poc-backlog 1.2) */
 
 #if defined(TARGET_G3_WM1695)
 #define L1C_SCAN_BW          0x71254c54u  /* bits[23:16]=bw (stock 0x00040402) */
@@ -164,6 +166,7 @@ struct kal_task_attr {
 static void    *g_task_handle;
 static uint32_t g_mmio_buf[512];   /* 2 KiB scratch for safe 32-bit MMIO reads */
 static uint8_t  g_rx_buf[2048];
+static uint16_t g_fe_copy_buf[2u * 8192u];   /* 32 KiB chunk staging for the febench modes */
 static uint8_t  g_stream_buf[65536]; /* 64 KiB TX packing buffer in former LK SRAM 0x61180000 */
 static uint32_t g_search_held;
 static uint32_t g_gain_saved;
@@ -1292,6 +1295,79 @@ static void odji_sdr_task(void *arg)
             res[0] = res[1] = res[2] = res[3] = 0u;
             uint32_t st = gain_dc_apply(req->a0, req->a1, res);
             send_rsp(opened, CMD_SET_GAIN, st, res, sizeof(res));
+            break;
+        }
+        case CMD_FM_FE_BENCH: {
+            /* On-die fm_fe_m7 benchmark (poc-backlog 1.2).  Reads the live
+             * SHARERAM I/Q buffer (content-agnostic: zero buffer is a valid
+             * timing run), times the front-end with the DWT cycle counter
+             * and returns cycles/samples so the host can derive the
+             * real-time ceiling.  No radio state is touched. */
+            uint32_t iters = req->a0 ? req->a0 : 4u;
+            uint32_t nsamp = req->a1 ? req->a1 : 16384u;
+            uint32_t mode  = req->a2;               /* 0=in-place, 2=copy-only, 3=process-copy */
+            if (iters > 1024u) iters = 1024u;
+            if (nsamp > 262144u) nsamp = 262144u;   /* 1 MiB of the 1.95 MiB buffer */
+
+            REG32(0xe000edfcu) |= (1u << 24);       /* DEMCR: TRCENA */
+            REG32(0xe0001000u) |= 1u;               /* DWT_CTRL: CYCCNTENA */
+
+            uint32_t t0 = XTASK_GET_TICK();
+
+            fm_fe_m7_t fe;
+            fe.sample_rate_hz = 15360000u;
+            fe.dev_hz         = 4000000u;
+            fe.lpf_hz         = 2000000u;
+            fe.invert_fm      = 0;
+            fm_fe_m7_init(&fe);
+
+            const int16_t *src = (const int16_t *)(uintptr_t)IQ_DUMP_DST;
+            uint32_t c0 = REG32(0xe0001004u);
+            if (mode == 2u) {
+                /* copy-only: measures the strongly-ordered SHARERAM read floor */
+                for (uint32_t it = 0; it < iters; it++) {
+                    const volatile uint16_t *src16 = (const volatile uint16_t *)(uintptr_t)IQ_DUMP_DST;
+                    uint32_t left = nsamp, off = 0;
+                    while (left) {
+                        uint32_t chunk = left > 8192u ? 8192u : left;
+                        for (uint32_t k = 0; k < chunk * 2u; k++)
+                            g_fe_copy_buf[k] = src16[off * 2u + k];
+                        off += chunk; left -= chunk;
+                    }
+                }
+            } else if (mode == 3u) {
+                /* process-from-copy: cached processing cost without device reads */
+                const volatile uint16_t *src16 = (const volatile uint16_t *)(uintptr_t)IQ_DUMP_DST;
+                for (uint32_t k = 0; k < 8192u * 2u; k++) g_fe_copy_buf[k] = src16[k];
+                uint32_t left = nsamp > 8192u ? 8192u : nsamp;
+                for (uint32_t it = 0; it < iters; it++) {
+                    fm_fe_m7_run(&fe, (const int16_t *)g_fe_copy_buf, left, NULL, NULL);
+                }
+            } else {
+                for (uint32_t it = 0; it < iters; it++) {
+                    fm_fe_m7_run(&fe, src, nsamp, NULL, NULL);
+                }
+            }
+            uint32_t c1 = REG32(0xe0001004u);
+            uint32_t t1 = XTASK_GET_TICK();
+
+            struct {
+                uint32_t samples;
+                uint32_t iterations;
+                uint32_t cycles;
+                uint32_t tick_ms;     /* cycles/tick_ms = AP core clock */
+                uint32_t mode;
+                uint32_t sync_edges;
+                int32_t  last_cvbs;   /* final LPF state, sanity */
+            } rep;
+            rep.samples    = nsamp;
+            rep.iterations = iters;
+            rep.cycles     = c1 - c0;
+            rep.tick_ms    = (t1 > t0) ? (t1 - t0) : 1u;
+            rep.mode       = mode;
+            rep.sync_edges = fe.sync_edges;
+            rep.last_cvbs  = fe.lpf_y;
+            send_rsp(opened, CMD_FM_FE_BENCH, 0u, &rep, sizeof(rep));
             break;
         }
         default:
