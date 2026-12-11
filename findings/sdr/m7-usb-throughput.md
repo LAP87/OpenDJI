@@ -64,10 +64,14 @@ dump engine produces), [`analog-intake-chroma-snr.md`](analog-intake-chroma-snr.
 
 Two things follow immediately and neither is obvious from the raw numbers:
 
-1. **The M7 memory path is not what caps the fast paths.** `CMD_BENCH_TX`
+1. **The demod and the DFE are not what cap the fast paths.** `CMD_BENCH_TX`
    streams with `usb_send_all()` and no per-sample work at all
    (`sdr/s2_ap_hook.c:1127-1141`), and it hits the same 25–27 MB/s as the raw
-   zero-copy streamer. Whatever costs the time is downstream of the payload.
+   streamer. The three fast paths differ in everything *before* the class
+   (`READ_MEM` walks a caller-chosen address, `BENCH_TX` a fixed one,
+   `STREAM_RAW` a DMA ring) and agree afterwards, so the common cost is in
+   the bulk class / DWC3 transfer machinery — which includes the per-byte
+   copy of §2.2(d), so "the class" is not necessarily "the wire".
 2. **The slow paths are slow for a different reason.** The I8 and AP8 paths
    do per-sample work on the M7 and are compute-bound at 3–8 MB/s (§15 of the
    intake document: removing *all* arithmetic only buys 1.4×). Do not confuse
