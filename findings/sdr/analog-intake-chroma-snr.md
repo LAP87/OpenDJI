@@ -505,3 +505,83 @@ What this establishes:
   (`(mn << 8) / mx`, one `SDIV` per sample). Replacing it with a reciprocal
   table is the only change that attacks the measured bottleneck; read-side
   work (LDRD, bursts, prefetch) is exhausted.
+
+### 15.1 The throughput ceiling is the memory path, not the arithmetic
+
+To size the remaining headroom, the discriminator was replaced by a stub
+(`(i1 - i0) >> 5` — not a demodulator, only a cost probe) and the same ap8 loop
+was measured on G3:
+
+| Phase function | `in_mbps` |
+|---|---:|
+| real `odji_fm_s8_phase` | 2.8–4.1 |
+| stub (no multiplies, no division, no LUT) | 4.3–4.9 |
+
+Removing **all** per-sample arithmetic buys at most ~1.4x, so the uncached ring
+read plus loop overhead caps the loop at ~5 MB/s. Replacing the `SDIV` in
+`odji_fm_s8_phase` — the lever §15 pointed at — can therefore win at most ~20 %,
+not the 2–4x the memo hoped for. Realtime on the M7 path (15.36 MB/s of phase)
+is out of reach by micro-optimisation; it needs a different data path.
+
+### 15.2 `bw=3` wedges `host16` as well
+
+§11 recorded the wedge on `ap8`. Repeated on `host16` at 5685 MHz:
+`set-bw 3` → `in_mbps` 0.0, `frames` 0, `signal_db` −110; `set-bw 4` did **not**
+recover (`loop_ms` 1155, `in_mbps` 0.0). A fresh bring-up was required. The
+wedge is a property of the DFE retune, not of the demod route.
+
+---
+
+## 16. Channel centering, the four-antenna survey, and 30.72 MSPS (2026-12-11)
+
+### 16.1 The channel label is off by 5–7 MHz
+
+The VTX is labelled **R2** on the Eachine Moneagle, which is 5695 MHz in the
+daemon table. Fine-scanning ±8 MHz in 1 MHz steps on the G3:
+
+| Tuned | avg `signal_db` | `hsync` ≥ 90 |
+|---|---:|---:|
+| 5680 | −69 | 0/3 |
+| 5685 | −71 | 1/3 |
+| **5690** | **−57** | **3/3** |
+| 5695 (label) | −74 | 0/3 |
+| 5700 | −92 | 2/3 |
+
+`center 8` then locked **5688** and took the level from −60 to −40 dBm. This is
+the same class of error as F7 (table 5860) decoding best at the 5865 bin: a
+5–7 MHz mistune costs ~20 dB and the vertical lock, so the label alone is not
+enough to tune this hardware.
+
+New command: **`center [span]`** (default 6 MHz, max 20) — fine-scans
+±span MHz in 1 MHz steps with `CMD_SCAN_CH` (tune + 2 ms capture + per-chain
+RMS in one command), then tunes the strongest bin and re-locks the demod.
+
+### 16.2 All four G3 chains
+
+`ant-survey` probes every single chain (RX0, RX1, ANT2, ANT3) and all six
+2-chain pairs — 10 combinations — and reported **0x09 (RX0 + ANT3)** as the best
+pair at this spot (RMS 14512). The dump engine packs at most two chains into
+the 64-bit word pair, so four simultaneous chains are not possible; the survey
+plus `div03`/`combine03` is the practical "use all four" path.
+
+Field rate at `bw=4`, `host16`, 983 kB window, 5688 MHz:
+
+| Antenna mode | fields/s | `cvbs` |
+|---|---:|---:|
+| single ANT3 (0x08) | 12.5 | 5/8 |
+| `div03` (0x09) | 16.0 | 3/6 |
+| `combine03` (0x09) | 15.3 | 2/6 |
+
+### 16.3 30.72 MSPS (`bw=5`) is decodable in principle, useless in practice
+
+`set-bw` now accepts 5. At `bw=5` the capture window holds 2 ms of signal
+instead of 4 ms, so:
+
+| bw | fields/s | `cvbs` | `signal_db` |
+|---|---:|---:|---:|
+| 4 (15.36 MSPS) | 16.0 | 3/6 | −88 |
+| 5 (30.72 MSPS) | 17.3 | **0/6** | −38 |
+
+The extra fields are spectrum-mode updates; vertical lock never survives the
+gap, so `bw=5` is not usable for video. It does not wedge like `bw=3`, but it
+also does not help.
