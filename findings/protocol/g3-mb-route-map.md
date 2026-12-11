@@ -141,16 +141,26 @@ hop away from `vt_gnd` (sdrs/gfsk/wl_manager).
      chain visible at debug level: `[MB_DIAG] mb_diag_shm_create() failed!` →
      `shmget() failed! key: 0xda000000, size: 4208640, error: Permission
      denied` → RS route-control task exits → `duss_mb_create_client() error:
-     -1001`. The 4.2 MB SysV shm exists (created at boot, 22 attachments,
-     perms 666) — the denial is DJI's custom LSM against processes spawned
-     from adbd's view. Notably, `ps -A` shows **no DJI services at all**
-     (only base Android + `s2_sdr_daemon`) while the `@/duss/mb/<host>`
-     abstract sockets live in `/proc/net/unix` — the service suite appears
-     to run in a PID namespace our adb shell cannot see, which is consistent
-     with the shm/LSM denial. Next step: run duss_shell *inside* the
-     services' namespace (e.g. via the mod framework injecting into a real
-     service, or dji_engpc), or map the LSM rule that separates the
-     adbd-spawned context from service-born ones.
+     -1001`. Root cause isolated with a dedicated prober
+     (`/data/local/tmp/probe_ipc`, NDK build): **every** shmget variant on
+     key `0xDA000000` returns EACCES from the adbd-spawned context, and
+     `connect()` to the live `@/duss/mb/<host>` abstract sockets returns
+     ECONNREFUSED even though `/proc/net/unix` lists them. Combined with:
+     `ps -A` shows **zero DJI services** while load average sits at ~11 —
+     the DJI service suite runs in SELinux domains that DJI's hardened LSM
+     hides from the `u:r:su:s0` context (ps, `/sys/fs/selinux` itself,
+     `setenforce`, domain transitions via `/proc/self/attr/current`, and
+     service SysV shm / unix-socket connects are all denied). The goggles
+     rebooted ~22:19 this evening (uptime 52 min at probe time).
+   - Consequence and path forward: duss_shell cannot work from the adb
+     namespace by configuration alone — the boundary is the LSM, not the
+     config. Escape route: execute inside a *service* domain using the
+     proven service-context code-exec vectors (dji_blackbox
+     `md_upgrade.zip` → `upgrade_script.sh`, or `agent_internal_script_upgrade`
+     → `/data/upgrade/temp.zip`; both run as root inside service-born
+     processes, on the far side of the LSM line). A bridge daemon launched
+     that way could own a `@/duss/mb` socket / attach the shm and proxy
+     duss_shell's requests, or run capture directly.
 
 ## Host-side MI1 still rejected — interpretation update
 
