@@ -172,3 +172,26 @@ ids are the low bytes with a machine byte elsewhere. Capturing *real* pc↔glass
 traffic over MI1 (passive listen while a DJI PC tool talks to the goggles)
 would give the true wire format; that needs a passive listener run, not more
 guessing.
+
+## This unit's boot state (evening 2026-12-11, after 22:19 reboot)
+
+Context for everything above — the unit is not in its healthy steady state:
+
+- Boot reason `persist.sys.boot.reason = reboot,sysmode`; `dji.goggles.mode =
+  released`, `ro.bootmode = normal`, product string `Android NATIVE on E3T`.
+- The repo's own `s2_sdr_daemon` (installed on the goggles by the earlier SDR
+  sessions) ran **on-device, init-respawned, crash-looping in D state**
+  (`usb_start_wait_urb`) — keeping load average at ~11. It died on its own at
+  ~23:13 after the kill attempt; the Sparrow2 die flapped past the host once
+  as `2ca3:1020` and re-enumerated back.
+- After the daemon died the visible process list stayed at 16 base-Android
+  processes with load ~11 — the DJI services keep running hidden (LSM) rather
+  than absent.
+- **Reboot is denied from this context**: `adb reboot` fails, `/system/bin`
+  has no `reboot`, `setprop sys.powerctl` is denied — part of the same LSM
+  wall. Only a physical power cycle (or a vector from inside a service
+  domain) can restart the unit.
+- The RCE/rebuild vectors that need the MI04 composition (ff/43/01, bulk
+  0x04/0x85 — toolya `adb_enable.py`, `exp_blackbox_rce.py`) have no such
+  interface in this boot's USB composition (CDC + ADB + ff/42); the
+  composition depends on boot state and root mode.
