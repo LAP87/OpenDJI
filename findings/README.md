@@ -32,6 +32,7 @@ Status badges: ✅ live-verified on hardware · ⚠️ static RE / host-verified
 | Document | Summary | Status |
 |---|---|---|
 | [`root-and-security/n3-root-and-persistence.md`](root-and-security/n3-root-and-persistence.md) | N3 `fw 0900` `dji_blackbox` `19/31` RCE → `boot-adb.sh` (`u:r:su:s0`), `sys_perf` rotation behavior, host auto-root, `fw 1000` whitelist fix | ✅ |
+| [`root-and-security/n3-permaroot-hunt.md`](root-and-security/n3-permaroot-hunt.md) | Perma-root sweep: `swarm_md_upgrade_task` (`dji_sys`, root, unzips+execs `/blackbox/system/md_upgrade.zip`), `agent_internal_script_upgrade` (`/data/upgrade/temp.zip`), hardcoded FTP creds, no init-service exec from writable paths | ⚠️ static |
 | [`root-and-security/g3-root-and-comparison.md`](root-and-security/g3-root-and-comparison.md) | G3 (`ZV902`, `fw 1400`) session ADB root (`07/60..65`), USB composition switch, shared C5 die, G3-only Iris6/CPLD/input hardware | ✅ |
 | [`root-and-security/selinux-and-injection.md`](root-and-security/selinux-and-injection.md) | `su:s0` vs `dji_services` vs `init` boundaries, two-domain `/vendor` push, `unrd_flush` / `allowx` gating, `dcs_server` live behavior, reflective ELF64 loader | ✅ / ⚠️ |
 | [`root-and-security/bootchain-ab-and-recovery.md`](root-and-security/bootchain-ab-and-recovery.md) | GPT & `mmcblk0boot0/1`, `UNR0` dual-copy KV spec, `dji_update_engine` `unrd` + `MMC_IOC_CMD` slot flip, 9-gate `safe_restore` & BootROM rescue | ✅ / ⚠️ |

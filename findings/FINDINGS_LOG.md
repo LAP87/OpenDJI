@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-11
+
+| Finding | Status | Source |
+|---|---|---|
+| **N3 perma-root hunt answered both open questions:** (1) a file a boot service reads that we can write — **yes, twice**; (2) an init service that runs something writable — **no**. Headline: `swarm_md_upgrade_task` (`dji_sys @ 0x216030`, root) unzips `/blackbox/system/md_upgrade.zip` and executes the extracted `md_upgrade/upgrade_script.sh` as root — no signature check, no whitelist; triggered by the SWARM upgrade-control duss_event (set `0x54`, id `0x30`, action `0x01`). Identical body in all 8 N3 builds and G3 `1400`. Second sink: `agent_internal_script_upgrade` (`dji_agent @ 0x105e10`) extracts `/data/upgrade/temp.zip` (busybox tar) and runs `upgrade.sh`. Plus hardcoded FTP creds in the log-download path (`dji_ftp`/`DJi_dajiang001`). All 29 init rc services exec only `/system` binaries. | ⚠️ static | [n3-permaroot-hunt](root-and-security/n3-permaroot-hunt.md) |
+
 ## 2026-12-10
 
 | Finding | Status | Source |

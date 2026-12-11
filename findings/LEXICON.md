@@ -109,6 +109,8 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 |---|---|---|
 | `/data/local/tmp/odji/` | `odji-mods` runtime dir, `analog.*`, `sdr-canvas.bin`, `menu.cmd`, `DISABLED` | ✅ |
 | `/data/dji/boot-adb.sh` | Boot ADB switch script (`service.adb.root=1`) | ✅ |
+| `/blackbox/system/md_upgrade.zip` | SWARM md-upgrade payload — `dji_sys` unzips to `/blackbox/upgrade/` and root-executes `md_upgrade/upgrade_script.sh` (set `0x54`, id `0x30`) | ⚠️ static |
+| `/data/upgrade/temp.zip` | `dji_agent` internal-upgrade payload — extracted + `upgrade.sh` executed as root | ⚠️ static |
 | `/blackbox/system/sys_perf/{0..3}` | `sys_perf_monitor` tar hook directories | ✅ |
 | `/dev/ttyS1` (`921600`) | Sparrow2 LK interactive `] ` console (boot) / one-way telemetry (runtime) | ✅ |
 | `/dev/gps_dev` | GNSS device node — `dji_sys` opens it via `duss_hal_device_open` (`gnss_enable_loop`); the GPS access path on N3, which has no GPS HAL | ⚠️ |
