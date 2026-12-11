@@ -219,6 +219,44 @@ void fm_cvbs_set_std(fm_cvbs_demod_t *d, cvbs_std_t std)
     fm_cvbs_apply_std(d);
 }
 
+void fm_cvbs_set_gap(fm_cvbs_demod_t *d, uint32_t missing_samples)
+{
+    d->gap_missing_samples = missing_samples;
+}
+
+/* Gap between two capture windows.  If the row is known, keep it: advance the
+ * field line by the number of lines that elapsed and stay placed, so the lines
+ * in this window land on their real rows instead of being staged and dropped.
+ * The H-sync phase still has to re-lock (the sub-line offset is unknown). */
+static void fm_cvbs_gap(fm_cvbs_demod_t *d)
+{
+    uint32_t missing = d->gap_missing_samples;
+    d->gap_missing_samples = 0u;
+    if (missing == 0u || d->line_unplaced) {
+        fm_cvbs_reset_line(d);
+        return;
+    }
+    const int is_pal = (d->detected_std == CVBS_STD_PAL);
+    const int field_len = is_pal ? 312 : 262;
+    float nls = d->nom_line_samples;
+    if (!(nls > 1.0f)) nls = (float)(d->sample_rate_hz ? d->sample_rate_hz : 15360000u) / 15625.0f;
+    int lines = (int)((float)missing / nls + 0.5f);
+    if (lines > 4 * field_len) lines %= field_len;
+    d->cur_line = (d->cur_line + lines) % field_len;
+    d->vsync_cooldown -= lines;
+    if (d->vsync_cooldown < 0) d->vsync_cooldown = 0;
+    d->stage_n       = 0;
+    d->stage_lost    = 0;
+    d->resync        = 1;
+    d->in_sync       = 0;
+    d->sync_run      = 0;
+    d->sync_int      = 0.0f;
+    d->line_len      = 0;
+    d->line_pos      = 0.0f;
+    d->prev_i        = 0;
+    d->prev_q        = 0;
+}
+
 void fm_cvbs_reset_line(fm_cvbs_demod_t *d)
 {
     /* Samples were dropped between capture windows: the line counter no longer tells
@@ -979,7 +1017,7 @@ int fm_cvbs_process_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t c
 /* Shared continuity gate for the push_* wrappers. */
 static void fm_cvbs_push_gap(fm_cvbs_demod_t *d, uint32_t seq)
 {
-    if (!d->seq_valid || seq != d->last_seq + 1u) fm_cvbs_reset_line(d);
+    if (!d->seq_valid || seq != d->last_seq + 1u) fm_cvbs_gap(d);
     d->last_seq = seq;
     d->seq_valid = 1;
 }

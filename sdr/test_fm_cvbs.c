@@ -1017,6 +1017,94 @@ int main(int argc, char **argv)
         free(iq);
     }
 
+    /* Test 20: gap-tolerant flywheel.  Feed 4 ms windows separated by 56 ms of
+     * missing signal (the measured device duty) and compare the reconstructed
+     * field with and without keeping the row across the gap. */
+    {
+        static uint32_t ref_gap[640 * 288];
+        for (int y = 0; y < 288; y++)
+            for (int x = 0; x < 640; x++) {
+                int g = 30 + (((x / 40) + (y / 36)) & 1) * 180;
+                ref_gap[y * 640 + x] = 0xff000000u | ((uint32_t)g << 16) |
+                                       ((uint32_t)g << 8) | (uint32_t)g;
+            }
+        uint32_t nsamp = 0;
+        int16_t *iq = synthesize_pal_fm_iq(ref_gap, 15360000u, 40, 30.0f, 0.0f,
+                                           4000000.0f, 1, &nsamp);
+        const uint32_t win = 15360000u / 250u;         /* 4 ms */
+        const uint32_t gap = 15360000u / 1000u * 57u;  /* 57 ms missing: not a multiple of the 20 ms field, so the slice drifts */
+        double ps[4] = {0.0, 0.0, 0.0, 0.0};
+        double ps_best_field[4] = {0.0, 0.0, 0.0, 0.0};
+        for (int mode = 0; mode < 4; mode++) {
+            fm_cvbs_demod_t d;
+            fm_cvbs_init(&d, 15360000u, 1);
+            fm_cvbs_set_std(&d, CVBS_STD_PAL);
+            uint32_t off = 0, seq = 1;
+            int nwin = 0;
+            if (mode == 2) {
+                /* Control: continuous feed, no gaps at all. */
+                fm_cvbs_push_i16(&d, iq, nsamp, 1);
+                nwin = 1;
+            } else if (mode == 3) {
+                /* Control: same 4 ms chunking, but no missing samples. */
+                while (off + win <= nsamp) {
+                    fm_cvbs_set_gap(&d, 0u);
+                    fm_cvbs_push_i16(&d, iq + off, win, seq++);
+                    off += win;
+                    nwin++;
+                }
+            } else {
+                uint32_t prev_fields = 0;
+                double best_field_ps = 0.0;
+                while (off + win <= nsamp) {
+                    fm_cvbs_set_gap(&d, mode ? gap : 0u);
+                    fm_cvbs_push_i16(&d, iq + off, win, seq++);
+                    off += win + gap;
+                    nwin++;
+                    if (d.frames_completed != prev_fields) {
+                        prev_fields = d.frames_completed;
+                        double p = compute_luma_psnr_h(ref_gap, d.fb, 288);
+                        if (p > best_field_ps) best_field_ps = p;
+                    }
+                }
+                ps_best_field[mode] = best_field_ps;
+            }
+            ps[mode] = compute_luma_psnr_h(ref_gap, d.fb, 288);
+            /* A constant row offset destroys PSNR without losing data, so also
+             * report the best vertical shift and its PSNR. */
+            int best_shift = 0;
+            double best_ps = -1.0;
+            for (int sh = -8; sh <= 8; sh++) {
+                double se = 0.0;
+                int cnt = 0;
+                for (int y = 12; y < 276; y++) {
+                    int ry = y + sh;
+                    if (ry < 0 || ry >= 288) continue;
+                    for (int x = 0; x < 640; x++) {
+                        double a = (double)((d.fb[y * 640 + x] >> 16) & 0xffu);
+                        double b = (double)((ref_gap[ry * 640 + x] >> 16) & 0xffu);
+                        se += (a - b) * (a - b);
+                        cnt++;
+                    }
+                }
+                double mse = cnt ? se / cnt : 1e9;
+                double p = (mse <= 1e-9) ? 99.0 : 10.0 * log10(255.0 * 255.0 / mse);
+                if (p > best_ps) { best_ps = p; best_shift = sh; }
+            }
+            int rows = 0;
+            for (int y = 0; y < 288; y++) if (d.row_written[y]) rows++;
+            printf("TEST20 %-9s: windows=%d fields=%u rows=%d interp=%u psnr=%.2f dB (best field %.2f, best shift %+d -> %.2f)\n",
+                   mode == 2 ? "CONTINUOUS" : mode == 3 ? "CHUNKED" :
+                   mode ? "GAP-AWARE" : "RESET",
+                   nwin, d.frames_completed, rows, d.interp_rows, ps[mode],
+                   ps_best_field[mode], best_shift, best_ps);
+        }
+        /* Informational for now: the gap-aware path is NOT enabled in the
+         * daemon (it keeps the row but the interlaced half-line offset and the
+         * last-field metric still need work).  Print, do not fail. */
+        free(iq);
+    }
+
     if (ppm_out) {
         save_quad_ppm(ppm_out, ref_img, out_25db, out_10db, out_768m);
         printf("Wrote 4-panel visual verification PPM: %s\n", ppm_out);
