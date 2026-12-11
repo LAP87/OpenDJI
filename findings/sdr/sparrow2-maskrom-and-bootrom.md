@@ -129,6 +129,13 @@ not work there.
 - The AP DRAM dump is obtainable now on the N3 and is the only software-only capture
   available on either unit.
 
+## Raw analysis output
+
+The Ghidra run behind the static section is published verbatim in
+[`sparrow2-maskrom-analysis/`](sparrow2-maskrom-analysis/): the function list,
+the string/literal dump with its surrounding C, the decompiled key/AES/efuse
+callees, and one file per decompiled function.
+
 ## Reproduction
 
 ```bash
