@@ -716,23 +716,62 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
 
         int8_t *dst = (int8_t *)g_stream_buf;
         uint32_t out_n = 0;
-        for (uint32_t k = 0; k < max_out * step; k++) {
-            uint32_t w = *(const volatile uint32_t *)(uintptr_t)(ring_base + rd_off + word_off * 4u);
-            int16_t ci = (int16_t)(w & 0xffffu);
-            int16_t cq = (int16_t)(w >> 16);
-            int8_t ph;
-            if (!have_prev) {
-                ph = 0;
-                have_prev = 1;
-            } else {
-                ph = odji_fm_s8_phase((int16_t)pi, (int16_t)pq, ci, cq);
-                if (invert) ph = (int8_t)(-ph);
+        /* The ring is uncached SHARERAM.  One 32-bit read per sample made the
+         * loop latency-bound (~4 MSPS).  Read four samples (32 B) per burst so
+         * the AXI latency is amortised over 4 samples, and keep the wrap check
+         * outside the inner loop.  Phase bytes are identical to the scalar
+         * path: same discriminator state, same order. */
+        uint32_t n_in = max_out * step;
+        uint32_t k = 0;
+        uint32_t dec_cnt = 0;
+        __asm__ volatile("dmb sy\n\t" ::: "memory");
+        while (k < n_in) {
+            uint32_t run = (ring_len - rd_off) >> 3;   /* samples to ring end */
+            uint32_t left = n_in - k;
+            if (run > left) run = left;
+            if (run == 0u) { rd_off = 0u; continue; }
+            uint32_t j = 0;
+            for (; j + 4u <= run; j += 4u) {
+                uint32_t v[8];
+                __builtin_memcpy(v, (const void *)(uintptr_t)(ring_base + rd_off), 32u);
+                for (uint32_t m = 0; m < 4u; m++) {
+                    uint32_t w = v[m * 2u + word_off];
+                    int16_t ci = (int16_t)(w & 0xffffu);
+                    int16_t cq = (int16_t)(w >> 16);
+                    int8_t ph;
+                    if (!have_prev) {
+                        ph = 0;
+                        have_prev = 1;
+                    } else {
+                        ph = odji_fm_s8_phase((int16_t)pi, (int16_t)pq, ci, cq);
+                        if (invert) ph = (int8_t)(-ph);
+                    }
+                    pi = ci;
+                    pq = cq;
+                    if (dec_cnt == 0u) dst[out_n++] = ph;
+                    if (++dec_cnt >= step) dec_cnt = 0u;
+                }
+                rd_off += 32u;
             }
-            pi = ci;
-            pq = cq;
-            if ((k % step) == 0u) dst[out_n++] = ph;
-            rd_off += 8u;
-            if (rd_off >= ring_len) rd_off = 0u;
+            for (; j < run; j++) {
+                uint32_t w = *(const volatile uint32_t *)(uintptr_t)(ring_base + rd_off + word_off * 4u);
+                int16_t ci = (int16_t)(w & 0xffffu);
+                int16_t cq = (int16_t)(w >> 16);
+                int8_t ph;
+                if (!have_prev) {
+                    ph = 0;
+                    have_prev = 1;
+                } else {
+                    ph = odji_fm_s8_phase((int16_t)pi, (int16_t)pq, ci, cq);
+                    if (invert) ph = (int8_t)(-ph);
+                }
+                pi = ci;
+                pq = cq;
+                if (dec_cnt == 0u) dst[out_n++] = ph;
+                if (++dec_cnt >= step) dec_cnt = 0u;
+                rd_off += 8u;
+            }
+            k += run;
         }
         if (usb_send_all(dev, g_stream_buf, out_n) < 0) break;
         out_sent += out_n;
