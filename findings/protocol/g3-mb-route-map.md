@@ -95,33 +95,46 @@ hop away from `vt_gnd` (sdrs/gfsk/wl_manager).
    LD_PRELOAD=/data/local/tmp/flock_redirect.so duss_shell …
    ```
    With it, `lock_client`/`unlock_client` succeed — no more Permission denied.
-3. **`rmlsync` channel attr — ROOT-CAUSED, fix pending.** The chain, reversed
-   in `libduml_frwk.so` (r2, pulled copy):
-   - `duss_event_create_client` → `duss_event_module_link_info_push_*` →
-     `duss_mb_channel_get_rmlsync_channel` (`0x87268`) → returns `-1001`
-     ("channel attr has not been inited yet") because the channel-attr global
-     is only filled by `duss_mb_load_channel_attr` (`0x845d8`, a.k.a.
-     `duss_mb_load_firewall_filter` in its log context), called from
-     `duss_sketch_initialize`.
-   - The loader reads **`/data/duml_filter/duml_filter.cfg`** — which does
-     **not exist** on this G3. No binary under `/system`/`/vendor` references
-     the path; it is runtime-provisioned (factory/engpc or another machine).
-   - Format (from the disassembly): 20-byte header with **u16 body length at
-     offset `0x12`**, then the body: **u32 CRC32** (via `duss_dv_gen_crc32`)
-     stored at body[0] over `body[4..body_len]`, followed by records parsed
-     into **426-byte (`0x1aa`) entries**; a group count at `body[0]`... 
-     reads overlap the CRC word, so the generator constrains the CRC's low
-     byte — the exact layout needs the rest of the 10 KB function reversed
-     before anything is written.
-   - **Do not blind-write this file**: real services read the same path at
-     boot, and a malformed filter could break MB attr loading for them.
-     Safe validation loop: craft the file, then run `duml_googletest` — its
-     own `duss_sketch_initialize` prints the same rmlsync warning today, so
-     the warning disappearing proves the file well-formed *before* the next
-   - Corroboration: `duml_googletest` (run live with the flock stub) prints
-     the identical `rmlsync` warning and still reports `duss_sketch_initialize
-     successfully!` — the attr load is tolerated at sketch level; only the
-     event client (what duss_shell needs) hard-fails on it.
+3. **`rmlsync` channel attr — schema derived, loader patched, event client still `-1001`.**
+   Full chain from the Ghidra decompilation of `duss_mb_load_channel_attr`
+   (the firewall part is a *separate*, optional step — its absence only logs
+   `get firewall channel filter fail` and init continues):
+   - The rmlsync attr comes from **dji.json → top-level `mb_channel`** — which
+     the stock G3 dji.json **lacks entirely** (hence the warning in every
+     process, googletest included). Schema:
+     ```json
+     "mb_channel": {
+       "rml_sync_channel": [            // 1–5 entries, each an object
+         { "name": "rml_local",         // string, any
+           "channel": "local",          // duss_parse_channel_id name table:
+                                        // local=0 ip=1 wl=2 uart=3 i2c=4 spi=5
+                                        // can=6 adb=7 hpi=8 usb=9 iap2=10
+                                        // icc=11 netlink=12 bulk=13 …
+                                        // id & 0xfe must be ≤ 0x11
+           "attr": { "rml_sync": {
+             "host_id": "0x1c01",       // hex STRING (strtol 16) — "ap host"
+             "enable_topo_sync": 0,     // NUMBER (cJSON type 8), boolean fails
+             "edge_trigger": 0 } } }    // optional number
+       ],
+       "channel_list": [                // common attr, same file
+         { "name": "local", "channel": "local", "attr": {} }
+       ]
+     }
+     ```
+   - Since `/system` is read-only, `flock_redirect.c` now also rewrites
+     `/system/etc/dji.json` → `/data/local/tmp/dji.json`; a copy of dji.json
+     with the `mb_channel` section above (plus `log.default_level: "debug"`)
+     is pushed there. Live result: `rml sync channel number: 1` +
+     `rmlsync attr load ap host 0x1c01` — **the attr loads**; tried ap_host
+     0x1c00/0x1c01/0x1e07, all load, none changes the outcome.
+   - `duss_event_create_client` still returns `-1001` (duss internal error)
+     with no further log — the failure is *below* the attr check, somewhere in
+     `duss_event_create_client_with_attribution` (0x109c38) / its tm/msgq
+     setup, and only level-0/1 logs surface at the shell's default log level.
+     Next step: decompile `duss_shell` itself for its exact init sequence
+     (which cmd_set table and attribution it passes — `0xef` is the default
+     in the wrapper), or raise the log level through the json `log` section
+     per-module (module `event`/`mb` to level 3+) and re-run.
 
 ## Host-side MI1 still rejected — interpretation update
 

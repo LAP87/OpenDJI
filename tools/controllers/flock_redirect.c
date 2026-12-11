@@ -45,7 +45,14 @@ static unsigned slen(const char *s) {
     return n;
 }
 
-/* /tmp/foo -> /data/local/tmp/foo ; leaves every other path untouched. */
+/* Two rewrites, both for the G3 MB debug tools run from an adb root shell:
+ * 1. /tmp/foo       -> /data/local/tmp/foo   (the hardened kernel denies su
+ *      every write to /tmp; duss_shell's lock_client needs its flock there)
+ * 2. /system/etc/dji.json -> /data/local/tmp/dji.json
+ *      (read-only rootfs; a patched copy carrying the mb_channel section the
+ *      stock G3 dji.json lacks lets duss_event_create_client initialise its
+ *      rmlsync channel attr) */
+/* returns 1 when `in` was rewritten into `out` */
 static int rewrite_tmp(const char *in, char *out, unsigned outsz) {
     static const char prefix[] = "/tmp/";
     static const char newbase[] = "/data/local/tmp/";
@@ -73,6 +80,15 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
         mode = va_arg(ap, int);
         va_end(ap);
     }
+    static const char djijson[] = "/system/etc/dji.json";
+    static const char djijson_new[] = "/data/local/tmp/dji.json";
+    if (pathname) {
+        unsigned i;
+        for (i = 0; i < sizeof(djijson); i++)
+            if (pathname[i] != djijson[i]) break;
+        if (i == sizeof(djijson))
+            return (int)sys_openat(dirfd, djijson_new, flags, mode);
+    }
     char buf[256];
     if (pathname && rewrite_tmp(pathname, buf, sizeof(buf)))
         return (int)sys_openat(dirfd, buf, flags, mode);
@@ -86,6 +102,15 @@ int open(const char *pathname, int flags, ...) {
         va_start(ap, flags);
         mode = va_arg(ap, int);
         va_end(ap);
+    }
+    static const char djijson[] = "/system/etc/dji.json";
+    static const char djijson_new[] = "/data/local/tmp/dji.json";
+    if (pathname) {
+        unsigned i;
+        for (i = 0; i < sizeof(djijson); i++)
+            if (pathname[i] != djijson[i]) break;
+        if (i == sizeof(djijson))
+            return (int)sys_openat(AT_FDCWD, djijson_new, flags, mode);
     }
     char buf[256];
     if (pathname && rewrite_tmp(pathname, buf, sizeof(buf)))
