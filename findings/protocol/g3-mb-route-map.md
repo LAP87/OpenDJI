@@ -76,7 +76,7 @@ This replaces the N3 map (`glass 0x1c`, `sys 0x3c`, `hdvt_gnd 0x0e`, `sdrs 0x8e`
 RC-N3/Motion 3 traffic surfaces as MB messages to/from host `0x60`, one DUML
 hop away from `vt_gnd` (sdrs/gfsk/wl_manager).
 
-## duss_shell: two of three locks opened
+## duss_shell: two of three locks opened — and the third root-caused
 
 1. **Route table / service-role check — OPEN.** Real pairs from the map pass
    `duss_mb_create_route_table` (`test/diag` → self host `0x1e07` confirmed in
@@ -95,14 +95,33 @@ hop away from `vt_gnd` (sdrs/gfsk/wl_manager).
    LD_PRELOAD=/data/local/tmp/flock_redirect.so duss_shell …
    ```
    With it, `lock_client`/`unlock_client` succeed — no more Permission denied.
-3. **`rmlsync` channel attr — STILL CLOSED.** Init now reaches
-   `duss_event_create_client` and dies with
-   `Can't get mb_channel, the rmlsync channel attr is not enabled` →
-   `-1001`. The attr is not in dji.json or process.json; it must be
-   established by the event-framework client handshake itself. Next step:
-   reverse `duss_event_create_client` in `libduml_frwk.so` (pulled to
-   `/tmp/g3pull/` this pass) to see what enables the attr, or run the real
-   `duml_googletest` flow as reference.
+3. **`rmlsync` channel attr — ROOT-CAUSED, fix pending.** The chain, reversed
+   in `libduml_frwk.so` (r2, pulled copy):
+   - `duss_event_create_client` → `duss_event_module_link_info_push_*` →
+     `duss_mb_channel_get_rmlsync_channel` (`0x87268`) → returns `-1001`
+     ("channel attr has not been inited yet") because the channel-attr global
+     is only filled by `duss_mb_load_channel_attr` (`0x845d8`, a.k.a.
+     `duss_mb_load_firewall_filter` in its log context), called from
+     `duss_sketch_initialize`.
+   - The loader reads **`/data/duml_filter/duml_filter.cfg`** — which does
+     **not exist** on this G3. No binary under `/system`/`/vendor` references
+     the path; it is runtime-provisioned (factory/engpc or another machine).
+   - Format (from the disassembly): 20-byte header with **u16 body length at
+     offset `0x12`**, then the body: **u32 CRC32** (via `duss_dv_gen_crc32`)
+     stored at body[0] over `body[4..body_len]`, followed by records parsed
+     into **426-byte (`0x1aa`) entries**; a group count at `body[0]`... 
+     reads overlap the CRC word, so the generator constrains the CRC's low
+     byte — the exact layout needs the rest of the 10 KB function reversed
+     before anything is written.
+   - **Do not blind-write this file**: real services read the same path at
+     boot, and a malformed filter could break MB attr loading for them.
+     Safe validation loop: craft the file, then run `duml_googletest` — its
+     own `duss_sketch_initialize` prints the same rmlsync warning today, so
+     the warning disappearing proves the file well-formed *before* the next
+   - Corroboration: `duml_googletest` (run live with the flock stub) prints
+     the identical `rmlsync` warning and still reports `duss_sketch_initialize
+     successfully!` — the attr load is tolerated at sketch level; only the
+     event client (what duss_shell needs) hard-fails on it.
 
 ## Host-side MI1 still rejected — interpretation update
 
