@@ -2258,7 +2258,7 @@ int c_main(int argc, char **argv)
                                                 (u32)((now_us() - t_start) / 1000000ULL));
                         } else if (starts_with(line, "set-bw ")) {
                             u32 v = (u32)parse_dec(line + 7);
-                            if (v == 3u || v == 4u) {
+                            if (v == 3u || v == 4u || v == 5u) {
                                 g_bw_code = v;
                                 if (v == 3u) g_phase_decim = 0;   /* mutually exclusive */
                                 g_demod_inited = 0;
@@ -2318,6 +2318,48 @@ int c_main(int argc, char **argv)
                                 write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
                                                     (u32)((now_us() - t_start) / 1000000ULL));
                             }
+                        } else if (starts_with(line, "center")) {
+                            /* The goggles' LO and the VTX channel tables disagree
+                             * by a few MHz (R2 read -57 dBm at 5690, -74 at the
+                             * labelled 5695), which costs ~20 dB.  Fine-scan
+                             * +-span MHz in 1 MHz steps and lock the best bin. */
+                            u32 span = 6u;
+                            const char *a = line + 6;
+                            while (*a == ' ') a++;
+                            if (*a >= '0' && *a <= '9') span = (u32)parse_dec(a);
+                            if (span > 20u) span = 20u;
+                            u32 best_f = cur_freq, best_rms = 0u;
+                            for (s32 d = -(s32)span; d <= (s32)span; d++) {
+                                s32 f = (s32)cur_freq + d;
+                                if (f < 5000) continue;
+                                u32 nf = mhz_to_nf((u32)f);
+                                if (nf == 0u) continue;
+                                u32 res[8] = {0};
+                                if (s2_cmd(fd, CMD_SCAN_CH, nf, 0x0003c000u, 0, 0,
+                                           &rsp, res, sizeof(res), 4000) != 0) continue;
+                                if (rsp.status != 0u) continue;
+                                u32 r2 = res[4] / 10u;
+                                u32 r3 = res[6] / 10u;
+                                u32 r = (r3 > r2) ? r3 : r2;
+                                if (r > best_rms) { best_rms = r; best_f = (u32)f; }
+                            }
+                            if (best_rms > 0u && best_f != cur_freq) {
+                                cur_freq = best_f;
+                                u32 nf = mhz_to_nf(cur_freq);
+                                if (nf != 0u) {
+                                    u32 tres[2] = {0};
+                                    s2_cmd(fd, CMD_TUNE_5G, nf, 0, 0, 0, &rsp, tres,
+                                           sizeof(tres), 3000);
+                                }
+                                g_demod.seq_valid = 0;
+                                g_video_sticky = 0;
+                                g_video_live = 0;
+                            }
+                            if (best_rms > 0u) cur_dbm = phase_rms_to_dbm(best_rms);
+                            render_canvas(cur_mode ? 1u : 2u, cur_freq, BAND_NAMES[cur_band], cur_ch,
+                                          cur_dbm, (u32)g_ant_mode, hsync, ++frames, 0);
+                            write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
+                                                (u32)((now_us() - t_start) / 1000000ULL));
                         } else if (starts_with(line, "ant-scan")) {
                             u32 aw = 0u, ar = 0u;
                             g_ant_auto_mask = ant_scan(fd, cur_freq, &aw, &ar);
