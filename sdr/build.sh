@@ -2,6 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# Scratch directory for host-suite binaries and the offline dumps.  Defaults to
+# /tmp; override with ODJI_BUILD_TMP when /tmp is a small tmpfs (the offline I/Q
+# dumps are several MB each and a full /tmp makes the suite fail for reasons that
+# have nothing to do with the code).
+BUILD_TMP="${ODJI_BUILD_TMP:-/tmp}"
+mkdir -p "$BUILD_TMP"
+
 # ODJI_FAST_MATH=1 adds -ffast-math to the E3T daemon and the host suite.
 # Measured ~15-20% on the demod with PSNR unchanged; off by default so the
 # shipped binary keeps strict IEEE semantics unless the operator opts in.
@@ -89,92 +96,92 @@ if command -v clang >/dev/null 2>&1; then
         echo "Built s2_sdr_daemon ($(stat -c%s s2_sdr_daemon) bytes)"
     fi
     if [ -f fm_cvbs_demod.c ]; then
-        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $MATH_FLAG $PGO_FLAG -ffreestanding -fno-builtin -c fm_cvbs_demod.c -o /tmp/fm_cvbs_demod_aarch64.o
-        echo "Verified aarch64 cross-compile of fm_cvbs_demod.c ($(stat -c%s /tmp/fm_cvbs_demod_aarch64.o) bytes)"
-        rm -f /tmp/fm_cvbs_demod_aarch64.o
+        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $MATH_FLAG $PGO_FLAG -ffreestanding -fno-builtin -c fm_cvbs_demod.c -o "$BUILD_TMP"/fm_cvbs_demod_aarch64.o
+        echo "Verified aarch64 cross-compile of fm_cvbs_demod.c ($(stat -c%s "$BUILD_TMP"/fm_cvbs_demod_aarch64.o) bytes)"
+        rm -f "$BUILD_TMP"/fm_cvbs_demod_aarch64.o
     fi
 fi
 
 if [ -f fm_cvbs_demod.c ] && [ -f test_fm_cvbs.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O3 $MATH_FLAG -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c test_fm_cvbs.c -lm -o /tmp/test_fm_cvbs_build
-    /tmp/test_fm_cvbs_build
-    rm -f /tmp/test_fm_cvbs_build
+    gcc -O3 $MATH_FLAG -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c test_fm_cvbs.c -lm -o "$BUILD_TMP"/test_fm_cvbs_build
+    "$BUILD_TMP"/test_fm_cvbs_build
+    rm -f "$BUILD_TMP"/test_fm_cvbs_build
 fi
 
 if [ -f analog_routes.c ] && [ -f test_analog_routes.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O2 -Wall -Wextra analog_routes.c test_analog_routes.c -o /tmp/test_analog_routes_build
-    /tmp/test_analog_routes_build
-    rm -f /tmp/test_analog_routes_build
+    gcc -O2 -Wall -Wextra analog_routes.c test_analog_routes.c -o "$BUILD_TMP"/test_analog_routes_build
+    "$BUILD_TMP"/test_analog_routes_build
+    rm -f "$BUILD_TMP"/test_analog_routes_build
 fi
 
 if [ -f video_state.h ] && [ -f test_video_state.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O2 -Wall -Wextra test_video_state.c -o /tmp/test_video_state_build
-    /tmp/test_video_state_build
-    rm -f /tmp/test_video_state_build
+    gcc -O2 -Wall -Wextra test_video_state.c -o "$BUILD_TMP"/test_video_state_build
+    "$BUILD_TMP"/test_video_state_build
+    rm -f "$BUILD_TMP"/test_video_state_build
 fi
 
 if [ -f search_hold_proto.h ] && [ -f test_search_hold.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O2 -Wall -Wextra test_search_hold.c -o /tmp/test_search_hold_build
-    /tmp/test_search_hold_build
-    rm -f /tmp/test_search_hold_build
+    gcc -O2 -Wall -Wextra test_search_hold.c -o "$BUILD_TMP"/test_search_hold_build
+    "$BUILD_TMP"/test_search_hold_build
+    rm -f "$BUILD_TMP"/test_search_hold_build
 fi
 
 if [ -f fm_s8_ap.h ] && [ -f test_fm_s8_ap.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O2 -Wall -Wextra test_fm_s8_ap.c -lm -o /tmp/test_fm_s8_ap_build
-    /tmp/test_fm_s8_ap_build
-    rm -f /tmp/test_fm_s8_ap_build
+    gcc -O2 -Wall -Wextra test_fm_s8_ap.c -lm -o "$BUILD_TMP"/test_fm_s8_ap_build
+    "$BUILD_TMP"/test_fm_s8_ap_build
+    rm -f "$BUILD_TMP"/test_fm_s8_ap_build
 fi
 
 # M7 on-die FM front-end POC (poc-backlog.md 1.1): host test, then a
 # Cortex-M7 cross-compile size check (both float ABIs) for the die budget.
 if [ -f fm_fe_m7.c ] && [ -f test_fm_fe_m7.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O2 -Wall -Wextra fm_fe_m7.c test_fm_fe_m7.c -lm -o /tmp/test_fm_fe_m7_build
-    /tmp/test_fm_fe_m7_build
-    rm -f /tmp/test_fm_fe_m7_build
+    gcc -O2 -Wall -Wextra fm_fe_m7.c test_fm_fe_m7.c -lm -o "$BUILD_TMP"/test_fm_fe_m7_build
+    "$BUILD_TMP"/test_fm_fe_m7_build
+    rm -f "$BUILD_TMP"/test_fm_fe_m7_build
 fi
 # Shared-memory canvas seqlock under real SMP concurrency (POC 1.6).
 if [ -f canvas_shm.h ] && [ -f test_canvas_shm_race.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O2 -Wall -Wextra -I. test_canvas_shm_race.c -o /tmp/test_canvas_race_build
-    timeout 120 /tmp/test_canvas_race_build
-    rm -f /tmp/test_canvas_race_build
+    gcc -O2 -Wall -Wextra -I. test_canvas_shm_race.c -o "$BUILD_TMP"/test_canvas_race_build
+    timeout 120 "$BUILD_TMP"/test_canvas_race_build
+    rm -f "$BUILD_TMP"/test_canvas_race_build
 fi
 
 if [ -f fm_fe_m7.c ] && command -v arm-none-eabi-gcc >/dev/null 2>&1; then
-    arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -Wall -Wextra -c fm_fe_m7.c -o /tmp/fm_fe_m7_sf.o
-    arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-sp-d16 -Os -ffreestanding -fno-builtin -Wall -Wextra -c fm_fe_m7.c -o /tmp/fm_fe_m7_hf.o
-    arm-none-eabi-size /tmp/fm_fe_m7_sf.o /tmp/fm_fe_m7_hf.o | tail -3
+    arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -Wall -Wextra -c fm_fe_m7.c -o "$BUILD_TMP"/fm_fe_m7_sf.o
+    arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -mfloat-abi=hard -mfpu=fpv5-sp-d16 -Os -ffreestanding -fno-builtin -Wall -Wextra -c fm_fe_m7.c -o "$BUILD_TMP"/fm_fe_m7_hf.o
+    arm-none-eabi-size "$BUILD_TMP"/fm_fe_m7_sf.o "$BUILD_TMP"/fm_fe_m7_hf.o | tail -3
     echo "Verified Cortex-M7 cross-compile of fm_fe_m7.c (soft+hard float)"
-    rm -f /tmp/fm_fe_m7_sf.o /tmp/fm_fe_m7_hf.o
+    rm -f "$BUILD_TMP"/fm_fe_m7_sf.o "$BUILD_TMP"/fm_fe_m7_hf.o
 fi
 
 # Circular DMA snapshot: two-segment read must be bit-identical to rotating.
 if [ -f iq_wrap.h ] && [ -f test_iq_wrap.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O3 -Wall -Wextra -I. test_iq_wrap.c -o /tmp/test_iq_wrap_build
-    /tmp/test_iq_wrap_build
-    rm -f /tmp/test_iq_wrap_build
+    gcc -O3 -Wall -Wextra -I. test_iq_wrap.c -o "$BUILD_TMP"/test_iq_wrap_build
+    "$BUILD_TMP"/test_iq_wrap_build
+    rm -f "$BUILD_TMP"/test_iq_wrap_build
 fi
 
 # fast_atan2f / fast_recip accuracy (the hardware divide was replaced).
 if [ -f fm_cvbs_demod.c ] && [ -f test_fast_math.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O2 -Wall -Wextra -I. test_fast_math.c -lm -o /tmp/test_fast_math_build
-    /tmp/test_fast_math_build
-    rm -f /tmp/test_fast_math_build
+    gcc -O2 -Wall -Wextra -I. test_fast_math.c -lm -o "$BUILD_TMP"/test_fast_math_build
+    "$BUILD_TMP"/test_fast_math_build
+    rm -f "$BUILD_TMP"/test_fast_math_build
 fi
 
 if [ -f analog_offline.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O2 -Wall -Wextra analog_offline.c fm_cvbs_demod.c analog_routes.c -lm -o /tmp/analog_offline_build
-    gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c test_fm_cvbs.c -lm -o /tmp/test_fm_cvbs_dump
-    ODJI_DUMP_PHASE=/tmp/odji_phase.bin /tmp/test_fm_cvbs_dump >/dev/null
-    /tmp/analog_offline_build ap8 /tmp/odji_phase.bin /tmp/odji_phase.ppm >/dev/null
-    ODJI_DUMP_IQ16=/tmp/odji_iq16.bin /tmp/test_fm_cvbs_dump >/dev/null
-    /tmp/analog_offline_build host16 /tmp/odji_iq16.bin /tmp/odji_iq16.ppm 15360000 0 >/dev/null
-    if [ -s /tmp/odji_phase.ppm ] && [ -s /tmp/odji_iq16.ppm ]; then
-        echo "analog_offline ap8/host16 smoke: OK ($(stat -c%s /tmp/odji_phase.ppm) / $(stat -c%s /tmp/odji_iq16.ppm) B PPM)"
+    gcc -O2 -Wall -Wextra analog_offline.c fm_cvbs_demod.c analog_routes.c -lm -o "$BUILD_TMP"/analog_offline_build
+    gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c test_fm_cvbs.c -lm -o "$BUILD_TMP"/test_fm_cvbs_dump
+    ODJI_DUMP_PHASE="$BUILD_TMP"/odji_phase.bin "$BUILD_TMP"/test_fm_cvbs_dump >/dev/null
+    "$BUILD_TMP"/analog_offline_build ap8 "$BUILD_TMP"/odji_phase.bin "$BUILD_TMP"/odji_phase.ppm >/dev/null
+    ODJI_DUMP_IQ16="$BUILD_TMP"/odji_iq16.bin "$BUILD_TMP"/test_fm_cvbs_dump >/dev/null
+    "$BUILD_TMP"/analog_offline_build host16 "$BUILD_TMP"/odji_iq16.bin "$BUILD_TMP"/odji_iq16.ppm 15360000 0 >/dev/null
+    if [ -s "$BUILD_TMP"/odji_phase.ppm ] && [ -s "$BUILD_TMP"/odji_iq16.ppm ]; then
+        echo "analog_offline ap8/host16 smoke: OK ($(stat -c%s "$BUILD_TMP"/odji_phase.ppm) / $(stat -c%s "$BUILD_TMP"/odji_iq16.ppm) B PPM)"
     else
         echo "analog_offline smoke: FAIL" >&2
         exit 1
     fi
-    rm -f /tmp/test_fm_cvbs_dump /tmp/odji_phase.bin /tmp/odji_phase.ppm /tmp/odji_iq16.bin /tmp/odji_iq16.ppm
+    rm -f "$BUILD_TMP"/test_fm_cvbs_dump "$BUILD_TMP"/odji_phase.bin "$BUILD_TMP"/odji_phase.ppm "$BUILD_TMP"/odji_iq16.bin "$BUILD_TMP"/odji_iq16.ppm
 fi
 
 if [ -f die-usb/build.sh ] && command -v clang >/dev/null 2>&1; then
