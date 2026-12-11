@@ -868,9 +868,10 @@ int c_main(int argc, char **argv)
             u32 samples;
             u32 iterations;
             u32 cycles;
+            u32 tick_ms;
             u32 sync_edges;
             u32 last_cvbs;
-        } rep = {0u, 0u, 0u, 0u, 0u};
+        } rep = {0u, 0u, 0u, 0u, 0u, 0u};
         if (send_cmd_hdr(fd, CMD_FM_FE_BENCH, iters, nsamp, 0, 0, &rsp, 10000) != 0 ||
             bulk_read_exact(fd, (u8 *)&rep, rsp.len, 5000) != 0) { rc = 1; goto out; }
         u32 total_samples = rep.samples * rep.iterations;
@@ -880,6 +881,9 @@ int c_main(int argc, char **argv)
         out_str("FM_FE_BENCH samples="); out_u64(rep.samples);
         out_str(" iters="); out_u64(rep.iterations);
         out_str(" cycles="); out_u64(cyc);
+        out_str(" tick_ms="); out_u64(rep.tick_ms);
+        u32 clk_mhz = rep.tick_ms ? (u32)((u64)cyc / (u64)rep.tick_ms / 1000u) : 0u;
+        out_str(" -> AP core clock ~"); out_u64(clk_mhz); out_str(" MHz\n");
         out_str(" sync_edges="); out_u64(rep.sync_edges);
         out_str(" last_cvbs="); out_hex32((u32)rep.last_cvbs);
         out_str("\n");

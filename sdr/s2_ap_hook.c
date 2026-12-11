@@ -1054,6 +1054,8 @@ static void odji_sdr_task(void *arg)
             REG32(0xe000edfcu) |= (1u << 24);       /* DEMCR: TRCENA */
             REG32(0xe0001000u) |= 1u;               /* DWT_CTRL: CYCCNTENA */
 
+            uint32_t t0 = XTASK_GET_TICK();
+
             fm_fe_m7_t fe;
             fe.sample_rate_hz = 15360000u;
             fe.dev_hz         = 4000000u;
@@ -1067,17 +1069,20 @@ static void odji_sdr_task(void *arg)
                 fm_fe_m7_run(&fe, src, nsamp, NULL, NULL);
             }
             uint32_t c1 = REG32(0xe0001004u);
+            uint32_t t1 = XTASK_GET_TICK();
 
             struct {
                 uint32_t samples;
                 uint32_t iterations;
                 uint32_t cycles;
+                uint32_t tick_ms;     /* cycles/tick_ms = AP core clock */
                 uint32_t sync_edges;
                 int32_t  last_cvbs;   /* final LPF state, sanity */
             } rep;
             rep.samples    = nsamp;
             rep.iterations = iters;
             rep.cycles     = c1 - c0;
+            rep.tick_ms    = (t1 > t0) ? (t1 - t0) : 1u;
             rep.sync_edges = fe.sync_edges;
             rep.last_cvbs  = fe.lpf_y;
             send_rsp(opened, CMD_FM_FE_BENCH, 0u, &rep, sizeof(rep));
