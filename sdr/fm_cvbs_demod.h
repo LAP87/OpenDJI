@@ -177,6 +177,11 @@ typedef struct {
     float    est_snr_db;
     uint32_t last_seq;         /* continuous-intake sequence */
     int      seq_valid;
+    /* Samples that elapsed between two capture windows (wall-clock, converted
+     * by the caller).  A gap keeps the row known: the field phase advances by
+     * gap_samples / nom_line_samples, so a 4 ms window can be placed without
+     * waiting for a V-sync. */
+    uint32_t gap_missing_samples;
 } fm_cvbs_demod_t;
 
 /* Initialize demodulator state for a given sample rate (e.g. 15360000 or 7680000). */
@@ -206,6 +211,9 @@ int fm_cvbs_process_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t c
 /* Continuous intake: arbitrary-length chunks.  seq must increase by one for
  * contiguous data; any other value declares a gap and re-locks the PLL.  The
  * first call after init (seq_valid == 0) also re-locks. */
+/* Declare how many signal samples were lost since the previous window.  Call
+ * immediately before a push whose seq breaks contiguity.  0 = plain reset. */
+void fm_cvbs_set_gap(fm_cvbs_demod_t *d, uint32_t missing_samples);
 int fm_cvbs_push_i16(fm_cvbs_demod_t *d, const int16_t *iq, uint32_t count, uint32_t seq);
 int fm_cvbs_push_i8(fm_cvbs_demod_t *d, const int8_t *iq, uint32_t count, uint32_t seq);
 int fm_cvbs_push_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t count, uint32_t seq);
