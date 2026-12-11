@@ -1,6 +1,8 @@
 # ZV900 (Goggles 2) Recon — Public Root Vector
 
-**Status: ⚠️ static / source-analysis only (no hardware in this repo yet).**
+**Status: ✅ live on the bench ZV900 (2026-12-10): device identified, vector executed,
+marker planted — reboot to root ADB pending.** Static analysis came first (below), then
+the bench day confirmed it (§2b).
 Everything below is verified against the public GxVRX source (`Twotoz/GxVRX`, MIT-free
 to *read*; their tooling is a WebUSB browser app) — mapped onto our DUML client so the
 ZV900 track can start the moment a Goggles 2 lands on the bench.
@@ -31,6 +33,24 @@ ZV900 track can start the moment a Goggles 2 lands on the bench.
 Frame format is standard DUML: sender/receiver/sequence, CRC-8 over the first 3 bytes,
 CRC-16 over the body (`duml.js`), and periodic unsolicited telemetry frames `00:81`
 and `09:43` that must be ignored while waiting for replies.
+
+## 2b. Bench result (2026-12-10, our unit)
+
+- **Identity:** DUML version sweep over `2ca3:0020` stock PC mode: `0xbc`/`0x3c` reply
+  **"zv900 gl Ver.05"**, `0x1c` "WM150 GL" — this unit is **Goggles 2 (ZV900), fw Ver.05
+  = V01.05 = build 10.00.70.96, the affected build**. The default SSID is
+  `DJI-ZV900-0A08`.
+- **getSsid (07/07) works from our client** (`tools/duml`); reply payload is
+  `\x00\x0e` + name.
+- **Injection executed:** `tools/root/zv900_ssid_root.py` ran the full sequence
+  (read → touch marker → sync → restore → verify); the SSID restored byte-exact.
+  No flash writes.
+- **Session-root scan negative on this build:** the Toolya-style `0x07/0x60..0x6F`
+  scan (payload `[0x01]`) produced ACKs only — no disconnect, no ADB. The ZV900 path
+  is the marker file + reboot, not the session command.
+- **Next:** power-cycle the goggles (physical), then ADB should enumerate rooted
+  (GxVRX's diagnostic PID `2ca3:0021`); then identity XML, partition map, radio-die
+  family dump (Sparrow2 generation or newer), and the LK methodology port.
 
 ## 3. Mapping to this repository
 
