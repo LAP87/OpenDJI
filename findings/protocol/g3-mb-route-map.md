@@ -162,6 +162,36 @@ hop away from `vt_gnd` (sdrs/gfsk/wl_manager).
      that way could own a `@/duss/mb` socket / attach the shm and proxy
      duss_shell's requests, or run capture directly.
 
+## On-device disk logs — the hidden services' output is readable
+
+While the LSM hides the service *processes*, it does not hide their **disk
+logs** under `/blackbox/system/` (all readable over adb):
+
+| file | tag(s) | content |
+|---|---|---|
+| `system.log` (26 MB, live) | DUSS48/6C/6F/70/73/… | every service: blackbox, pigeon→wlm reporter, gfsk_agent, HdvtManager, wl_mgr |
+| `upgrade.log` (live) | DUSS63 | the upgrade center's full compatible-check cycle |
+| `df00/dfall00.log`, `kmsg.log`, `lk_log_*.log` | kernel + bootloader | die/USB events incl. the uevent stream |
+| `/blackbox/flight0108/sdrs/S2Whole-*.log`, `diag/*.log` | SDR die | **the Sparrow2 die is alive inside the goggles and logging** |
+
+Three live facts from the logs (23:02–23:21):
+
+- `DUSS63 upgrade_device_register: "log_timeout: register to (null)
+  successful, register to app & pc failed..."` every 20 s — the upgrade
+  center waits for a mobile-app/PC client to register. That client channel
+  (MB hosts `0x20`/`0xa0`) is our trigger path for the upgrade-sink vectors —
+  reachable only from across the LSM line or via a real DJI host tool.
+- `DUSS6F gfsk_agent: gfsk_link_mgr_query_peer_rc_info` every 1 s — the RC
+  peer polling is **armed and waiting**; when RC-N3/Motion 3 powers on, its
+  link events land in `system.log` (watch with `tools/controllers/rc_watch.sh`).
+- `DUSS6C report_pigeon_state_2_wlm: state = 0` every 1 s — "pigeon" is the
+  motion-controller state reporter on the goggles side; state 0 = no
+  controller. The pid behind it (10337) is also the SysV shm creator — a
+  hidden service that respawns (churn 10337→13251).
+
+`tools/controllers/rc_watch.sh` tails both logs for RC/pigeon/pairing events
+into `/data/local/tmp/rc_events.log` for the bench pass.
+
 ## Host-side MI1 still rejected — interpretation update
 
 `get_version` from source `0xa0`/`0xa1` to all glass roles still answers
