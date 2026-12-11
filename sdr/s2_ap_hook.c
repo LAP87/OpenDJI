@@ -115,6 +115,19 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_SET_GAIN         18u  /* a0=0:stock/1..63:gain dB, a1=0:stock DC/1:slow DC */
 #define CMD_FM_FE_BENCH      64u  /* a0=iters, a1=samples: run fm_fe_m7 over the live I/Q buffer, report DWT cycles (poc-backlog 1.2) */
 
+/* USB transfer chunk, bytes.
+ *
+ * The stock value (64 KiB) is what every earlier measurement in
+ * findings/sdr/ was taken with.  It is a *choice*, not a hardware limit:
+ * the DWC3 TRB length field is 24 bits, so a single TRB can describe 16 MiB.
+ * If the 25 MB/s wall is a fixed per-transfer cost, raising this is the
+ * single biggest lever available from our own code (see
+ * findings/sdr/m7-usb-throughput.md).  Override at build time with
+ * -DODJI_USB_XFER_CHUNK=1048576 for the chunk sweep. */
+#ifndef ODJI_USB_XFER_CHUNK
+#define ODJI_USB_XFER_CHUNK 65536u
+#endif
+
 #if defined(TARGET_G3_WM1695)
 #define L1C_SCAN_BW          0x71254c54u  /* bits[23:16]=bw (stock 0x00040402) */
 #define L1C_SCAN_SLOT0       0x71254c5cu  /* nf0 << 16 | ... (stock 0x03fc0200) */
@@ -856,7 +869,7 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
             avail  = ring_len / 4u;
         }
         uint32_t rem = total_out_bytes - out_sent;
-        uint32_t need = rem < 65536u ? rem : 65536u;
+        uint32_t need = rem < ODJI_USB_XFER_CHUNK ? rem : ODJI_USB_XFER_CHUNK;
         if (avail < need) {
             if (avail < 16384u) VTASK_DELAY(1);
             if (++stalls > 2000u) break;
@@ -889,7 +902,7 @@ static int usb_send_all(void *dev, const uint8_t *src, uint32_t len)
     uint32_t retries = 0;
     while (sent < len) {
         uint32_t chunk = len - sent;
-        if (chunk > 65536u) chunk = 65536u;
+        if (chunk > ODJI_USB_XFER_CHUNK) chunk = ODJI_USB_XFER_CHUNK;
         int n = DEV_WRITE(dev, 0, src + sent, chunk);
         if (n > 0) {
             sent += (uint32_t)n;
