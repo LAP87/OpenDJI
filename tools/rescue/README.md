@@ -1,0 +1,44 @@
+# tools/rescue — triage & recovery for bricked goggles
+
+Companion to [`findings/root-and-security/rescue-matrix.md`](../../findings/root-and-security/rescue-matrix.md).
+Host-side, stdlib-only (pyusb optional, only `detect` uses it).
+
+```bash
+# 0) baseline + pre-flight (before any rw experiment)
+python3 tools/rescue/n3_rescue.py detect
+python3 tools/rescue/n3_rescue.py backup --out 2026-12-11-critical
+python3 tools/rescue/n3_rescue.py rearm --yes      # needs root adb
+python3 tools/rescue/n3_rescue.py verify
+
+# cheat sheet
+python3 tools/rescue/n3_rescue.py matrix
+```
+
+| Subcommand | Writes? | What it does |
+|---|---|---|
+| `detect` | no | USB enumeration + adb + DUML probes → state class + matched recipe |
+| `backup` | **no** (read-only streams) | wraps `tools/safe-restore/safe_restore.py backup` (critical set by default) |
+| `rearm` | `/data/dji/*` + `/blackbox/system/sys_perf/*` only | push `assets/boot-adb.sh` + `assets/usb_adb.sh`, arm all 16 hook files (`--yes` required) |
+| `verify` | no | root adb, services, hook count, kill switch, backup freshness |
+| `slot show` | no | A/B slot env keys via on-device `unrd` (⚠️ CLI surface pending live confirmation) |
+| `matrix` | no | the failure-mode table |
+
+## Assets
+
+- `assets/boot-adb.sh`, `assets/usb_adb.sh` — the v2 persistence scripts
+  (archived 2026-11-30, restored from `opendji-archive/artifacts/permaroot/` after the
+  repo cleanup; sha256s in the rescue-matrix doc). `boot-adb.sh` re-arms the hooks before
+  every guard and is a no-op when `/data/dji/perma_off` exists.
+
+## Relationship to other tools
+
+- `tools/safe-restore/safe_restore.py` — the ONLY tool allowed to write `boot0/boot1/env`
+  (9 gates); `n3_rescue.py backup` is a thin wrapper over its backup mode.
+- `tools/safe-restore/rescue_die.py` — Sparrow2 die BootROM rescue (mode 9).
+- `tools/duml/exp_blackbox_rce.py`, `tools/root/adb_enable.py`, `tools/root/n3_auto_root.sh`
+  — the session-root entry chain (modes 1-2).
+
+## Not included / out of scope
+
+- No partition images, no DJI binaries, no keys (repo policy).
+- This tool never flashes, never remounts, never writes `/system`, never touches rpmb.

@@ -67,14 +67,16 @@ but triggered from the agent's own upgrade state machine rather than the SWARM e
 host-reachable from the same `dji_services`-domain session. (The `busybox tar -xvf` sink is
 the same primitive the G3 1400 `sys_perf` variant still exposes.)
 
-## 3. Third sink — `dji_blackbox` log export (re-confirmed, unvalidated on N3)
+## 3. Third sink — `dji_blackbox` log export (correction 2026-12-11)
 
 The known `bb_exp_ext_log_export_start` (`0x5ff80` → `0x604f0`, cmd `19/31`) builds
-`"busybox df | grep <client string>"` and `system()`s it — **the `19/31` metachar filter
-(`bb_misc_path_char_whitelist_check`) that fw 1000 added to the three export paths does not
-cover this sink**, which is why the `exp_blackbox_rce.py` chain still works on 1000. Nothing
-new to add beyond what is already in `n3-root-and-persistence.md`; listed here so the three
-sinks are enumerated together.
+`"busybox df | grep <client string>"` and `system()`s it. **Correction (entry-surfaces
+sweep): the fw-1000 whitelist closes this sink completely** — metachar/`..` rejection sits
+at BOTH the parse gate (`dji_blackbox.c:45146`) and the async-export gate (`:47678`), so
+`exp_blackbox_rce.py` (`19/31`) is a **fw-0900-only** entry; the LEXICON's
+✅0900/❌1000+ split is the correct one. On all N3 builds the surviving no-root exec path is
+the `0x54/0x30` md-upgrade sink (§1); on G3 `fw 1400` the `07/60..65` session root.
+Listed here so the three sinks are enumerated together.
 
 ## 4. `/blackbox` as the persistence carrier — what survives, what is cleared
 
