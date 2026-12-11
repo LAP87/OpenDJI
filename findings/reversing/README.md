@@ -13,17 +13,17 @@ Searchable index of the AArch64 user-space binaries in the ZV300 (Goggles N3) an
 
 | Version | Device / build | Binaries | Functions | Named symbols | Index file |
 |---|---|---:|---:|---:|---|
-| `fw-0112` | Goggles N3 (ZV300) 01.00.0112 | 16 | 58,455 | 58,019 | [`fw-0112.csv.gz`](index/fw-0112.csv.gz) |
-| `fw-0200` | Goggles N3 (ZV300) 01.00.0200 | 16 | 57,492 | 57,057 | [`fw-0200.csv.gz`](index/fw-0200.csv.gz) |
-| `fw-0300` | Goggles N3 (ZV300) 01.00.0300 | 16 | 58,796 | 58,358 | [`fw-0300.csv.gz`](index/fw-0300.csv.gz) |
-| `fw-0400` | Goggles N3 (ZV300) 01.00.0400 | 16 | 58,799 | 58,359 | [`fw-0400.csv.gz`](index/fw-0400.csv.gz) |
-| `fw-0500` | Goggles N3 (ZV300) 01.00.0500 | 16 | 59,305 | 58,868 | [`fw-0500.csv.gz`](index/fw-0500.csv.gz) |
-| `fw-0600` | Goggles N3 (ZV300) 01.00.0600 | 16 | 59,493 | 59,055 | [`fw-0600.csv.gz`](index/fw-0600.csv.gz) |
-| `fw-1000` | Goggles N3 (ZV300) 01.00.1000 | 16 | 63,625 | 63,187 | [`fw-1000.csv.gz`](index/fw-1000.csv.gz) |
+| `fw-0112` | Goggles N3 (ZV300) 01.00.0112 | 587 | 378,711 | 364,715 | [`fw-0112.csv.gz`](index/fw-0112.csv.gz) |
+| `fw-0200` | Goggles N3 (ZV300) 01.00.0200 | 587 | 378,711 | 364,715 | [`fw-0200.csv.gz`](index/fw-0200.csv.gz) |
+| `fw-0300` | Goggles N3 (ZV300) 01.00.0300 | 587 | 379,005 | 365,005 | [`fw-0300.csv.gz`](index/fw-0300.csv.gz) |
+| `fw-0400` | Goggles N3 (ZV300) 01.00.0400 | 587 | 379,006 | 365,006 | [`fw-0400.csv.gz`](index/fw-0400.csv.gz) |
+| `fw-0500` | Goggles N3 (ZV300) 01.00.0500 | 587 | 379,534 | 365,538 | [`fw-0500.csv.gz`](index/fw-0500.csv.gz) |
+| `fw-0600` | Goggles N3 (ZV300) 01.00.0600 | 587 | 379,733 | 365,736 | [`fw-0600.csv.gz`](index/fw-0600.csv.gz) |
+| `fw-1000` | Goggles N3 (ZV300) 01.00.1000 | 588 | 384,881 | 370,880 | [`fw-1000.csv.gz`](index/fw-1000.csv.gz) |
 | `fw-1400zv902` | Goggles 3 (ZV902) 01.00.1400 | 845 | 529,974 | 509,400 | [`fw-1400zv902.csv.gz`](index/fw-1400zv902.csv.gz) |
-| `zv300-0900` | Goggles N3 (ZV300) 01.00.0900 | 16 | 63,459 | 63,021 | [`zv300-0900.csv.gz`](index/zv300-0900.csv.gz) |
+| `zv300-0900` | Goggles N3 (ZV300) 01.00.0900 | 587 | 381,547 | 367,738 | [`zv300-0900.csv.gz`](index/zv300-0900.csv.gz) |
 
-Totalt **1,009,398 funktioner** i **973** binärer, **3,082** av dem har identisk kropp i samtliga versioner.
+Totalt **3,571,102 funktioner** i **5542** binärer, **80,381** av dem har identisk kropp i samtliga versioner.
 
 ## Binaries covered
 
@@ -108,6 +108,7 @@ Totalt **1,009,398 funktioner** i **973** binärer, **3,082** av dem har identis
 | `dji_fulldump` |  |
 | `dji_fw_verify` | Firmware signature verification |
 | `dji_gcov` |  |
+| `dji_gdc2.ko` |  |
 | `dji_gdc2_test` |  |
 | `dji_gfsk_agent` |  |
 | `dji_glasses` | Goggles display/UI service |
@@ -210,7 +211,6 @@ Totalt **1,009,398 funktioner** i **973** binärer, **3,082** av dem har identis
 | `libMediaPipeBuilder.so` |  |
 | `libMediaRecorderClient.so` |  |
 | `libMediaRecorderServer.so` |  |
-| `libMediaServerCommon` | Shared media server library |
 | `libMediaServerCommon.so` |  |
 | `libMediaSimulatorLinker.so` |  |
 | `libMediaStorageManager.so` |  |
@@ -292,7 +292,6 @@ Totalt **1,009,398 funktioner** i **973** binärer, **3,082** av dem har identis
 | `libamt_util.so` |  |
 | `libandroid_net.so` |  |
 | `libapp_flight_record.so` |  |
-| `libapp_util` | Application utility library |
 | `libapp_util.so` |  |
 | `libapu.so` |  |
 | `libapu_play.so` |  |
@@ -502,7 +501,6 @@ Totalt **1,009,398 funktioner** i **973** binärer, **3,082** av dem har identis
 | `libduml_fastrtps.so` |  |
 | `libduml_fb.so` |  |
 | `libduml_ffremux.so` |  |
-| `libduml_frwk` | DUML protocol framework |
 | `libduml_frwk.so` |  |
 | `libduml_frwk_v1_struct.so` |  |
 | `libduml_hal.so` |  |
@@ -521,7 +519,6 @@ Totalt **1,009,398 funktioner** i **973** binärer, **3,082** av dem har identis
 | `libengpc_adapt.so` |  |
 | `libew_animation_test.so` |  |
 | `libew_display_test.so` |  |
-| `libew_gls` | Goggles RF/SDR library |
 | `libew_gls.so` |  |
 | `libew_render_test_soft.so` |  |
 | `libew_scenario_test.so` |  |
@@ -756,6 +753,7 @@ Totalt **1,009,398 funktioner** i **973** binärer, **3,082** av dem har identis
 | `omx_thumb_gen_test` |  |
 | `perf` |  |
 | `pg_tool` |  |
+| `pinctrl_tool` |  |
 | `ping` |  |
 | `ping6` |  |
 | `pp_perf_test` |  |
@@ -856,6 +854,7 @@ Totalt **1,009,398 funktioner** i **973** binärer, **3,082** av dem har identis
 | `tinyplay` |  |
 | `tombstoned` |  |
 | `tree` |  |
+| `unicore_fw_load` |  |
 | `unrd` |  |
 | `update-binary` |  |
 | `upgrade_test` |  |
@@ -885,8 +884,17 @@ Named functions whose normalised body hash is identical in all 9 versions. Good 
 
 | Function | Body hash |
 |---|---|
+| `ASN1_item_verify` | `28acd2c0e8b86b6f` |
+| `ASN1_item_verify` | `c5022c407d440289` |
+| `ASN1_item_verify` | `eacb47e866489f4a` |
 | `AdbLogger` | `5100f70a23be0840` |
+| `AvbSlotVerify` | `e35c5888dbdb099e` |
+| `CallDestructorHooks` | `279f16c4b667321c` |
+| `DJIOnceInitImpl` | `f99af3acf5eb17b6` |
 | `DJI_ProStruct_Init` | `0f7b408e8cdb0476` |
+| `DSA_do_verify` | `0ee2e73f489b60e3` |
+| `DSA_verify` | `35c04569251d022d` |
+| `DWLPrivateAreaReadByte` | `d9c66fb4c0eb52c5` |
 | `DeviceCameraLegacyDjiCameraValue_GetFunc` | `db2b4636a53071fd` |
 | `DeviceCameraLegacyDjiCamera_OnGetValue` | `64f2a70e2ff54d00` |
 | `DeviceCameraLegacyDjiCamera_OnSetValue` | `fadc12c7d9fc03d7` |
@@ -956,17 +964,8 @@ Named functions whose normalised body hash is identical in all 9 versions. Good 
 | `DeviceFlycontrolSensors_OnGetUavIMUCurrentSide` | `58e038e5dbe54c3e` |
 | `DeviceFlycontrolSensors_OnGetUavIMURequrieSide` | `f085014201693a34` |
 | `DeviceGeoSenseDatabase_OnGetupgradeAck` | `f6719910a0dc6afc` |
-| `DeviceGeoSenseDatabase_OnGetupgradeProgress` | `7e49df376d3ca795` |
-| `DeviceGeoSenseDatabase_OnGetupgradeRequest` | `82121b65879beaba` |
-| `DeviceGeoSenseDatabase_OnGetupgradeStatus` | `b4fd0bce3968b69c` |
-| `DeviceGeoSenseDatabase_OnSetupgradeAck` | `4df23019ec1fdf96` |
-| `DeviceGeoSenseDatabase_OnSetupgradeProgress` | `534f068c17a71582` |
-| `DeviceGeoSenseDatabase_OnSetupgradeStatus` | `e30338c7b0b183b9` |
-| `DeviceGeoSenseDatabaseupgradeAck_GetFunc` | `4fc0cd4ff4de9593` |
-| `DeviceGeoSenseDatabaseupgradeProgress_GetFunc` | `dcb0b7165987c863` |
-| `DeviceGeoSenseDatabaseupgradeRequest_GetFunc` | `a529f8acf1db49e5` |
 
-… och 294 fler (samma urval via `hash`-kolumnen i CSV-filerna).
+… och 1,210 fler (samma urval via `hash`-kolumnen i CSV-filerna).
 
 ## Searching
 
