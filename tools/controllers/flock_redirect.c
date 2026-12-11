@@ -1,0 +1,94 @@
+/* flock_redirect.c — LD_PRELOAD stub for the G3 MB debug tools.
+ *
+ * duss_shell (libduml_util lock_client) hardcodes its per-host lock at
+ * /tmp/dji_mb_ctrl_<mach>_<host>.flock — but the G3's hardened kernel denies
+ * the su domain any write to /tmp (mount denied, setenforce denied, plain
+ * touch denied). This stub rewrites only /tmp/... paths to
+ * /data/local/tmp/... so the debug tools can run from an adb root shell.
+ *
+ * 100% syscall-based (no stdio/pthread/dirent): the repo's bionic trap
+ * finding says any preload lib touching that machinery deadlocks the host
+ * on API 28. Also do not call the intercepted open/openat recursively —
+ * go straight to SYS_openat.
+ *
+ * Build (in the opendji-mods-builder image):
+ *   aarch64-linux-android28-clang -O2 -Wall -fPIC -shared \
+ *       -o flock_redirect.so flock_redirect.c
+ * Run:
+ *   LD_PRELOAD=/data/local/tmp/flock_redirect.so duss_shell ...
+ */
+#define _GNU_SOURCE
+#include <stdint.h>
+#include <stdarg.h>
+
+#define SYS_openat 56
+#define AT_FDCWD -100
+
+typedef long ssize_t;
+
+static long sys_openat(int dirfd, const char *path, int flags, int mode) {
+    register long x8 __asm__("x8") = SYS_openat;
+    register long x0 __asm__("x0") = (long)dirfd;
+    register long x1 __asm__("x1") = (long)path;
+    register long x2 __asm__("x2") = flags;
+    register long x3 __asm__("x3") = mode;
+    __asm__ volatile("svc 0"
+                     : "+r"(x0)
+                     : "r"(x8), "r"(x1), "r"(x2), "r"(x3)
+                     : "memory", "cc");
+    return x0;
+}
+
+static unsigned slen(const char *s) {
+    unsigned n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+/* /tmp/foo -> /data/local/tmp/foo ; leaves every other path untouched. */
+static int rewrite_tmp(const char *in, char *out, unsigned outsz) {
+    static const char prefix[] = "/tmp/";
+    static const char newbase[] = "/data/local/tmp/";
+    unsigned i;
+    for (i = 0; i < sizeof(prefix) - 1; i++)
+        if (in[i] != prefix[i])
+            return 0;
+    /* don't rewrite a bare "/tmp" without trailing content */
+    if (in[sizeof(prefix) - 1] == '\0')
+        return 0;
+    unsigned base = sizeof(newbase) - 1, j = sizeof(prefix) - 1, k = 0;
+    while (newbase[k] && k < outsz) { out[k] = newbase[k]; k++; }
+    if (k != base) return 0;
+    while (in[j] && k < outsz - 1) out[k++] = in[j++];
+    if (k >= outsz - 1) return 0;
+    out[k] = '\0';
+    return 1;
+}
+
+int openat(int dirfd, const char *pathname, int flags, ...) {
+    int mode = 0;
+    if (flags & (0100 /*O_CREAT*/)) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = va_arg(ap, int);
+        va_end(ap);
+    }
+    char buf[256];
+    if (pathname && rewrite_tmp(pathname, buf, sizeof(buf)))
+        return (int)sys_openat(dirfd, buf, flags, mode);
+    return (int)sys_openat(dirfd, pathname, flags, mode);
+}
+
+int open(const char *pathname, int flags, ...) {
+    int mode = 0;
+    if (flags & (0100 /*O_CREAT*/)) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = va_arg(ap, int);
+        va_end(ap);
+    }
+    char buf[256];
+    if (pathname && rewrite_tmp(pathname, buf, sizeof(buf)))
+        return (int)sys_openat(AT_FDCWD, buf, flags, mode);
+    return (int)sys_openat(AT_FDCWD, pathname, flags, mode);
+}
