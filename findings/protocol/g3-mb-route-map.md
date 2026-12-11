@@ -122,19 +122,35 @@ hop away from `vt_gnd` (sdrs/gfsk/wl_manager).
      }
      ```
    - Since `/system` is read-only, `flock_redirect.c` now also rewrites
-     `/system/etc/dji.json` → `/data/local/tmp/dji.json`; a copy of dji.json
-     with the `mb_channel` section above (plus `log.default_level: "debug"`)
-     is pushed there. Live result: `rml sync channel number: 1` +
-     `rmlsync attr load ap host 0x1c01` — **the attr loads**; tried ap_host
-     0x1c00/0x1c01/0x1e07, all load, none changes the outcome.
-   - `duss_event_create_client` still returns `-1001` (duss internal error)
-     with no further log — the failure is *below* the attr check, somewhere in
-     `duss_event_create_client_with_attribution` (0x109c38) / its tm/msgq
-     setup, and only level-0/1 logs surface at the shell's default log level.
-     Next step: decompile `duss_shell` itself for its exact init sequence
-     (which cmd_set table and attribution it passes — `0xef` is the default
-     in the wrapper), or raise the log level through the json `log` section
-     per-module (module `event`/`mb` to level 3+) and re-run.
+     `/system/etc/dji.json` → `/data/local/tmp/dji.json` and
+     `/system/etc/router.json` → `/data/local/tmp/router.json`; a copy of
+     dji.json is pushed with **four additions the stock G3 file lacks**
+     (each found by decompiling the next failing parse):
+     ```json
+     "mb_channel": { … }                    // schema above — rmlsync attr ✅ loads
+     "process": { "duss_shell": {           // self_lib domain is REQUIRED
+        "log": {"default_level": "debug", …}, "self_lib": [] } }
+     "host_id_maptable": {"target_map": []} // duss_mb_hostid_map_rule_parse ✅
+     "usbaoa_devs_array": []                // TOP-LEVEL (not in router_control!)
+                                            // duss_mb_route_switch_init ✅
+     ```
+     Live result: every config-stage error is gone — RS parse succeeds,
+     router comes up, `field router is not active` (tolerated, needs
+     `/system/etc/router.json`, stub ships a `{}`).
+   - `duss_event_create_client` still returns `-1001`, now with the full
+     chain visible at debug level: `[MB_DIAG] mb_diag_shm_create() failed!` →
+     `shmget() failed! key: 0xda000000, size: 4208640, error: Permission
+     denied` → RS route-control task exits → `duss_mb_create_client() error:
+     -1001`. The 4.2 MB SysV shm exists (created at boot, 22 attachments,
+     perms 666) — the denial is DJI's custom LSM against processes spawned
+     from adbd's view. Notably, `ps -A` shows **no DJI services at all**
+     (only base Android + `s2_sdr_daemon`) while the `@/duss/mb/<host>`
+     abstract sockets live in `/proc/net/unix` — the service suite appears
+     to run in a PID namespace our adb shell cannot see, which is consistent
+     with the shm/LSM denial. Next step: run duss_shell *inside* the
+     services' namespace (e.g. via the mod framework injecting into a real
+     service, or dji_engpc), or map the LSM rule that separates the
+     adbd-spawned context from service-born ones.
 
 ## Host-side MI1 still rejected — interpretation update
 

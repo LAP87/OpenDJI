@@ -22,6 +22,7 @@
 #include <stdarg.h>
 
 #define SYS_openat 56
+#define SYS_faccessat 48
 #define AT_FDCWD -100
 
 typedef long ssize_t;
@@ -72,6 +73,37 @@ static int rewrite_tmp(const char *in, char *out, unsigned outsz) {
     return 1;
 }
 
+/* gemensam omskrivning: returnerar alternativsökväg eller 0 */
+static const char *redirect_path(const char *in, char *buf, unsigned bufsz) {
+    static const char djijson[] = "/system/etc/dji.json";
+    static const char rtrjson[] = "/system/etc/router.json";
+    if (!in) return 0;
+    unsigned i;
+    for (i = 0; i < sizeof(djijson); i++)
+        if (in[i] != djijson[i]) break;
+    if (i == sizeof(djijson)) return "/data/local/tmp/dji.json";
+    for (i = 0; i < sizeof(rtrjson); i++)
+        if (in[i] != rtrjson[i]) break;
+    if (i == sizeof(rtrjson)) return "/data/local/tmp/router.json";
+    if (rewrite_tmp(in, buf, bufsz)) return buf;
+    return 0;
+}
+
+int faccessat(int dirfd, const char *pathname, int mode) {
+    char buf[256];
+    const char *alt = redirect_path(pathname, buf, sizeof(buf));
+    register long x8 __asm__("x8") = SYS_faccessat;
+    register long x0 __asm__("x0") = (long)dirfd;
+    register long x1 __asm__("x1") = (long)(alt ? alt : pathname);
+    register long x2 __asm__("x2") = mode;
+    __asm__ volatile("svc 0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory", "cc");
+    return (int)x0;
+}
+
+int access(const char *pathname, int mode) {
+    return faccessat(-100 /*AT_FDCWD*/, pathname, mode);
+}
+
 int openat(int dirfd, const char *pathname, int flags, ...) {
     int mode = 0;
     if (flags & (0100 /*O_CREAT*/)) {
@@ -82,12 +114,18 @@ int openat(int dirfd, const char *pathname, int flags, ...) {
     }
     static const char djijson[] = "/system/etc/dji.json";
     static const char djijson_new[] = "/data/local/tmp/dji.json";
+    static const char rtrjson[] = "/system/etc/router.json";
+    static const char rtrjson_new[] = "/data/local/tmp/router.json";
     if (pathname) {
         unsigned i;
         for (i = 0; i < sizeof(djijson); i++)
             if (pathname[i] != djijson[i]) break;
         if (i == sizeof(djijson))
             return (int)sys_openat(dirfd, djijson_new, flags, mode);
+        for (i = 0; i < sizeof(rtrjson); i++)
+            if (pathname[i] != rtrjson[i]) break;
+        if (i == sizeof(rtrjson))
+            return (int)sys_openat(dirfd, rtrjson_new, flags, mode);
     }
     char buf[256];
     if (pathname && rewrite_tmp(pathname, buf, sizeof(buf)))
@@ -105,12 +143,18 @@ int open(const char *pathname, int flags, ...) {
     }
     static const char djijson[] = "/system/etc/dji.json";
     static const char djijson_new[] = "/data/local/tmp/dji.json";
+    static const char rtrjson[] = "/system/etc/router.json";
+    static const char rtrjson_new[] = "/data/local/tmp/router.json";
     if (pathname) {
         unsigned i;
         for (i = 0; i < sizeof(djijson); i++)
             if (pathname[i] != djijson[i]) break;
         if (i == sizeof(djijson))
             return (int)sys_openat(AT_FDCWD, djijson_new, flags, mode);
+        for (i = 0; i < sizeof(rtrjson); i++)
+            if (pathname[i] != rtrjson[i]) break;
+        if (i == sizeof(rtrjson))
+            return (int)sys_openat(AT_FDCWD, rtrjson_new, flags, mode);
     }
     char buf[256];
     if (pathname && rewrite_tmp(pathname, buf, sizeof(buf)))
