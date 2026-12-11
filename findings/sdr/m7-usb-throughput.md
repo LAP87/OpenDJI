@@ -38,13 +38,14 @@ dump engine produces), [`analog-intake-chroma-snr.md`](analog-intake-chroma-snr.
     nor depth helps; only zero-copy or cacheable memory does.
   * **The discriminator:** sweep the chunk size at depth 1. (A) predicts
     26 → 50 → 89 → 145 → 213 MB/s for 64 KiB → 1 MiB. (B) predicts ~26 MB/s
-    flat. One command, no rebuild of the stock firmware.
-* **Top three changes to try, in order** (details in §6–§7):
+    flat. One command; no stock firmware change (the AP hook needs the 1 MiB
+    build, which is one macro).
+* **Top three changes to try, in order** (details in §4, plan in §7):
   1. **Chunk 64 KiB → 1 MiB** on the raw path (our code, one macro).
      `[estimate]` 26 → **~210 MB/s** if (A), **~26 MB/s** if (B).
   2. **Depth-N URB pipeline** on the host (new tool, no firmware change).
-     `[estimate]` ×2 → ×8 at depth 2 → 8 **if** the 2.3 ms is host-side gap;
-     nothing if the AP is the serialiser.
+     `[estimate]` 53 / 106 / 213 MB/s at depth 2 / 4 / 8 **if** the 2.3 ms is
+     host-side gap; nothing if the AP is the serialiser.
   3. **Zero-copy the class ring** (AP side): let the bulk class DMA the
      caller's buffer instead of `memcpy`-ing into its ring. `[estimate]`
      removes (B) entirely; combined with (1) the ceiling becomes the link.
