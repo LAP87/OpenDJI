@@ -467,3 +467,41 @@ question. Host tests TEST18/TEST19 pin both numbers.
 On device this needs only a locked signal: at 15,625 lines/s a 4096-line block
 is ~0.26 s of signal, a few seconds at the current 6 % capture duty. Read
 `line_avg` and compare: **98,3xx = PAL, 97,6xx = NTSC**.
+
+---
+
+## 15. M7 stream loop: measured dead ends, and where the cost really is (2026-12-11)
+
+The memo's P2 said the ap8 loop is bound by one uncached 32-bit read per sample
+(~4 MSPS). Measured on G3 with the stock loop: **2.8–3.0 MB/s** of phase bytes,
+`loop_ms` 523–544, `cpu_usb` 74–88 % (blocked waiting for the M7). Six variants
+were built and measured against that baseline on the same boot:
+
+| Variant | `in_mbps` | Phase data correct? |
+|---|---:|---|
+| stock scalar loop | 2.8–3.0 | yes (`signal_db` −68) |
+| `always_inline` on `odji_fm_s8_phase` | 2.8–2.9 | yes |
+| 4 samples per 32 B `memcpy` | 1.1 | yes — but the compiler spilled to the stack and emitted a *call* per sample |
+| 2 samples per 16 B inline-asm `LDMIA` into registers | 3.7–4.0 | **no** (`signal_db` −115) |
+| 2 samples per two `LDRD` | 2.8 | yes |
+| 4 samples per four `LDRD` issued back-to-back | 2.8 | yes |
+| AP bulk chunk 256 KiB + host read 512 KiB | 8.8–11.9 (worse) | yes |
+
+What this establishes:
+
+- **The loop is compute-bound, not latency-bound.** Issuing four reads before
+  consuming any of them changes nothing, so the uncached read is not the
+  ceiling; the per-sample discriminator is.
+- **The 16-byte `LDMIA` "speed-up" was fake.** It was ~30 % faster *and* the
+  phase stream was all zeros (`signal_db` −115 against −68 for the same
+  input). `odji_fm_s8_phase` returns early when `mx == 0`, so the zeroed
+  samples skipped the division and the LUT — that is where the 30 % came from.
+  The same 16-byte load via `memcpy` into a stack buffer produced correct data,
+  so the failure is specific to loading directly into registers. Root cause not
+  identified; **do not use direct-register `LDMIA` on uncached SHARERAM**.
+- **Bigger bulk chunks hurt.** 64 KiB is not an arbitrary default; 256/512 KiB
+  dropped host16 from ~15 MB/s to 5–12 MB/s.
+- **Therefore the next real win is the division inside `odji_fm_s8_phase`**
+  (`(mn << 8) / mx`, one `SDIV` per sample). Replacing it with a reciprocal
+  table is the only change that attacks the measured bottleneck; read-side
+  work (LDRD, bursts, prefetch) is exhausted.
