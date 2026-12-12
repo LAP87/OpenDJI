@@ -191,6 +191,7 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_SET_BW_EX        16u  /* a0=bw(3/4/5), a1=0x0D1B0003 magic; stops the dump first */
 #define CMD_SEARCH_HOLD      17u  /* a0=0:off/1:on/2:query, a1=bit0:wait active RX phase */
 #define CMD_SET_GAIN         18u  /* a0=0:stock/1..63:gain dB, a1=0:stock DC/1:slow DC */
+#define CMD_USB_POOL         19u  /* a0=0:report a0=1:widen(a1=size,a2=magic) a0=2:revert */
 #define CMD_FM_FE_BENCH      64u  /* a0=iters, a1=samples: run fm_fe_m7 over the live I/Q buffer, report DWT cycles (poc-backlog 1.2) */
 
 /* D-cache window for the packed phase path (findings/sdr/m7-dcache.md).
@@ -252,6 +253,28 @@ static const struct m7_cache_hw g_m7c_hw = {
  * -DODJI_USB_XFER_CHUNK=1048576 for the chunk sweep. */
 #ifndef ODJI_USB_XFER_CHUNK
 #define ODJI_USB_XFER_CHUNK 65536u
+#endif
+
+/* USB bulk-class pool element size, bytes.
+ *
+ * The stock class moves at most one pool element per DMA transfer: the
+ * device->host path clamps every submission to the element capacity
+ * (`ldr r0,[elem,#8]` / `cmp` / `mov` at ap_BLLK.bin 0xabcc) and re-queues
+ * once per element, so a 64 KiB DEV_WRITE becomes 32 submissions on one
+ * endpoint, each paying its own completion + ZLP + task wakeup.  With the
+ * stock 0x800 element that is the ~31 MB/s ceiling measured at host depth
+ * >= 8 (findings/sdr/urb-pool.md §5, findings/sdr/usbdev-bulk-pool.md).
+ *
+ * ODJI_USB_POOL_WIDEN=1 compiles the CMD_USB_POOL widen action and the five
+ * replacement buffers (5 x 16 KiB of .bss).  It is *off by default*: the
+ * default image only gains the read-only report, which touches nothing.
+ * The widen itself still needs an explicit command with a magic word, and
+ * refuses unless the live class matches the stock shape. */
+#ifndef ODJI_USB_POOL_WIDEN
+#define ODJI_USB_POOL_WIDEN 0
+#endif
+#ifndef ODJI_USB_POOL_NODE
+#define ODJI_USB_POOL_NODE 16384u
 #endif
 
 #if defined(TARGET_G3_WM1695)
@@ -1099,6 +1122,252 @@ static void send_rsp(void *dev, uint32_t cmd, uint32_t status,
     }
 }
 
+/* ===================== USB bulk-class pool (CMD_USB_POOL) ==================
+ *
+ * The stock CherryUSB f_bulk class moves one *pool element* per DMA transfer.
+ * In ap_BLLK.bin V01.00.0900 (N3) the element is 0x800 bytes of payload in a
+ * 0x83c-byte node, five of them:
+ *
+ *   usbd_bulk_init 0xa3cc   0xa454 movs r1,#5 / 0xa458 mov.w r0,#0x800
+ *                           0xa45e strd r0,r1,[r4,#8]   ; cfg0 = 0x800 / 5
+ *                           0xa462 strd r0,r1,[r4,#0x10] ; cfg1 = 0x800 / 5
+ *   element_create 0x27bc6  malloc(size + 0x3c); elem+0 = node+0x3c (buf)
+ *                           elem+8 = size (cap); elem+0xc = 0 (actual)
+ *   pool_alloc     0x27cc0  mp+0x14 = element pointer array, mp+0x18 = count
+ *   usbd_bulk_write 0xab80  n = min(elem->cap, remaining); memcpy; queue;
+ *                           loop   -> one submission per 0x800 bytes
+ *
+ * So a 64 KiB DEV_WRITE is 32 submissions on EP 0x8b, each with its own
+ * completion, ZLP and task wakeup.  That is the device-side cap measured at
+ * ~30-32 MB/s for host depth >= 8 (findings/sdr/urb-pool.md §5), and it is
+ * the same 31 MB/s the third-party stack reports for the stock pool before
+ * widening it to 32 KiB (findings/sdr/tinkerglass-iq-transport.md §Q5).
+ *
+ * The two pool objects hang off the class at +0xb4 (from cfg0; device->host,
+ * EP 0x98 = 0x8b) and +0xb0 (from cfg1; host->device, EP 0x9c).  Each pool is {ep@0, mp@4} and the
+ * mp carries the pointer array, so all five elements are enumerable without
+ * walking a free list.
+ *
+ * Everything below is read-only until CMD_USB_POOL a0=1 is sent with the magic
+ * word, and that action only exists in an ODJI_USB_POOL_WIDEN=1 build.  Both
+ * paths range-check every pointer before dereferencing it, and the widen
+ * refuses unless the class still matches the stock (0x800, 5) shape.
+ */
+#define ODJI_POOL_MAGIC      0x0d1b0001u
+#define ODJI_POOL_CFG0       0x08u   /* class+0x08: size, +0x0c: count       */
+#define ODJI_POOL_CFG1       0x10u   /* class+0x10: size, +0x14: count       */
+#define ODJI_POOL_RINGMASK   0x3cu   /* class+0x3c: byte-ring mask       */
+#define ODJI_POOL_WPOOL      0xb4u   /* class+0xb4: device->host pool    */
+#define ODJI_POOL_RPOOL      0xb0u   /* class+0xb0: host->device pool    */
+#define ODJI_POOL_MP_ARR     0x14u   /* pool+4+0x14: element array       */
+#define ODJI_POOL_MP_CNT     0x18u   /* pool+4+0x18: element count       */
+#define ODJI_POOL_MP_FREE    0x10u   /* pool+4+0x10: free-element count  */
+#define ODJI_POOL_E_BUF      0x00u   /* element+0x00: DMA buffer         */
+#define ODJI_POOL_E_CAP      0x08u   /* element+0x08: DMA capacity       */
+#define ODJI_POOL_STOCK_CAP  0x800u
+#define ODJI_POOL_STOCK_N    5u
+#define ODJI_POOL_NELEM      5u
+#define ODJI_POOL_LO         0x61000000u  /* USBHEAP + LK SRAM (MPU R4)   */
+#define ODJI_POOL_HI         0x61200000u
+
+struct odji_pool_info {
+    uint32_t opened;      /* DEV_OPEN_ID handle                            */
+    uint32_t delta;       /* class = opened - delta, 0 when not identified  */
+    uint32_t class_ptr;
+    uint32_t cfg0_size, cfg0_count;     /* class+0x08 / +0x0c (dev->host) */
+    uint32_t cfg1_size, cfg1_count;     /* class+0x10 / +0x14 (host->dev) */
+    uint32_t ring_mask;   /* class+0x3c                                    */
+    uint32_t wp_pool, wp_mp, wp_count, wp_array;
+    uint32_t rp_pool, rp_count;
+    uint32_t node_size;   /* build-time ODJI_USB_POOL_NODE                  */
+    uint32_t can_widen;   /* 1 when this image has the widen action        */
+    uint32_t widened;     /* 1 when the pool is currently widened          */
+    uint32_t elem[ODJI_POOL_NELEM];
+    uint32_t ebuf[ODJI_POOL_NELEM];
+    uint32_t ecap[ODJI_POOL_NELEM];
+};
+
+#if ODJI_USB_POOL_WIDEN
+/* Five replacement elements, one per pool slot.  Non-cacheable RAM (MPU R4,
+ * TEX/C/B = 0), so the DWC3 sees the bytes without a clean and the ring
+ * track's cacheable alias cannot alias it. */
+static uint8_t  g_pool_buf[ODJI_POOL_NELEM][ODJI_USB_POOL_NODE]
+                    __attribute__((aligned(64)));
+static uint32_t g_pool_class;
+static uint32_t g_pool_elem[ODJI_POOL_NELEM];
+static uint32_t g_pool_save_buf[ODJI_POOL_NELEM];
+static uint32_t g_pool_save_cap[ODJI_POOL_NELEM];
+static uint32_t g_pool_widened;
+#endif
+
+static int pool_ram(uint32_t a)
+{
+    return a >= ODJI_POOL_LO && a < ODJI_POOL_HI;
+}
+
+/* Enumerate the device->host pool of `classp` through the mp pointer array.
+ * strict=1 additionally requires the stock 0x800 capacity on every element,
+ * which is what identifies the class in the first place.  Returns the element
+ * count or -1.  Every pointer is range-checked before it is dereferenced, so
+ * a wrong candidate fails instead of faulting the AP. */
+static __attribute__((noinline)) int pool_elems(uint32_t classp, int strict,
+                      uint32_t *out_pool, uint32_t *out_mp, uint32_t *out_arr,
+                      uint32_t *elem, uint32_t *buf, uint32_t *cap)
+{
+    if (!pool_ram(classp) || !pool_ram(classp + ODJI_POOL_WPOOL + 4u)) return -1;
+    uint32_t pool = REG32(classp + ODJI_POOL_WPOOL);
+    if (!pool_ram(pool) || !pool_ram(pool + 4u)) return -1;
+    uint32_t mp = pool + 4u;
+    if (!pool_ram(mp + ODJI_POOL_MP_CNT + 4u)) return -1;
+    uint32_t n   = REG32(mp + ODJI_POOL_MP_CNT);
+    uint32_t arr = REG32(mp + ODJI_POOL_MP_ARR);
+    if (n != ODJI_POOL_STOCK_N) return -1;
+    if (!pool_ram(arr) || !pool_ram(arr + 4u * n)) return -1;
+
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t e = REG32(arr + 4u * i);
+        if (!pool_ram(e) || !pool_ram(e + ODJI_POOL_E_CAP + 4u)) return -1;
+        uint32_t b = REG32(e + ODJI_POOL_E_BUF);
+        uint32_t c = REG32(e + ODJI_POOL_E_CAP);
+        if (!pool_ram(b)) return -1;
+        if (strict ? (c != ODJI_POOL_STOCK_CAP)
+                   : (c < 0x100u || c > 0x8000u)) return -1;
+        if (elem) elem[i] = e;
+        if (buf)  buf[i]  = b;
+        if (cap)  cap[i]  = c;
+    }
+    if (out_pool) *out_pool = pool;
+    if (out_mp)   *out_mp   = mp;
+    if (out_arr)  *out_arr  = arr;
+    return (int)n;
+}
+
+/* The dev handle is the class' embedded usbd_interface, so the class sits a
+ * fixed distance behind it.  The stock class is identified by its two
+ * (0x800, 5) config words *and* a live five-element pool, which no other
+ * object in USBHEAP is going to satisfy. */
+static __attribute__((noinline)) uint32_t pool_find_class(void *dev, uint32_t *out_delta)
+{
+    static const uint8_t kDelta[4] = { 0x1cu, 0x48u, 0x00u, 0x2cu };
+    uint32_t d = (uint32_t)(uintptr_t)dev;
+    if (!pool_ram(d)) return 0u;
+    for (uint32_t i = 0; i < 4u; i++) {
+        uint32_t c = d - kDelta[i];
+        if (!pool_ram(c) || !pool_ram(c + ODJI_POOL_RINGMASK)) continue;
+        if (REG32(c + ODJI_POOL_CFG0) != ODJI_POOL_STOCK_CAP) continue;
+        if (REG32(c + ODJI_POOL_CFG0 + 4u) != ODJI_POOL_STOCK_N) continue;
+        if (REG32(c + ODJI_POOL_CFG1) != ODJI_POOL_STOCK_CAP) continue;
+        if (REG32(c + ODJI_POOL_CFG1 + 4u) != ODJI_POOL_STOCK_N) continue;
+        if (pool_elems(c, 1, NULL, NULL, NULL, NULL, NULL, NULL) !=
+            (int)ODJI_POOL_STOCK_N) continue;
+        if (out_delta) *out_delta = kDelta[i];
+        return c;
+    }
+    return 0u;
+}
+
+static __attribute__((noinline)) void pool_report(void *dev, struct odji_pool_info *info)
+{
+    for (uint32_t i = 0; i < sizeof(*info) / 4u; i++) ((uint32_t *)info)[i] = 0u;
+    info->opened     = (uint32_t)(uintptr_t)dev;
+    info->node_size  = ODJI_USB_POOL_NODE;
+    info->can_widen  = ODJI_USB_POOL_WIDEN;
+#if ODJI_USB_POOL_WIDEN
+    info->widened    = g_pool_widened;
+#endif
+    uint32_t delta = 0u;
+    uint32_t classp = 0u;
+#if ODJI_USB_POOL_WIDEN
+    /* After a widen the stock-shape check no longer holds (cap is no longer
+     * 0x800), so re-use the class the widen validated. */
+    if (g_pool_widened && g_pool_class) {
+        classp = g_pool_class;
+        delta  = (uint32_t)(uintptr_t)dev - classp;
+    }
+#endif
+    if (!classp) classp = pool_find_class(dev, &delta);
+    if (!classp) return;
+
+    info->delta     = delta;
+    info->class_ptr = classp;
+    info->cfg0_size  = REG32(classp + ODJI_POOL_CFG0);
+    info->cfg0_count = REG32(classp + ODJI_POOL_CFG0 + 4u);
+    info->cfg1_size  = REG32(classp + ODJI_POOL_CFG1);
+    info->cfg1_count = REG32(classp + ODJI_POOL_CFG1 + 4u);
+    info->ring_mask = REG32(classp + ODJI_POOL_RINGMASK);
+    info->rp_pool   = REG32(classp + ODJI_POOL_RPOOL);
+
+    /* The write pool is already validated by pool_find_class(). */
+    pool_elems(classp, 0, &info->wp_pool, &info->wp_mp, &info->wp_array,
+               info->elem, info->ebuf, info->ecap);
+    int n = pool_elems(classp, 0, NULL, NULL, NULL, NULL, NULL, NULL);
+    info->wp_count = (n > 0) ? (uint32_t)n : 0u;
+    /* The read pool has its own (identical) mp; report its count only. */
+    uint32_t rp = info->rp_pool;
+    if (pool_ram(rp) && pool_ram(rp + 4u + ODJI_POOL_MP_CNT + 4u)) {
+        info->rp_count = REG32(rp + 4u + ODJI_POOL_MP_CNT);
+    }
+}
+
+/* Widen (or restore) the device->host pool.  Returns a status code:
+ *   0 ok, 1 not built, 2 shape mismatch, 3 bad magic, 5 nothing to revert,
+ *   6 unsupported element size, 7 already widened, 8 endpoint busy
+ *   (fewer than five elements parked, i.e. a transfer is armed). */
+static int pool_widen(void *dev, uint32_t size, uint32_t magic)
+{
+#if ODJI_USB_POOL_WIDEN
+    if (magic != ODJI_POOL_MAGIC) return 3;
+    if (size != ODJI_USB_POOL_NODE) return 6;
+    if (g_pool_widened) return 7;
+
+    uint32_t classp = pool_find_class(dev, NULL);
+    if (!classp) return 2;
+    uint32_t elem[ODJI_POOL_NELEM], buf[ODJI_POOL_NELEM], cap[ODJI_POOL_NELEM];
+    uint32_t mp = 0u;
+    if (pool_elems(classp, 0, NULL, &mp, NULL, elem, buf, cap) !=
+        (int)ODJI_POOL_NELEM) return 2;
+    /* Only touch the descriptors when all five elements are parked in the
+     * mailbox: rewriting buf/cap under an armed transfer would hand the
+     * completion callback a different buffer than the TRB describes. */
+    if (REG32(mp + ODJI_POOL_MP_FREE) != ODJI_POOL_NELEM) return 8;
+
+    g_pool_class = classp;
+    for (uint32_t i = 0; i < ODJI_POOL_NELEM; i++) {
+        g_pool_elem[i]     = elem[i];
+        g_pool_save_buf[i] = buf[i];
+        g_pool_save_cap[i] = cap[i];
+    }
+    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+    for (uint32_t i = 0; i < ODJI_POOL_NELEM; i++) {
+        REG32(elem[i] + ODJI_POOL_E_BUF) = (uint32_t)(uintptr_t)g_pool_buf[i];
+        REG32(elem[i] + ODJI_POOL_E_CAP) = size;
+    }
+    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+    g_pool_widened = 1u;
+    return 0;
+#else
+    (void)dev; (void)size; (void)magic;
+    return 1;
+#endif
+}
+
+static int pool_revert(void)
+{
+#if ODJI_USB_POOL_WIDEN
+    if (!g_pool_widened) return 5;
+    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+    for (uint32_t i = 0; i < ODJI_POOL_NELEM; i++) {
+        REG32(g_pool_elem[i] + ODJI_POOL_E_BUF) = g_pool_save_buf[i];
+        REG32(g_pool_elem[i] + ODJI_POOL_E_CAP) = g_pool_save_cap[i];
+    }
+    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+    g_pool_widened = 0u;
+    return 0;
+#else
+    return 1;
+#endif
+}
+
 /* Trigger Hardware I/Q Dump Engine (via live base *(0x71201ddc)) + L1C RXDFE_DUMP_CTRL
  * (0x71202e64) into SHARERAM 0x731d8000.
  *
@@ -1510,6 +1779,22 @@ static void odji_sdr_task(void *arg)
             res[0] = res[1] = res[2] = res[3] = 0u;
             uint32_t st = gain_dc_apply(req->a0, req->a1, res);
             send_rsp(opened, CMD_SET_GAIN, st, res, sizeof(res));
+            break;
+        }
+        case CMD_USB_POOL: {
+            /* Bulk-class pool: report (read-only), widen, revert.
+             * See the block comment above pool_report(). */
+            struct odji_pool_info info;
+            uint32_t st = 0u;
+            if (req->a0 == 1u)      st = (uint32_t)pool_widen(opened, req->a1, req->a2);
+            else if (req->a0 == 2u) st = (uint32_t)pool_revert();
+            else if (req->a0 != 0u) st = 4u;
+            if (st == 4u) {
+                send_rsp(opened, CMD_USB_POOL, st, NULL, 0u);
+            } else {
+                pool_report(opened, &info);
+                send_rsp(opened, CMD_USB_POOL, st, &info, sizeof(info));
+            }
             break;
         }
         case CMD_FM_FE_BENCH: {
