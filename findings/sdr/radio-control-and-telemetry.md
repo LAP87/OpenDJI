@@ -63,7 +63,7 @@ Static RE of `zv300_1403_v48.00.07.47_20260113.pro.fw.sig` (`88,128 B`, IM\*H `P
 - **Capabilities:** SPI command counters (`ping`, `activate`, `upgrade`, `up41`, `up42`, `up4F`, `up81..85`), Direct Test Mode (`Enter DTM mode.`, `DTM Fix Freq:%d`), `AES-128/192/256-CCM` + `ECB` (S-box `@0x12a08`, T-tables `@0x12b08..0x13b08` mathematically verified), and `v1` framing (`APP_PAIR_STATE`, `APP_SLEEP_STATE`).
 - **Refuted claims (adversarial review):**
   - The `"KEY:%02x...IV:%02x..."` string at `0x12828` is **dead data with zero xrefs** — it does not print cleartext keys.
-  - Contains zero CVBS/FM/NTSC/PAL/IQ strings — `1403` is the 2.4 GHz GFSK control link, not an analog video path.
+  - Contains zero CVBS/FM/NTSC/PAL/IQ strings — `1403` is a 2.4 GHz GFSK link, not an analog video path. Its `APP_PAIR_STATE`/`APP_SLEEP_STATE` framing points at app pairing, **not** at the RC path (see §5.1).
 - **Safety:** DTM / TX functions are never exercised (receive-only policy).
 
 ### 5.1 It keeps transmitting in analog mode
@@ -83,12 +83,21 @@ the same unit in that state:
 
 Two consequences worth keeping straight:
 
-- The 2.4 GHz link is the RC/telemetry path. It has `activate`, `APP_SLEEP_STATE`
-  and `APP_PAIR_STATE` states, so a sleep command exists in principle, but
-  disabling it means losing the RC link; nothing here was transmitted or changed.
-- It is the most likely owner of the **507 ms L1C2 slot cycle** we have been
-  trying to verify (`analog-receive-cycle.md` §5): a 50 × 10.13 ms control-link
-  schedule would explain both the period and why it survives an analog tune.
+- **It is not the RC link.** With a normal analog setup the RC is a third-party
+  transmitter (RadioMaster/ELRS and similar) talking directly to the aircraft's
+  receiver; the goggles are not in that path at all. The earlier note in this
+  section that called `1403` the "RC/telemetry path" was wrong. What the goggles
+  emit on 2.4 GHz is their **own** link — most plausibly the app/pairing channel
+  (`APP_PAIR_STATE`), or leftover HDVT/O4 link maintenance. Which of the two is
+  not established.
+- That makes it pure overhead in analog mode and a candidate to disable: it has
+  `activate`/`APP_SLEEP_STATE` states, so a sleep command exists in principle.
+  Nothing here was transmitted or changed.
+- It remains a *candidate* owner of the **507 ms L1C2 slot cycle**
+  (`analog-receive-cycle.md` §5), but a weaker one than stated before: a 50 ×
+  10.13 ms schedule would explain the period, yet nothing ties that schedule to
+  the 2.4 GHz MCU. Correlating 1403 SPI traffic with the slot counters would
+  settle it.
 
 Not established: whether any 2.4 GHz harmonic or intermodulation product lands in
 the 5.8 GHz passband, whether the bursts perturb the analog AGC, and whether the
