@@ -364,7 +364,8 @@ duss_shell msg_send host_id=0x904 cmd_set=0x0 cmd_id=0xb data=0002
 the `dji_sys` form use 14 bytes, `data=<reason>02` plus 8; for the WLM power
 frame use `host_id=0xe04 cmd_set=0x51 cmd_id=0x1d` with 54 bytes, agent-type
 byte 3 = 0 (SDR) and the level at index 4. `duss_shell` flocks
-`/tmp/dji_mb_ctrl_<mach>_<host>.flock`, which is writable as `su:s0` on N3.
+`/tmp/dji_mb_ctrl_<mach>_<host>.flock`; that file is writable from
+`dji_services:s0`, not from the adb `su` domain (see 5.9).
 
 Test, cheapest first:
 
@@ -376,6 +377,32 @@ Test, cheapest first:
    `2ca3:1020` stays → `0x0904` is a real modem endpoint and the soft reboot is
    the clean lever. Nothing changes → send the WLM frame with level 2 to
    `0x0e04`; the pins drop and `2ca3:1020` disappears (needs a bring-up).
+
+### 5.9 Delivery test on N3 (2026-12-12): the `0x0904` route is absent
+
+The minimal test from 5.8 was run from `u:r:dji_services:s0`. The adb `su` domain
+cannot even initialise `duss_shell` (it fails to create
+`/tmp/dji_mb_ctrl_0x9001e07.flock`, `Permission denied`), so the "writable as
+`su:s0`" note above is wrong for this build.
+
+```
+duss_shell msg_send host_id=0x904 cmd_set=0x0 cmd_id=0xb data=0002
+msg_send to 0x904 use msg_id 0xb, length 1, data 02
+failed count: 1/1 v3_flag:0
+[0]msg send error:-1007 Fail for no enough resource
+```
+
+`dji_sdrs_agent` and `dji_gfsk_agent` PIDs did not change and nothing rebooted.
+The reason is in the tables: **no service's `mb_route_table` has an entry for
+`vt_air:4`.** `glass_service/gls_sdr` has `90`, `91`, `95`, `97`; `system_service`
+the same; `camera_service` has `92` and `96`; nothing has `94` (or `904`). The
+`0x00/0x0B` frame therefore cannot be delivered through any compiled route on
+N3 0900, and `-1007` is the router saying so, not a transient queue error.
+
+Consequence: the DUSS path is not the lever on this build unless the route is
+registered at run time when P1 is up (untested here — there is no 2.4 GHz
+receiver). The WLM `0x51/0x1D` frame to `0x0e04` remains the candidate, and it
+still needs the RF test.
 
 Not established: whether the 2.4 GHz carriers are the SDR/modem at all. The
 GFSK agent (`0x0e03`) drives a separate "gfsk modem" (`gfsk_ci_test_reset_modem`
