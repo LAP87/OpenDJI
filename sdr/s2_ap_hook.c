@@ -118,6 +118,52 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_SET_GAIN         18u  /* a0=0:stock/1..63:gain dB, a1=0:stock DC/1:slow DC */
 #define CMD_FM_FE_BENCH      64u  /* a0=iters, a1=samples: run fm_fe_m7 over the live I/Q buffer, report DWT cycles (poc-backlog 1.2) */
 
+/* D-cache window for the packed phase path (findings/sdr/m7-dcache.md).
+ *
+ * OFF by default: the shipped hook runs with the core's D-cache disabled, exactly as
+ * stock does.  With -DODJI_M7_DCACHE=1 the hook can, per command, map a window as
+ * write-back cacheable in MPU R13 and switch CCR.DC on for the duration of
+ * run_iq_demod_s8; the command must also set bit 25 of its a3 word, so an unmodified
+ * host still gets the old uncached path out of the new image.
+ *
+ * The window is not the ring we ship today.  0x731d8000..0x733b8000 covers stock's own
+ * two I/Q blocks (0x73200000 and 0x73280000, 4 x 122,880 B each, programmed by L1C) and
+ * the AP's bounded copy window 0x73200000..0x73340000, so it is not cacheable.  The only
+ * statically quiet 512 KiB in the aperture is 0x73340000..0x733bffff: 4 whole 1 ms
+ * subframes of ring plus a 32 KiB frame buffer.  m7_cache.h refuses anything else. */
+#ifndef ODJI_M7_DCACHE
+#define ODJI_M7_DCACHE 0
+#endif
+
+#if ODJI_M7_DCACHE
+#include "m7_cache.h"
+
+#if defined(TARGET_G3_1400)
+#define ODJI_M7C_TARGET M7C_TARGET_G3_1400
+#elif defined(TARGET_G3_WM1695)
+#define ODJI_M7C_TARGET M7C_TARGET_G3_1600
+#else
+#define ODJI_M7C_TARGET M7C_TARGET_N3_0900
+#endif
+
+#define ODJI_M7C_RING_BASE  0x73340000u
+#define ODJI_M7C_RING_LEN   0x00078000u   /* 4 x 122,880 B subframes (bw=4, 2 lanes) */
+#define ODJI_M7C_BUF_BASE   0x733b8000u   /* right after the ring, inside the window */
+#define ODJI_M7C_BUF_LEN    0x00008000u   /* 32 KiB */
+#define ODJI_M7C_WINDOW_LEN (ODJI_M7C_RING_LEN + ODJI_M7C_BUF_LEN)  /* 512 KiB */
+#define ODJI_M7C_FLAG       (1u << 25)    /* a3 bit 25: cache this command */
+
+static void m7c_hw_wr(uint32_t addr, uint32_t val) { REG32(addr) = val; }
+static uint32_t m7c_hw_rd(uint32_t addr) { return REG32(addr); }
+static void m7c_hw_barrier(void) { __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory"); }
+static void m7c_hw_irq_off(void) { __asm__ volatile("cpsid i\n\t" ::: "memory"); }
+static void m7c_hw_irq_on(void)  { __asm__ volatile("cpsie i\n\t" ::: "memory"); }
+
+static const struct m7_cache_hw g_m7c_hw = {
+    m7c_hw_wr, m7c_hw_rd, m7c_hw_barrier, m7c_hw_irq_off, m7c_hw_irq_on
+};
+#endif
+
 /* USB transfer chunk, bytes.
  *
  * The stock value (64 KiB) is what every earlier measurement in
@@ -647,7 +693,12 @@ stop:
 
 /* On-AP FM-S8 discriminator: phase-difference bytes from the live DMA ring.
  * a0=total bytes, a1=ant_mask, a2=bw_code (0=keep), a3=word | tap<<8 | invert<<16.
- * tap 0 = post-filter (default), 1 = raw ADC. 127 codes == pi radians; the E3T runs sync/colour/frame assembly. */
+ * tap 0 = post-filter (default), 1 = raw ADC. 127 codes == pi radians; the E3T runs sync/colour/frame assembly.
+ *
+ * With ODJI_M7_DCACHE the a3 bit 25 additionally asks for the D-cache window: the ring
+ * and the frame buffer move into the quiet 512 KiB at 0x73340000, MPU R13 maps it
+ * write-back cacheable and CCR.DC is on from just before the first ring read to the end
+ * of the command.  Everything is restored before the function returns. */
 static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_mask,
                             uint32_t bw_code, uint32_t word_tap_inv)
 {
@@ -659,8 +710,30 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
     uint32_t invert = (word_tap_inv >> 16) & 1u;
     uint32_t decim  = (word_tap_inv >> 24) & 1u;  /* 1 = keep every 2nd phase byte */
 
-    const uint32_t ring_base = IQ_DUMP_DST;
-    const uint32_t ring_len  = 0x001e0000u; /* 1,966,080 B (16 ms @ 10 MHz) */
+    uint32_t ring_base = IQ_DUMP_DST;
+    uint32_t ring_len  = 0x001e0000u; /* 1,966,080 B (16 ms @ 10 MHz) */
+    uint8_t *dst_buf   = g_stream_buf;
+    uint32_t dst_cap   = sizeof(g_stream_buf);
+#if ODJI_M7_DCACHE
+    uint32_t cache_on  = 0u;
+    if ((word_tap_inv & ODJI_M7C_FLAG) != 0u) {
+        int crc = m7c_on(&g_m7c_hw, ODJI_M7C_TARGET, ODJI_M7C_RING_BASE, ODJI_M7C_WINDOW_LEN);
+        if (crc != M7C_OK) {
+            /* Refused: say why and do not silently fall back, or a bench number would
+             * be attributed to the wrong data path. */
+            int why = m7c_stock_cacheable(&g_m7c_hw);
+            AP_LOG(4, "[ODJI-AP] dcache refused rc=%d stockR=%d\r\n", crc, why);
+            struct odji_rsp err = { ODJI_MAGIC, CMD_IQ_DEMOD_S8, 0xe0000005u, 0u };
+            (void)usb_send_all(dev, (const uint8_t *)&err, sizeof(err));
+            return;
+        }
+        cache_on  = 1u;
+        ring_base = ODJI_M7C_RING_BASE;
+        ring_len  = ODJI_M7C_RING_LEN;
+        dst_buf   = (uint8_t *)(uintptr_t)ODJI_M7C_BUF_BASE;
+        dst_cap   = ODJI_M7C_BUF_LEN;
+    }
+#endif
 
     /* Arm continuous circular DMA ring. */
     REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
@@ -728,18 +801,28 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
          * per output byte, so the discriminator still sees every sample. */
         const uint32_t step = decim ? 2u : 1u;
         uint32_t max_out = total_out_bytes - out_sent;
-        if (max_out > 65536u) max_out = 65536u;
+        if (max_out > dst_cap) max_out = dst_cap;
         uint32_t avail_out = (avail / 8u) / step;
         if (max_out > avail_out) max_out = avail_out;
         if (max_out == 0u) continue;
 
-        int8_t *dst = (int8_t *)g_stream_buf;
+        int8_t *dst = (int8_t *)dst_buf;
         uint32_t out_n = 0;
         /* The ring is uncached SHARERAM.  One 32-bit read per sample made the
          * loop latency-bound (~4 MSPS).  Read four samples (32 B) per burst so
          * the AXI latency is amortised over 4 samples, and keep the wrap check
          * outside the inner loop.  Phase bytes are identical to the scalar
-         * path: same discriminator state, same order. */
+         * path: same discriminator state, same order.
+         * With the D-cache window on, the same 32-byte burst is exactly one cache
+         * line, so the win is one line fill per four samples instead of four
+         * uncached word reads. */
+#if ODJI_M7_DCACHE
+        /* The ring is DMA-written, so every line the cache may still hold from an
+         * earlier frame is older than what the engine has just written.  Drop them all
+         * (no writeback: this core never writes the ring) before reading.  The frame
+         * buffer's lines go too, but they were cleaned before the previous USB write. */
+        if (cache_on) m7c_invalidate_all(&g_m7c_hw);
+#endif
         uint32_t n_in = max_out * step;
         uint32_t k = 0;
         uint32_t dec_cnt = 0;
@@ -792,11 +875,18 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
             }
             k += run;
         }
-        if (usb_send_all(dev, g_stream_buf, out_n) < 0) break;
+#if ODJI_M7_DCACHE
+        /* The frame buffer is cached: hand the DMA a coherent copy. */
+        if (cache_on && out_n != 0u) m7c_clean_span(&g_m7c_hw, (uint32_t)(uintptr_t)dst, out_n);
+#endif
+        if (usb_send_all(dev, dst_buf, out_n) < 0) break;
         out_sent += out_n;
     }
 
 stop_s8:
+#if ODJI_M7_DCACHE
+    if (cache_on) m7c_off(&g_m7c_hw);
+#endif
     REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
     REG32(base + 0x38u) = 1u;
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
@@ -1317,6 +1407,11 @@ static void odji_sdr_task(void *arg)
             break;
         }
         case CMD_RESTORE_DIGITAL: {
+#if ODJI_M7_DCACHE
+            /* Safety net: if a packed command was cut short, make sure the window and
+             * the cache are back to stock before the digital path resumes. */
+            m7c_off(&g_m7c_hw);
+#endif
             restore_digital_stock();
             uint32_t ok = REG32(L1C_SCAN_BW);
             send_rsp(opened, CMD_RESTORE_DIGITAL, 0u, &ok, 4u);

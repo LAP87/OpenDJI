@@ -650,7 +650,7 @@ int c_main(int argc, char **argv)
                 "  antsurvey [nf_hex] [n3|g3]           every chain + every pair, with correlation\n"
                 "  bench-async [addr_hex] [bytes_hex] [chunk_dec] [depth_dec]\n"
                 "                                       depth-N URB read; defaults 0x731d8000 0x800000 8192 8\n"
-                "  demods8 [total_hex] [ant_mask] [word] [out|-]  AP FM-S8 phase stream\n"
+                "  demods8 [total_hex] [ant_mask] [word] [out|-] [--dcache]  AP FM-S8 phase stream\n"
                 "  hold [on|off|status]                 G3 za530_pro O4 search-hold toggle/query\n"
                 "  gain <db_dec|stock> [slowdc|stockdc] G3 za530_pro manual RX gain + slow DC\n"
                 "  streamraw ... [out|-] [async [chunk] [depth]]  depth-N ordered URB path\n");
@@ -996,20 +996,33 @@ int c_main(int argc, char **argv)
             }
         }
     } else if (streq(op, "demods8")) {
-        /* demods8 [total_hex] [ant_mask] [word] [outfile|-] — AP FM-S8 phase stream */
+        /* demods8 [total_hex] [ant_mask] [word] [outfile|-] [--dcache]
+         * --dcache sets a3 bit 25: ask the hook for its D-cache window (only meaningful
+         * with a hook built -DODJI_M7_DCACHE=1; an old hook ignores the bit). */
         u32 total = (argc >= 3) ? parse_hex(argv[2]) : 0x00040000u;
         u32 ant   = (argc >= 4) ? parse_hex(argv[3]) : 0x04u;
         u32 word  = (argc >= 5) ? parse_dec(argv[4]) : 0u;
         const char *outpath = (argc >= 6) ? argv[5] : NULL;
+        int dcache = 0;
+        for (int i = 2; i < argc; i++) if (streq(argv[i], "--dcache")) dcache = 1;
+        if (outpath && streq(outpath, "--dcache")) outpath = NULL;
         if (total > sizeof(g_xfer_buf)) total = sizeof(g_xfer_buf);
         struct odji_rsp rsp;
         u64 t0 = now_us();
-        if (send_cmd_hdr(fd, CMD_IQ_DEMOD_S8, total, ant, 4u, (word & 1u),
+        if (send_cmd_hdr(fd, CMD_IQ_DEMOD_S8, total, ant, 4u,
+                         (word & 1u) | (dcache ? (1u << 25) : 0u),
                          &rsp, 5000) != 0) { rc = 1; goto out; }
+        if (rsp.len == 0u && rsp.status == 0xe0000005u) {
+            out_str("DEMOD_S8: hook refused the D-cache window (0xe0000005); "
+                    "run without --dcache or check the ring-placement rule\n");
+            rc = 1;
+            goto out;
+        }
         if (rsp.len > sizeof(g_xfer_buf) ||
             bulk_read_exact(fd, g_xfer_buf, rsp.len, 20000) != 0) { rc = 1; goto out; }
         u64 dt = now_us() - t0;
         out_str("DEMOD_S8 ant=0x"); out_hex32(ant); out_str(" word="); out_u64(word);
+        out_str(dcache ? " dcache=1" : " dcache=0");
         out_str(" bytes="); out_u64(rsp.len); out_str(" in "); print_rate(rsp.len, dt); out_str("\n");
         if (outpath && !streq(outpath, "-")) {
             if (write_file_all(outpath, g_xfer_buf, rsp.len) != 0) { rc = 1; goto out; }
