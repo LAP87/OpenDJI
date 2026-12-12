@@ -22,6 +22,82 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 | **First live Goggles 3 USB pass: the G3's DUML pipe is MI1, not MI4.** Stock composition `2ca3:0020` = IF0 CDC-ctrl, IF1 CDC-data (bulk `0x01`/`0x81`, host-side `/dev/ttyACM0`), IF2 **ADB** (class ff/42/01) — probing IF2 with DUML answers silence because it *is* ADB, and `rc_usb_probe`'s auto-pick can never find the G3 pipe (it skips class `0a`; needs `--iface 1`). MI1 speaks DUML v1: valid frames come back on every `get_version`, but all six N3 targets answer `status=255` — the G3 route/host map differs from the N3's and is not a filesystem file. The goggles' own debug console is on-device (`/system/bin/duss_shell` v0.0.1-test: `ping`/`capture`/`stat`/`route_control`/`msg_send`), but init fails with `duss_mb_create_route_table error -1001` ("rmlsync channel attr is not enabled") for any service/role pair not in the compiled MB route table — reading a real pair out of a service binary is the unlock. Root persists across the session gap (`uid=0 … context=u:r:su:s0`). adb on this desktop needs `env -i` (AppImage libstdc++ pollution). | ✅ live | [g3-usb-duml-and-duss-shell](protocol/g3-usb-duml-and-duss-shell.md) |
 | **N3 perma-root hunt answered both open questions:** (1) a file a boot service reads that we can write — **yes, twice**; (2) an init service that runs something writable — **no**. Headline: `swarm_md_upgrade_task` (`dji_sys @ 0x216030`, root) unzips `/blackbox/system/md_upgrade.zip` and executes the extracted `md_upgrade/upgrade_script.sh` as root — no signature check, no whitelist; triggered by the SWARM upgrade-control duss_event (set `0x54`, id `0x30`, action `0x01`). Identical body in all 8 N3 builds and G3 `1400`. Second sink: `agent_internal_script_upgrade` (`dji_agent @ 0x105e10`) extracts `/data/upgrade/temp.zip` (busybox tar) and runs `upgrade.sh`. Plus hardcoded FTP creds in the log-download path (`dji_ftp`/`DJi_dajiang001`). All 29 init rc services exec only `/system` binaries. | ⚠️ static | [n3-permaroot-hunt](root-and-security/n3-permaroot-hunt.md) |
 
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`, live G3 @ X8 5200) — 11
+
+| Finding | Status | Source |
+|---|---|---|
+| **507 ms dead phase reproduces on a second channel (X8 5200):** gate-scan dma_ptr=0 runs of 449–513 ms, same as 5865 — the cycle is channel-independent (L1C2 slot scheduler, not RF). Canvas at −61 dBm cvbs=1 shows structured picture (luma std 44.8). WLM video path note: I-frames from the die are staged via `wlm_shm_write_i_frm_req` / share_info shm on the E3T side — the die→E3T video leg remains iface-4 bulkmt → agent → wlm → shm/mdc. | ✅ live | gs_5200.txt, canvas_live5200.bin 2026-12-11 |
+
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`) — 10
+
+| Finding | Status | Source |
+|---|---|---|
+| **Live capture @ X8 5200 decoded offline in both disc modes:** `capture_5200MHz.iq` (8 ms, −89 dBm fading) via `analog_offline` host16: atan2 vs D32-R2 outputs differ 19.7 dB (weak-signal divergence, no reference), mean luma 14.5 vs 13.9 — consistent with host TEST21 (quantization costs more at low SNR); at strong SNR both lock identically (live vsync A/B earlier). | ✅ live capture + host decode | capture_5200MHz.iq 2026-12-11 00:29 |
+
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`) — 9
+
+| Finding | Status | Source |
+|---|---|---|
+| **Native-injection point named: the mdc liveview channel.** The goggles UI's liveview pipe (`/etc/app_liveview_pipe.json`) reads `zv900_liveview_lcdc_chn` (`channel_id:1, device:local_mdc, type:0`) through `OMX.dji.video_reader.mdc`; that mdc channel is fed by the wlm **"liveview" channel (type 0)** which `dji_sdrs_agent` relays from the die (`sa_relay_task_liveview_trx`). The die→agent leg is the bulk-multichannel v2 stream (`sdrs_bulkmt_v2_channel_read`, 0x14-B per-channel header, ch_id at +4) on iface 4. So the concrete injection target for analog frames without raw-USB bulk is the wlm liveview / mdc `channel_id 1` writer path — next step: find the writer API (`libwlm_channel_send`/mdc write) and the frame header format on that channel. | ⚠️ static | `/etc/app_liveview_pipe.json` (live G3), `dji_sdrs_agent.c` `sdrs_bulkmt_v2_channel_read` |
+
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`, live G3, real FM-CVBS @ X8 5200 MHz) — 8
+
+| Finding | Status | Source |
+|---|---|---|
+| **Definitive live route A/B on a real FM-CVBS carrier (X8 5200, −56…−96 dBm fading, ant2):** ap8 `cvbs=1 hsync=100`, 3.1 MB/s USB, loop 495 ms, 102 fields/10 s; host8 `cvbs=1`, 3.6 MB/s, loop 267 ms, 142 fields/10 s; host16 16.0 MB/s, loop 61 ms but **cvbs=0 at −56 dBm** (stock gain cycle overloads the strong signal — matches the 12-09 tearing note). host8 delivers the most fields; ap8 the least USB. Live disc A/B (host8, `set-disc 0↔1`): no measurable difference — vsync/10 s ≈ 110–119 both modes, cvbs holds at −89 dBm in both; at −96 dBm both drop. Consistent with host TEST21: D32-R2 ≈ atan2 at real SNRs. Canvas snapshots (OSDR 640×360) captured per route/disc. | ✅ live | analog.status + canvas_*.bin captures 2026-12-11 00:2x |
+
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`) — 7
+
+| Finding | Status | Source |
+|---|---|---|
+| **Iface-4 (`/bulk/s2`) scoped: DUML-framed muxed stream; native video rides the agent's liveview relay.** The die→E3T bulk pipe carries DUML v1 frames (`0x55` sync, u16 len, crc8 seed 0x77, crc16 seed 0x3692, ≤1023 B — `duml-and-duss.md`), muxed/demuxed by `libduml_async_remux.so` (`duss_mux_packet`/`duss_demux_packet`). In `dji_sdrs_agent` (pulled live from G3 1400) the O4 video is relayed by `sa_relay_task_liveview_trx` over `libwlm_channel` "liveview" (`relay libwlm_channel_recv liveview`). So injecting demodded analog frames into the stock UI = speaking the agent's liveview relay cmd/payload on iface 4 — needs RE of `sa_relay_task_liveview_trx` + wlm channel format (not in the N3 dji_agent decomp campaign; next step: analyze `artifacts/g3-1400/bin/dji_sdrs_agent`). No UVC shortcut exists (all die ifaces `ff/43/01`). **Full relay chain traced in the N3-0900 decomp** (`artifacts/zv300-0900/decomp/`): die → DUML `0x55` frames on iface 4 → `dji_wlm` ds_master demux (`libwlm_channel_send`, `dji_wlm.c:21935/22499/23319`) → wlm channel **"liveview"** (type 0) → `dji_sdrs_agent` `sa_relay_task_liveview_trx` (`dji_sdrs_agent.c:13908`, `libwlm_channel_recv(...,0)`) → callback into the UI. The payload format of the liveview channel frames is the remaining unknown for native injection. | ⚠️ static (binaries pulled live + N3-0900 decomp) | [duml-and-duss.md](protocol/duml-and-duss.md), `artifacts/zv300-0900/decomp/dji_sdrs_agent.c`/`dji_wlm.c` |
+
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 6
+
+| Finding | Status | Source |
+|---|---|---|
+| **L1C2 patch candidates NOT re-confirmed on the live unit — treat §5 P1–P3 as stale until re-derived.** Reading the L1C2 overlay live via the hook (r32 at `0x73029ae0`/`0x7302a290`/`0x73027ea0`) and disassembling (capstone, Thumb) shows the bytes at the documented counter sites (`0x7302a2b2..0x7302a2c8`) do **not** decode to the doc's `cbz/ldrh/adds/cmp #10/cmp #50` sequence in this running build — the overlay layout differs from the RE'd image. `memscan` over `0x2004c000..500`, `0x20052a00`, `0x20000000` (linked and unlinked) shows only `0x20000020` and `0x2000007c` changing — the slot counters are not in the documented AP slot table. The **507 ms dead phase itself is confirmed live** (gate-scan: dma_ptr=0 windows 449–519 ms). Live disc A/B with carrier on: `set-disc 0↔1` stable, hsync fluctuates with the intermittent paint source in both modes (no mode-specific instability). | ⚠️ live-negative (patch offsets) / ✅ live (dead phase, disc plumbing) | [analog-receive-cycle.md](sdr/analog-receive-cycle.md) §5, code dumps + memscan 2026-12-11 |
+
+## 2026-12-11 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 5
+
+| Finding | Status | Source |
+|---|---|---|
+| **`memscan` diagnostic added to the daemon** (`memscan <hexaddr> <cnt>` in `analog.cmd`: samples cnt words 8× ~120 ms apart inside the analog loop, logs every changed word to `memscan.txt`). Blind scan in analog mode @ 5865 found **no ramping counters** in `0x2004c000..0x2004c500`, `0x20052000`, `0x20048000`, `0x20070000`, `0x20040000`, `0x73050000`, `0x73060000` — only `0x20000020` (`0x7028→0x7410`) and `0x2000007c` (`0x2301→0x2401`, near the documented status halfword `0x2000006e`). The L1C2 slot counters are not in the AP slot table on this build; finding them needs code-level RE, not memory scanning. Live route A/B with carrier present (−64…−72 dBm): host16 `in_mbps=12.0`, `loop_ms=81`, `cpu_usb=60 %`; ap8 `in_mbps=3.0`, `loop_ms=516`, `cpu_usb=68 %` — again ~4× less USB on ap8. (`fields` counter is not comparable across routes; `cvbs` stayed 0 — the on-air source is the wideband C5 paint, not FM-CVBS.) | ✅ live | [s2_sdr_daemon.c](../sdr/s2_sdr_daemon.c) `memscan`, memscan captures 2026-12-11 |
+
+## 2026-12-10 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 4
+
+| Finding | Status | Source |
+|---|---|---|
+| **Real-RF capture: ap8 (M7/S8 phase bytes, 1 B/sample) is transparent vs host16 (int16 IQ, 4 B/sample).** `capture_5865MHz.iq` (8 ms, 122,880 samples, live G3) decoded offline both ways via `analog_offline`: identical lock (`hsync=19 vsync=1` both), decoded frames differ by **62 dB PSNR, zero samples with |Δ|>8** — the M7-side 127-code phase quantization costs nothing visible on real RF while cutting die→E3T USB traffic 4×. `analog_offline` gained `ODJI_DISC=1` for discriminator A/B on captures. (D32-R2 vs atan2 on this weak capture diverges more — 16.9 dB — consistent with host TEST21: at low SNR the 32-sector quantization is the weaker discriminator.) | ✅ live capture + host decode | [analog_offline.c](../sdr/analog_offline.c), captures 2026-12-10 23:35 |
+
+## 2026-12-10 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 3
+
+| Finding | Status | Source |
+|---|---|---|
+| **507 ms dead phase re-confirmed live on our G3 via `gate-scan`:** `dma_ptr` (0x5002005c) drops to 0 in windows of **449–519 ms** (12 runs in 19 s, avg ~485 ms), recurring every ~0.95–1.07 s (occasionally 2–3 s gaps) in analog mode @ 5865 — i.e. the external "507 ms cycle" is a ~0.5 s dead window per ~1 s here (two 10.13 ms air frames ≈ 506.5 ms). The daemon's stall watchdog did not fire (needs 3 zero reads at 0.5 s spacing; the pointer recovers first). **Stage-0 `slot-watch` probe does NOT confirm the documented L1C2 counter offsets on this build:** `r32 0x2004c3a0` reads a static pointer `0x2004c360` (f18=0xC370/f1a=0x2004 constant over 300 samples), and a 28-word dump of the slot table `0x2004c388..0x2004c438` is byte-identical across passes — no ramping c0/c1 at the documented slot-0 offsets; the L1C2 patch candidates P1–P3 (`analog-receive-cycle.md` §5) need re-derivation for this variant before any LK patch. `test_disp` exists on G3 but prints no usage without a proper subcommand and each bare invocation leaves an orphaned process — plane-6 validation still pending (left alone to not disturb the running display). | ✅ live (gate-scan) / ⚠️ live-negative (slot-watch) | [analog-receive-cycle.md](sdr/analog-receive-cycle.md) §4–5, gate-scan.txt/slot-watch.txt captures 2026-12-10 |
+
+## 2026-12-10 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`) — 2
+
+| Finding | Status | Source |
+|---|---|---|
+| **Live on-device A/B of the D32-R2 discriminator works and is stable; video-quality delta not measurable without a real FM-CVBS VTX on air.** The worktree daemon adds `set-disc 0|1` to `analog.cmd` + `disc=` in `analog.status` (default 0 = `fast_atan2f`). Swapped live on the G3 (old daemon killed, hook re-attached via `s2_ap_bringup_new.py --stage-dir /data/local/tmp/odji-stage`): `disc=0↔1` switches on the running daemon, `hsync` 97–100 in both modes whenever the test carrier was present, no stalls, `in_mbps` 18 MB/s at `loop_ms=54` on host16. The only on-air signal was the intermittent ESP32-C5 rfprobe paint (wideband, `cvbs=0` both modes), so no PSNR delta could be measured live — host TEST21 already covers that (−0.5…−1.5 dB vs atan2). Bring-up gotcha: `/data/local/tmp/s2_ap_hook.bin`/`s2_usb3_ctl` exist with a label even `u:r:su:s0` cannot stat → `adb push` and the script's b64 fallback both fail there; `--stage-dir /data/local/tmp/odji-stage` works. | ✅ live (plumbing) / ⚠️ host (quality) | [s2_sdr_daemon.c](../sdr/s2_sdr_daemon.c), [test_fm_cvbs.c](../sdr/test_fm_cvbs.c) TEST21 |
+
+## 2026-12-10 (worktree `vibe/d32r2-demod-poc`, live G3 `e3t_zv902`)
+
+| Finding | Status | Source |
+|---|---|---|
+| **On-device route A/B (G3 live, `5865 MHz`, ant3 `0x0008`, `window=983040`): host16 moves 14.1 MB/s over USB (4 B/sample) at `loop_ms=69`, `cpu_usb=70 %`; host8 3.8 MB/s (2 B/sample) at `loop_ms=253`; ap8 2.9 MB/s (1 B/sample phase) at `loop_ms=539`. ap8 = discriminator on the die's M7 (`CMD_IQ_DEMOD_S8`) → ~5× less USB traffic than host16; video locked (`cvbs=1`, `hsync=100`) on host8/ap8 whenever the VTX was on air, host16 lost lock in the same windows (signal fluctuated −86…−60 dBm, intermittent test VTX). Per-field USB cost at 15.36 MSPS: host16 ≈ 1.03 MB/field, host8 ≈ 0.51, ap8 ≈ 0.26. ap8's loop is slower because the M7 DEMOD_S8 path is capped ~3–4 MSPS by uncached ring reads (matches `cpu-budget-and-fast-path.md` §2) — USB-light but rate-limited; host16 is USB-heavy but fast when the 25.5 MB/s link delivers. | ✅ live | [rxdfe-and-iq-streaming.md](sdr/rxdfe-and-iq-streaming.md), [cpu-budget-and-fast-path.md](sdr/cpu-budget-and-fast-path.md) |
+| **Internal DSP demod is not reachable; M7 AP hook is the internal execution surface.** The die's DSP core is a custom VLIW-ish ISA (image load `0x20730000`, 255 KB) inside a TBIE container verified against efuse keys at boot — no path to run our own code there. Internal demod therefore means the Cortex-M7 AP (`s2_ap_hook` in ITCM `0x00051000`), already live as the ap8 route. | ⚠️ static | [sparrow2-firmware-map.md](sdr/sparrow2-firmware-map.md) §1/§3.6, [sparrow2-container-encryption.md](sdr/sparrow2-container-encryption.md) |
+| **"Not over USB" has two readings, both scoped:** the die→E3T physical link is USB 3.0 only, so the practical levers are (a) fewer bytes on USB — ap8's 1 B/sample phase stream (measured above), or (b) riding the stock agent channel: ifaces `4` (`/bulk/s2`), `7`, `8`, `9` are held by `dji_sdrs_agent` (`sdr_agent_host_id 0x0e00`; `wlm_cfg.json`: SDR link 4,000 kbps, liveview ≥ 512 kbps) — injecting demodded frames there would display analog natively in the stock UI, but the iface-4 packet format is not yet mapped (open lead). Note: the AP's CherryUSB `usb0video3` is **not UVC** — all 11 die interfaces are vendor class `ff/43/01`, so there is no standard video pipe to piggyback; the stock video encapsulation on `/bulk/s2` is proprietary and needs RE of the `dji_sdrs_agent` read loop / die `fwd_svc_data` path. | ⚠️ static+live | [sparrow2-architecture.md](sdr/sparrow2-architecture.md) §1, [radio-control-and-telemetry.md](sdr/radio-control-and-telemetry.md) |
+
+## 2026-12-10 (worktree `vibe/d32r2-demod-poc`)
+
+| Finding | Status | Source |
+|---|---|---|
+| **D32-R2 sector discriminator ported as selectable mode — host verdict: keep `fast_atan2f` as default.** `fm_cvbs_set_disc_mode(d, 1)` switches the I/Q discriminator to a 32-sector quantized phase difference (4 sub-sectors from min/max ratio + the `fm_s8_ap.h` quadrant folds, one reciprocal, no atan2 polynomial) with click suppression (steps beyond `2π·7 MHz/fs` hold the last good value). TEST21 in `sdr/test_fm_cvbs.c` A/B-runs both modes on identical synth signals: 25 dB clean 24.52 vs 25.03 dB, 10 dB snowy 22.36 vs 21.86 dB (+0.5), click-injected (180° flips at 1e-4/1e-3) within −0.2..−0.4 dB, bw=3 22.27 vs 23.79 dB. Click suppression does **not** pay off here — the 450 kHz sync LPF and baseband LPF already crush impulse clicks; 32-sector quantization costs ~0.5–1.5 dB luma PSNR and buys no host fps. C5VRX's "41 % less colour noise" is a chroma claim on board captures that this luma-PSNR bench does not refute. Mode ships as opt-in for on-device A/B, default stays mode 0. All 18 host tests + analog_routes/video_state/fm_s8_ap/iq_wrap/fast_math suites pass; aarch64 cross-compile of the demod still clean. | ⚠️ host-verified | [fm_cvbs_demod.c](../sdr/fm_cvbs_demod.c), [test_fm_cvbs.c](../sdr/test_fm_cvbs.c) TEST21 |
+
+---
+
 ## 2026-12-10
 
 | Finding | Status | Source |

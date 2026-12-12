@@ -56,6 +56,15 @@ typedef struct {
     float    sync_lpf_alpha;
     float    sync_int;         /* leaky sync-pulse width integrator (noise/click immune) */
 
+    /* Alternative discriminator (D32-R2 style, ported from C5VRX): phase
+     * difference quantized to 32 sectors (pi/16 step) without atan2, plus
+     * click suppression — a step larger than any video carrier can make in
+     * one sample is held at the last good value instead of injected. */
+    int      disc_mode;        /* 0 = fast_atan2f (default), 1 = D32-R2 */
+    float    click_thr;        /* |df| above this is a click (mode 1) */
+    float    disc_prev;        /* last accepted df (click hold) */
+    int      disc_prev_ok;     /* 1 once disc_prev is valid */
+
     /* Adaptive baseband level tracking (in discriminator radians/sample) */
     float    sync_level;       /* tracks 0 IRE sync tip */
     float    white_level;      /* tracks 100 IRE peak white */
@@ -189,6 +198,10 @@ void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
 
 /* Select NTSC/PAL by hand, or return to auto-detect (CVBS_STD_AUTO). */
 void fm_cvbs_set_std(fm_cvbs_demod_t *d, cvbs_std_t std);
+
+/* Select the FM discriminator: 0 = fast_atan2f (default), 1 = D32-R2
+ * 32-sector quantized phase difference with click suppression. */
+void fm_cvbs_set_disc_mode(fm_cvbs_demod_t *d, int mode);
 
 /* Declare a discontinuity between capture windows (samples were not delivered).
  * Lines decoded after this call are staged and placed from the next V-sync instead

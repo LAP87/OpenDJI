@@ -734,6 +734,9 @@ static u32             g_phase_decim = 0u; /* AP8: keep every 2nd phase byte */
 static u32             g_bw_code = 4u;     /* analog DFE bandwidth: 3=7.68, 4=15.36, 5=30.72 MSPS */
 /* User-selected standard: 0 = AUTO, 1 = NTSC, 2 = PAL (analog.cmd set-standard). */
 static u32             g_std_sel = 0u;
+/* FM discriminator selection: 0 = fast_atan2f (default), 1 = D32-R2
+ * 32-sector + click suppression (see fm_cvbs_demod.c). */
+static int             g_disc_mode = 0;
 static u32             g_last_hsync = 0u;
 
 /* (Re)initialise the demod at a route's sample rate while preserving the
@@ -741,6 +744,7 @@ static u32             g_last_hsync = 0u;
 static void demod_init(u32 rate)
 {
     fm_cvbs_init(&g_demod, rate, 1);
+    fm_cvbs_set_disc_mode(&g_demod, g_disc_mode);
     g_demod_inited = 1;
     g_demod_rate = rate;
     if (g_std_sel != 0u)
@@ -1075,6 +1079,7 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "ant_survey_best=0x"); p = buf_hex16(p, g_survey_best_mask);
     p = buf_str(p, ":"); p = buf_u64(p, g_survey_best_rms); p = buf_str(p, "\n");
     p = buf_str(p, "standard="); p = buf_str(p, g_std_sel == 2u ? "pal" : (g_std_sel == 1u ? "ntsc" : "auto")); p = buf_str(p, "\n");
+    p = buf_str(p, "disc="); p = buf_u64(p, (u64)g_disc_mode); p = buf_str(p, "\n");
     p = buf_str(p, "decim="); p = buf_u64(p, g_phase_decim); p = buf_str(p, "\n");
     p = buf_str(p, "bw="); p = buf_u64(p, g_bw_code); p = buf_str(p, "\n");
     p = buf_str(p, "window="); p = buf_u64(p, analog_iq_bytes()); p = buf_str(p, "\n");
@@ -2232,6 +2237,11 @@ int c_main(int argc, char **argv)
                                 write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
                                                     (u32)((now_us() - t_start) / 1000000ULL));
                             }
+                        } else if (starts_with(line, "set-disc ")) {
+                            g_disc_mode = (line[9] == '1') ? 1 : 0;
+                            g_demod_inited = 0;
+                            write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
+                                                (u32)((now_us() - t_start) / 1000000ULL));
                         } else if (starts_with(line, "set-route ")) {
                             odji_route_t rr = odji_route_parse(line + 10);
                             if (rr < ODJI_ROUTE_COUNT) {
@@ -2389,6 +2399,44 @@ int c_main(int argc, char **argv)
                             while (*a == ' ') a++;
                             if (*a >= '0' && *a <= '9') n = (u32)parse_dec(a);
                             slot_watch_start(n);
+                        } else if (starts_with(line, "memscan ")) {
+                            /* memscan <hexaddr> <cnt>: sample cnt words 8x ~120 ms apart,
+                             * log every word that changed (t_ms addr old new) to memscan.txt */
+                            const char *q = line + 8;
+                            u32 base = parse_hex(q);
+                            while (*q && *q != ' ') q++;
+                            while (*q == ' ') q++;
+                            u32 cnt = (u32)parse_dec(q);
+                            if (cnt == 0u) cnt = 1u;
+                            if (cnt > 128u) cnt = 128u;
+                            u32 prev[128];
+                            char sbuf[12288], *sp = sbuf;
+                            sp = buf_str(sp, "# t_ms addr old new\n");
+                            for (u32 i = 0; i < cnt; i++) {
+                                prev[i] = 0u;
+                                s2_r32(fd, base + i * 4u, &prev[i]);
+                            }
+                            for (int pass = 1; pass < 8; pass++) {
+                                u64 t0 = now_us();
+                                while (now_us() - t0 < 120000ULL) { }
+                                for (u32 i = 0; i < cnt; i++) {
+                                    u32 v = 0u;
+                                    s2_r32(fd, base + i * 4u, &v);
+                                    if (v != prev[i]) {
+                                        sp = buf_u64(sp, (now_us() - t_start) / 1000u);
+                                        sp = buf_str(sp, " 0x");
+                                        sp = buf_hex16(sp, base + i * 4u);
+                                        sp = buf_str(sp, " 0x");
+                                        sp = buf_hex16(sp, prev[i]);
+                                        sp = buf_str(sp, " 0x");
+                                        sp = buf_hex16(sp, v);
+                                        sp = buf_str(sp, "\n");
+                                        prev[i] = v;
+                                    }
+                                }
+                            }
+                            write_file_atomic(ODJI_DIR "/memscan.tmp", ODJI_DIR "/memscan.txt",
+                                              sbuf, (size_t)(sp - sbuf));
                         } else if (starts_with(line, "capture")) {
                             if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x000f0000u, g_ant_mask, 0xffffu,
                                        &rsp, g_iq_buf, sizeof(g_iq_buf), 5000) == 0) {

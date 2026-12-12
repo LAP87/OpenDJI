@@ -1105,6 +1105,71 @@ int main(int argc, char **argv)
         free(iq);
     }
 
+    /* Test 21: D32-R2 discriminator (32-sector quantized phase diff + click
+     * suppression, ported from C5VRX) vs the default fast_atan2.  Identical
+     * synthetic signals through both modes, plus click-injected variants
+     * (random samples rotated 180 deg at ~1e-4 rate) where suppression pays. */
+    {
+        struct { const char *name; uint32_t fs; float snr; float lo; float dev; int color; unsigned click_div; } cases[] = {
+            { "15.36M 25dB color+fade+180k", 15360000u, 25.0f,  180000.0f, 4000000.0f, 1, 0 },
+            { "15.36M 10dB snowy",           15360000u, 10.0f, -120000.0f, 4000000.0f, 1, 0 },
+            { "15.36M 25dB clicks 1e-4",     15360000u, 25.0f,  180000.0f, 4000000.0f, 1, 10000 },
+            { "15.36M 10dB clicks 1e-4",     15360000u, 10.0f, -120000.0f, 4000000.0f, 1, 10000 },
+            { "15.36M 25dB clicks 1e-3",     15360000u, 25.0f,  180000.0f, 4000000.0f, 1, 1000 },
+            { "15.36M 10dB clicks 1e-3",     15360000u, 10.0f, -120000.0f, 4000000.0f, 1, 1000 },
+            { "7.68M 22dB bw3 luma",          7680000u, 22.0f,   90000.0f, 2500000.0f, 0, 0 },
+        };
+        printf("TEST21 D32-R2 vs atan2 discriminator:\n");
+        printf("  %-26s %-5s %8s %6s %6s %9s %6s\n",
+               "case", "mode", "psnr_dB", "fields", "hsync", "ms/field", "fps");
+        for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+            uint32_t nsamp = 0;
+            int16_t *iq = synthesize_ntsc_fm_iq(ref_img, cases[c].fs, 3, cases[c].snr,
+                                                cases[c].lo, cases[c].dev, 1, &nsamp);
+            if (cases[c].click_div) {
+                uint32_t seed = 12345u + c;
+                for (uint32_t k = 0; k < nsamp; k++) {
+                    seed = seed * 1664525u + 1013904223u;
+                    if ((seed >> 8) % cases[c].click_div == 0u) {
+                        iq[2u * k]       = (int16_t)-iq[2u * k];
+                        iq[2u * k + 1u]  = (int16_t)-iq[2u * k + 1u];
+                    }
+                }
+            }
+            double psnr[2], msf[2];
+            int fld[2];
+            unsigned hs[2];
+            for (int mode = 0; mode < 2; mode++) {
+                fm_cvbs_demod_t d;
+                fm_cvbs_init(&d, cases[c].fs, cases[c].color);
+                fm_cvbs_set_disc_mode(&d, mode);
+                double t0 = now_ms();
+                fld[mode] = fm_cvbs_process_i16(&d, iq, nsamp);
+                double dt = now_ms() - t0;
+                psnr[mode] = compute_luma_psnr(ref_img, d.fb);
+                msf[mode]  = dt / 3.0;
+                hs[mode]   = d.hsync_count;
+            }
+            printf("  %-26s %-5s %8.2f %6d %6u %9.2f %6.1f\n",
+                   cases[c].name, "atan2", psnr[0], fld[0], hs[0], msf[0], 1000.0 / msf[0]);
+            printf("  %-26s %-5s %8.2f %6d %6u %9.2f %6.1f\n",
+                   cases[c].name, "d32r2", psnr[1], fld[1], hs[1], msf[1], 1000.0 / msf[1]);
+            /* clean signal: D32-R2 must stay within 2 dB of atan2;
+             * click signal: suppression must not do worse (normally better). */
+            if (!cases[c].click_div && psnr[1] < psnr[0] - 2.0) {
+                fprintf(stderr, "FAIL TEST21 %s: d32r2 %.2f vs atan2 %.2f\n",
+                        cases[c].name, psnr[1], psnr[0]);
+                failures++;
+            }
+            if (cases[c].click_div && psnr[1] < psnr[0] - 0.5) {
+                fprintf(stderr, "FAIL TEST21 %s (clicks): d32r2 %.2f vs atan2 %.2f\n",
+                        cases[c].name, psnr[1], psnr[0]);
+                failures++;
+            }
+            free(iq);
+        }
+    }
+
     if (ppm_out) {
         save_quad_ppm(ppm_out, ref_img, out_25db, out_10db, out_768m);
         printf("Wrote 4-panel visual verification PPM: %s\n", ppm_out);

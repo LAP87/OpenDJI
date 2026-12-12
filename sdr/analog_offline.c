@@ -75,6 +75,11 @@ int main(int argc, char **argv)
 
     fm_cvbs_demod_t d;
     fm_cvbs_init(&d, rate, 1);
+    /* ODJI_DISC=1 selects the D32-R2 32-sector discriminator (host A/B). */
+    {
+        const char *dm = getenv("ODJI_DISC");
+        if (dm && dm[0] == '1') fm_cvbs_set_disc_mode(&d, 1);
+    }
     int fields = 0;
 
     if (route == ODJI_ROUTE_HOST_I16) {
