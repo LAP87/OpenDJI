@@ -35,6 +35,9 @@ producer sample counter can distinguish missing samples from USB latency.
 Half a PAL line is only 32 µs. Test timestamp jitter, moving sources and NTSC
 before using prediction for live video.
 
+See [RX timing replay](rx-timing.md) for the producer/host timing audit,
+synthetic jitter and clock-error tests, row ages and proposed bench checks.
+
 ## Experimental alignment, command 20
 
 Explicit `s2_usb3_ctl align <file> <bytes_hex> <signed_offset_samples> [ant_hex] [lane]`
