@@ -187,3 +187,31 @@ no exposed CLI. Next step: find the relay/MB command id behind "request power of
 modem" and send it to `0x0e04`, or drive the shared `reset_pin` (GPIO 0, `out`,
 value 1, group 0/port 0/index 0). Both are untested; the reset pin probably takes
 Sparrow2 down as well.
+
+### 5.5 What actually turns Pigeon off
+
+From the `zv300-0900` decompiled `dji_sdrs_agent`:
+
+- `sa_power_off_modem()` drives **both** power pins low (`sys_power_pin` and
+  `fem_power_pin`, via `sa_power_pin_ctrl`); `sa_power_on_modem()` is the inverse.
+- `sa_hold_modem_reset()` drives the single `reset_pin` low ("hold P1/S1 reset
+  pin"); `sa_release_modem_reset()` releases it.
+- **The Pigeon-specific shutdown is not a pin.** `sa_relay_shutdown_pigeon()`,
+  called from `sa_relay_try_open()` after `sa_relay_route_switch(param,1)`,
+  sends a DUSS event through `duss_event_send_sync()` with command word
+  `0x0000000b`, class word `0x00400904`, a rolling sequence number and two more
+  fields (`2`, `0x0200`). `sa_relay_reset_pigeon()` uses `0x400907`;
+  `sa_relay_get_profile()` uses `0x000900fb` with `0x400900`.
+- The receiver is `sa_event_wlm_pwr_ctrl_set()` in `sa_event.c`: it reads a
+  **power level byte** at `param_2 + 0x18` (0–6) and switches on a table; level
+  `1` → `sa_power_on_modem()` + `sa_release_modem_reset()`, level `2` → power off.
+
+Measured on N3 (`reset_pin` = GPIO 0): holding it low removes `2ca3:1020` from
+USB and releasing it does **not** bring the AP back — the reset is shared with
+Sparrow2, exactly as the "P1/S1" string says. There is no Pigeon-only GPIO; the
+clean lever is the DUSS event.
+
+Not yet established: the event id under which `sa_event_wlm_pwr_ctrl_set` is
+registered (the handler table at `0x15aba0` reads zero in the file image and is
+filled by relocation at load), and whether Pigeon's CDC channel is open while it
+is transmitting.
