@@ -144,6 +144,7 @@ struct kal_task_attr {
 static void    *g_task_handle;
 static uint32_t g_mmio_buf[512];   /* 2 KiB scratch for safe 32-bit MMIO reads */
 static uint8_t  g_rx_buf[2048];
+static uint16_t g_fe_copy_buf[2u * 8192u];   /* 32 KiB chunk staging for the febench modes */
 static uint8_t  g_stream_buf[65536]; /* 64 KiB TX packing buffer in former LK SRAM 0x61180000 */
 
 static int usb_send_all(void *dev, const uint8_t *src, uint32_t len);
@@ -875,6 +876,7 @@ static void odji_sdr_task(void *arg)
             uint32_t total = req->a0 ? req->a0 : 0x00400000u;
             uint32_t src   = req->a1 ? req->a1 : IQ_DUMP_DST;
             uint32_t t0 = XTASK_GET_TICK();
+            (void)t0;
             struct odji_rsp hdr = { ODJI_MAGIC, CMD_BENCH_TX, t0, total };
             usb_send_all(opened, (const uint8_t *)&hdr, sizeof(hdr));
             uint32_t rem = total;
@@ -1048,6 +1050,7 @@ static void odji_sdr_task(void *arg)
              * real-time ceiling.  No radio state is touched. */
             uint32_t iters = req->a0 ? req->a0 : 4u;
             uint32_t nsamp = req->a1 ? req->a1 : 16384u;
+            uint32_t mode  = req->a2;               /* 0=in-place, 2=copy-only, 3=process-copy */
             if (iters > 1024u) iters = 1024u;
             if (nsamp > 262144u) nsamp = 262144u;   /* 1 MiB of the 1.95 MiB buffer */
 
@@ -1055,6 +1058,7 @@ static void odji_sdr_task(void *arg)
             REG32(0xe0001000u) |= 1u;               /* DWT_CTRL: CYCCNTENA */
 
             uint32_t t0 = XTASK_GET_TICK();
+            (void)t0;
 
             fm_fe_m7_t fe;
             fe.sample_rate_hz = 15360000u;
@@ -1065,8 +1069,30 @@ static void odji_sdr_task(void *arg)
 
             const int16_t *src = (const int16_t *)(uintptr_t)IQ_DUMP_DST;
             uint32_t c0 = REG32(0xe0001004u);
-            for (uint32_t it = 0; it < iters; it++) {
-                fm_fe_m7_run(&fe, src, nsamp, NULL, NULL);
+            if (mode == 2u) {
+                /* copy-only: measures the strongly-ordered SHARERAM read floor */
+                for (uint32_t it = 0; it < iters; it++) {
+                    const volatile uint16_t *src16 = (const volatile uint16_t *)(uintptr_t)IQ_DUMP_DST;
+                    uint32_t left = nsamp, off = 0;
+                    while (left) {
+                        uint32_t chunk = left > 8192u ? 8192u : left;
+                        for (uint32_t k = 0; k < chunk * 2u; k++)
+                            g_fe_copy_buf[k] = src16[off * 2u + k];
+                        off += chunk; left -= chunk;
+                    }
+                }
+            } else if (mode == 3u) {
+                /* process-from-copy: cached processing cost without device reads */
+                const volatile uint16_t *src16 = (const volatile uint16_t *)(uintptr_t)IQ_DUMP_DST;
+                for (uint32_t k = 0; k < 8192u * 2u; k++) g_fe_copy_buf[k] = src16[k];
+                uint32_t left = nsamp > 8192u ? 8192u : nsamp;
+                for (uint32_t it = 0; it < iters; it++) {
+                    fm_fe_m7_run(&fe, (const int16_t *)g_fe_copy_buf, left, NULL, NULL);
+                }
+            } else {
+                for (uint32_t it = 0; it < iters; it++) {
+                    fm_fe_m7_run(&fe, src, nsamp, NULL, NULL);
+                }
             }
             uint32_t c1 = REG32(0xe0001004u);
             uint32_t t1 = XTASK_GET_TICK();
@@ -1076,12 +1102,14 @@ static void odji_sdr_task(void *arg)
                 uint32_t iterations;
                 uint32_t cycles;
                 uint32_t tick_ms;     /* cycles/tick_ms = AP core clock */
+                uint32_t mode;
                 uint32_t sync_edges;
                 int32_t  last_cvbs;   /* final LPF state, sanity */
             } rep;
             rep.samples    = nsamp;
             rep.iterations = iters;
             rep.cycles     = c1 - c0;
+            rep.mode       = mode;
             rep.tick_ms    = (t1 > t0) ? (t1 - t0) : 1u;
             rep.sync_edges = fe.sync_edges;
             rep.last_cvbs  = fe.lpf_y;

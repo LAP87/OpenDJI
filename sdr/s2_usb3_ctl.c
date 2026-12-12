@@ -863,6 +863,7 @@ int c_main(int argc, char **argv)
          * febench [iters_dec] [samples_hex] */
         u32 iters = (argc >= 3) ? parse_dec(argv[2]) : 4u;
         u32 nsamp = (argc >= 4) ? parse_hex(argv[3]) : 16384u;
+        u32 fmode = (argc >= 5) ? parse_dec(argv[4]) : 0u;   /* 0=runs, 2=copy-only, 3=process-copy */
         struct odji_rsp rsp;
         struct {
             u32 samples;
@@ -872,7 +873,7 @@ int c_main(int argc, char **argv)
             u32 sync_edges;
             u32 last_cvbs;
         } rep = {0u, 0u, 0u, 0u, 0u, 0u};
-        if (send_cmd_hdr(fd, CMD_FM_FE_BENCH, iters, nsamp, 0, 0, &rsp, 10000) != 0 ||
+        if (send_cmd_hdr(fd, CMD_FM_FE_BENCH, iters, nsamp, fmode, 0, &rsp, 10000) != 0 ||
             bulk_read_exact(fd, (u8 *)&rep, rsp.len, 5000) != 0) { rc = 1; goto out; }
         u32 total_samples = rep.samples * rep.iterations;
         u32 cyc = rep.cycles;

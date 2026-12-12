@@ -6,16 +6,19 @@
 
 void fm_fe_m7_init(fm_fe_m7_t *fe)
 {
-    uint32_t fs  = fe->sample_rate_hz;
-    uint32_t dev = fe->dev_hz ? fe->dev_hz : 4000000u;
-    uint32_t fc  = fe->lpf_hz ? fe->lpf_hz : 2000000u;
+    /* All arithmetic in 32 bits via the kHz domain: a 64-bit divide would
+     * pull in __aeabi_uldivmod, which does not exist in the -nostdlib hook
+     * (same constraint as isqrt32 in s2_ap_hook.c). */
+    uint32_t fs_khz  = fe->sample_rate_hz / 1000u;
+    uint32_t dev_khz = (fe->dev_hz ? fe->dev_hz : 4000000u) / 1000u;
+    uint32_t fc_khz  = (fe->lpf_hz ? fe->lpf_hz : 2000000u) / 1000u;
 
-    /* gain_q14 = fs * 16384 / (508 * dev); 64-bit intermediate. */
-    fe->gain_q14 = (int32_t)((uint64_t)fs * 16384u / (508u * dev));
+    /* gain_q14 = fs * 16384 / (508 * dev); kHz keeps every product < 2^32
+     * for device-realistic rates (fs <= 61.44 MSPS, dev <= 8 MHz). */
+    fe->gain_q14 = (int32_t)(fs_khz * 16384u / (508u * dev_khz));
 
     /* One-pole LPF, alpha ~= 2*pi*fc/fs in Q15 (fc << fs assumption). */
-    fe->lpf_alpha_q15 = (int32_t)((uint64_t)62832u * fc * 32768u
-                                  / (10000u * fs));
+    fe->lpf_alpha_q15 = (int32_t)((62832u * fc_khz / 10000u) * 32768u / fs_khz);
     if (fe->lpf_alpha_q15 > 32767) fe->lpf_alpha_q15 = 32767;
 
     /* Sync thresholds as fractions of the sync-tip depth (-8192 Q14). */
@@ -26,7 +29,7 @@ void fm_fe_m7_init(fm_fe_m7_t *fe)
     }
 
     /* 2 us minimum run to qualify a sync pulse. */
-    fe->sync_min_run = fs / 500000u;
+    fe->sync_min_run = fe->sample_rate_hz / 500000u;
     if (fe->sync_min_run < 4u) fe->sync_min_run = 4u;
 
     fe->prev_i = 0;
