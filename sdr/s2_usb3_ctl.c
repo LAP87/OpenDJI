@@ -18,7 +18,10 @@
  *   s2_usb3_ctl antsurvey [nf_hex] [n3|g3]
  *   s2_usb3_ctl restore
  *   s2_usb3_ctl bench [hex_bytes] [hex_addr]
+ *   s2_usb3_ctl bench-async [hex_addr] [hex_bytes] [dec_chunk] [dec_depth]
  */
+
+#include "usb_bulk.h"
 
 typedef unsigned char      u8;
 typedef unsigned short     u16;
@@ -37,6 +40,7 @@ typedef unsigned long      size_t;
 #define SYS_read          63
 #define SYS_write         64
 #define SYS_exit_group    94
+#define SYS_nanosleep     101
 #define SYS_clock_gettime 113
 
 #define AT_FDCWD          (-100)
@@ -53,6 +57,7 @@ typedef unsigned long      size_t;
 #define USBDEVFS_SUBMITURB        0x8038550aUL
 #define USBDEVFS_DISCARDURB       0x0000550bUL
 #define USBDEVFS_REAPURB          0x4008550cUL
+#define USBDEVFS_REAPURBNDELAY    0x4008550dUL
 #define USBDEVFS_CLAIMINTERFACE   0x8004550fUL
 #define USBDEVFS_RELEASEINTERFACE 0x80045510UL
 #define USBDEVFS_URB_TYPE_BULK    3u
@@ -160,6 +165,17 @@ static u64 now_us(void)
     sc6(SYS_clock_gettime, CLOCK_MONOTONIC, (u64)&ts, 0, 0, 0, 0);
     return (u64)ts.tv_sec * 1000000ULL + (u64)ts.tv_nsec / 1000ULL;
 }
+
+static void sleep_us(u64 us)
+{
+    struct timespec ts;
+    ts.tv_sec  = (s64)(us / 1000000ULL);
+    ts.tv_nsec = (s64)((us % 1000000ULL) * 1000ULL);
+    sc6(SYS_nanosleep, (u64)&ts, 0, 0, 0, 0, 0);
+}
+
+#define EINTR_  4
+#define EAGAIN_ 11
 
 static size_t slen(const char *s) { size_t n = 0; while (s[n]) n++; return n; }
 static int streq(const char *a, const char *b) {
@@ -420,9 +436,196 @@ static int write_file_all(const char *path, const u8 *buf, u32 len)
 
 /* Static 2 MiB BSS transfer buffer (safe with -Wl,-z,max-page-size=4096) */
 static u8 g_xfer_buf[2u * 1024u * 1024u];
-#define RAW_ASYNC_URBS  8u
-#define RAW_URB_CHUNK   65536u
-static u8 g_async_buf[RAW_ASYNC_URBS][RAW_URB_CHUNK];
+
+/*
+ * Depth-N bulk-IN path.
+ *
+ * 128 URBs of 8-32 KiB is the shape the third-party stack measures at
+ * 94 MB/s on this same endpoint; our default is deliberately smaller (8 KiB,
+ * depth 8) because it is the documented bench default, not a device limit.
+ * The pool has one extra buffer so the driver can re-post a freed buffer
+ * before the consumer touches the completion that freed it.
+ */
+#define ASYNC_MAX_DEPTH 128u
+#define ASYNC_MAX_BUFS  (ASYNC_MAX_DEPTH + 1u)
+#define ASYNC_MAX_CHUNK 65536u
+#define ASYNC_SYNC_CHUNK 65536u
+#define ASYNC_IDLE_TIMEOUT_US 5000000ULL
+
+static u8 g_async_pool[ASYNC_MAX_BUFS][ASYNC_MAX_CHUNK] __attribute__((aligned(4096)));
+static struct usb_bulk_buf g_async_bufs[ASYNC_MAX_BUFS];
+static struct usbdevfs_urb g_async_urbs[ASYNC_MAX_BUFS];
+
+struct async_ctx {
+    int fd;
+    u64 deadline_us;
+    u32 nbuf;
+    s64 out_fd;                 /* -1: discard (throughput only) */
+    u32 inflight[(ASYNC_MAX_BUFS + 31u) / 32u];
+};
+
+static void async_mask_set(struct async_ctx *c, u32 i)
+{ c->inflight[i >> 5] |= 1u << (i & 31u); }
+
+static void async_mask_clr(struct async_ctx *c, u32 i)
+{ c->inflight[i >> 5] &= ~(1u << (i & 31u)); }
+
+static int async_mask_test(struct async_ctx *c, u32 i)
+{ return (c->inflight[i >> 5] & (1u << (i & 31u))) != 0u; }
+
+static int async_mask_any(struct async_ctx *c)
+{
+    u32 i;
+    for (i = 0; i < (u32)(sizeof(c->inflight) / sizeof(c->inflight[0])); i++)
+        if (c->inflight[i]) return 1;
+    return 0;
+}
+
+static int async_submit(void *ctx, struct usb_bulk_buf *b)
+{
+    struct async_ctx *c = (struct async_ctx *)ctx;
+    struct usbdevfs_urb *u = &g_async_urbs[b->cookie];
+    u8 *p = (u8 *)u;
+    u32 i;
+
+    for (i = 0; i < (u32)sizeof(*u); i++) p[i] = 0;
+    u->type          = USBDEVFS_URB_TYPE_BULK;
+    u->endpoint      = EP_IN;
+    u->buffer        = b->data;
+    u->buffer_length = (int)b->len;
+    u->usercontext   = (void *)(u64)b->cookie;
+
+    if (sys_ioctl(c->fd, USBDEVFS_SUBMITURB, u) < 0) return -1;
+    async_mask_set(c, b->cookie);
+    return 0;
+}
+
+static int async_reap(void *ctx, struct usb_bulk_buf *out)
+{
+    struct async_ctx *c = (struct async_ctx *)ctx;
+
+    for (;;) {
+        struct usbdevfs_urb *r = NULL;
+        s64 rc = sys_ioctl(c->fd, USBDEVFS_REAPURBNDELAY, &r);
+        if (rc == 0 && r) {
+            u32 cookie = (u32)(u64)r->usercontext;
+            out->cookie = cookie;
+            out->status = r->status;
+            out->actual = (u32)r->actual_length;
+            async_mask_clr(c, cookie);
+            c->deadline_us = now_us() + ASYNC_IDLE_TIMEOUT_US;
+            return 0;
+        }
+        /* EAGAIN/EINTR mean "nothing yet"; anything else is a real error. */
+        if (rc < 0 && rc != -EAGAIN_ && rc != -EINTR_) return -1;
+        if (now_us() >= c->deadline_us) return -1;
+        sleep_us(50);
+    }
+}
+
+static void async_cancel(void *ctx)
+{
+    struct async_ctx *c = (struct async_ctx *)ctx;
+    u32 i;
+
+    for (i = 0; i < c->nbuf; i++) {
+        if (!async_mask_test(c, i)) continue;
+        sys_ioctl(c->fd, USBDEVFS_DISCARDURB, &g_async_urbs[i]);
+    }
+
+    c->deadline_us = now_us() + ASYNC_IDLE_TIMEOUT_US;
+    while (async_mask_any(c)) {
+        struct usbdevfs_urb *r = NULL;
+        s64 rc = sys_ioctl(c->fd, USBDEVFS_REAPURBNDELAY, &r);
+        if (rc == 0 && r) {
+            async_mask_clr(c, (u32)(u64)r->usercontext);
+            continue;
+        }
+        if (rc < 0 && rc != -EAGAIN_ && rc != -EINTR_) break;
+        if (now_us() >= c->deadline_us) break;
+        sleep_us(50);
+    }
+    for (i = 0; i < (u32)(sizeof(c->inflight) / sizeof(c->inflight[0])); i++)
+        c->inflight[i] = 0u;
+}
+
+static int async_write(void *ctx, const ub_u8 *data, ub_u32 len)
+{
+    struct async_ctx *c = (struct async_ctx *)ctx;
+    u32 off = 0;
+
+    if (c->out_fd < 0) return 0;
+    while (off < len) {
+        s64 n = sys_write((int)c->out_fd, data + off, len - off);
+        if (n <= 0) return -1;
+        off += (u32)n;
+    }
+    return 0;
+}
+
+static int async_sync_read(void *ctx, ub_u8 *dst, ub_u32 len, ub_u32 *got)
+{
+    struct async_ctx *c = (struct async_ctx *)ctx;
+    s64 n = bulk_xfer(c->fd, EP_IN, dst, len, 5000);
+    if (n < 0) return -1;
+    *got = (u32)n;
+    return 0;
+}
+
+/*
+ * Run the ordered pipeline over `total` bytes.  Returns 0 on success, <0 on
+ * error.  *mode: 0 = pure async, 1 = async then synchronous fallback, 2 = the
+ * kernel refused the first URB so everything came from the fallback.
+ */
+static int run_async_stream(int fd, u32 total, u32 chunk, u32 depth, s64 out_fd,
+                            u32 *got, u32 *high_water, u32 *mode,
+                            u32 *fallback_bytes)
+{
+    struct usb_bulk p;
+    struct usb_bulk_ops ops;
+    struct async_ctx ac;
+    u32 nbuf, i;
+    int rc;
+
+    if (total == 0u) return -1;
+    if (chunk == 0u) chunk = 8192u;
+    if (chunk > ASYNC_MAX_CHUNK) chunk = ASYNC_MAX_CHUNK;
+    if (depth == 0u) depth = 8u;
+    if (depth > ASYNC_MAX_DEPTH) depth = ASYNC_MAX_DEPTH;
+    nbuf = depth + 1u;
+    if (nbuf > ASYNC_MAX_BUFS) nbuf = ASYNC_MAX_BUFS;
+
+    for (i = 0; i < nbuf; i++) {
+        g_async_bufs[i].data = g_async_pool[i];
+        g_async_bufs[i].cap  = chunk;
+    }
+    if (usb_bulk_init(&p, g_async_bufs, nbuf, depth, chunk, total) != 0)
+        return -1;
+
+    for (i = 0; i < (u32)(sizeof(ac.inflight) / sizeof(ac.inflight[0])); i++)
+        ac.inflight[i] = 0u;
+    ac.fd          = fd;
+    ac.nbuf        = nbuf;
+    ac.out_fd      = out_fd;
+    ac.deadline_us = now_us() + ASYNC_IDLE_TIMEOUT_US;
+
+    for (i = 0; i < (u32)sizeof(ops); i++) ((u8 *)&ops)[i] = 0;
+    ops.submit    = async_submit;
+    ops.reap      = async_reap;
+    ops.cancel    = async_cancel;
+    ops.write     = async_write;
+    ops.sync_read = async_sync_read;
+    ops.sync_buf  = g_xfer_buf;
+    ops.sync_cap  = ASYNC_SYNC_CHUNK;
+
+    rc = usb_bulk_stream(&p, &ops, &ac);
+
+    *got            = p.consumed;
+    *high_water     = p.high_water;
+    *fallback_bytes = p.fallback_bytes;
+    *mode = p.fallback_used ? (p.fallback_bytes >= total ? 2u : 1u) : 0u;
+    return rc;
+}
 
 static void print_rate(u64 bytes, u64 dt_us)
 {
@@ -441,13 +644,16 @@ static void print_rate(u64 bytes, u64 dt_us)
 int c_main(int argc, char **argv)
 {
     if (argc < 2) {
-        err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|hold|gain|restore|bench|febench> ...\n"
+        err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|hold|gain|restore|bench|bench-async|febench> ...\n"
                 "  align <out> <bytes_hex> <offset_samples> [ant_hex] [lane]  bw4 snapshot\n"
                 "  ant [nf_hex] [n3|g3]                 probe RXDFE chains (RMS)\n"
                 "  antsurvey [nf_hex] [n3|g3]           every chain + every pair, with correlation\n"
+                "  bench-async [addr_hex] [bytes_hex] [chunk_dec] [depth_dec]\n"
+                "                                       depth-N URB read; defaults 0x731d8000 0x800000 8192 8\n"
                 "  demods8 [total_hex] [ant_mask] [word] [out|-]  AP FM-S8 phase stream\n"
                 "  hold [on|off|status]                 G3 za530_pro O4 search-hold toggle/query\n"
-                "  gain <db_dec|stock> [slowdc|stockdc] G3 za530_pro manual RX gain + slow DC\n");
+                "  gain <db_dec|stock> [slowdc|stockdc] G3 za530_pro manual RX gain + slow DC\n"
+                "  streamraw ... [out|-] [async [chunk] [depth]]  depth-N ordered URB path\n");
         return 2;
     }
 
@@ -638,13 +844,19 @@ int c_main(int argc, char **argv)
         out_str(" bytes="); out_u64(got);
         out_str(" in "); print_rate(got, dt); out_str("\n");
     } else if (streq(op, "streamraw")) {
-        /* streamraw [total_hex] [ant_hex] [bw_dec] [tap_dec] [outfile_or_dash] [async] */
+        /* streamraw [total_hex] [ant_hex] [bw_dec] [tap_dec] [outfile_or_dash]
+         *           [async [chunk_dec] [depth_dec]]
+         *
+         * The default is the old synchronous bulk_read_exact loop.  `async`
+         * opts into the ordered depth-N path; chunk/depth default to 8192/8. */
         u32 total = (argc >= 3) ? parse_hex(argv[2]) : 0x00800000u;
         u32 ant   = (argc >= 4) ? parse_hex(argv[3]) : 0x04u;
         u32 bw    = (argc >= 5) ? parse_dec(argv[4]) : 0u;
         u32 tap   = (argc >= 6) ? parse_dec(argv[5]) : 1u;
         const char *outpath = (argc >= 7) ? argv[6] : NULL;
         int want_async = (argc >= 8 && streq(argv[7], "async")) ? 1 : 0;
+        u32 achunk = (argc >= 9) ? parse_dec(argv[8]) : 8192u;
+        u32 adepth = (argc >= 10) ? parse_dec(argv[9]) : 8u;
         s64 ofd = -1;
         if (outpath && !(outpath[0] == '-' && outpath[1] == 0)) {
             ofd = sys_open(outpath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -658,75 +870,12 @@ int c_main(int argc, char **argv)
         }
         u32 expected = rsp.len;
         u32 got = 0;
-        u32 queued = 0;
-        u32 submitted = 0;
-        int async_ok = want_async;
-        struct usbdevfs_urb urbs[RAW_ASYNC_URBS];
+        u32 hw = 0, mode = 0, fb = 0;
+        int arc = 0;
         if (want_async) {
-            for (u32 i = 0; i < RAW_ASYNC_URBS; i++) {
-                for (u32 b = 0; b < (u32)sizeof(urbs[i]); b++) ((u8 *)&urbs[i])[b] = 0;
-                u32 rem = expected - submitted;
-                if (rem == 0) break;
-                u32 chunk = rem > RAW_URB_CHUNK ? RAW_URB_CHUNK : rem;
-                urbs[i].type = USBDEVFS_URB_TYPE_BULK;
-                urbs[i].endpoint = EP_IN;
-                urbs[i].buffer = g_async_buf[i];
-                urbs[i].buffer_length = (int)chunk;
-                urbs[i].usercontext = (void *)(u64)i;
-                if (sys_ioctl(fd, USBDEVFS_SUBMITURB, &urbs[i]) < 0) {
-                    async_ok = 0;
-                    break;
-                }
-                submitted += chunk;
-                queued++;
-            }
-        }
-        if (async_ok && queued > 0) {
-            while (queued > 0) {
-                struct usbdevfs_urb *reaped = NULL;
-                if (sys_ioctl(fd, USBDEVFS_REAPURB, &reaped) < 0 || !reaped) {
-                    err_str("ERROR: REAPURB failed\n");
-                    rc = 1;
-                    break;
-                }
-                queued--;
-                if (reaped->status < 0) {
-                    err_str("ERROR: URB status="); out_s64(reaped->status); err_str("\n");
-                    rc = 1;
-                    break;
-                }
-                u32 alen = (u32)reaped->actual_length;
-                if (alen > 0) {
-                    if (ofd >= 0) sys_write((int)ofd, reaped->buffer, alen);
-                    got += alen;
-                }
-                u32 rem = expected - submitted;
-                if (rem > 0) {
-                    u32 chunk = rem > RAW_URB_CHUNK ? RAW_URB_CHUNK : rem;
-                    reaped->status = 0;
-                    reaped->actual_length = 0;
-                    reaped->buffer_length = (int)chunk;
-                    if (sys_ioctl(fd, USBDEVFS_SUBMITURB, reaped) < 0) {
-                        err_str("ERROR: resubmit URB failed\n");
-                        rc = 1;
-                        break;
-                    }
-                    submitted += chunk;
-                    queued++;
-                }
-            }
-            while (queued > 0) {
-                struct usbdevfs_urb *reaped = NULL;
-                for (u32 i = 0; i < RAW_ASYNC_URBS; i++) sys_ioctl(fd, USBDEVFS_DISCARDURB, &urbs[i]);
-                if (sys_ioctl(fd, USBDEVFS_REAPURB, &reaped) < 0) break;
-                queued--;
-            }
+            arc = run_async_stream(fd, expected, achunk, adepth, ofd,
+                                   &got, &hw, &mode, &fb);
         } else {
-            for (u32 i = 0; i < queued; i++) {
-                struct usbdevfs_urb *reaped = NULL;
-                sys_ioctl(fd, USBDEVFS_DISCARDURB, &urbs[i]);
-                sys_ioctl(fd, USBDEVFS_REAPURB, &reaped);
-            }
             while (got < expected) {
                 u32 rem = expected - got;
                 u32 chunk = rem > 65536u ? 65536u : rem;
@@ -739,12 +888,23 @@ int c_main(int argc, char **argv)
         }
         if (ofd >= 0) sys_close((int)ofd);
         u64 dt = now_us() - t0;
-        out_str("STREAM_RAW "); out_str(async_ok ? "async" : "sync");
+        out_str("STREAM_RAW ");
+        if (!want_async) out_str("sync");
+        else out_str(mode == 0u ? "async" : (mode == 1u ? "fallback" : "sync"));
         out_str(" ant=0x"); out_hex32(ant);
         out_str(" bw="); out_u64(bw);
         out_str(" tap="); out_u64(tap);
+        if (want_async) {
+            out_str(" chunk="); out_u64(achunk);
+            out_str(" depth="); out_u64(adepth);
+            out_str(" high_water="); out_u64(hw);
+            if (fb) { out_str(" fallback_bytes="); out_u64(fb); }
+        }
         out_str(" bytes="); out_u64(got);
-        out_str(" in "); print_rate(got, dt); out_str("\n");
+        out_str(" in "); print_rate(got, dt);
+        if (arc != 0) { out_str(" rc="); out_s64(arc); }
+        out_str("\n");
+        if (arc != 0) rc = 1;
     } else if (streq(op, "ant")) {
         /* ant [nf_hex] [n3|g3] — probe each RXDFE chain and print RMS */
         u32 nf = (argc >= 3) ? parse_hex(argv[2]) : 0u;
@@ -919,6 +1079,39 @@ int c_main(int argc, char **argv)
         u64 dt = now_us() - t0;
         out_str("BENCH src=0x"); out_hex32(src); out_str(" bytes="); out_u64(got);
         out_str(" in "); print_rate(got, dt); out_str("\n");
+    } else if (streq(op, "bench-async")) {
+        /* bench-async [addr_hex] [bytes_hex] [chunk_dec] [depth_dec]
+         *
+         * Streams CMD_BENCH_TX from `addr` with `depth` bulk-IN URBs of
+         * `chunk` bytes posted.  This is the chunk x depth sweep from
+         * findings/sdr/urb-pool.md: one command, no firmware change. */
+        u32 src   = (argc >= 3) ? parse_hex(argv[2]) : 0x731d8000u;
+        u32 total = (argc >= 4) ? parse_hex(argv[3]) : 0x00800000u;
+        u32 chunk = (argc >= 5) ? parse_dec(argv[4]) : 8192u;
+        u32 depth = (argc >= 6) ? parse_dec(argv[5]) : 8u;
+        struct odji_rsp rsp;
+        u32 got = 0, hw = 0, mode = 0, fb = 0;
+        u64 t0, dt;
+        int arc;
+
+        if (send_cmd_hdr(fd, CMD_BENCH_TX, total, src, 0, 0, &rsp, 5000) != 0) {
+            rc = 1; goto out;
+        }
+        t0 = now_us();
+        arc = run_async_stream(fd, rsp.len, chunk, depth, -1, &got, &hw, &mode, &fb);
+        dt = now_us() - t0;
+
+        out_str("BENCH_ASYNC src=0x"); out_hex32(src);
+        out_str(" bytes="); out_u64(got); out_str("/"); out_u64(rsp.len);
+        out_str(" chunk="); out_u64(chunk); out_str(" depth="); out_u64(depth);
+        out_str(" high_water="); out_u64(hw);
+        out_str(" mode=");
+        out_str(mode == 0u ? "async" : (mode == 1u ? "fallback" : "sync"));
+        if (fb) { out_str(" fallback_bytes="); out_u64(fb); }
+        out_str(" in "); print_rate(got, dt);
+        if (arc != 0) { out_str(" rc="); out_s64(arc); }
+        out_str("\n");
+        if (arc != 0) rc = 1;
     } else if (streq(op, "febench")) {
         /* On-die fm_fe_m7 benchmark: cycles/sample and the real-time ceiling.
          * febench [iters_dec] [samples_hex] */

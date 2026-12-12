@@ -85,7 +85,7 @@ if command -v clang >/dev/null 2>&1; then
     fi
     AARCH64_FLAGS="--target=aarch64-linux-gnu -mcpu=cortex-a53 -O2 -Wall -Wextra -fno-stack-protector -nostdlib -nostdinc -fno-builtin -static $AARCH64_LD -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096"
     if [ -f s2_usb3_ctl.c ]; then
-        clang $AARCH64_FLAGS -o s2_usb3_ctl s2_usb3_ctl.c
+        clang $AARCH64_FLAGS -o s2_usb3_ctl s2_usb3_ctl.c usb_bulk.c
         echo "Built s2_usb3_ctl ($(stat -c%s s2_usb3_ctl) bytes)"
     fi
     if [ -f s2_sdr_daemon.c ]; then
@@ -124,6 +124,13 @@ if [ -f rx_diversity.c ] && [ -f test_rx_diversity.c ] && command -v gcc >/dev/n
     gcc -O2 -Wall -Wextra -I. rx_diversity.c test_rx_diversity.c -o "$BUILD_TMP"/test_rx_diversity_build
     "$BUILD_TMP"/test_rx_diversity_build
     rm -f "$BUILD_TMP"/test_rx_diversity_build
+fi
+# Ordered depth-N bulk-IN pipeline: out-of-order completions, short URBs, a
+# failed URB, refill-before-consume and the sync fallback, all without hardware.
+if [ -f usb_bulk.c ] && [ -f test_usb_bulk.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra usb_bulk.c test_usb_bulk.c -o "$BUILD_TMP"/test_usb_bulk_build
+    "$BUILD_TMP"/test_usb_bulk_build
+    rm -f "$BUILD_TMP"/test_usb_bulk_build
 fi
 
 if [ -f video_state.h ] && [ -f test_video_state.c ] && command -v gcc >/dev/null 2>&1; then
