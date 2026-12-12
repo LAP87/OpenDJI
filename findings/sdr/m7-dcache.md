@@ -45,10 +45,13 @@ copied; the technique is re-implemented in our own code.
    the ring arithmetic; it has teeth (deliberate mutations each make it fail).  It cannot
    tell you anything about AXI behaviour, timing, or what the radio's own tasks do while
    `CCR.DC` is on.
-6. **Whether the window is quiet at run time is now a runnable bench step.**
-   `sdr/quiet_window_probe.py` samples the window and a positive control (stock's
-   `HARQRAM0`) through the existing `CMD_READ_MEM` path.  It needs no new firmware, writes
-   nothing, and its verdict logic is covered by a `--selftest` that CI runs.
+6. **The window is quiet at run time — measured on the N3 (2026-12-12).**
+   `sdr/quiet_window_probe.py` sampled the window, stock's `HARQRAM0` (positive control)
+   and the old ring bottom (negative control) through `CMD_READ_MEM`: **0** changed bytes
+   in the quiet window, **9,918,554** in `HARQRAM0` across 29 of 30 sample pairs, **0** in
+   the negative control.  Verdict: `CONFIRMED`, the 512 KiB at `0x73340000` is safe.  The
+   probe needs no new firmware, writes nothing, and its verdict logic is covered by a
+   `--selftest` that CI runs.  Details in §2.3.
 
 ---
 
@@ -237,18 +240,26 @@ The one-shot snapshot path is the remaining overlap, and it is the path the defa
 4 ms, which is a decode regression, not a correctness fix; so it stays, and the bench
 probe measures whether stock is actually writing through it.
 
-### 2.3 N3 0900 — not established
+### 2.3 N3 0900 — measured 2026-12-12
 
-* **That nothing writes `0x73340000..0x733bffff`.**  What we have is *evidence of
-  absence*: no loaded constant, no table entry, no code path we found addresses it.  A
-  DMA source programmed from a table we did not decode, or a stock task using `HARQRAM1`
-  as a scratch area at a moment we did not model, would not show up.  `HARQRAM1` is a
-  named 1 MiB buffer, and we are using its middle 512 KiB.  `sdr/quiet_window_probe.py`
-  (bench step 1 in §4) now samples it and settles this without a cache.
-* **That the two `HARQRAM0` blocks are written while our capture runs.**  We infer it
-  (L1C programs them per mode, and the third party measured continuous writes with their
-  capture stopped) but we have not sampled the region on N3.  The same probe reads
-  `0x73200000..0x73277fff` as its positive control, so one run answers both questions.
+The probe ran on the N3 with the AP hook loaded (`za530_lite`,
+`POST-SDRS_AGENT USB 3.0 PING OK`), 30 samples at 100 ms:
+
+| Region | Bytes | Changed | Sample pairs |
+|---|---:|---:|---:|
+| `0x73340000..0x733bffff` (quiet window) | 524,288 | **0** | 0 |
+| `0x73200000..0x73277fff` (`HARQRAM0`, positive control) | 491,520 | **9,918,554** | 29 |
+| `0x731d8000..0x731fffff` (old ring bottom, negative control) | 131,072 | 0 | 0 |
+
+**CONFIRMED**: the quiet window held while stock's `HARQRAM0` kept moving.  Two
+questions closed at once — the 512 KiB at `0x73340000` is safe to use as the ring /
+cache window, and stock's two live I/Q blocks are written continuously while the hook
+runs.  (The positive control also means the default 16 ms `CMD_IQ_CAPTURE` path, which
+still lives in `HARQRAM0`, is exposed to those writes; that is the next thing to
+measure, not this probe.)
+
+Still not established:
+
 * **Whether the dump engine tolerates a non-`shminfo` base.**  We program `+0x2c`
   ourselves already (`0x731d8000`), so re-pointing it is the same register write, but no
   capture has ever been taken at `0x73340000`.
