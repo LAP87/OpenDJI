@@ -2,6 +2,24 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 3 SDR Parity & Public Cleanup)
 
+- **clip-poll measured on the N3: 62 % → 20 % of one core.** With ten clips and the
+  mod preloaded from `/vendor`, `dji_media_server` falls from 1,491 ticks/24 s
+  (`mode=0`, query passing through) to 513 ticks/26 s (`mode=1`, answer cached).
+  That is ~42 percentage points of one core (~10.5 % of all four), and
+  `clip-poll.state` shows one real query per ~8 s (the 10 s age cap) with ~1 hit/s.
+  The A/B ran in the `dji_services` domain via the stock `sys_perf` hook, because
+  the adb `su` domain cannot read `/proc`; the method notes are in
+  [`findings/firmware/analog-cpu-re.md`](findings/firmware/analog-cpu-re.md) §7/§8.1.
+
+- **Pigeon: the `0x0904` DUSS route does not exist on N3 0900.**
+  `duss_shell msg_send host_id=0x904 cmd_set=0x0 cmd_id=0xb data=0002` from
+  `dji_services` returns `-1007 Fail for no enough resource`, and no service's
+  `mb_route_table` in `dji.json` has `vt_air:4` (`94`/`904`): `camera_service` has
+  `92`/`96`, `system_service` and `gls_sdr` have `90/91/95/97`. The shutdown frame
+  cannot be delivered through a compiled route; the WLM `0x51/0x1D` frame remains
+  the candidate. Method and log in
+  [`findings/sdr/radio-control-and-telemetry.md`](findings/sdr/radio-control-and-telemetry.md) §5.9.
+
 - **Pigeon shutdown: the `0x0049xx` word decoded, and the stock path corrected.**
   [`findings/sdr/radio-control-and-telemetry.md`](findings/sdr/radio-control-and-telemetry.md)
   §5.5–§5.8 now answer the last two open questions from the agent's own code.

@@ -223,6 +223,33 @@ at all: `bgRecTask` only asks while the background recorder is idle (state `1`);
 recording takes the state-`3` branch and asks nothing, so a stale answer can only
 span the gap between recordings, never a recording.
 
+**Measured on the N3 (2026-12-12).** Ten clips (`0.mov`–`9.mov`) on the card, the
+stock UI restarted with `mod_clip_poll` preloaded from `/vendor`, and `analog.conf`
+toggled between `mode=0` (pass-through) and `mode=1` (cached). The counter is
+`/proc/884/stat` fields 14+15, sampled 24–26 s apart from the `dji_services` domain
+(the adb `su` domain cannot read `/proc`):
+
+| Condition | Δ ticks | Window | CPU of one core |
+|---|---:|---:|---:|
+| `mode=0`, query passes through | 1,491 | 24 s | **62 %** |
+| `mode=1`, answer cached | 513 | 26 s | **20 %** |
+
+So the query costs ~42 percentage points of one core (~10.5 % of all four), and the
+cache removes about 68 % of the media server's total. `clip-poll.state` during the
+cached run read `hits=32 fetches=5 passes=3`: one real query per ~8 s (the 10 s age
+cap) and ~1 hit/s, with `passes` still growing. The residual ~20 % is the
+liveview/stream graph plus those capped queries.
+
+Method notes: BusyBox `top` on this build has no `-H`, so per-thread sampling is not
+available and the process total is what was used. `bgRecTask` runs in `dji_glasses`,
+not in the media server; the cost lands on the server's `dji_media_serve`/binder
+threads, so a per-thread attribution needs a different tool. `/proc` is only
+readable from the `dji_services` domain, reached here through the stock `sys_perf`
+hook; the manual UI must be started in that same domain and `dji.glasses_service`
+restored to `1` afterwards. The loader's crash guard writes `DISABLED` after
+repeated kills — remove it before a bench launch and let the UI live 30 s so the
+boot is marked clean.
+
 **Remaining candidates** from the old §7 list, still unmeasured: the liveview/stream
 graph with no consumer, `dji_wlm`/`dji_sdrs_agent` polling, `sys_perf_monitor`
 (§2) + `trace_mmc.sh` if it survived, our own daemon and overlay, and the low CPU
@@ -280,6 +307,12 @@ Purpose: confirm on the N3 that the `0x10` query is what burns the media server'
 CPU, and that the cache removes it. Analog on, **no transmitter**, nothing else
 changed between the two runs.
 
+**Done 2026-12-12; result in §7 (62 % → 20 % of one core).** The recipe below is kept
+as the reproducible version, with two corrections found on the unit: BusyBox `top`
+has no `-H`, and `/proc` is readable only from `dji_services` (the adb `su` domain
+sees no DJI process at all). Sample `/proc/<pid>/stat` fields 14+15 from the
+`sys_perf`-hook domain instead of `top`.
+
 ```sh
 # 0. one-time, read-only: how many clips does the loop probe? (linear cost)
 adb shell 'ls -l /mnt/media_rw/emulated | grep -c "\.mov$"'   # may be denied: see note
@@ -299,9 +332,9 @@ for i in 1 2 3; do
 done
 ```
 
-The polling thread is named **`bg_rec_task`** (the name passed to `gs_create_thread`
-in `RecordManager::init`), so the per-thread `%CPU` line to compare is that one,
-plus the process total. Expect the process total to drop by the upstream amount only
+`bgRecTask` lives in `dji_glasses` (the client), not in the media server, so there is
+no `bg_rec_task` line in the server's thread list; compare the **process total**
+(`/proc/<pid>/stat` 14+15) instead. Expect it to drop by the upstream amount only
 if the card holds several clips: the cost is one `avformat_find_stream_info` per
 `.mov` per second, so eight clips is the upstream case and a nearly empty card will
 show almost nothing. `clip-poll.state` is the cross-check: `fetches=` should grow by
