@@ -701,6 +701,10 @@ static odji_route_t    g_route = ODJI_ROUTE_HOST_I16;
  * 2-lane frame is ~12.5 ms and can lap the DMA ring before USB drains it.
  * `set-window` overrides this at runtime for measurement. */
 static u32             g_iq_window = 0u;   /* capture window override in bytes (0 = per-target default) */
+/* Dump-engine cfg word for the one-shot capture routes.  Stock post-filter value;
+ * `dump-cfg` (bench, magic-gated) can substitute a candidate from the sweep plan in
+ * findings/sdr/dump-engine-decimation.md.  Default off = stock. */
+static u32             g_dump_cfg = 0x00103100u;
 static u32 analog_iq_bytes(void)
 {
     u32 want = g_iq_window ? g_iq_window
@@ -1078,6 +1082,8 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "decim="); p = buf_u64(p, g_phase_decim); p = buf_str(p, "\n");
     p = buf_str(p, "bw="); p = buf_u64(p, g_bw_code); p = buf_str(p, "\n");
     p = buf_str(p, "window="); p = buf_u64(p, analog_iq_bytes()); p = buf_str(p, "\n");
+    p = buf_str(p, "dump_cfg=0x"); p = buf_hex16(p, (u32)(g_dump_cfg >> 16));
+    p = buf_hex16(p, (u32)(g_dump_cfg & 0xffffu)); p = buf_str(p, "\n");
     p = buf_str(p, "detected="); p = buf_str(p, g_demod.detected_std == CVBS_STD_PAL ? "pal" : "ntsc"); p = buf_str(p, "\n");
     /* Raw evidence behind `detected`: lines counted in the last complete field
      * (312 PAL / 262 NTSC) and the active height the decoder is rendering.
@@ -1869,6 +1875,8 @@ static void restore_digital_mode(int fd)
     struct odji_rsp rsp;
     u32 rb = 0;
     s2_cmd(fd, CMD_RESTORE_DIGITAL, 0, 0, 0, 0, &rsp, &rb, 4u, 3000);
+    /* A bench `dump-cfg` override must not survive the return to stock scanning. */
+    g_dump_cfg = 0x00103100u;
 }
 
 /* ---- Load persisted scan-results.txt so Raceband R1-R8 bars show immediately ---- */
@@ -1958,6 +1966,9 @@ int c_main(int argc, char **argv)
         } else if (streq(argv[i], "--bw") && i + 1 < argc) {
             u32 v = (u32)parse_dec(argv[++i]);
             if (v == 3u || v == 4u) { g_bw_code = v; if (v == 3u) g_phase_decim = 0; }
+        } else if (streq(argv[i], "--dump-cfg") && i + 1 < argc) {
+            u32 v = (u32)parse_dec(argv[++i]);
+            if ((v & 0x00100000u) != 0u && (v & ~0x00133F01u) == 0u) g_dump_cfg = v;
         } else if (streq(argv[i], "--window") && i + 1 < argc) {
             s32 v = parse_dec(argv[++i]);
             g_iq_window = (v > 0) ? (u32)v : 0u;
@@ -2278,6 +2289,37 @@ int c_main(int argc, char **argv)
                             g_video_live = 0;
                             write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
                                                 (u32)((now_us() - t_start) / 1000000ULL));
+                        } else if (starts_with(line, "dump-cfg ")) {
+                            /* Bench only: substitute a candidate dump-engine cfg
+                             * for the one-shot capture.  `dump-cfg stock` restores
+                             * 0x00103100.  A cfg that wedges the RXDFE needs a
+                             * fresh bring-up (memo §11, §15.2), so this is never
+                             * reached without an explicit command. */
+                            const char *a = line + 9;
+                            while (*a == ' ') a++;
+                            u32 cfg = 0x00103100u;
+                            if (!(a[0] == 's' || a[0] == 'S')) {
+                                cfg = 0u;
+                                while (*a) {
+                                    char ch = *a++;
+                                    u32 d;
+                                    if (ch >= '0' && ch <= '9') d = (u32)(ch - '0');
+                                    else if (ch >= 'a' && ch <= 'f') d = (u32)(ch - 'a' + 10);
+                                    else if (ch >= 'A' && ch <= 'F') d = (u32)(ch - 'A' + 10);
+                                    else if (ch == 'x' || ch == 'X') continue;
+                                    else break;
+                                    cfg = (cfg << 4) | d;
+                                }
+                            }
+                            if ((cfg & 0x00100000u) == 0u || (cfg & ~0x00133F01u) != 0u) {
+                                cfg = 0x00103100u;   /* refuse anything outside the known fields */
+                            }
+                            g_dump_cfg = cfg;
+                            g_demod_inited = 0;
+                            g_video_sticky = 0;
+                            g_video_live = 0;
+                            write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
+                                                (u32)((now_us() - t_start) / 1000000ULL));
                         } else if (starts_with(line, "set-window ")) {
                             /* Capture window in bytes (decimal or 0x). 0 restores
                              * the per-target default. The loop cost is dominated
@@ -2417,7 +2459,7 @@ int c_main(int argc, char **argv)
             int ant_comb = odji_ant_role_for(g_ant_mode) == ODJI_ANT_ROLE_COMBINE;
             if (g_route == ODJI_ROUTE_HOST_I16) {
                 int force = ant_div ? -1 : 0;
-                if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, analog_iq_bytes(), g_ant_mask, 0xffffu,
+                if (s2_cmd(fd, CMD_IQ_CAPTURE, g_dump_cfg, analog_iq_bytes(), g_ant_mask, 0xffffu,
                            &rsp, g_iq_buf, sizeof(g_iq_buf), 3000) == 0) {
                     u32 wrap_off = 0u;
                     if (ant_comb) {
@@ -2531,6 +2573,7 @@ int c_main(int argc, char **argv)
                 g_search_hold = 0u;
                 g_gain_db = 0u;
                 g_slow_dc = 0u;
+                g_dump_cfg = 0x00103100u;
                 s2_cmd(fd, CMD_RESTORE_DIGITAL, 0, 0, 0, 0, &rsp, &rb, 4u, 3000);
                 sleep_ms(300);
                 u32 nf_r = mhz_to_nf(cur_freq);

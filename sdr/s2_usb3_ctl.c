@@ -118,6 +118,10 @@ struct linux_dirent64 {
 /* 16u = CMD_SET_BW_EX */
 #define CMD_SEARCH_HOLD      17u
 #define CMD_SET_GAIN         18u
+#define CMD_DUMP_CFG         19u
+#define CMD_IQ_CAPTURE_ALIGN 20u
+#define CMD_DUMP_REGS        21u
+#define DUMP_CFG_MAGIC       0x0D1B00CFu
 #define CMD_FM_FE_BENCH      64u
 
 struct __attribute__((packed)) odji_req {
@@ -440,7 +444,9 @@ static void print_rate(u64 bytes, u64 dt_us)
 int c_main(int argc, char **argv)
 {
     if (argc < 2) {
-        err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|hold|gain|restore|bench|febench> ...\n"
+        err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|hold|gain|restore|bench|febench|dumpregs|align> ...\n"
+                "  dumpregs                             read the dump engine channel block (32 words)\n"
+                "  align <out> <win> <offset> [ant] [flags]  V-sync-aligned capture (hook cmd 20)\n"
                 "  ant [nf_hex] [n3|g3]                 probe RXDFE chains (RMS)\n"
                 "  antsurvey [nf_hex] [n3|g3]           every chain + every pair, with correlation\n"
                 "  demods8 [total_hex] [ant_mask] [word] [out|-]  AP FM-S8 phase stream\n"
@@ -527,6 +533,38 @@ int c_main(int argc, char **argv)
             out_str(" "); out_hex32(w[i]);
         }
         out_str("\n");
+    } else if (streq(op, "dumpregs")) {
+        struct odji_rsp rsp;
+        u32 regs[32];
+        if (send_cmd_hdr(fd, CMD_DUMP_REGS, 0, 0, 0, 0, &rsp, 3000) != 0 ||
+            bulk_read_exact(fd, (u8 *)regs, rsp.len, 3000) != 0) { rc = 1; goto out; }
+        for (u32 i = 0; i < rsp.len / 4u; i++) {
+            out_str("+0x"); out_hex32(i * 4u); out_str(" = 0x"); out_hex32(regs[i]);
+            out_str((i % 2u) ? "\n" : "  ");
+        }
+    } else if (streq(op, "align") && argc >= 4) {
+        u32 win    = parse_hex(argv[3]);
+        int offset = (int)parse_dec(argv[4]);
+        u32 ant    = (argc >= 6) ? parse_hex(argv[5]) : 0x00000004u;
+        u32 flags  = (argc >= 7) ? parse_hex(argv[6]) : 0u;
+        u64 t0 = now_us();
+        struct odji_rsp rsp;
+        if (send_cmd_hdr(fd, CMD_IQ_CAPTURE_ALIGN, win, ant, (u32)offset, flags, &rsp, 8000) != 0)
+            { rc = 1; goto out; }
+        u32 meta[8] = {0};
+        if (bulk_read_exact(fd, (u8 *)meta, sizeof(meta), 3000) != 0) { rc = 1; goto out; }
+        if (rsp.status == 0u && rsp.len <= sizeof(g_xfer_buf) &&
+            bulk_read_exact(fd, g_xfer_buf, rsp.len, 10000) == 0) {
+            if (write_file_all(argv[2], g_xfer_buf, rsp.len) != 0) { rc = 1; goto out; }
+        }
+        u64 dt = now_us() - t0;
+        out_str("ALIGN st="); out_u64(rsp.status);
+        out_str(" vsync_at="); out_u64(meta[0]);
+        out_str(" window_at="); out_u64(meta[1]);
+        out_str(" vsyncs="); out_u64(meta[2]);
+        out_str(" len="); out_u64(meta[3]);
+        out_str(" snapshot="); out_u64(meta[4]);
+        out_str(" in "); print_rate(rsp.len, dt); out_str("\n");
     } else if (streq(op, "iqarm")) {
         u32 cfg  = (argc >= 3) ? parse_hex(argv[2]) : 0x00130101u;
         u32 len  = (argc >= 4) ? parse_hex(argv[3]) : 0x00010000u;

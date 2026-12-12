@@ -21,6 +21,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "fm_s8_ap.h"
+#include "fm_sync_detect.h"
 #include "search_hold_proto.h"
 #include "fm_fe_m7.h"
 
@@ -113,7 +114,14 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_SET_BW_EX        16u  /* a0=bw(3/4/5), a1=0x0D1B0003 magic; stops the dump first */
 #define CMD_SEARCH_HOLD      17u  /* a0=0:off/1:on/2:query, a1=bit0:wait active RX phase */
 #define CMD_SET_GAIN         18u  /* a0=0:stock/1..63:gain dB, a1=0:stock DC/1:slow DC */
+#define CMD_DUMP_CFG         19u  /* a0=0x0D1B00CF magic, a1=engine cfg, a2=len, a3=ant_mask: one capture with a candidate cfg */
+#define CMD_IQ_CAPTURE_ALIGN 20u  /* a0=window bytes, a1=ant_mask, a2=offset samples (s32), a3=flags: V-sync-aligned capture */
+#define CMD_DUMP_REGS        21u  /* read the dump engine's channel registers */
 #define CMD_FM_FE_BENCH      64u  /* a0=iters, a1=samples: run fm_fe_m7 over the live I/Q buffer, report DWT cycles (poc-backlog 1.2) */
+
+/* CMD_DUMP_CFG magic.  A raw engine cfg write is the one thing in this hook that
+ * can wedge the RXDFE (bw=3 already did, memo §11/§15.2), so it is gated. */
+#define DUMP_CFG_MAGIC       0x0D1B00CFu
 
 #if defined(TARGET_G3_WM1695)
 #define L1C_SCAN_BW          0x71254c54u  /* bits[23:16]=bw (stock 0x00040402) */
@@ -1022,6 +1030,155 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     return filled & ~7u;
 }
 
+/* ------------------------------------------------------------------------- *
+ * Dump-engine cfg experiments (CMD_DUMP_CFG) and the field-aligned capture
+ * (CMD_IQ_CAPTURE_ALIGN).  Both are off by default: the daemon only reaches
+ * them from an explicit bench command.
+ *
+ * Engine cfg decode (see findings/sdr/dump-engine-decimation.md):
+ *   stock post-filter 0x00103100, stock raw ADC 0x00130001.  The only fields the
+ *   stock code ever varies are bit0, bit8, bits14:12 (3 bits) and bits17:16
+ *   (2 bits); bit20 is always set.  Everything else is refused so a sweep cannot
+ *   scribble over an unknown field.
+ * ------------------------------------------------------------------------- */
+static int dump_cfg_is_sane(uint32_t cfg)
+{
+    if ((cfg & 0x00100000u) == 0u) return 0;   /* bit20 is always set by stock code */
+    if (cfg & ~0x00133F01u) return 0;          /* bit0, bit8, 14:12, 17:16, bit20 only */
+    return 1;
+}
+
+static uint32_t run_iq_capture_cfg(void *dev, uint32_t cfg, uint32_t len, uint32_t ant_mask,
+                                   uint32_t *out_st)
+{
+    uint32_t st = 0u;
+    uint32_t filled = run_iq_capture(cfg, len, ant_mask, 0xffffu, 500u, &st);
+    if (out_st) *out_st = st;
+    (void)dev;
+    return filled;
+}
+
+/* Field-aligned capture.
+ *
+ * Design note, because the obvious implementation does not work: "run the
+ * discriminator on the live ring, then arm a capture at the detected edge" cannot
+ * keep up.  The M7 reads the uncached ring at ~3.8 MSPS (memo §15) while the DFE
+ * produces 15.36 MSPS, so the reader falls behind by 4x and the edge it finds is
+ * already one ring (16 ms) old by the time it is located; the target window has
+ * been overwritten.  At bw<=3 the rates are 7.68 vs 3.84 and it is only marginal.
+ *
+ * So the engine is used as a *linear* buffer instead: one one-shot fills
+ * `scan_len` bytes and stops (no lapping possible), the discriminator then scans
+ * that coherent snapshot at leisure, and the window is taken `offset` samples
+ * after the detected field edge.  Timing budget: zero — detection happens after
+ * the capture, so there is no arm latency, no tick quantisation and no
+ * dependence on the scan rate.  The only cost is that the snapshot has to
+ * contain a V-sync: at 15.36 MSPS the ring holds 16 ms and a PAL field is 20 ms,
+ * so a single attempt succeeds ~80 % of the time and the caller retries.
+ *
+ * Returns via the header status: 0 = aligned window follows the metadata block,
+ * 1 = no V-sync in the snapshot, 2 = engine never started, 3 = the requested
+ * window does not fit inside the snapshot.
+ */
+static void run_iq_capture_align(void *dev, uint32_t win_len, uint32_t ant_mask,
+                                 int32_t offset_samples, uint32_t flags)
+{
+    uint32_t base = get_live_dump_base();
+    const uint32_t ring_len = 0x001e0000u;   /* 245,760 samples at 15.36 MSPS = 16 ms */
+    uint32_t tap      = ((flags >> 8) & 1u) ? 0u : 1u;
+    uint32_t invert   = (flags >> 16) & 1u;
+    uint32_t bw_code  = flags & 0xffu;
+    uint32_t word_off = (flags >> 24) & 1u;
+    uint32_t st = 0u;
+    uint32_t eng_st = 0u;
+    uint32_t meta[8];
+    uint32_t scan_len = ring_len;
+    uint32_t filled;
+
+    /* meta: [0] V-sync sample index, [1] window start sample index, [2] V-syncs
+     * found, [3] window bytes, [4] snapshot samples, [5] snapshot bytes,
+     * [6] scan stride, [7] sample rate. */
+    for (uint32_t i = 0; i < 8u; i++) meta[i] = 0u;
+    if (win_len == 0u || win_len > ring_len / 2u) win_len = ring_len / 2u;
+    win_len &= ~7u;
+    if (ant_mask == 0u) ant_mask = 0x04u;
+    if (offset_samples > (int32_t)0x00100000) offset_samples = (int32_t)0x00100000;
+    if (offset_samples < -(int32_t)0x00100000) offset_samples = -(int32_t)0x00100000;
+
+    /* 1. One-shot linear fill.  The engine stops at `len`, so nothing laps. */
+    if (bw_code >= 1u && bw_code <= 6u) (void)set_bw_code(bw_code);
+    filled = run_iq_capture(tap ? 0x00103100u : 0x00123100u, scan_len, ant_mask, 0xffffu,
+                            500u, &eng_st);
+    if (filled < 8u * 4096u) {
+        st = 2u;
+        meta[7] = filled;
+        goto align_send;
+    }
+
+    /* 2. Scan the coherent snapshot for a field edge.  Stride 4 keeps the cost
+     * at ~4x less than per-sample (the phase difference over 4 samples is still
+     * proportional to the instantaneous frequency); the detector's resolution is
+     * then 4 samples = 0.26 us, far finer than the 27 us broad pulse. */
+    {
+        const uint32_t stride = 4u;
+        fm_sync_det_t det;
+        uint32_t nsamp = filled / 8u;
+        int32_t pi = 0, pq = 0;
+        int have_prev = 0;
+        uint32_t found_vs = 0u;
+        uint32_t found_ok = 0u;
+
+        fm_sync_detect_init(&det, 15360000u, (int)invert);
+        for (uint32_t i = 0; i < nsamp; i += stride) {
+            uint32_t w = *(const volatile uint32_t *)(uintptr_t)
+                             (IQ_DUMP_DST + i * 8u + word_off * 4u);
+            int16_t ci = (int16_t)(w & 0xffffu);
+            int16_t cq = (int16_t)(w >> 16);
+            int8_t ph;
+            if (!have_prev) { ph = 0; have_prev = 1; }
+            else            { ph = odji_fm_s8_phase((int16_t)pi, (int16_t)pq, ci, cq); }
+            pi = ci; pq = cq;
+            if (fm_sync_detect_feed(&det, &ph, 1u) > 0) {
+                /* Keep the *last* edge that still leaves room for the window. */
+                uint32_t vs = det.last_vsync * stride;
+                int32_t  start = (int32_t)vs + offset_samples;
+                if (start >= 0 && (uint32_t)start + win_len / 8u <= nsamp) {
+                    found_vs = vs;
+                    found_ok = 1u;
+                }
+            }
+        }
+        meta[0] = found_vs;
+        meta[1] = (uint32_t)((int32_t)found_vs + offset_samples);
+        meta[2] = det.vsyncs;
+        meta[3] = win_len;
+        meta[4] = nsamp;
+        meta[5] = filled;
+        meta[6] = stride;
+        meta[7] = 15360000u;
+        st = found_ok ? 0u : 1u;
+    }
+
+align_send:
+    {
+        struct odji_rsp hdr = { ODJI_MAGIC, CMD_IQ_CAPTURE_ALIGN, st, win_len };
+        if (usb_send_all(dev, (const uint8_t *)&hdr, sizeof(hdr)) < 0) goto align_stop;
+        if (usb_send_all(dev, (const uint8_t *)meta, sizeof(meta)) < 0) goto align_stop;
+        if (st == 0u) {
+            /* The window is contiguous inside the linear snapshot: one send. */
+            uint32_t at = meta[1] * 8u;
+            if (at + win_len <= filled) {
+                usb_send_all(dev, (const uint8_t *)(uintptr_t)(IQ_DUMP_DST + at), win_len);
+            }
+        }
+    }
+
+align_stop:
+    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
+    REG32(base + 0x38u) = 1u;
+    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+}
+
 static void odji_sdr_task(void *arg)
 {
     (void)arg;
@@ -1295,6 +1452,43 @@ static void odji_sdr_task(void *arg)
             res[0] = res[1] = res[2] = res[3] = 0u;
             uint32_t st = gain_dc_apply(req->a0, req->a1, res);
             send_rsp(opened, CMD_SET_GAIN, st, res, sizeof(res));
+            break;
+        }
+        case CMD_DUMP_CFG: {
+            /* One capture with a candidate engine cfg.  The daemon keeps the
+             * stock value unless an operator asks for a sweep; see
+             * findings/sdr/dump-engine-decimation.md for the safe order. */
+            if (req->a0 != DUMP_CFG_MAGIC || !dump_cfg_is_sane(req->a1)) {
+                uint32_t err = 0xe0000005u;
+                send_rsp(opened, CMD_DUMP_CFG, err, &err, 4u);
+                break;
+            }
+            uint32_t base = get_live_dump_base();
+            uint32_t st = 0u;
+            uint32_t filled = run_iq_capture_cfg(opened, req->a1, req->a2, req->a3, &st);
+            uint32_t res[8];
+            res[0] = st;
+            res[1] = filled;
+            res[2] = REG32(base + 0x24u);   /* cfg as latched */
+            res[3] = REG32(base + 0x5cu);   /* write pointer after the stop */
+            res[4] = REG32(base + 0x00u);
+            res[5] = REG32(base + 0x0cu);
+            res[6] = REG32(base + 0x10u);
+            res[7] = REG32(base + 0x38u);
+            send_rsp(opened, CMD_DUMP_CFG, 0u, res, sizeof(res));
+            break;
+        }
+        case CMD_DUMP_REGS: {
+            /* The engine's channel block, so a bench run can record exactly what
+             * the stock L1C2 overlay left in +0x0c/+0x10/+0x14/+0x18/+0x48/+0x4c
+             * (the registers the AP hook does not program). */
+            uint32_t base = get_live_dump_base();
+            for (uint32_t i = 0; i < 32u; i++) g_mmio_buf[i] = REG32(base + i * 4u);
+            send_rsp(opened, CMD_DUMP_REGS, 0u, g_mmio_buf, 32u * 4u);
+            break;
+        }
+        case CMD_IQ_CAPTURE_ALIGN: {
+            run_iq_capture_align(opened, req->a0, req->a1, (int32_t)req->a2, req->a3);
             break;
         }
         case CMD_FM_FE_BENCH: {
