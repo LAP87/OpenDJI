@@ -38,7 +38,8 @@
 - **Dump engine (`*(0x20001ddc)`, AP `0x71201ddc` → `0x50020000` Ch1):**
   - Clock/reset (`0x7301e358`): writes `0x40060` to `0x4000504c..0xb4` when `cfg` bit 8 = 0.
   - Release latched stop bit: `0x50020038 = 1 -> 0` (do **not** touch Ch0 `0x50013120/24`).
-  - Configure Ch1: `+0x20 = 0x55aa`, `+0x24 = 0x00103100` (`tap=1`) or `0x00123100` (`tap=0`), `+0x28 = len` ($\le \text{0x1e8000}$), `+0x2c = 0x731d8000`, `+0x5c = 0`, pulse `+0x30 = 1 -> 0`.
+  - Configure Ch1: `+0x20 = 0x55aa`, `+0x24 = 0x00103100` (stock post-filter) or `0x00130001` (stock raw ADC, dst `0x731ffc00`, len `0x171400`), `+0x28 = len` ($\le \text{0x1e8000}$), `+0x2c = 0x731d8000`, `+0x5c = 0`, pulse `+0x30 = 1 -> 0`.
+  - **Correction:** `0x00123100` is *not* a stock value. The stock L1C2 overlay only ever writes `0x00103100` and `0x00130001` (`dump-engine-cfg.md` §1); `0x00123100` is a hook hybrid (`14:12 = 3`, `17:16 = 2`) that happens to work. The cfg selects a tap point, not a rate — the rate lives in `bw` (`61.44/2^(6-bw)`), and the engine has no stride, divider, start-offset or sample-count register.
 - **`RXDFE_DUMP_CTRL` (`0x71202e64`):** Disassembled from `l1c_bllk @ 0x15600..0x156ac`:
   - `+0x2e` → `[desc+0x9c]` bit 4 (`0` = raw ADC, `1` = post-decimation baseband)
   - `+0x2f` → `[desc+0x9c]` bit 5 (`0x20` = global dump enable)
