@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-12
+
+| Finding | Status | Source |
+|---|---|---|
+| **The Pigeon shutdown word is a destination host, not a class.** The `0x0049xx` constant is `dst_host` (msg `+0x06`) plus `attrib` `0x40` (`+0x08`), proven at instruction level (`sa_relay_shutdown_pigeon` `0x2d1ac`: `mov w8,#0xb` / `mov w9,#0x904` / `movk w9,#0x40,lsl#16`). The three relay calls address modem hosts `0x0900` (profile), `0x0904` (reboot; payload byte 1 = reset, 2 = off) and `0x0907` (route switch); `0x0901` is the heartbeat's default "Ping Modem". Host type 9 is `vt_air` in `libduml_frwk`'s 32-entry name table, so `0x0904` reads `vt_air:4`; `dji_sys`'s `sys_platform_e1e_wm260_reset` (`0xe19c0`) sends the same `0x00/0x0B` frame to peer `0x0904` right after `echo 'REBOOT: Send power off cmd to sdrs_agent for rebooting p1 with e1e'`. **The relay path is dead on stock:** `sa_relay_init` needs `-r` and a `relay` object absent from `dji.json`; the boot kmsg shows the non-relay branch (`brload`) and no log line anywhere contains "relay". The live power path is WLM's `0x51/0x1D` (len 54, level at data[4]) to `0x0e04`, which on N3 only holds reset and cuts the pins (no `reboot_host` configured). The relay handle is the agent's own DUSS event client, not a CDC channel. Exact shell form: `duss_shell msg_send host_id=0x904 cmd_set=0x0 cmd_id=0xb data=0002` (itself a `0x00/0x89` shell command). | ⚠️ static (all binaries md5-identical to the live unit) | [radio-control-and-telemetry](sdr/radio-control-and-telemetry.md) §5.5–5.8 |
+
 ## 2026-12-11
 
 | Finding | Status | Source |

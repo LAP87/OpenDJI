@@ -188,56 +188,197 @@ modem" and send it to `0x0e04`, or drive the shared `reset_pin` (GPIO 0, `out`,
 value 1, group 0/port 0/index 0). Both are untested; the reset pin probably takes
 Sparrow2 down as well.
 
+**Correction (2026-12-12).** The CDC half is not observed on the unit: there is
+no `/dev/ttyACM*` and no second CDC USB device (only `2ca3:1020`, `2ca3:0040`,
+`18d1:d00d`); the agent's `sdrs_dev_ttyacm.c` parser is unused, and
+`/vendor/modem_firmware/pigeon/` (referenced by `modem_ddr_load.sh`) does not
+exist on N3 — only `sparrow2/`. What the agent calls the modem/P1 is a DUML peer
+at `0x0904`, and the relay function that "requests power off modem" never runs on
+stock. §5.5–§5.8 replace the "no exposed CLI" conclusion.
+
 ### 5.5 What actually turns Pigeon off
 
-From the `zv300-0900` decompiled `dji_sdrs_agent`:
+All three paths were read out of the **exact binaries on the unit**, not a nearby
+build. Live md5s match the `zv300-0900` archive byte for byte:
+`dji_sdrs_agent` `98d906c6…`, `dji_sys` `f0e655ad…`, `dji_wlm` `8aea788d…`,
+`dji_gfsk_agent` `28c0eb14…`, `libduml_frwk.so` `050be893…`, `duss_shell`
+`43cf4e8f…`, `/system/etc/dji.json` `1ff446f3…` (build `29024`). ✅
 
-- `sa_power_off_modem()` drives **both** power pins low (`sys_power_pin` and
-  `fem_power_pin`, via `sa_power_pin_ctrl`); `sa_power_on_modem()` is the inverse.
-- `sa_hold_modem_reset()` drives the single `reset_pin` low ("hold P1/S1 reset
-  pin"); `sa_release_modem_reset()` releases it.
-- **The Pigeon-specific shutdown is not a pin.** `sa_relay_shutdown_pigeon()`,
-  called from `sa_relay_try_open()` after `sa_relay_route_switch(param,1)`,
-  sends a DUSS event through `duss_event_send_sync()` with command word
-  `0x0000000b`, class word `0x00400904`, a rolling sequence number and two more
-  fields (`2`, `0x0200`). `sa_relay_reset_pigeon()` uses `0x400907`;
-  `sa_relay_get_profile()` uses `0x000900fb` with `0x400900`.
-- The receiver is `sa_event_wlm_pwr_ctrl_set()` in `sa_event.c`: it reads a
-  **power level byte** at `param_2 + 0x18` (0–6) and switches on a table; level
-  `1` → `sa_power_on_modem()` + `sa_release_modem_reset()`, level `2` → power off.
-
-Measured on N3 (`reset_pin` = GPIO 0): holding it low removes `2ca3:1020` from
-USB and releasing it does **not** bring the AP back — the reset is shared with
-Sparrow2, exactly as the "P1/S1" string says. There is no Pigeon-only GPIO; the
-clean lever is the DUSS event.
-
-Not yet established: the event id under which `sa_event_wlm_pwr_ctrl_set` is
-registered (the handler table at `0x15aba0` reads zero in the file image and is
-filled by relocation at load), and whether Pigeon's CDC channel is open while it
-is transmitting.
-
-### 5.6 The event id format, and the exact Pigeon frames
-
-The DUSS event id is the DUML `(cmd_id, cmd_set)` pair packed little-endian as
-32 bits: **low 16 = cmd_id, high 16 = cmd_set**. Confirmed from the senders:
-
-| Sender | 32-bit id | DUML pair | DUML name |
+| Path | Trigger | Frame / action | Runs on stock N3? |
 |---|---|---|---|
-| `dji_sys` `wa140_query_state_task` | `0x0006002F` | `0x06/0x2F` | `uav_rc_pair_frequency` |
-| `sa_relay_get_profile` | `0x000900FB` | `0x09/0xFB` | — |
-| `sa_relay_shutdown_pigeon` | `0x0000000B` | `0x00/0x0B` | `uav_general_set_reboot_device` |
+| `sa_relay_try_open()` → `sa_relay_shutdown_pigeon()` | agent started with `-r` | `0x00/0x0B`, dst `0x0904`, len 2, `{0,2}` | **No** |
+| `sa_event_wlm_pwr_ctrl_set()` | WLM power policy | `0x51/0x1D`, dst `0x0e04`, len 54, level at data[4] | yes — pins only |
+| `sys_platform_e1e_*_reset()` in `dji_sys` | reboot / power-off | `0x00/0x0B`, dst `0x0904`, len 14 | at power-off |
 
-So the relay's "shutdown Pigeon" is a **reboot-device** event, not a private
-opcode. What scopes it to Pigeon is the second word, constant per call site:
-`0x00400904` shutdown, `0x00400907` reset, `0x00400900` profile query. The rest
-is a rolling sequence number and two arguments (`2`, `0x0200` for shutdown).
+Pins are unchanged: `sa_power_off_modem()` drives `sys_power_pin` (GPIO 96) and
+`fem_power_pin` (GPIO 99) low; `sa_hold_modem_reset()` drives the shared
+`reset_pin` (GPIO 0) low ("hold P1/S1 reset pin"). Measured: GPIO 0 low removes
+`2ca3:1020` and releasing it does not bring the AP back, so it is shared with
+Sparrow2.
 
-Tried from the PC and rejected: `0x07/0x05` (`uav_wifi_set_ap_power`) to `0x8e`
-and `0x0e` returns `e0` and leaves `09/45` unchanged, so it is not the WLM
-power-ctrl entry either.
+**The relay path never runs.** `sa_init` calls `sa_relay_init()` only when the
+`-r` byte is set (`__ptr[2] == 1`, from `getopt("brxh")`), and the relay branch
+`goto`s past the modem bring-up and NVRAM init. The device proves the branch
+taken: the boot kmsg shows `brload /vendor/modem_firmware/sparrow2/bootarea.img`
+at `1.86 s`, and the relay branch skips that. On top of that,
+`sa_relay_dev_init()` requires a `relay` object under
+`sdrs_agent_service.configuration`, which is absent from `dji.json` on both
+`0900` and `1000` — so even with `-r` it would fail with "Can't find relay
+domain!" at level 1. No line in any of the five `/blackbox/system/system.log*`
+files contains "relay" at all. ✅
 
-Still missing: the meaning of the `0x0049xx` word and which service owns the
-relay client handle. The candidates are narrow — the agent's event table
-(`sa_event_wlm_pwr_ctrl_set`, power level at payload `+0x18`, 0–6) or Pigeon's
-CDC channel. `duss_shell msg_send` can carry the pair, but the shell needs a
-route pair that exists in the compiled MB table (`glass_service/gls_sdr`) first.
+**What does run** is the WLM path. `wlm_power_ctrl_set_sdrs_agent_v2()`
+(`dji_wlm` vaddr `0x12a230`) builds `0x51/0x1D`, 54 bytes, dst from
+`common/sdrs_agent_host_id` (`wlm_cfg.json` = `0x0e04`), attrib `0x40`, level at
+data[4]. `sa_event_wlm_pwr_ctrl_set` (`dji_sdrs_agent` vaddr `0x12fd50`) rejects
+any length other than `0x36`, maps level 0–6 through a 7-column state table, and
+on level 2 sends the modem reboot **only if** `reboot_host` parsed from config is
+non-zero (`state+0x5e`); `dji.json` has no `reboot_host` for
+`sdrs_agent_service`, so on N3 it goes straight to `sa_hold_modem_reset()` +
+`sa_power_off_modem()`. Level 1 is power-on + release reset. ✅
+
+At goggles power-off, `dji_sys` does the soft reboot itself (5.6).
+
+### 5.6 The `0x0049xx` word: destination host + attrib
+
+It is **not one field**. The compiler emits a single 32-bit constant at message
+offset `+0x06`, which the framework splits into two `u16`s. Message ids pack the
+DUML pair little-endian (low 16 = cmd_id, high 16 = cmd_set), so the frames here
+are `0x00/0x0B`, `0x09/0xFB`, `0x51/0x0F` and `0x51/0x1D`:
+
+```
++0x00  msg_id       0x0000000B   (0x00/0x0B reboot-device)
++0x04  dst_machine  0
++0x06  dst_host     0x0900 | 0x0904 | 0x0907
++0x08  attrib       0x0040       (ack wanted)
++0x0c  seq
++0x10  len
++0x14  data
+```
+
+Evidence at instruction level. `sa_relay_shutdown_pigeon` (vaddr `0x2d110`,
+file `0x2c110`) at file `0x2c1ac`:
+
+```
+2d1ac: mov  w8, #0xb
+2d1b0: mov  w9, #0x904
+2d1b4: movk w9, #0x40, lsl #16
+2d1dc: stur w9, [x8, #0xff]      ; x8 = sp+0x39b, base = sp+0x494 -> +0x06
+```
+
+The receiver agrees: `duss_event_send_sync` (lib `0x195650`) zeroes `+0x04`
+unless attrib bit `0x2000` is set, and `duss_event_send_sync_v2` prints
+`to machine=0x%04x host=0x%04x` from `+0x04`/`+0x06` and reads attrib from
+`+0x08`. So the selector is the **destination DUML host**, and the three call
+sites pick three endpoints of the modem:
+
+| Host | Sender / msg | Meaning |
+|---|---|---|
+| `0x0900` | `sa_relay_get_profile` `0x09/0xFB` | profile query |
+| `0x0901` | `sa_heartbeat_task` `0x00/0x00` | "Ping Modem" (default, overridable) |
+| `0x0904` | `sa_relay_shutdown_pigeon`, `sa_send_reboot_device_to_modem` `0x00/0x0B` | reboot / power-off |
+| `0x0907` | `sa_relay_route_switch` `0x51/0x0F` | route switch |
+
+Two corrections to the earlier mapping. First, `0x400907` is the **route
+switch** destination, not the reset: the unplug path re-sends the same
+`0x00/0x0B` to `0x0904` with len 2 and payload `{0,1}`. Second, that payload
+byte is a mode, not a constant: `1` on the unplug/reset path, `2` on the
+shutdown path, and `dji_sys` puts a reboot-reason byte first (`{reason,2,…}`,
+len 14).
+
+`0x09` is host type 9. `duss_parse_host_id` (lib vaddr `0xeb8e0`) is a 32-entry
+`strcmp` over a name table (Ghidra `0x36d408`, `.data.rel.ro`, filled by
+relocations at load); index 9 is `vt_air`, 14 `vt_gnd`, 25 `imu`, 28 `glass`.
+The plaintext route keys in `dji.json` confirm the encoding —
+`"90"`→`vt_air` 0, `"1c1"`→`glass` 1, `"192"`→`imu` 2, i.e.
+`(type << 4) | index` — so `0x0904` reads as **`vt_air:4`**.
+
+That is the modem/air-side host space, not a local process: there is no
+`@/duss/mb/0x904` socket (live mailboxes: `0x0`, `0x1c00–0x1c07`, `0x1d02`,
+`0x1f00`, `0x500`, `0xe03`, `0xe04`, `0xe07`, `0x1704`), and no route table in
+`dji.json` has a `"94"` entry. The strongest identification is in `dji_sys`:
+`sys_platform_e1e_wm260_reset` (vaddr `0xe19c0`) runs
+
+```
+e19f0: adrp x0, 0x39000
+e19f4: add  x0, x0, #0x584        ; "echo 'REBOOT: Send power off cmd to
+                                  ;  sdrs_agent for rebooting p1 with e1e'"
+e19f8: bl   system@plt
+e1a20: mov  w8, #0xb
+e1a24: mov  w9, #0x904
+e1a28: mov  w10, #0x2
+e1a38: str  w8,  [sp, #0x84]      ; msg_id
+e1a40: strh w9,  [sp, #0x8a]      ; dst_host = 0x0904
+e1a3c: mov  w8, #0xe
+e1a4c: str  w8,  [sp, #0x94]      ; len = 14
+e1a34: strb w20, [sp, #0x98]      ; data[0] = *(u8*)(arg+0x14)
+e1a44: strb w10, [sp, #0x99]      ; data[1] = 2
+e1a48: stur x22, [sp, #0x9e]      ; data[2..9] = *(u64*)(arg+0x1a)
+```
+
+The kmsg string is at file `0x39584` (rodata, no segment delta). So `0x0904` is
+the peer `dji_sys` itself calls the modem's `sdrs_agent` and "p1". ✅
+
+**Open, falsifiable:** the exact index is not in any route table, so the field
+router (`duss_mb_field_router_find_rt_locked` → `mb_field_route_table_query`)
+must resolve `0x09xx` by *field* (the `route_control item_target/item_index`
+model) rather than by exact host. If it does not, the `0x00/0x0B` to `0x0904` is
+a silent no-op: `dji_sys` sends it with attrib 0 (async) and the agent's relay
+copy is never reached. The test in 5.8 distinguishes the two.
+
+### 5.7 Which transport the relay handle is
+
+**The agent's own DUSS event client, not Pigeon's CDC channel.** `sa_event_start`
+creates one client with `duss_mb_create_route_table(cfg, "sdrs_agent_service",
+"sdrs_agent", …)` and `duss_event_create_client(…, &client)`, storing it at
+`sa_info+0x20`; every `sa_relay_*` and `sa_heartbeat_*` sender passes
+`*(sa_info+0x20)` as the client. Nothing else writes that slot. The client's own
+host is `vt_gnd:4` = `0x0e04` (`wlm_cfg.json` `sdrs_agent_host_id`).
+
+The *data* path is separate: `sa_relay_dev_init()` builds `libwlm` bulk channels
+(`liveview`, `download`), and `sdrs_dev_ttyacm.c` parses `/dev/ttyACM%d` but is
+not used here — there is no `ttyACM` device on the unit and no second CDC USB
+device (only `2ca3:1020`, `2ca3:0040`, `18d1:d00d`). ✅
+
+### 5.8 Exact `duss_shell` invocation, and the minimal test
+
+`duss_shell` is not a frame injector: it sends `0x00/0x89` (the shell command,
+argv joined by spaces) to the *connector's* host, and that host's
+`duss_event_shell` (lib vaddr `0x1a2570`) dispatches `msg_send` to
+`_shell_msg_send_task_entry` (lib vaddr `0x1a8040`). The task builds a plain
+message: `msg_id = (cmd_set << 16) | cmd_id`, `dst_machine = target_machine`
+(default 0), `dst_host = host_id`, `attrib = 0x40`, `len/data` from `data=`.
+
+Config lives in `/data/dji/duss_shell.conf`; ids are parsed with `0x%x`, so a
+bare `1` is read as the command, not a config id. The built-in default is target
+`glass:1` = `0x1c01` (from `dji.json` `system_service/system`) with client
+identity `test/diag` (`test:7` = `0x1e07`); a saved config overrides both, and
+the `0x00/0x89` goes to the *target*, so the shell executes in that host's
+context. Minimal form:
+
+```
+duss_shell msg_send host_id=0x904 cmd_set=0x0 cmd_id=0xb data=0002
+```
+
+`[s]`/`[r]` only mark where `data=` starts; they do not change the frame. For
+the `dji_sys` form use 14 bytes, `data=<reason>02` plus 8; for the WLM power
+frame use `host_id=0xe04 cmd_set=0x51 cmd_id=0x1d` with 54 bytes, agent-type
+byte 3 = 0 (SDR) and the level at index 4. `duss_shell` flocks
+`/tmp/dji_mb_ctrl_<mach>_<host>.flock`, which is writable as `su:s0` on N3.
+
+Test, cheapest first:
+
+1. **Route, no RF.** Run the `0x0904` send with the agent's log level raised (or
+   watch for `-1007` / "Can't find the target ctx"). If it routes, the field
+   router resolves `vt_air` by field and the index is fine.
+2. **RF.** With an analyser on `2460/2472 MHz`, send
+   `host_id=0x904 cmd_set=0x0 cmd_id=0xb data=0002`. Carriers drop and
+   `2ca3:1020` stays → `0x0904` is a real modem endpoint and the soft reboot is
+   the clean lever. Nothing changes → send the WLM frame with level 2 to
+   `0x0e04`; the pins drop and `2ca3:1020` disappears (needs a bring-up).
+
+Not established: whether the 2.4 GHz carriers are the SDR/modem at all. The
+GFSK agent (`0x0e03`) drives a separate "gfsk modem" (`gfsk_ci_test_reset_modem`
+exists) and its power level 0 calls `gfsk_gpio_pwr_ctrl(…, 0)` (RF off), while
+the blackbox logs show level 0 being reported continuously. Correlating the
+carrier with either module still needs the receiver test from 5.3.
