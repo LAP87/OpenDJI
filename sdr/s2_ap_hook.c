@@ -6,7 +6,8 @@
  * Writable .bss lives at 0x61180000 (former LK SRAM, already RW in stock AP MPU R4).
  *
  * Programs unused MPU region R12 to map 0x73000000..0x733fffff (4 MiB SHARERAM/HARQRAM)
- * full RW so AP can directly read the 0x731d8000 Hardware I/Q DMA buffer and 0x731b6850 shminfo.
+ * full RW so AP can directly read the I/Q DMA buffers (streaming ring at 0x73340000, the
+ * one-shot capture ring at 0x731d8000) and shminfo at 0x731b6850.
  *
  * Incorporates adv25 static verification findings F1-F6:
  *  - F1: reads live dump engine base pointer from L1C DTCM *(0x71201ddc) (fallback 0x50020000)
@@ -93,8 +94,82 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define L1C_RXDFE_DUMP_CTL 0x71202e64u
 #endif
 #define IQ_DUMP_FALLBACK   0x50020000u
-#define IQ_DUMP_DST        0x731d8000u
-#define IQ_DUMP_MAX        0x001e8000u  /* ~1.95 MiB (verified via shminfo @ 0x731b6850) */
+
+/* ---- ring placement -------------------------------------------------------
+ *
+ * The N3 0900 AP partitions the 4 MiB SHARERAM aperture itself (stock DTCM table
+ * at 0x20001470): CPIOT 0x73000000+512K, SHARERAM 0x73100000+1M,
+ * HARQRAM0 0x73200000+1M, HARQRAM1 0x73300000+1M.  L1C keeps two live I/Q blocks
+ * in HARQRAM0 (0x73200000 and 0x73280000, 4 x 122,880 B each) and two independent
+ * code paths bound stock's I/Q pool at 0x73340000.  The 1.875 MiB ring we used to
+ * ship at 0x731d8000 ran through SHARERAM, all of HARQRAM0 and the bottom of
+ * HARQRAM1, so stock's own DMA could overwrite the middle of every capture.  The
+ * only 512 KiB no stock image addresses is 0x73340000..0x733bffff.
+ *
+ * Size arithmetic.  One RXDFE subframe is 122,880 B: 15,360 complex sample pairs
+ * (one per 64-bit DMA beat) x 8 B (two lanes x [I:s16, Q:s16]).
+ *     bw=4  15.36 MSPS x 2 lanes x 8 B = 122,880 B/ms -> 1 subframe = 1.000 ms
+ *     bw=5  30.72 MSPS x 2 lanes x 8 B = 245,760 B/ms -> 1 subframe = 0.500 ms
+ *     4 subframes = 491,520 B = 4.000 ms @ bw=4, 2.000 ms @ bw=5
+ *     524,288 B window - 491,520 B ring = 32,768 B frame buffer, exactly
+ *     5 subframes = 614,400 B > 524,288 B, so 4 is the largest whole-subframe ring
+ *     that still leaves a frame buffer inside the quiet window.
+ * Whole subframes matter: a non-integral ring costs ~5 % and a glitch per lap
+ * (findings/sdr/tinkerglass-4ant-20mhz.md), because the packer's discriminator
+ * state and the antenna-switch cadence are tied to the subframe boundary.
+ *
+ * This is a correctness fix, so it is on by default.  -DODJI_RING_QUIET=0 restores
+ * the old base and lengths for an A/B measurement.
+ *
+ * The one-shot CMD_IQ_CAPTURE snapshot path cannot move: the analog decoder wants
+ * 16 ms (0x1e0000 B) and no 1.9 MiB window in the aperture is quiet, so it keeps
+ * stock's own dump destination 0x731d8000.  It is the remaining exposure the bench
+ * probe measures (findings/sdr/m7-dcache.md §2.3). */
+#ifndef ODJI_RING_QUIET
+#define ODJI_RING_QUIET 1
+#endif
+
+/* The quiet window is an N3 0900 result.  Every G3 M7 image in the archive is
+ * PRAK/TBIE-encrypted and decrypted only on-device, so we cannot show that
+ * 0x73340000 is quiet on G3 at all; keep stock's dump destination there and let
+ * m7c_range_ok refuse the D-cache switch at run time.  This is a hard override,
+ * not a default: -DODJI_RING_QUIET=1 on a G3 target does nothing. */
+#if defined(TARGET_G3_1400) || defined(TARGET_G3_WM1695)
+#undef  ODJI_RING_QUIET
+#define ODJI_RING_QUIET 0
+#endif
+
+#define IQ_SUBFRAME_BYTES   122880u
+#define IQ_RING_SUBFRAMES   4u
+#define IQ_RING_BYTES       (IQ_RING_SUBFRAMES * IQ_SUBFRAME_BYTES)  /* 0x78000 */
+#define IQ_WINDOW_BYTES     0x00080000u                              /* 512 KiB */
+
+#if ODJI_RING_QUIET
+#define IQ_DUMP_DST         0x73340000u
+#define IQ_RING_LEN         IQ_RING_BYTES                    /* 4 subframes */
+#define IQ_RAW_RING_LEN     IQ_RING_BYTES                    /* also 64-byte aligned */
+#define IQ_FRAME_BUF        (IQ_DUMP_DST + IQ_RING_BYTES)    /* 0x733b8000 */
+#define IQ_FRAME_LEN        (IQ_WINDOW_BYTES - IQ_RING_BYTES) /* 32 KiB */
+#else
+#define IQ_DUMP_DST         0x731d8000u
+#define IQ_RING_LEN         0x001e0000u                      /* 16 subframes */
+#define IQ_RAW_RING_LEN     0x00180000u                      /* 24 x 64 KiB */
+#define IQ_FRAME_BUF        0u                               /* frame buffer stays in .bss */
+#define IQ_FRAME_LEN        0u
+#endif
+
+#if (IQ_RING_BYTES % IQ_SUBFRAME_BYTES) != 0
+#error "streaming ring must be a whole number of RXDFE subframes"
+#endif
+#if ODJI_RING_QUIET && ((IQ_RING_BYTES + IQ_FRAME_LEN) != IQ_WINDOW_BYTES)
+#error "ring + frame buffer must fill the quiet window exactly"
+#endif
+
+/* The one-shot snapshot path is pinned to stock's dump destination whatever the
+ * streaming ring does. */
+#define IQ_CAPTURE_DST      0x731d8000u
+#define IQ_CAPTURE_MAX      0x001e8000u  /* ~1.95 MiB (verified via shminfo @ 0x731b6850) */
+#define IQ_DUMP_MAX         0x001e8000u  /* CMD_READ_MEM clamp */
 
 /* Binary USB 3.0 protocol */
 #define ODJI_MAGIC        0x494a444fu  /* "ODJI" little-endian */
@@ -117,6 +192,54 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_SEARCH_HOLD      17u  /* a0=0:off/1:on/2:query, a1=bit0:wait active RX phase */
 #define CMD_SET_GAIN         18u  /* a0=0:stock/1..63:gain dB, a1=0:stock DC/1:slow DC */
 #define CMD_FM_FE_BENCH      64u  /* a0=iters, a1=samples: run fm_fe_m7 over the live I/Q buffer, report DWT cycles (poc-backlog 1.2) */
+
+/* D-cache window for the packed phase path (findings/sdr/m7-dcache.md).
+ *
+ * OFF by default: the shipped hook runs with the core's D-cache disabled, exactly as
+ * stock does.  With -DODJI_M7_DCACHE=1 the hook can, per command, map a window as
+ * write-back cacheable in MPU R13 and switch CCR.DC on for the duration of
+ * run_iq_demod_s8; the command must also set bit 25 of its a3 word, so an unmodified
+ * host still gets the old uncached path out of the new image.
+ *
+ * The window is the ring + frame buffer span the packer already uses: 4 subframes of
+ * ring plus the 32 KiB frame buffer fill the quiet 512 KiB at 0x73340000 exactly, so
+ * m7_cache.h's plan covers every byte the packer touches and nothing else.  The
+ * interlocks below refuse the switch if the two ever disagree, or if any stock region
+ * is (or overlaps with) cacheable memory. */
+#ifndef ODJI_M7_DCACHE
+#define ODJI_M7_DCACHE 0
+#endif
+
+#if ODJI_M7_DCACHE
+#include "m7_cache.h"
+
+#if defined(TARGET_G3_1400)
+#define ODJI_M7C_TARGET M7C_TARGET_G3_1400
+#elif defined(TARGET_G3_WM1695)
+#define ODJI_M7C_TARGET M7C_TARGET_G3_1600
+#else
+#define ODJI_M7C_TARGET M7C_TARGET_N3_0900
+#endif
+
+#if !ODJI_RING_QUIET && !defined(TARGET_G3_1400) && !defined(TARGET_G3_WM1695)
+#error "ODJI_M7_DCACHE needs ODJI_RING_QUIET: the old ring overlaps stock's HARQRAM0"
+#endif
+#if ODJI_RING_QUIET && ((IQ_DUMP_DST != M7C_QUIET_BASE) || (IQ_WINDOW_BYTES != M7C_QUIET_LEN))
+#error "packer ring window and the quiet window m7_cache.h allows disagree"
+#endif
+
+#define ODJI_M7C_FLAG       (1u << 25)    /* a3 bit 25: cache this command */
+
+static void m7c_hw_wr(uint32_t addr, uint32_t val) { REG32(addr) = val; }
+static uint32_t m7c_hw_rd(uint32_t addr) { return REG32(addr); }
+static void m7c_hw_barrier(void) { __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory"); }
+static void m7c_hw_irq_off(void) { __asm__ volatile("cpsid i\n\t" ::: "memory"); }
+static void m7c_hw_irq_on(void)  { __asm__ volatile("cpsie i\n\t" ::: "memory"); }
+
+static const struct m7_cache_hw g_m7c_hw = {
+    m7c_hw_wr, m7c_hw_rd, m7c_hw_barrier, m7c_hw_irq_off, m7c_hw_irq_on
+};
+#endif
 
 /* USB transfer chunk, bytes.
  *
@@ -506,13 +629,13 @@ static uint32_t isqrt32(uint32_t x)
     return r;
 }
 
-/* Continuous gapless real-time int8 I/Q streamer from live SHARERAM ring (0x731d8000) */
+/* Continuous gapless real-time int8 I/Q streamer from the live quiet ring (0x73340000) */
 static void run_iq_stream_i8(void *dev, uint32_t ant_sel, uint32_t decim,
                              uint32_t total_out_bytes, uint32_t shift)
 {
     uint32_t base = get_live_dump_base();
     const uint32_t ring_base = IQ_DUMP_DST;
-    const uint32_t ring_len  = 0x001e0000u; /* 1,966,080 B (16 x 122,880 B = 16 ms @ 10 MHz) */
+    const uint32_t ring_len  = IQ_RING_LEN; /* whole subframes; see the placement block */
     if (decim < 1u) decim = 1u;
     if (decim > 4u) decim = 4u;
     if (total_out_bytes == 0u) total_out_bytes = 0x00400000u; /* 4 MiB default */
@@ -647,7 +770,12 @@ stop:
 
 /* On-AP FM-S8 discriminator: phase-difference bytes from the live DMA ring.
  * a0=total bytes, a1=ant_mask, a2=bw_code (0=keep), a3=word | tap<<8 | invert<<16.
- * tap 0 = post-filter (default), 1 = raw ADC. 127 codes == pi radians; the E3T runs sync/colour/frame assembly. */
+ * tap 0 = post-filter (default), 1 = raw ADC. 127 codes == pi radians; the E3T runs sync/colour/frame assembly.
+ *
+ * With ODJI_M7_DCACHE the a3 bit 25 additionally asks for the D-cache window: the ring
+ * (already in the quiet 512 KiB at 0x73340000) and the frame buffer are mapped as
+ * write-back cacheable in MPU R13 and CCR.DC is on from just before the first ring read
+ * to the end of the command.  Everything is restored before the function returns. */
 static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_mask,
                             uint32_t bw_code, uint32_t word_tap_inv)
 {
@@ -659,8 +787,30 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
     uint32_t invert = (word_tap_inv >> 16) & 1u;
     uint32_t decim  = (word_tap_inv >> 24) & 1u;  /* 1 = keep every 2nd phase byte */
 
-    const uint32_t ring_base = IQ_DUMP_DST;
-    const uint32_t ring_len  = 0x001e0000u; /* 1,966,080 B (16 ms @ 10 MHz) */
+    uint32_t ring_base = IQ_DUMP_DST;
+    uint32_t ring_len  = IQ_RING_LEN;
+    uint8_t *dst_buf   = g_stream_buf;
+    uint32_t dst_cap   = sizeof(g_stream_buf);
+#if ODJI_M7_DCACHE
+    uint32_t cache_on  = 0u;
+    if ((word_tap_inv & ODJI_M7C_FLAG) != 0u) {
+        int crc = m7c_on(&g_m7c_hw, ODJI_M7C_TARGET, IQ_DUMP_DST, IQ_WINDOW_BYTES);
+        if (crc != M7C_OK) {
+            /* Refused: say why and do not silently fall back, or a bench number would
+             * be attributed to the wrong data path. */
+            int why = m7c_stock_cacheable(&g_m7c_hw);
+            int ovl = m7c_overlap_cacheable(&g_m7c_hw, IQ_DUMP_DST, IQ_WINDOW_BYTES);
+            AP_LOG(4, "[ODJI-AP] dcache refused rc=%d stockR=%d ovlR=%d\r\n", crc, why, ovl);
+            struct odji_rsp err = { ODJI_MAGIC, CMD_IQ_DEMOD_S8, 0xe0000005u, 0u };
+            (void)usb_send_all(dev, (const uint8_t *)&err, sizeof(err));
+            return;
+        }
+        cache_on = 1u;
+        /* The frame buffer must sit inside the cached window, so it cannot be .bss. */
+        dst_buf  = (uint8_t *)(uintptr_t)IQ_FRAME_BUF;
+        dst_cap  = IQ_FRAME_LEN;
+    }
+#endif
 
     /* Arm continuous circular DMA ring. */
     REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
@@ -728,18 +878,28 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
          * per output byte, so the discriminator still sees every sample. */
         const uint32_t step = decim ? 2u : 1u;
         uint32_t max_out = total_out_bytes - out_sent;
-        if (max_out > 65536u) max_out = 65536u;
+        if (max_out > dst_cap) max_out = dst_cap;
         uint32_t avail_out = (avail / 8u) / step;
         if (max_out > avail_out) max_out = avail_out;
         if (max_out == 0u) continue;
 
-        int8_t *dst = (int8_t *)g_stream_buf;
+        int8_t *dst = (int8_t *)dst_buf;
         uint32_t out_n = 0;
         /* The ring is uncached SHARERAM.  One 32-bit read per sample made the
          * loop latency-bound (~4 MSPS).  Read four samples (32 B) per burst so
          * the AXI latency is amortised over 4 samples, and keep the wrap check
          * outside the inner loop.  Phase bytes are identical to the scalar
-         * path: same discriminator state, same order. */
+         * path: same discriminator state, same order.
+         * With the D-cache window on, the same 32-byte burst is exactly one cache
+         * line, so the win is one line fill per four samples instead of four
+         * uncached word reads. */
+#if ODJI_M7_DCACHE
+        /* The ring is DMA-written, so every line the cache may still hold from an
+         * earlier frame is older than what the engine has just written.  Drop them all
+         * (no writeback: this core never writes the ring) before reading.  The frame
+         * buffer's lines go too, but they were cleaned before the previous USB write. */
+        if (cache_on) m7c_invalidate_all(&g_m7c_hw);
+#endif
         uint32_t n_in = max_out * step;
         uint32_t k = 0;
         uint32_t dec_cnt = 0;
@@ -792,11 +952,18 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
             }
             k += run;
         }
-        if (usb_send_all(dev, g_stream_buf, out_n) < 0) break;
+#if ODJI_M7_DCACHE
+        /* The frame buffer is cached: hand the DMA a coherent copy. */
+        if (cache_on && out_n != 0u) m7c_clean_span(&g_m7c_hw, (uint32_t)(uintptr_t)dst, out_n);
+#endif
+        if (usb_send_all(dev, dst_buf, out_n) < 0) break;
         out_sent += out_n;
     }
 
 stop_s8:
+#if ODJI_M7_DCACHE
+    if (cache_on) m7c_off(&g_m7c_hw);
+#endif
     REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
     REG32(base + 0x38u) = 1u;
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
@@ -816,7 +983,7 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
     uint32_t tap = (tap_sel == 2u) ? 0u : 1u;
 
     const uint32_t ring_base = IQ_DUMP_DST;
-    const uint32_t ring_len  = 0x00180000u; /* 1.5 MiB = 24 x 64 KiB aligned */
+    const uint32_t ring_len  = IQ_RAW_RING_LEN; /* whole 64 KiB slices, see placement */
 
     REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
     REG32(base + 0x38u) = 1u;
@@ -949,7 +1116,7 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     uint32_t base = get_live_dump_base();
     if (cfg == 0u)      cfg      = 0x00103100u; /* RXDFE post-filter (30.72 MSPS, DC-removed) */
     if (len == 0u)      len      = 0x00078000u; /* 491,520 B = 2 ms x 2 antennas @ 30.72 MSPS */
-    if (len > IQ_DUMP_MAX) len   = IQ_DUMP_MAX;
+    if (len > IQ_CAPTURE_MAX) len   = IQ_CAPTURE_MAX;
     if (ant_mask == 0u) ant_mask = 0x0cu;       /* ANT2 + ANT3 (N3 active 2x2 MIMO chains) */
     if (sf_count == 0u) sf_count = 0xffffu;
     if (timeout_ms == 0u) timeout_ms = 250u;
@@ -966,7 +1133,7 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     REG32(base + 0x20u) = 0x55aau;
     REG32(base + 0x24u) = cfg;
     REG32(base + 0x28u) = len;
-    REG32(base + 0x2cu) = IQ_DUMP_DST;
+    REG32(base + 0x2cu) = IQ_CAPTURE_DST;
     (void)REG32(base + 0x5cu);
     REG32(base + 0x5cu) = 0u;
     REG32(base + 0x30u) = 1u;
@@ -996,15 +1163,15 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     uint32_t moved = 0u;
     for (uint32_t t = 0; t < timeout_ms; t++) {
         st = REG32(base + 0x5cu);
-        if (st >= IQ_DUMP_DST) {
+        if (st >= IQ_CAPTURE_DST) {
             if (prev_st > st) {
                 wrapped = 1u;
                 break;
             }
-            if (st >= IQ_DUMP_DST + len) break;
+            if (st >= IQ_CAPTURE_DST + len) break;
             if (sf_count != 0xffffu) {
                 uint32_t done_sf = (REG32(L1C_RXDFE_DUMP_CTL + 0x10u) >> 16) & 0xffu;
-                if (done_sf >= sf_count && st > IQ_DUMP_DST) {
+                if (done_sf >= sf_count && st > IQ_CAPTURE_DST) {
                     if (st == prev_st) {
                         if (++settle >= 3u) break;
                     } else {
@@ -1017,7 +1184,7 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
         if (st != last_move) {
             last_move = st;
             stalled = 0u;
-            if (st > IQ_DUMP_DST) moved = 1u;
+            if (st > IQ_CAPTURE_DST) moved = 1u;
         } else if (++stalled >= (moved ? 15u : 60u)) {
             break;
         }
@@ -1033,7 +1200,7 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     /* Report what actually landed, not what was asked for: a dead window must
      * not make the host demodulate the previous capture.  Whole 8-byte pairs. */
     uint32_t filled = wrapped ? len
-                    : (st >= IQ_DUMP_DST) ? (st - IQ_DUMP_DST) : 0u;
+                    : (st >= IQ_CAPTURE_DST) ? (st - IQ_CAPTURE_DST) : 0u;
     if (filled > len) filled = len;
     return filled & ~7u;
 }
@@ -1134,7 +1301,7 @@ static void odji_sdr_task(void *arg)
             }
             uint32_t st = 0, start = 0;
             uint32_t len = run_iq_capture(0x00103100u, 0x1e0000u, ant, 0xffffu, 500u, &st);
-            const uint8_t *ring = (const uint8_t *)(uintptr_t)IQ_DUMP_DST;
+            const uint8_t *ring = (const uint8_t *)(uintptr_t)IQ_CAPTURE_DST;
             uint32_t rc = len < 8u ? 2u : (uint32_t)fm_sync_window((const volatile uint32_t *)ring,
                 len / 8u, iq_wrap_offset(st, len) / 8u, lane, win / 8u, offset, &start);
             if (rc) {
@@ -1152,7 +1319,7 @@ static void odji_sdr_task(void *arg)
         case CMD_IQ_CAPTURE: {
             uint32_t st = 0u;
             uint32_t cap_len = run_iq_capture(req->a0, req->a1, req->a2, req->a3, 500u, &st);
-            send_rsp(opened, CMD_IQ_CAPTURE, st, (const void *)(uintptr_t)IQ_DUMP_DST, cap_len);
+            send_rsp(opened, CMD_IQ_CAPTURE, st, (const void *)(uintptr_t)IQ_CAPTURE_DST, cap_len);
             break;
         }
         case CMD_BENCH_TX: {
@@ -1180,10 +1347,10 @@ static void odji_sdr_task(void *arg)
             res[1] = cap_len;
             res[2] = REG32(base + 0x5cu);
             res[3] = REG32(base + 0x24u);
-            res[4] = REG32(IQ_DUMP_DST + 0u);
-            res[5] = REG32(IQ_DUMP_DST + 4u);
-            res[6] = REG32(IQ_DUMP_DST + 8u);
-            res[7] = REG32(IQ_DUMP_DST + 12u);
+            res[4] = REG32(IQ_CAPTURE_DST + 0u);
+            res[5] = REG32(IQ_CAPTURE_DST + 4u);
+            res[6] = REG32(IQ_CAPTURE_DST + 8u);
+            res[7] = REG32(IQ_CAPTURE_DST + 12u);
             send_rsp(opened, CMD_IQ_ARM_ONLY, st, res, sizeof(res));
             break;
         }
@@ -1265,7 +1432,7 @@ static void odji_sdr_task(void *arg)
             /* Pass 1: mean DC (32-bit safe for up to 16384 samples) */
             if (nsamp > 16384u) nsamp = 16384u;
             int32_t sum_i2 = 0, sum_q2 = 0, sum_i3 = 0, sum_q3 = 0;
-            const volatile uint32_t *p = (const volatile uint32_t *)(uintptr_t)IQ_DUMP_DST;
+            const volatile uint32_t *p = (const volatile uint32_t *)(uintptr_t)IQ_CAPTURE_DST;
             for (uint32_t k = 0; k < nsamp; k++) {
                 uint32_t w2 = p[2u * k];
                 uint32_t w3 = p[2u * k + 1u];
@@ -1317,6 +1484,11 @@ static void odji_sdr_task(void *arg)
             break;
         }
         case CMD_RESTORE_DIGITAL: {
+#if ODJI_M7_DCACHE
+            /* Safety net: if a packed command was cut short, make sure the window and
+             * the cache are back to stock before the digital path resumes. */
+            m7c_off(&g_m7c_hw);
+#endif
             restore_digital_stock();
             uint32_t ok = REG32(L1C_SCAN_BW);
             send_rsp(opened, CMD_RESTORE_DIGITAL, 0u, &ok, 4u);

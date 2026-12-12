@@ -28,7 +28,9 @@ jobs:
           /tmp/t_cvbs --transients
           /tmp/t_cvbs --diversity
       - name: field tools tests
-        run: python3 tools/gate_stats.py --selftest
+        run: |
+          python3 tools/gate_stats.py --selftest
+          python3 sdr/quiet_window_probe.py --selftest
       - name: application tests
         run: |
           python3 -m unittest discover -s apps/ant-heatmap -p 'test_*.py' -v

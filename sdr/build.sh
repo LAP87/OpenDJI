@@ -210,6 +210,20 @@ if [ -f iq_wrap.h ] && [ -f test_iq_wrap.c ] && command -v gcc >/dev/null 2>&1; 
     rm -f "$BUILD_TMP"/test_iq_wrap_build
 fi
 
+# D-cache window for the AP hook: model test of the MPU/CCR/maintenance sequence.
+# A simulation, not hardware evidence — see findings/sdr/m7-dcache.md.
+if [ -f m7_cache.h ] && [ -f test_m7_cache.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra -I. test_m7_cache.c -o "$BUILD_TMP"/test_m7_cache_build
+    "$BUILD_TMP"/test_m7_cache_build
+    rm -f "$BUILD_TMP"/test_m7_cache_build
+fi
+
+# Quiet-window bench probe: only the verdict logic runs here.  The device run that
+# actually samples 0x73340000 while stock runs is a bench step, not a host test.
+if [ -f quiet_window_probe.py ] && command -v python3 >/dev/null 2>&1; then
+    python3 quiet_window_probe.py --selftest
+fi
+
 # fast_atan2f / fast_recip accuracy (the hardware divide was replaced).
 if [ -f fm_cvbs_demod.c ] && [ -f test_fast_math.c ] && command -v gcc >/dev/null 2>&1; then
     gcc -O2 -Wall -Wextra -I. test_fast_math.c -lm -o "$BUILD_TMP"/test_fast_math_build

@@ -5,6 +5,11 @@
  * anywhere inside it.  The old code rotated the whole 1.9 MB buffer (three full
  * copies) to linearise it.  These helpers let the caller treat the snapshot as
  * two contiguous segments in time order instead, so no copy is needed.
+ *
+ * This is the one-shot CMD_IQ_CAPTURE ring, which still lives at stock's dump
+ * destination 0x731d8000 because the analog decoder wants a 16 ms window.  The
+ * streaming commands use the quiet 512 KiB at 0x73340000 instead; see the ring
+ * placement block in s2_ap_hook.c and findings/sdr/m7-dcache.md §2.
  */
 #ifndef ODJI_IQ_WRAP_H
 #define ODJI_IQ_WRAP_H
