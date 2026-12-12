@@ -166,3 +166,24 @@ toggle GPIO 99 every few seconds while an external analyzer watches the
 front end; if they do not, it is a clock/LO inside the AP or another device
 entirely. `sys_power_pin` must not be used for this: it takes the AP down and
 costs a bring-up each cycle.
+
+### 5.4 Correction: the 2.4 GHz emitter is Pigeon, not Sparrow2
+
+The radio board carries **two separate modules behind one USB hub**
+(`sdrs-agent-surface.md` §3):
+
+- **Sparrow (S1)** — the 5.8 GHz SDR, i.e. the `2ca3:1020` AP this project hooks.
+- **Pigeon (P1)** — a second module that attaches over **USB CDC** (`/sys/class/tty/ttyACM%d`),
+  with its own power, reset and shutdown calls in the agent
+  (`sa_relay_shutdown_pigeon`, `sa_relay_reset_pigeon`, "request power off/reset/on
+  modem", "hold/release modem") and a tie-in to WLM, the Wi-Fi Link Manager.
+
+So the 2.4 GHz carriers are almost certainly **Pigeon**, not Sparrow2, and that is
+consistent with the pin test in §5.3: cutting `sys_power_pin` (GPIO 96) removed
+the AP from USB and left everything else alone. Sparrow2 is 5.8 GHz only.
+
+The lever is therefore Pigeon's own power-off, which exists in the agent but has
+no exposed CLI. Next step: find the relay/MB command id behind "request power off
+modem" and send it to `0x0e04`, or drive the shared `reset_pin` (GPIO 0, `out`,
+value 1, group 0/port 0/index 0). Both are untested; the reset pin probably takes
+Sparrow2 down as well.
