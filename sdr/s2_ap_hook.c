@@ -23,6 +23,9 @@
 #include "fm_s8_ap.h"
 #include "search_hold_proto.h"
 #include "fm_fe_m7.h"
+#include "fm_sync_detect.h"
+#include "iq_wrap.h"
+#define CMD_IQ_CAPTURE_ALIGN 20u
 
 typedef int      (*omc_init_fn)(void);
 typedef void     (*ap_log_fn)(int level, const char *fmt, ...);
@@ -1118,6 +1121,32 @@ static void odji_sdr_task(void *arg)
             uint32_t len  = req->a1;
             if (len > IQ_DUMP_MAX) len = IQ_DUMP_MAX;
             send_rsp(opened, CMD_READ_MEM, 0u, (const void *)(uintptr_t)addr, len);
+            break;
+        }
+        case CMD_IQ_CAPTURE_ALIGN: {
+            /* Bench only, bw=4. Scan a stopped snapshot, never the live ring. */
+            uint32_t win = req->a0, ant = req->a1, lane = req->a3;
+            int32_t offset = (int32_t)req->a2;
+            if (!win || (win & 7u) || win > 0x1e0000u || lane > 1u ||
+                (ant != 4u && ant != 8u && ant != 12u)) {
+                send_rsp(opened, CMD_IQ_CAPTURE_ALIGN, 3u, NULL, 0u);
+                break;
+            }
+            uint32_t st = 0, start = 0;
+            uint32_t len = run_iq_capture(0x00103100u, 0x1e0000u, ant, 0xffffu, 500u, &st);
+            const uint8_t *ring = (const uint8_t *)(uintptr_t)IQ_DUMP_DST;
+            uint32_t rc = len < 8u ? 2u : (uint32_t)fm_sync_window((const volatile uint32_t *)ring,
+                len / 8u, iq_wrap_offset(st, len) / 8u, lane, win / 8u, offset, &start);
+            if (rc) {
+                send_rsp(opened, CMD_IQ_CAPTURE_ALIGN, rc, NULL, 0u);
+                break;
+            }
+            uint32_t at = start * 8u;
+            uint32_t first = win < len - at ? win : len - at;
+            struct odji_rsp hdr = { ODJI_MAGIC, CMD_IQ_CAPTURE_ALIGN, 0u, win };
+            if (usb_send_all(opened, (const uint8_t *)&hdr, sizeof(hdr)) < 0) break;
+            if (usb_send_all(opened, ring + at, first) < 0) break;
+            if (first < win) usb_send_all(opened, ring, win - first);
             break;
         }
         case CMD_IQ_CAPTURE: {
