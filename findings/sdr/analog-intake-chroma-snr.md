@@ -590,6 +590,9 @@ also does not help.
 
 ## 17. Gap-tolerant flywheel: first attempt, offline (2026-12-11)
 
+> **Superseded:** the first TEST20 compared two effectively contiguous feeds
+> and indexed interleaved IQ incorrectly. See [the corrected offline experiment](dump-engine-decimation.md).
+
 Motivation (§16): a window is 4 ms of signal every ~60 ms, so only the ~1-in-5
 windows that contain a V-sync contribute; the rest stage their ~62 lines and drop
 them at the next reset. If the row stayed known across the gap, every window

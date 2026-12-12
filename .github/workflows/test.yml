@@ -23,6 +23,7 @@ jobs:
           gcc -O2 -Wall test_search_hold.c -o /tmp/t_sh && /tmp/t_sh
           gcc -O2 -Wall test_fm_s8_ap.c -lm -o /tmp/t_fm && /tmp/t_fm
           gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c test_fm_cvbs.c -lm -o /tmp/t_cvbs && /tmp/t_cvbs
+          /tmp/t_cvbs --transients
       - name: field tools tests
         run: python3 tools/gate_stats.py --selftest
       - name: application tests

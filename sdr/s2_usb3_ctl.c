@@ -118,6 +118,7 @@ struct linux_dirent64 {
 /* 16u = CMD_SET_BW_EX */
 #define CMD_SEARCH_HOLD      17u
 #define CMD_SET_GAIN         18u
+#define CMD_IQ_CAPTURE_ALIGN 20u
 #define CMD_FM_FE_BENCH      64u
 
 struct __attribute__((packed)) odji_req {
@@ -441,6 +442,7 @@ int c_main(int argc, char **argv)
 {
     if (argc < 2) {
         err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|hold|gain|restore|bench|febench> ...\n"
+                "  align <out> <bytes_hex> <offset_samples> [ant_hex] [lane]  bw4 snapshot\n"
                 "  ant [nf_hex] [n3|g3]                 probe RXDFE chains (RMS)\n"
                 "  antsurvey [nf_hex] [n3|g3]           every chain + every pair, with correlation\n"
                 "  demods8 [total_hex] [ant_mask] [word] [out|-]  AP FM-S8 phase stream\n"
@@ -527,6 +529,20 @@ int c_main(int argc, char **argv)
             out_str(" "); out_hex32(w[i]);
         }
         out_str("\n");
+    } else if (streq(op, "align") && argc >= 5 && argc <= 7) {
+        u32 win = parse_hex(argv[3]);
+        u32 off = argv[4][0] == '-' ? 0u - parse_dec(argv[4]+1) : parse_dec(argv[4]);
+        u32 ant = argc >= 6 ? parse_hex(argv[5]) : 4u;
+        u32 lane = argc >= 7 ? parse_dec(argv[6]) : 0u;
+        struct odji_rsp rsp;
+        if (!win || win > 0x1e0000u || (win & 7u) ||
+            send_cmd_hdr(fd, CMD_IQ_CAPTURE_ALIGN, win, ant, off, lane, &rsp, 8000)) {
+            rc = 1; goto out;
+        }
+        out_str("ALIGN status="); out_u64(rsp.status); out_str("\n");
+        if (rsp.status || rsp.len != win ||
+            bulk_read_exact(fd, g_xfer_buf, win, 10000) ||
+            write_file_all(argv[2], g_xfer_buf, win)) rc = 1;
     } else if (streq(op, "iqarm")) {
         u32 cfg  = (argc >= 3) ? parse_hex(argv[2]) : 0x00130101u;
         u32 len  = (argc >= 4) ? parse_hex(argv[3]) : 0x00010000u;

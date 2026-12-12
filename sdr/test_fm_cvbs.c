@@ -458,8 +458,225 @@ static int run_sweep(const char *csv_path)
     return 0;
 }
 
+/* Offline only: inject a level step before a model 12-bit converter. A second
+ * coherent lane sees the same step with 24 dB attenuation and 90° phase shift.
+ * Pick phase differences, not IQ words, so lane swaps don't add phase jumps. */
+static int16_t adc12(double x)
+{
+    return x >= 2047 ? 2047 : x <= -2048 ? -2048 : (int16_t)lrint(x);
+}
+
+static int run_transients(void)
+{
+    enum { FS = 15360000, BLOCK = 256 };
+    enum { CLEAN, SINGLE, NORMALIZED, DIVERSITY, SILENT, BOTH_CLIP };
+    static uint32_t ref[640 * 288];
+    static fm_cvbs_demod_t d, clean;
+    static const int durations[] = { 0, 200, 2000, 10000 };
+    static const char *names[] = { "single", "normalized", "diversity", "silent_backup", "both_clip" };
+    int failures = 0;
+    make_ref_image(ref);
+    for (int y = 240; y < 288; ++y)
+        memcpy(ref + 640*y, ref + 640*(y-240), 640*sizeof(*ref));
+    puts("standard,step_db,us,mode,primary_clips,selected_clips,backup_blocks,hsync_delta,affected_rows,psnr_db");
+    for (int pal = 0; pal <= 1; ++pal) {
+        int h = pal ? 288 : 240;
+        uint32_t n;
+        g_rng = 0x13572468u;
+        int16_t *iq = synthesize_fm_iq_std(ref, FS, 3, 30, 0, 4000000, 0, 1, 0, pal, &n);
+        int8_t *phase = malloc(n);
+        if (!iq || !phase) { free(iq); free(phase); return 1; }
+        /* Inject into the active region of the last field, after acquisition. */
+        uint32_t begin = n - (pal ? 307200u : 255768u) + FS / 250;
+        for (unsigned t = 0; t < sizeof(durations)/sizeof(*durations); ++t) {
+            uint32_t end = begin + (uint64_t)FS * durations[t] / 1000000u;
+            int single_rows = 0;
+            for (int mode = t ? SINGLE : CLEAN; mode <= BOTH_CLIP; ++mode) {
+                unsigned primary = 0, selected = 0, backup = 0;
+                int16_t prev[2][2] = {{0}};
+                for (uint32_t base = 0; base < n; base += BLOCK) {
+                    unsigned clips[2] = {0};
+                    unsigned active[2] = {0};
+                    int8_t ph[2][BLOCK];
+                    unsigned count = n - base < BLOCK ? n - base : BLOCK;
+                    for (unsigned k = 0; k < count; ++k) {
+                        uint32_t i = base + k;
+                        double gain = (i >= begin && i < end ? 31.6227766 : 1.0) / 12.0;
+                        double a = iq[2*i] * gain, b = iq[2*i+1] * gain;
+                        for (int lane = 0; lane < 2; ++lane) {
+                            double attenuation = mode == SILENT ? 0 : mode == BOTH_CLIP ? 1 : 1.0/16;
+                            int16_t x = adc12(lane ? -b * attenuation : a);
+                            int16_t y = adc12(lane ?  a * attenuation : b);
+                            active[lane] += abs(x) + abs(y) >= 16;
+                            clips[lane] += x == -2048 || x == 2047 || y == -2048 || y == 2047;
+                            if (mode == NORMALIZED && !lane && (x || y)) {
+                                double scale = 8192.0 / hypot(x,y);
+                                x = (int16_t)lrint(x * scale);
+                                y = (int16_t)lrint(y * scale);
+                            }
+                            ph[lane][k] = odji_fm_s8_phase(prev[lane][0], prev[lane][1], x, y);
+                            prev[lane][0] = x;
+                            prev[lane][1] = y;
+                        }
+                    }
+                    int pick = mode >= DIVERSITY && active[1] > count/2 && clips[0] > clips[1];
+                    primary += clips[0];
+                    selected += clips[pick];
+                    backup += pick;
+                    memcpy(phase + base, ph[pick], count);
+                }
+                fm_cvbs_init(&d, FS, 1);
+                fm_cvbs_set_std(&d, pal ? CVBS_STD_PAL : CVBS_STD_NTSC);
+                fm_cvbs_process_phase_i8(&d, phase, n);
+                if (mode == CLEAN) { clean = d; continue; }
+                int affected = 0;
+                for (int y = 0; y < h; ++y) {
+                    int sum = 0;
+                    for (int x = 20; x < 620; ++x) {
+                        int at = y*640+x;
+                        uint32_t a = d.fb[at], b = clean.fb[at];
+                        int dr = (int)((a >> 16) & 255) - (int)((b >> 16) & 255);
+                        int dg = (int)((a >> 8) & 255) - (int)((b >> 8) & 255);
+                        int db = (int)(a & 255) - (int)(b & 255);
+                        sum += abs(77*dr + 150*dg + 29*db);
+                    }
+                    if (sum > 600*8*256) ++affected;
+                }
+                double psnr = compute_luma_psnr_h(ref, d.fb, h);
+                printf("%s,%d,%d,%s,%u,%u,%u,%d,%d,%.2f\n", pal ? "PAL" : "NTSC",
+                       t ? 30 : 0, durations[t], names[mode-SINGLE], primary, selected,
+                       backup, (int)d.hsync_count-(int)clean.hsync_count, affected, psnr);
+                if (!t && (primary || backup || (mode != NORMALIZED && affected))) failures++;
+                if (mode == SINGLE) single_rows = affected;
+                if (mode == SILENT || mode == BOTH_CLIP) {
+                    if (backup || affected != single_rows || selected != primary) failures++;
+                }
+                if (t && mode == DIVERSITY && affected >= single_rows) failures++;
+                if (t && (!primary || (mode == DIVERSITY && (!backup || selected)))) failures++;
+                if (!isfinite(psnr) || (mode == DIVERSITY && psnr < 20)) failures++;
+            }
+        }
+        free(phase);
+        free(iq);
+    }
+    return failures != 0;
+}
+
+/* Sparse replay. Only truth[] selects RF samples; the receiver sees differences
+ * of (possibly inaccurate) absolute stamps, never the injected errors. */
+enum { RX_FS = 15360000, RX_WIN = RX_FS / 250, RX_N = 14 };
+enum timing_mode { RESET_LINE, EXACT, NOMINAL, JITTER8, JITTER100, SLOW, FAST, NMODES };
+
+static int64_t rx_stamp(enum timing_mode mode, int i, uint32_t start, int ms)
+{
+    static const int jitter[] = { 0, 5, -7, 8, -2, -8, 3, 1, -4, 7, 0, -6, 2, -1 };
+    double t = start;
+    if (mode == NOMINAL) return i * ms * (RX_FS / 1000);
+    if (mode == SLOW || mode == FAST) t *= mode == SLOW ? 0.9999 : 1.0001;
+    if (mode == JITTER8 || mode == JITTER100)
+        t += jitter[i] * (mode == JITTER8 ? 1.0 : 12.5) * RX_FS / 1e6;
+    return llround(t);
+}
+
+static int run_timing(void)
+{
+    static const char *names[] = {
+        "reset", "exact", "nominal", "jit8us", "jit100us", "-100ppm", "+100ppm"
+    };
+    static uint32_t ref[640 * 288], image[640 * 288];
+    static fm_cvbs_demod_t d;
+    int failures = 0;
+    for (int y = 0; y < 288; y++)
+        for (int x = 0; x < 640; x++) {
+            unsigned g = 30 + y * 89 % 201 + ((x / 40) & 1) * 20;
+            ref[y * 640 + x] = 0xff000000u | g * 0x010101u;
+        }
+
+    puts("synthetic std cadence_ms mode PSNR_dB rows height mean_age_ms max_age_ms");
+    for (int pal = 1; pal >= 0; pal--) {
+        int h = pal ? 288 : 240;
+        uint32_t n;
+        g_rng = 0x13572468u;
+        int16_t *iq = synthesize_fm_iq_std(ref, RX_FS, pal ? 40 : 48, 30, 0,
+                                           4000000, 1, 1, !pal, pal, &n);
+        if (!iq) return 1;
+        for (int schedule = 0; schedule < 3; schedule++) {
+            int ms = schedule == 0 ? 60 : 61;
+            uint32_t truth[RX_N] = {0};
+            for (int i = 1; i < RX_N; i++) {
+                int dt = schedule == 2 ? (i & 1 ? 60 : 62) : ms;
+                truth[i] = truth[i-1] + dt * (RX_FS / 1000);
+            }
+            if (truth[RX_N-1] + RX_WIN > n) {
+                free(iq);
+                return 1;
+            }
+            double score[NMODES], max_age[NMODES];
+            int rows[NMODES] = {0};
+            for (int mode = 0; mode < NMODES; mode++) {
+                fm_cvbs_init(&d, RX_FS, 1);
+                fm_cvbs_set_std(&d, pal ? CVBS_STD_PAL : CVBS_STD_NTSC);
+                memset(image, 0, sizeof(image));
+                int last[288] = {0}; /* 1-based window, zero = unseen */
+                int64_t end = 0;
+                for (int i = 0; i < RX_N; i++) {
+                    int64_t stamp = rx_stamp(mode, i, truth[i], ms);
+                    if (i && mode != RESET_LINE) {
+                        int64_t gap = stamp - end;
+                        if (gap <= 0 || gap > UINT32_MAX) {
+                            free(iq);
+                            return 1;
+                        }
+                        fm_cvbs_set_gap(&d, (uint32_t)gap);
+                    }
+                    end = stamp + RX_WIN;
+                    /* Scope the interpolation/coverage maps to this push.
+                     * A boundary can move fresh writes to row_prev. */
+                    memset(d.row_written, 0, sizeof(d.row_written));
+                    memset(d.row_prev, 0, sizeof(d.row_prev));
+                    uint32_t seq = 1 + i * (mode == RESET_LINE ? 2 : 1);
+                    fm_cvbs_push_i16(&d, iq + 2u * truth[i], RX_WIN, seq);
+                    for (int y = 0; y < h; y++) {
+                        if (!d.row_written[y] && !d.row_prev[y]) continue;
+                        last[y] = i + 1;
+                        memcpy(image + y * 640, d.fb + y * 640, 640 * sizeof(*image));
+                    }
+                }
+                double sum = 0, oldest = 0;
+                for (int y = 0; y < h; y++) {
+                    if (!last[y]) continue;
+                    double age = (truth[RX_N-1] - truth[last[y]-1]) * 1000.0 / RX_FS;
+                    sum += age;
+                    if (age > oldest) oldest = age;
+                    rows[mode]++;
+                }
+                score[mode] = compute_luma_psnr_h(ref, image, h);
+                max_age[mode] = oldest;
+                printf("SIM %s %s %s %.2f %d %d %.1f %.1f\n", pal ? "PAL" : "NTSC",
+                       schedule == 2 ? "60/62" : ms == 60 ? "60" : "61", names[mode],
+                       score[mode], rows[mode], h, rows[mode] ? sum / rows[mode] : NAN,
+                       rows[mode] ? oldest : NAN);
+                if (!rows[mode] || !isfinite(score[mode])) failures++;
+            }
+            if (schedule != 2 && (score[EXACT] != score[NOMINAL] ||
+                                  rows[EXACT] != rows[NOMINAL])) failures++;
+            /* Repeated PAL phase should refresh the same narrow stripe.
+             * With a walking phase the composite must include older rows. */
+            if (pal && !schedule && (rows[EXACT] >= 80 || max_age[EXACT] != 0)) failures++;
+            if (schedule == 1 && (rows[EXACT] < 220 || max_age[EXACT] < 600 ||
+                score[EXACT] < score[RESET_LINE] + 3 ||
+                score[EXACT] < score[JITTER100] + 1)) failures++;
+        }
+        free(iq);
+    }
+    if (failures) fprintf(stderr, "FAIL timing: %d checks\n", failures);
+    return failures != 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--transients")) return run_transients();
+    if (argc == 2 && !strcmp(argv[1], "--timing")) return run_timing();
     const char *ppm_out = (argc > 1) ? argv[1] : NULL;
     const char *sweep_csv = getenv("ODJI_SWEEP_CSV");
     if (sweep_csv) return run_sweep(sweep_csv);
@@ -1017,14 +1234,53 @@ int main(int argc, char **argv)
         free(iq);
     }
 
-    /* Test 20: gap-tolerant flywheel.  Feed 4 ms windows separated by 56 ms of
-     * missing signal (the measured device duty) and compare the reconstructed
-     * field with and without keeping the row across the gap. */
+    /* Test 20: gap-tolerant flywheel with a half-line field phase.
+     *
+     * Device reality (memo §13.2): the daemon captures ~4 ms of signal every
+     * ~61 ms, so 4 of every 5 windows contain no V-sync and the ~62 lines they
+     * carry cannot be addressed by row.  Keeping the row across the gap is the
+     * fix, but a PAL field is 312.5 lines, so a whole-line counter cannot carry
+     * the half line and drifts by half a line per field.  The demod now advances
+     * a *sample* phase and derives the line from it.
+     *
+     * The old harness was wrong twice over and its "gap-aware == reset" result
+     * was a no-op, not a measurement:
+     *   - it fed `iq + off` where `off` counts complex samples, but `iq` is
+     *     int16_t* and holds two int16 per sample, so every window started at
+     *     half the intended offset and the stream jumped *backwards* by win/2
+     *     between windows.  Fixed to `iq + 2u * off`.
+     *   - `fm_cvbs_set_gap(n)` only took effect when `seq` broke contiguity, and
+     *     the harness kept `seq` monotonic, so both feeds ran the reset path.
+     *     Fixed in the demod (a positive gap is itself a discontinuity).
+     *   - it scored the last (incomplete) field, so it measured interpolation
+     *     and stale rows rather than decoding.
+     *
+     * Metrics:
+     *   1. composite PSNR: every row ever written accumulates into one image
+     *      (best over a +-4 row shift, because the generator's first_active is
+     *      23 and the demod's is 24).  A feed that never learns the row
+     *      contributes almost nothing, so this is the end-to-end number.
+     *   2. +-1-line composite: rows are whole lines, so a phase that is half a
+     *      line off lands a row one line high or low.  Each row is scored
+     *      against the best of its three candidate alignments, which isolates
+     *      "correctly placed within the half-line quantisation" from "drifted".
+     *      A 2+ line drift falls outside the window and collapses this score.
+     *   3. the contiguous control must match the one-shot ceiling, which proves
+     *      the chunked intake itself is transparent.
+     */
     {
         static uint32_t ref_gap[640 * 288];
+        /* Row identity: a per-row pseudo-random luma.  A periodic band pattern
+         * (the old 36-row checkerboard, or 4-row bands) makes a row shift
+         * ambiguous modulo the period, which shows up as phantom drift; a
+         * golden-ratio sequence gives every row a distinct level, so a shift is
+         * unambiguous.  A pure vertical ramp is not usable either: the demod
+         * clamps black to its own blanking level, so a ramp reference loses
+         * ~6 dB to a constant level offset that has nothing to do with
+         * placement. */
         for (int y = 0; y < 288; y++)
             for (int x = 0; x < 640; x++) {
-                int g = 30 + (((x / 40) + (y / 36)) & 1) * 180;
+                int g = 30 + ((y * 89) % 201) + (((x / 40) & 1) ? 20 : 0);
                 ref_gap[y * 640 + x] = 0xff000000u | ((uint32_t)g << 16) |
                                        ((uint32_t)g << 8) | (uint32_t)g;
             }
@@ -1033,75 +1289,136 @@ int main(int argc, char **argv)
                                            4000000.0f, 1, &nsamp);
         const uint32_t win = 15360000u / 250u;         /* 4 ms */
         const uint32_t gap = 15360000u / 1000u * 57u;  /* 57 ms missing: not a multiple of the 20 ms field, so the slice drifts */
-        double ps[4] = {0.0, 0.0, 0.0, 0.0};
-        double ps_best_field[4] = {0.0, 0.0, 0.0, 0.0};
-        for (int mode = 0; mode < 4; mode++) {
+        enum { M_RESET = 0, M_GAP = 1, M_CONT = 2, M_CHUNK = 3, M_N };
+        static const char *names[M_N] = { "RESET", "GAP-AWARE", "CONTINUOUS", "CHUNKED" };
+        double comp_psnr[M_N] = {0}, tol_psnr[M_N] = {0}, image[M_N] = {0};
+        int    covered[M_N] = {0};
+        static uint32_t comp[640 * 288];
+        static uint8_t  cover[288];
+
+        for (int mode = 0; mode < M_N; mode++) {
             fm_cvbs_demod_t d;
             fm_cvbs_init(&d, 15360000u, 1);
             fm_cvbs_set_std(&d, CVBS_STD_PAL);
+            memset(comp, 0, sizeof(comp));
+            memset(cover, 0, sizeof(cover));
             uint32_t off = 0, seq = 1;
             int nwin = 0;
-            if (mode == 2) {
-                /* Control: continuous feed, no gaps at all. */
-                fm_cvbs_push_i16(&d, iq, nsamp, 1);
-                nwin = 1;
-            } else if (mode == 3) {
-                /* Control: same 4 ms chunking, but no missing samples. */
-                while (off + win <= nsamp) {
-                    fm_cvbs_set_gap(&d, 0u);
-                    fm_cvbs_push_i16(&d, iq + off, win, seq++);
-                    off += win;
-                    nwin++;
-                }
-            } else {
-                uint32_t prev_fields = 0;
-                double best_field_ps = 0.0;
-                while (off + win <= nsamp) {
-                    fm_cvbs_set_gap(&d, mode ? gap : 0u);
-                    fm_cvbs_push_i16(&d, iq + off, win, seq++);
+
+            while (off + win <= nsamp || (mode == M_CHUNK && off < nsamp)) {
+                if (mode == M_CONT) {
+                    fm_cvbs_push_i16(&d, iq, nsamp, 1);
+                    off = nsamp;
+                } else if (mode == M_CHUNK) {
+                    uint32_t n = nsamp - off < win ? nsamp - off : win;
+                    fm_cvbs_push_i16(&d, iq + 2u * off, n, seq++);
+                    off += n;
+                } else {
+                    if (off && mode == M_RESET) ++seq;
+                    if (off && mode == M_GAP) fm_cvbs_set_gap(&d, gap);
+                    fm_cvbs_push_i16(&d, iq + 2u * off, win, seq++);
                     off += win + gap;
-                    nwin++;
-                    if (d.frames_completed != prev_fields) {
-                        prev_fields = d.frames_completed;
-                        double p = compute_luma_psnr_h(ref_gap, d.fb, 288);
-                        if (p > best_field_ps) best_field_ps = p;
-                    }
                 }
-                ps_best_field[mode] = best_field_ps;
+                nwin++;
+
+                /* Composite: every row ever written lands in one image, so the
+                 * metric measures placement over the whole run, not the last
+                 * field. */
+                for (int y = 0; y < 288; y++) {
+                    if (!d.row_written[y] && !d.row_prev[y]) continue;
+                    memcpy(&comp[y * 640], &d.fb[y * 640], 640 * sizeof(uint32_t));
+                    cover[y] = 1;
+                }
             }
-            ps[mode] = compute_luma_psnr_h(ref_gap, d.fb, 288);
-            /* A constant row offset destroys PSNR without losing data, so also
-             * report the best vertical shift and its PSNR. */
-            int best_shift = 0;
-            double best_ps = -1.0;
-            for (int sh = -8; sh <= 8; sh++) {
+
+            /* Best PSNR over a small vertical shift: the generator starts active
+             * video at line 23 and the demod at 24, so a constant one-row offset
+             * is expected and must not be scored as a placement failure. */
+            double best = 0.0;
+            for (int sh = -4; sh <= 4; sh++) {
                 double se = 0.0;
                 int cnt = 0;
-                for (int y = 12; y < 276; y++) {
+                for (int y = 4; y < 284; y++) {
                     int ry = y + sh;
-                    if (ry < 0 || ry >= 288) continue;
+                    if (!cover[y] || ry < 0 || ry >= 288) continue;
                     for (int x = 0; x < 640; x++) {
-                        double a = (double)((d.fb[y * 640 + x] >> 16) & 0xffu);
+                        double a = (double)((comp[y * 640 + x] >> 16) & 0xffu);
                         double b = (double)((ref_gap[ry * 640 + x] >> 16) & 0xffu);
                         se += (a - b) * (a - b);
                         cnt++;
                     }
                 }
-                double mse = cnt ? se / cnt : 1e9;
-                double p = (mse <= 1e-9) ? 99.0 : 10.0 * log10(255.0 * 255.0 / mse);
-                if (p > best_ps) { best_ps = p; best_shift = sh; }
+                if (cnt) {
+                    double p = 10.0 * log10(255.0 * 255.0 / (se / cnt));
+                    if (p > best) best = p;
+                }
             }
-            int rows = 0;
-            for (int y = 0; y < 288; y++) if (d.row_written[y]) rows++;
-            printf("TEST20 %-9s: windows=%d fields=%u rows=%d interp=%u psnr=%.2f dB (best field %.2f, best shift %+d -> %.2f)\n",
-                   mode == 2 ? "CONTINUOUS" : mode == 3 ? "CHUNKED" :
-                   mode ? "GAP-AWARE" : "RESET",
-                   nwin, d.frames_completed, rows, d.interp_rows, ps[mode],
-                   ps_best_field[mode], best_shift, best_ps);
+            comp_psnr[mode] = best;
+
+            /* +-1-line tolerant composite.  Rows are whole lines, so a phase that
+             * is half a line off puts a row one line high or low; on a real
+             * picture that is invisible (vertical correlation) but against a
+             * row-random reference it costs ~16 dB.  Each row is scored against
+             * the best of its three candidate alignments, so this measures "is
+             * every row within one line of its true place and correctly
+             * decoded" rather than punishing the half-line quantisation. */
+            double tol = 0.0;
+            {
+                double se = 0.0;
+                int cnt = 0;
+                for (int y = 4; y < 284; y++) {
+                    if (!cover[y]) continue;
+                    double rowbest = 1e30;
+                    for (int sh = -1; sh <= 1; sh++) {
+                        int ry = y + sh;
+                        if (ry < 0 || ry >= 288) continue;
+                        double rs = 0.0;
+                        for (int x = 0; x < 640; x++) {
+                            double a = (double)((comp[y * 640 + x] >> 16) & 0xffu);
+                            double b = (double)((ref_gap[ry * 640 + x] >> 16) & 0xffu);
+                            rs += (a - b) * (a - b);
+                        }
+                        if (rs < rowbest) rowbest = rs;
+                    }
+                    if (rowbest < 1e29) { se += rowbest / 640.0; cnt++; }
+                }
+                if (cnt) tol = 10.0 * log10(255.0 * 255.0 / (se / cnt));
+            }
+            for (int y = 0; y < 288; y++) if (cover[y]) covered[mode]++;
+            tol_psnr[mode] = tol;
+            /* Same crop and no shifts for all modes. Missing rows stay black. */
+            image[mode] = compute_luma_psnr_h(ref_gap, comp, 288);
+            printf("TEST20 %-10s: windows=%3d fields=%2u covered=%3d image=%5.2f dB covered-only=%5.2f dB "
+                   "(+-1 line %5.2f dB)\n",
+                   names[mode], nwin, d.frames_completed, covered[mode], image[mode], comp_psnr[mode], tol);
         }
-        /* Informational for now: the gap-aware path is NOT enabled in the
-         * daemon (it keeps the row but the interlaced half-line offset and the
-         * last-field metric still need work).  Print, do not fail. */
+
+        int ok = 1;
+        /* The half-line model is validated by the +-1-line tolerant composite: if
+         * the phase drifted by 2+ lines the last rows would fall outside the +-1
+         * window and the score would collapse (it is 32.7 dB, the same as the
+         * continuous ceiling).  The exact-alignment composite is the stricter,
+         * row-random-reference number and only needs to beat the reset feed. */
+        if (tol_psnr[M_GAP] < tol_psnr[M_CONT] - 1.0) {
+            fprintf(stderr, "FAIL TEST20 gap-aware +-1 composite %.2f dB is %.1f dB below continuous %.2f dB\n",
+                    tol_psnr[M_GAP], tol_psnr[M_CONT] - tol_psnr[M_GAP], tol_psnr[M_CONT]);
+            ok = 0;
+        }
+        if (image[M_GAP] < image[M_RESET] + 3.0) {
+            fprintf(stderr, "FAIL TEST20 gap-aware image %.2f dB does not beat reset %.2f dB by 3 dB\n",
+                    image[M_GAP], image[M_RESET]);
+            ok = 0;
+        }
+        if (covered[M_GAP] < 200) {
+            fprintf(stderr, "FAIL TEST20 gap-aware covered only %d rows\n", covered[M_GAP]);
+            ok = 0;
+        }
+        if (fabs(comp_psnr[M_CHUNK] - comp_psnr[M_CONT]) > 1.0) {
+            fprintf(stderr, "FAIL TEST20 chunked control %.2f dB != continuous %.2f dB\n",
+                    comp_psnr[M_CHUNK], comp_psnr[M_CONT]);
+            ok = 0;
+        }
+        if (!ok) failures++;
         free(iq);
     }
 

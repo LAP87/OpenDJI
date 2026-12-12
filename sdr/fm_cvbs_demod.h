@@ -84,6 +84,22 @@ typedef struct {
     int      lines_last_field; /* detected lines in previous field (for NTSC/PAL auto) */
     cvbs_std_t detected_std;
 
+    /* Interlaced field phase, in *samples* since the last V-sync.
+     *
+     * A PAL field is 312.5 lines and an NTSC field 262.5, so a whole-line counter
+     * cannot represent the field: carrying `cur_line % 312` across a gap loses
+     * half a line per field.  The authoritative position is therefore a sample
+     * phase that a capture gap advances by the exact number of missing samples;
+     * `cur_line` is derived from it (`field_phase / nom_line_samples`), and
+     * `field_parity` says which field of the frame it belongs to.  Half-lines are
+     * the natural unit for the model: half_line = field_phase / (nom/2), 625 per
+     * PAL frame and 525 per NTSC frame. */
+    float    field_phase;      /* phase at phase_pos, in samples */
+    uint64_t phase_pos;
+    float    field_period;     /* 312.5 (PAL) / 262.5 (NTSC) * nom_line_samples */
+    int      field_parity;     /* 0 = first field of the frame, 1 = second */
+    int      gap_lines;        /* lines predicted across the last gap (telemetry) */
+
     /* Current line scratch buffer (max 2048 samples @ 30.72 MSPS) */
     float    line_buf[2048];
     int      line_len;
@@ -97,6 +113,10 @@ typedef struct {
      * addressed by row yet.  They are staged and placed backwards from that V-sync. */
     int      line_unplaced;    /* 1 = current line has no known row yet */
     int      resync;           /* 1 = accept the next H-sync edge at any phase */
+    /* The first line that completes after a gap started in the middle of the
+     * previous window's signal, so its first samples are sync/blanking rather
+     * than picture.  It is dropped instead of written to a known-good row. */
+    int      skip_line;
     int      stage_head;       /* next ring slot */
     int      stage_n;          /* staged lines, 0 .. CVBS_STAGE_LINES */
     int      stage_lost;       /* 1 = ring overflowed; discard the batch */
@@ -181,6 +201,11 @@ typedef struct {
     uint32_t vbi_blanked;      /* vertical-interval lines drawn black */
     uint32_t interp_rows;      /* rows rebuilt from neighbours at field end */
     uint8_t  row_written[CVBS_OUT_H_MAX];  /* rows written in the current field */
+    /* Coverage of the field that just ended, snapshotted before row_written is
+     * cleared.  Host harnesses need it to score a field on the rows it actually
+     * produced instead of on rows that still hold the previous field. */
+    uint8_t  row_prev[CVBS_OUT_H_MAX];
+    uint16_t rows_last_field;
     int      color_locked;
     float    last_burst_amp;
     float    est_snr_db;
@@ -225,7 +250,10 @@ int fm_cvbs_process_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t c
  * contiguous data; any other value declares a gap and re-locks the PLL.  The
  * first call after init (seq_valid == 0) also re-locks. */
 /* Declare how many signal samples were lost since the previous window.  Call
- * immediately before a push whose seq breaks contiguity.  0 = plain reset. */
+ * immediately before a push whose seq breaks contiguity.  A positive value is
+ * itself a discontinuity, so a caller that cannot produce a broken seq still
+ * gets the gap path; 0 means "no missing samples" and only takes effect when the
+ * seq also breaks (that is the plain reset). */
 void fm_cvbs_set_gap(fm_cvbs_demod_t *d, uint32_t missing_samples);
 int fm_cvbs_push_i16(fm_cvbs_demod_t *d, const int16_t *iq, uint32_t count, uint32_t seq);
 int fm_cvbs_push_i8(fm_cvbs_demod_t *d, const int8_t *iq, uint32_t count, uint32_t seq);
