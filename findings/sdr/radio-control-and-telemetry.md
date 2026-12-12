@@ -215,3 +215,29 @@ Not yet established: the event id under which `sa_event_wlm_pwr_ctrl_set` is
 registered (the handler table at `0x15aba0` reads zero in the file image and is
 filled by relocation at load), and whether Pigeon's CDC channel is open while it
 is transmitting.
+
+### 5.6 The event id format, and the exact Pigeon frames
+
+The DUSS event id is the DUML `(cmd_id, cmd_set)` pair packed little-endian as
+32 bits: **low 16 = cmd_id, high 16 = cmd_set**. Confirmed from the senders:
+
+| Sender | 32-bit id | DUML pair | DUML name |
+|---|---|---|---|
+| `dji_sys` `wa140_query_state_task` | `0x0006002F` | `0x06/0x2F` | `uav_rc_pair_frequency` |
+| `sa_relay_get_profile` | `0x000900FB` | `0x09/0xFB` | — |
+| `sa_relay_shutdown_pigeon` | `0x0000000B` | `0x00/0x0B` | `uav_general_set_reboot_device` |
+
+So the relay's "shutdown Pigeon" is a **reboot-device** event, not a private
+opcode. What scopes it to Pigeon is the second word, constant per call site:
+`0x00400904` shutdown, `0x00400907` reset, `0x00400900` profile query. The rest
+is a rolling sequence number and two arguments (`2`, `0x0200` for shutdown).
+
+Tried from the PC and rejected: `0x07/0x05` (`uav_wifi_set_ap_power`) to `0x8e`
+and `0x0e` returns `e0` and leaves `09/45` unchanged, so it is not the WLM
+power-ctrl entry either.
+
+Still missing: the meaning of the `0x0049xx` word and which service owns the
+relay client handle. The candidates are narrow — the agent's event table
+(`sa_event_wlm_pwr_ctrl_set`, power level at payload `+0x18`, 0–6) or Pigeon's
+CDC channel. `duss_shell msg_send` can carry the pair, but the shell needs a
+route pair that exists in the compiled MB table (`glass_service/gls_sdr`) first.
