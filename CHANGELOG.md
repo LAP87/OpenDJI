@@ -2,6 +2,14 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 3 SDR Parity & Public Cleanup)
 
+- **The quiet window is confirmed on the N3: 0 changed bytes at `0x73340000`.**
+  With the `za530_lite` AP hook loaded, `quiet_window_probe.py` sampled 30 times at
+  100 ms: the 512 KiB window and the old-ring negative control never changed, while
+  stock's `HARQRAM0` changed **9,918,554 bytes across 29 pairs**. The ring move and the
+  future D-cache window are safe. The positive control also shows the default 16 ms
+  `CMD_IQ_CAPTURE` path, still in `HARQRAM0`, is exposed to those writes — the next
+  thing to measure. See [`findings/sdr/m7-dcache.md`](findings/sdr/m7-dcache.md) §2.3.
+
 - **Recovery kit live-verified on N3 (`safe_restore.py` v2.0).** The shipped tool
   could not actually run against the unit: toybox `dd` rejects `bs=4M` and has
   `conv=` disabled, `adb exec-in` does not exist, and `adb exec-out` merges
