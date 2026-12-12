@@ -126,6 +126,22 @@ host_helper = ""
 log = "buzzer-mute.log"
 description = "Interposes buzzer_play/buzzer_stop from libapp_util.so and mutes button beeps (warnings included). Owner-confirmed silent on N3 2026-12-04."
 
+[mods.clip-poll]
+id = "clip-poll"
+name = "Background-clip question answered once (analog CPU)"
+path = "mods/mods/clip-poll"
+so = "mod_clip-poll.so"
+build = "mod_clip_poll.so"
+type = "preload"
+devices = ["n3"]
+deps = []
+risk = "low"
+default = false
+needs_ui_restart = true
+host_helper = ""
+log = "clip-poll.log"
+description = "LD_PRELOAD interposition of media_recorder_get_param (libMediaRecorderClient.so, via libapp_util.so's PLT). While analog.conf says mode=1, DJI's single query for the last O4 background clip (mask 0x10, recorder 1) is answered from the first successful reply; everything else forwards. Cache dropped after a 10 s pause, at 10 s age, on another handle, on failure and outside analog. No file of DJI's is touched."
+
 [mods.display-hook]
 id = "display-hook"
 name = "Display push pass-through"

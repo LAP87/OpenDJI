@@ -123,6 +123,7 @@ struct linux_dirent64 {
 /* 16u = CMD_SET_BW_EX */
 #define CMD_SEARCH_HOLD      17u
 #define CMD_SET_GAIN         18u
+#define CMD_USB_POOL         19u
 #define CMD_IQ_CAPTURE_ALIGN 20u
 #define CMD_FM_FE_BENCH      64u
 
@@ -644,16 +645,18 @@ static void print_rate(u64 bytes, u64 dt_us)
 int c_main(int argc, char **argv)
 {
     if (argc < 2) {
-        err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|hold|gain|restore|bench|bench-async|febench> ...\n"
+        err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|hold|gain|restore|pool|bench|bench-async|febench> ...\n"
                 "  align <out> <bytes_hex> <offset_samples> [ant_hex] [lane]  bw4 snapshot\n"
                 "  ant [nf_hex] [n3|g3]                 probe RXDFE chains (RMS)\n"
                 "  antsurvey [nf_hex] [n3|g3]           every chain + every pair, with correlation\n"
                 "  bench-async [addr_hex] [bytes_hex] [chunk_dec] [depth_dec]\n"
                 "                                       depth-N URB read; defaults 0x731d8000 0x800000 8192 8\n"
-                "  demods8 [total_hex] [ant_mask] [word] [out|-]  AP FM-S8 phase stream\n"
+                "  demods8 [total_hex] [ant_mask] [word] [out|-] [--dcache]  AP FM-S8 phase stream\n"
                 "  hold [on|off|status]                 G3 za530_pro O4 search-hold toggle/query\n"
                 "  gain <db_dec|stock> [slowdc|stockdc] G3 za530_pro manual RX gain + slow DC\n"
-                "  streamraw ... [out|-] [async [chunk] [depth]]  depth-N ordered URB path\n");
+                "  streamraw ... [out|-] [async [chunk] [depth]]  depth-N ordered URB path\n"
+                "  pool [report|widen [size]|revert]   bulk-class DMA element size (2 KiB stock)\n"
+                "                                       widen: 512-aligned, 4096..ODJI_USB_POOL_NODE\n");
         return 2;
     }
 
@@ -677,6 +680,68 @@ int c_main(int argc, char **argv)
         out_str(" rfc_id=0x"); out_hex32(info[5]);
         out_str(" txpool="); out_u64(info[6]); out_str("x"); out_u64(info[7]);
         out_str("\n");
+    } else if (streq(op, "pool")) {
+        /* pool [report|widen [hex_size]|revert]
+         *
+         * report  - read-only dump of the stock bulk-class pool: the class
+         *           address, the two (size,count) configs, and the five
+         *           device->host elements {address, buf, cap}.  With the
+         *           stock 0x800 element every DEV_WRITE is split into 2 KiB
+         *           submissions, which is the ~31 MB/s ceiling.
+         * widen   - replace the five element buffers with 5 x size bytes of
+         *           hook RAM and raise cap (needs an ODJI_USB_POOL_WIDEN=1
+         *           hook image).  size is 512-aligned, 4 KiB..the hook's
+         *           ODJI_USB_POOL_NODE (16384 default).  The rate then follows
+         *           the *host* chunk: ~67 MB/s predicted at 8 KiB, ~83 at
+         *           16 KiB (third-party fit, not measured here).
+         * revert  - restore the stock buffers and caps. */
+        u32 mode = 0u, size = 0u;
+        if (argc >= 3) {
+            if (streq(argv[2], "widen")) {
+                mode = 1u;
+                size = (argc >= 4) ? parse_dec(argv[3]) : 16384u;
+            } else if (streq(argv[2], "revert")) {
+                mode = 2u;
+            }
+        }
+        struct odji_rsp rsp;
+        u32 info[32];
+        if (send_cmd_hdr(fd, CMD_USB_POOL, mode, size, 0x0d1b0001u, 0, &rsp, 3000) != 0 ||
+            rsp.len > sizeof(info) ||
+            bulk_read_exact(fd, (u8 *)info, rsp.len, 3000) != 0) { rc = 1; goto out; }
+        out_str("status="); out_u64(rsp.status);
+        if (rsp.status == 1u)
+            out_str(" (report only: rebuild the hook with -DODJI_USB_POOL_WIDEN=1)");
+        else if (rsp.status == 6u)
+            out_str(" (size must be 512-aligned, 4 KiB..ODJI_USB_POOL_NODE;"
+                    " rebuild with -DODJI_USB_POOL_NODE=<n> for a larger slot)");
+        else if (rsp.status == 8u)
+            out_str(" (endpoint busy: stop the stream, all five elements must be parked)");
+        else if (rsp.status == 9u)
+            out_str(" (class was torn down since the widen; record dropped, nothing written)");
+        out_str(" opened=0x"); out_hex32(info[0]);
+        out_str(" delta=0x"); out_hex32(info[1]);
+        out_str(" class=0x"); out_hex32(info[2]);
+        out_str("\n  cfg0="); out_u64(info[3]); out_str("/"); out_u64(info[4]);
+        out_str(" cfg1="); out_u64(info[5]); out_str("/"); out_u64(info[6]);
+        out_str(" ring_mask=0x"); out_hex32(info[7]);
+        out_str(" node_size="); out_u64(info[14]);
+        out_str(" can_widen="); out_u64(info[15]);
+        out_str(" widened="); out_u64(info[16]);
+        if (info[16] == 2u) out_str("(stale record dropped)");
+        out_str("\n  wp pool=0x"); out_hex32(info[8]);
+        out_str(" mp=0x"); out_hex32(info[9]);
+        out_str(" count="); out_u64(info[10]);
+        out_str(" array=0x"); out_hex32(info[11]);
+        out_str("  rp pool=0x"); out_hex32(info[12]);
+        out_str(" count="); out_u64(info[13]);
+        out_str("\n");
+        for (u32 i = 0; i < 5u; i++) {
+            out_str("  elem["); out_u64(i); out_str("]=0x"); out_hex32(info[17 + i]);
+            out_str(" buf=0x"); out_hex32(info[22 + i]);
+            out_str(" cap="); out_u64(info[27 + i]);
+            out_str("\n");
+        }
     } else if (streq(op, "r32") && argc >= 3) {
         u32 addr = parse_hex(argv[2]);
         u32 cnt  = (argc >= 4) ? parse_dec(argv[3]) : 1u;
@@ -996,20 +1061,33 @@ int c_main(int argc, char **argv)
             }
         }
     } else if (streq(op, "demods8")) {
-        /* demods8 [total_hex] [ant_mask] [word] [outfile|-] — AP FM-S8 phase stream */
+        /* demods8 [total_hex] [ant_mask] [word] [outfile|-] [--dcache]
+         * --dcache sets a3 bit 25: ask the hook for its D-cache window (only meaningful
+         * with a hook built -DODJI_M7_DCACHE=1; an old hook ignores the bit). */
         u32 total = (argc >= 3) ? parse_hex(argv[2]) : 0x00040000u;
         u32 ant   = (argc >= 4) ? parse_hex(argv[3]) : 0x04u;
         u32 word  = (argc >= 5) ? parse_dec(argv[4]) : 0u;
         const char *outpath = (argc >= 6) ? argv[5] : NULL;
+        int dcache = 0;
+        for (int i = 2; i < argc; i++) if (streq(argv[i], "--dcache")) dcache = 1;
+        if (outpath && streq(outpath, "--dcache")) outpath = NULL;
         if (total > sizeof(g_xfer_buf)) total = sizeof(g_xfer_buf);
         struct odji_rsp rsp;
         u64 t0 = now_us();
-        if (send_cmd_hdr(fd, CMD_IQ_DEMOD_S8, total, ant, 4u, (word & 1u),
+        if (send_cmd_hdr(fd, CMD_IQ_DEMOD_S8, total, ant, 4u,
+                         (word & 1u) | (dcache ? (1u << 25) : 0u),
                          &rsp, 5000) != 0) { rc = 1; goto out; }
+        if (rsp.len == 0u && rsp.status == 0xe0000005u) {
+            out_str("DEMOD_S8: hook refused the D-cache window (0xe0000005); "
+                    "run without --dcache or check the ring-placement rule\n");
+            rc = 1;
+            goto out;
+        }
         if (rsp.len > sizeof(g_xfer_buf) ||
             bulk_read_exact(fd, g_xfer_buf, rsp.len, 20000) != 0) { rc = 1; goto out; }
         u64 dt = now_us() - t0;
         out_str("DEMOD_S8 ant=0x"); out_hex32(ant); out_str(" word="); out_u64(word);
+        out_str(dcache ? " dcache=1" : " dcache=0");
         out_str(" bytes="); out_u64(rsp.len); out_str(" in "); print_rate(rsp.len, dt); out_str("\n");
         if (outpath && !streq(outpath, "-")) {
             if (write_file_all(outpath, g_xfer_buf, rsp.len) != 0) { rc = 1; goto out; }

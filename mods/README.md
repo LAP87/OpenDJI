@@ -72,7 +72,8 @@ mods/
 │   ├── menu-inject/       Injects native "ODJI" row into DJI's left sidebar (fw 0900)
 │   ├── input-guard/       Mutes EwBspKey/TouchEventProcess (PLT) while overlay is open
 │   ├── sounds/            Mutable buzzer policy (off / UI-only / all) via buzzer_* interposition
-│   └── background/        Home background + screensaver from /data/local/tmp/odji/bg
+│   ├── background/        Home background + screensaver from /data/local/tmp/odji/bg
+│   └── clip-poll/         Answers DJI's 1 Hz O4 background-clip query from cache in analog
 └── host/                  Host-side Python helpers
     ├── install_mods.py    Read-only --probe + guarded installer (--yes --i-own-this-device)
     ├── field_daemon.py    Host-side auto-injection, render watchdog, and --dim powersave
@@ -83,9 +84,9 @@ mods/
     └── test_field_health.py Offline unit tests for field_daemon health parsing
 ```
 
-`display-hook`, `sounds`, `background` and `input-guard` interpose host
-symbols, so `install_mods.py` adds them to `LD_PRELOAD` (`INTERPOSING_MODS`) as
-well as the loader's scan directory. `analog-menu` creates/removes
+`display-hook`, `sounds`, `background`, `input-guard` and `clip-poll` interpose
+host symbols, so `install_mods.py` adds them to `LD_PRELOAD` (`INTERPOSING_MODS`)
+as well as the loader's scan directory. `analog-menu` creates/removes
 `/data/local/tmp/odji/overlay-on` with its panel, which is the switch
 `input-guard` uses to mute the stock EW input path.
 

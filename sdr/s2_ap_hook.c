@@ -6,7 +6,8 @@
  * Writable .bss lives at 0x61180000 (former LK SRAM, already RW in stock AP MPU R4).
  *
  * Programs unused MPU region R12 to map 0x73000000..0x733fffff (4 MiB SHARERAM/HARQRAM)
- * full RW so AP can directly read the 0x731d8000 Hardware I/Q DMA buffer and 0x731b6850 shminfo.
+ * full RW so AP can directly read the I/Q DMA buffers (streaming ring at 0x73340000, the
+ * one-shot capture ring at 0x731d8000) and shminfo at 0x731b6850.
  *
  * Incorporates adv25 static verification findings F1-F6:
  *  - F1: reads live dump engine base pointer from L1C DTCM *(0x71201ddc) (fallback 0x50020000)
@@ -93,8 +94,82 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define L1C_RXDFE_DUMP_CTL 0x71202e64u
 #endif
 #define IQ_DUMP_FALLBACK   0x50020000u
-#define IQ_DUMP_DST        0x731d8000u
-#define IQ_DUMP_MAX        0x001e8000u  /* ~1.95 MiB (verified via shminfo @ 0x731b6850) */
+
+/* ---- ring placement -------------------------------------------------------
+ *
+ * The N3 0900 AP partitions the 4 MiB SHARERAM aperture itself (stock DTCM table
+ * at 0x20001470): CPIOT 0x73000000+512K, SHARERAM 0x73100000+1M,
+ * HARQRAM0 0x73200000+1M, HARQRAM1 0x73300000+1M.  L1C keeps two live I/Q blocks
+ * in HARQRAM0 (0x73200000 and 0x73280000, 4 x 122,880 B each) and two independent
+ * code paths bound stock's I/Q pool at 0x73340000.  The 1.875 MiB ring we used to
+ * ship at 0x731d8000 ran through SHARERAM, all of HARQRAM0 and the bottom of
+ * HARQRAM1, so stock's own DMA could overwrite the middle of every capture.  The
+ * only 512 KiB no stock image addresses is 0x73340000..0x733bffff.
+ *
+ * Size arithmetic.  One RXDFE subframe is 122,880 B: 15,360 complex sample pairs
+ * (one per 64-bit DMA beat) x 8 B (two lanes x [I:s16, Q:s16]).
+ *     bw=4  15.36 MSPS x 2 lanes x 8 B = 122,880 B/ms -> 1 subframe = 1.000 ms
+ *     bw=5  30.72 MSPS x 2 lanes x 8 B = 245,760 B/ms -> 1 subframe = 0.500 ms
+ *     4 subframes = 491,520 B = 4.000 ms @ bw=4, 2.000 ms @ bw=5
+ *     524,288 B window - 491,520 B ring = 32,768 B frame buffer, exactly
+ *     5 subframes = 614,400 B > 524,288 B, so 4 is the largest whole-subframe ring
+ *     that still leaves a frame buffer inside the quiet window.
+ * Whole subframes matter: a non-integral ring costs ~5 % and a glitch per lap
+ * (findings/sdr/tinkerglass-4ant-20mhz.md), because the packer's discriminator
+ * state and the antenna-switch cadence are tied to the subframe boundary.
+ *
+ * This is a correctness fix, so it is on by default.  -DODJI_RING_QUIET=0 restores
+ * the old base and lengths for an A/B measurement.
+ *
+ * The one-shot CMD_IQ_CAPTURE snapshot path cannot move: the analog decoder wants
+ * 16 ms (0x1e0000 B) and no 1.9 MiB window in the aperture is quiet, so it keeps
+ * stock's own dump destination 0x731d8000.  It is the remaining exposure the bench
+ * probe measures (findings/sdr/m7-dcache.md §2.3). */
+#ifndef ODJI_RING_QUIET
+#define ODJI_RING_QUIET 1
+#endif
+
+/* The quiet window is an N3 0900 result.  Every G3 M7 image in the archive is
+ * PRAK/TBIE-encrypted and decrypted only on-device, so we cannot show that
+ * 0x73340000 is quiet on G3 at all; keep stock's dump destination there and let
+ * m7c_range_ok refuse the D-cache switch at run time.  This is a hard override,
+ * not a default: -DODJI_RING_QUIET=1 on a G3 target does nothing. */
+#if defined(TARGET_G3_1400) || defined(TARGET_G3_WM1695)
+#undef  ODJI_RING_QUIET
+#define ODJI_RING_QUIET 0
+#endif
+
+#define IQ_SUBFRAME_BYTES   122880u
+#define IQ_RING_SUBFRAMES   4u
+#define IQ_RING_BYTES       (IQ_RING_SUBFRAMES * IQ_SUBFRAME_BYTES)  /* 0x78000 */
+#define IQ_WINDOW_BYTES     0x00080000u                              /* 512 KiB */
+
+#if ODJI_RING_QUIET
+#define IQ_DUMP_DST         0x73340000u
+#define IQ_RING_LEN         IQ_RING_BYTES                    /* 4 subframes */
+#define IQ_RAW_RING_LEN     IQ_RING_BYTES                    /* also 64-byte aligned */
+#define IQ_FRAME_BUF        (IQ_DUMP_DST + IQ_RING_BYTES)    /* 0x733b8000 */
+#define IQ_FRAME_LEN        (IQ_WINDOW_BYTES - IQ_RING_BYTES) /* 32 KiB */
+#else
+#define IQ_DUMP_DST         0x731d8000u
+#define IQ_RING_LEN         0x001e0000u                      /* 16 subframes */
+#define IQ_RAW_RING_LEN     0x00180000u                      /* 24 x 64 KiB */
+#define IQ_FRAME_BUF        0u                               /* frame buffer stays in .bss */
+#define IQ_FRAME_LEN        0u
+#endif
+
+#if (IQ_RING_BYTES % IQ_SUBFRAME_BYTES) != 0
+#error "streaming ring must be a whole number of RXDFE subframes"
+#endif
+#if ODJI_RING_QUIET && ((IQ_RING_BYTES + IQ_FRAME_LEN) != IQ_WINDOW_BYTES)
+#error "ring + frame buffer must fill the quiet window exactly"
+#endif
+
+/* The one-shot snapshot path is pinned to stock's dump destination whatever the
+ * streaming ring does. */
+#define IQ_CAPTURE_DST      0x731d8000u
+#define IQ_CAPTURE_MAX      0x001e8000u  /* ~1.95 MiB (verified via shminfo @ 0x731b6850) */
+#define IQ_DUMP_MAX         0x001e8000u  /* CMD_READ_MEM clamp */
 
 /* Binary USB 3.0 protocol */
 #define ODJI_MAGIC        0x494a444fu  /* "ODJI" little-endian */
@@ -116,7 +191,56 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_SET_BW_EX        16u  /* a0=bw(3/4/5), a1=0x0D1B0003 magic; stops the dump first */
 #define CMD_SEARCH_HOLD      17u  /* a0=0:off/1:on/2:query, a1=bit0:wait active RX phase */
 #define CMD_SET_GAIN         18u  /* a0=0:stock/1..63:gain dB, a1=0:stock DC/1:slow DC */
+#define CMD_USB_POOL         19u  /* a0=0:report a0=1:widen(a1=size,a2=magic) a0=2:revert */
 #define CMD_FM_FE_BENCH      64u  /* a0=iters, a1=samples: run fm_fe_m7 over the live I/Q buffer, report DWT cycles (poc-backlog 1.2) */
+
+/* D-cache window for the packed phase path (findings/sdr/m7-dcache.md).
+ *
+ * OFF by default: the shipped hook runs with the core's D-cache disabled, exactly as
+ * stock does.  With -DODJI_M7_DCACHE=1 the hook can, per command, map a window as
+ * write-back cacheable in MPU R13 and switch CCR.DC on for the duration of
+ * run_iq_demod_s8; the command must also set bit 25 of its a3 word, so an unmodified
+ * host still gets the old uncached path out of the new image.
+ *
+ * The window is the ring + frame buffer span the packer already uses: 4 subframes of
+ * ring plus the 32 KiB frame buffer fill the quiet 512 KiB at 0x73340000 exactly, so
+ * m7_cache.h's plan covers every byte the packer touches and nothing else.  The
+ * interlocks below refuse the switch if the two ever disagree, or if any stock region
+ * is (or overlaps with) cacheable memory. */
+#ifndef ODJI_M7_DCACHE
+#define ODJI_M7_DCACHE 0
+#endif
+
+#if ODJI_M7_DCACHE
+#include "m7_cache.h"
+
+#if defined(TARGET_G3_1400)
+#define ODJI_M7C_TARGET M7C_TARGET_G3_1400
+#elif defined(TARGET_G3_WM1695)
+#define ODJI_M7C_TARGET M7C_TARGET_G3_1600
+#else
+#define ODJI_M7C_TARGET M7C_TARGET_N3_0900
+#endif
+
+#if !ODJI_RING_QUIET && !defined(TARGET_G3_1400) && !defined(TARGET_G3_WM1695)
+#error "ODJI_M7_DCACHE needs ODJI_RING_QUIET: the old ring overlaps stock's HARQRAM0"
+#endif
+#if ODJI_RING_QUIET && ((IQ_DUMP_DST != M7C_QUIET_BASE) || (IQ_WINDOW_BYTES != M7C_QUIET_LEN))
+#error "packer ring window and the quiet window m7_cache.h allows disagree"
+#endif
+
+#define ODJI_M7C_FLAG       (1u << 25)    /* a3 bit 25: cache this command */
+
+static void m7c_hw_wr(uint32_t addr, uint32_t val) { REG32(addr) = val; }
+static uint32_t m7c_hw_rd(uint32_t addr) { return REG32(addr); }
+static void m7c_hw_barrier(void) { __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory"); }
+static void m7c_hw_irq_off(void) { __asm__ volatile("cpsid i\n\t" ::: "memory"); }
+static void m7c_hw_irq_on(void)  { __asm__ volatile("cpsie i\n\t" ::: "memory"); }
+
+static const struct m7_cache_hw g_m7c_hw = {
+    m7c_hw_wr, m7c_hw_rd, m7c_hw_barrier, m7c_hw_irq_off, m7c_hw_irq_on
+};
+#endif
 
 /* USB transfer chunk, bytes.
  *
@@ -129,6 +253,28 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
  * -DODJI_USB_XFER_CHUNK=1048576 for the chunk sweep. */
 #ifndef ODJI_USB_XFER_CHUNK
 #define ODJI_USB_XFER_CHUNK 65536u
+#endif
+
+/* USB bulk-class pool element size, bytes.
+ *
+ * The stock class moves at most one pool element per DMA transfer: the
+ * device->host path clamps every submission to the element capacity
+ * (`ldr r0,[elem,#8]` / `cmp` / `mov` at ap_BLLK.bin 0xabcc) and re-queues
+ * once per element, so a 64 KiB DEV_WRITE becomes 32 submissions on one
+ * endpoint, each paying its own completion + ZLP + task wakeup.  With the
+ * stock 0x800 element that is the ~31 MB/s ceiling measured at host depth
+ * >= 8 (findings/sdr/urb-pool.md §5, findings/sdr/usbdev-bulk-pool.md).
+ *
+ * ODJI_USB_POOL_WIDEN=1 compiles the CMD_USB_POOL widen action and the five
+ * replacement buffers (5 x 16 KiB of .bss).  It is *off by default*: the
+ * default image only gains the read-only report, which touches nothing.
+ * The widen itself still needs an explicit command with a magic word, and
+ * refuses unless the live class matches the stock shape. */
+#ifndef ODJI_USB_POOL_WIDEN
+#define ODJI_USB_POOL_WIDEN 0
+#endif
+#ifndef ODJI_USB_POOL_NODE
+#define ODJI_USB_POOL_NODE 16384u
 #endif
 
 #if defined(TARGET_G3_WM1695)
@@ -506,13 +652,13 @@ static uint32_t isqrt32(uint32_t x)
     return r;
 }
 
-/* Continuous gapless real-time int8 I/Q streamer from live SHARERAM ring (0x731d8000) */
+/* Continuous gapless real-time int8 I/Q streamer from the live quiet ring (0x73340000) */
 static void run_iq_stream_i8(void *dev, uint32_t ant_sel, uint32_t decim,
                              uint32_t total_out_bytes, uint32_t shift)
 {
     uint32_t base = get_live_dump_base();
     const uint32_t ring_base = IQ_DUMP_DST;
-    const uint32_t ring_len  = 0x001e0000u; /* 1,966,080 B (16 x 122,880 B = 16 ms @ 10 MHz) */
+    const uint32_t ring_len  = IQ_RING_LEN; /* whole subframes; see the placement block */
     if (decim < 1u) decim = 1u;
     if (decim > 4u) decim = 4u;
     if (total_out_bytes == 0u) total_out_bytes = 0x00400000u; /* 4 MiB default */
@@ -647,7 +793,12 @@ stop:
 
 /* On-AP FM-S8 discriminator: phase-difference bytes from the live DMA ring.
  * a0=total bytes, a1=ant_mask, a2=bw_code (0=keep), a3=word | tap<<8 | invert<<16.
- * tap 0 = post-filter (default), 1 = raw ADC. 127 codes == pi radians; the E3T runs sync/colour/frame assembly. */
+ * tap 0 = post-filter (default), 1 = raw ADC. 127 codes == pi radians; the E3T runs sync/colour/frame assembly.
+ *
+ * With ODJI_M7_DCACHE the a3 bit 25 additionally asks for the D-cache window: the ring
+ * (already in the quiet 512 KiB at 0x73340000) and the frame buffer are mapped as
+ * write-back cacheable in MPU R13 and CCR.DC is on from just before the first ring read
+ * to the end of the command.  Everything is restored before the function returns. */
 static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_mask,
                             uint32_t bw_code, uint32_t word_tap_inv)
 {
@@ -659,8 +810,30 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
     uint32_t invert = (word_tap_inv >> 16) & 1u;
     uint32_t decim  = (word_tap_inv >> 24) & 1u;  /* 1 = keep every 2nd phase byte */
 
-    const uint32_t ring_base = IQ_DUMP_DST;
-    const uint32_t ring_len  = 0x001e0000u; /* 1,966,080 B (16 ms @ 10 MHz) */
+    uint32_t ring_base = IQ_DUMP_DST;
+    uint32_t ring_len  = IQ_RING_LEN;
+    uint8_t *dst_buf   = g_stream_buf;
+    uint32_t dst_cap   = sizeof(g_stream_buf);
+#if ODJI_M7_DCACHE
+    uint32_t cache_on  = 0u;
+    if ((word_tap_inv & ODJI_M7C_FLAG) != 0u) {
+        int crc = m7c_on(&g_m7c_hw, ODJI_M7C_TARGET, IQ_DUMP_DST, IQ_WINDOW_BYTES);
+        if (crc != M7C_OK) {
+            /* Refused: say why and do not silently fall back, or a bench number would
+             * be attributed to the wrong data path. */
+            int why = m7c_stock_cacheable(&g_m7c_hw);
+            int ovl = m7c_overlap_cacheable(&g_m7c_hw, IQ_DUMP_DST, IQ_WINDOW_BYTES);
+            AP_LOG(4, "[ODJI-AP] dcache refused rc=%d stockR=%d ovlR=%d\r\n", crc, why, ovl);
+            struct odji_rsp err = { ODJI_MAGIC, CMD_IQ_DEMOD_S8, 0xe0000005u, 0u };
+            (void)usb_send_all(dev, (const uint8_t *)&err, sizeof(err));
+            return;
+        }
+        cache_on = 1u;
+        /* The frame buffer must sit inside the cached window, so it cannot be .bss. */
+        dst_buf  = (uint8_t *)(uintptr_t)IQ_FRAME_BUF;
+        dst_cap  = IQ_FRAME_LEN;
+    }
+#endif
 
     /* Arm continuous circular DMA ring. */
     REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
@@ -728,18 +901,28 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
          * per output byte, so the discriminator still sees every sample. */
         const uint32_t step = decim ? 2u : 1u;
         uint32_t max_out = total_out_bytes - out_sent;
-        if (max_out > 65536u) max_out = 65536u;
+        if (max_out > dst_cap) max_out = dst_cap;
         uint32_t avail_out = (avail / 8u) / step;
         if (max_out > avail_out) max_out = avail_out;
         if (max_out == 0u) continue;
 
-        int8_t *dst = (int8_t *)g_stream_buf;
+        int8_t *dst = (int8_t *)dst_buf;
         uint32_t out_n = 0;
         /* The ring is uncached SHARERAM.  One 32-bit read per sample made the
          * loop latency-bound (~4 MSPS).  Read four samples (32 B) per burst so
          * the AXI latency is amortised over 4 samples, and keep the wrap check
          * outside the inner loop.  Phase bytes are identical to the scalar
-         * path: same discriminator state, same order. */
+         * path: same discriminator state, same order.
+         * With the D-cache window on, the same 32-byte burst is exactly one cache
+         * line, so the win is one line fill per four samples instead of four
+         * uncached word reads. */
+#if ODJI_M7_DCACHE
+        /* The ring is DMA-written, so every line the cache may still hold from an
+         * earlier frame is older than what the engine has just written.  Drop them all
+         * (no writeback: this core never writes the ring) before reading.  The frame
+         * buffer's lines go too, but they were cleaned before the previous USB write. */
+        if (cache_on) m7c_invalidate_all(&g_m7c_hw);
+#endif
         uint32_t n_in = max_out * step;
         uint32_t k = 0;
         uint32_t dec_cnt = 0;
@@ -792,11 +975,18 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
             }
             k += run;
         }
-        if (usb_send_all(dev, g_stream_buf, out_n) < 0) break;
+#if ODJI_M7_DCACHE
+        /* The frame buffer is cached: hand the DMA a coherent copy. */
+        if (cache_on && out_n != 0u) m7c_clean_span(&g_m7c_hw, (uint32_t)(uintptr_t)dst, out_n);
+#endif
+        if (usb_send_all(dev, dst_buf, out_n) < 0) break;
         out_sent += out_n;
     }
 
 stop_s8:
+#if ODJI_M7_DCACHE
+    if (cache_on) m7c_off(&g_m7c_hw);
+#endif
     REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
     REG32(base + 0x38u) = 1u;
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
@@ -816,7 +1006,7 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
     uint32_t tap = (tap_sel == 2u) ? 0u : 1u;
 
     const uint32_t ring_base = IQ_DUMP_DST;
-    const uint32_t ring_len  = 0x00180000u; /* 1.5 MiB = 24 x 64 KiB aligned */
+    const uint32_t ring_len  = IQ_RAW_RING_LEN; /* whole 64 KiB slices, see placement */
 
     REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
     REG32(base + 0x38u) = 1u;
@@ -932,6 +1122,301 @@ static void send_rsp(void *dev, uint32_t cmd, uint32_t status,
     }
 }
 
+/* ===================== USB bulk-class pool (CMD_USB_POOL) ==================
+ *
+ * The stock CherryUSB f_bulk class moves one *pool element* per DMA transfer.
+ * In ap_BLLK.bin V01.00.0900 (N3) the element is 0x800 bytes of payload in a
+ * 0x83c-byte node, five of them:
+ *
+ *   usbd_bulk_init 0xa3cc   0xa454 movs r1,#5 / 0xa458 mov.w r0,#0x800
+ *                           0xa45e strd r0,r1,[r4,#8]   ; cfg0 = 0x800 / 5
+ *                           0xa462 strd r0,r1,[r4,#0x10] ; cfg1 = 0x800 / 5
+ *   element_create 0x27bc6  malloc(size + 0x3c); elem+0 = node+0x3c (buf)
+ *                           elem+8 = size (cap); elem+0xc = 0 (actual)
+ *   pool_alloc     0x27cc0  mp+0x14 = element pointer array, mp+0x18 = count
+ *   usbd_bulk_write 0xab80  n = min(elem->cap, remaining); memcpy; queue;
+ *                           loop   -> one submission per 0x800 bytes
+ *
+ * So a 64 KiB DEV_WRITE is 32 submissions on EP 0x8b, each with its own
+ * completion, ZLP and task wakeup.  That is the device-side cap measured at
+ * ~30-32 MB/s for host depth >= 8 (findings/sdr/urb-pool.md §5), and it is
+ * the same 31 MB/s the third-party stack reports for the stock pool before
+ * widening it to 32 KiB (findings/sdr/tinkerglass-iq-transport.md §Q5).
+ *
+ * The two pool objects hang off the class at +0xb4 (from cfg0; device->host,
+ * EP 0x98 = 0x8b) and +0xb0 (from cfg1; host->device, EP 0x9c).  Each pool is {ep@0, mp@4} and the
+ * mp carries the pointer array, so all five elements are enumerable without
+ * walking a free list.
+ *
+ * Everything below is read-only until CMD_USB_POOL a0=1 is sent with the magic
+ * word, and that action only exists in an ODJI_USB_POOL_WIDEN=1 build.  Both
+ * paths range-check every pointer before dereferencing it, and the widen
+ * refuses unless the class still matches the stock (0x800, 5) shape.
+ */
+#define ODJI_POOL_MAGIC      0x0d1b0001u
+#define ODJI_POOL_CFG0       0x08u   /* class+0x08: size, +0x0c: count       */
+#define ODJI_POOL_CFG1       0x10u   /* class+0x10: size, +0x14: count       */
+#define ODJI_POOL_RINGMASK   0x3cu   /* class+0x3c: byte-ring mask       */
+#define ODJI_POOL_WPOOL      0xb4u   /* class+0xb4: device->host pool    */
+#define ODJI_POOL_RPOOL      0xb0u   /* class+0xb0: host->device pool    */
+#define ODJI_POOL_MP_ARR     0x14u   /* pool+4+0x14: element array       */
+#define ODJI_POOL_MP_CNT     0x18u   /* pool+4+0x18: element count       */
+#define ODJI_POOL_MP_FREE    0x10u   /* pool+4+0x10: free-element count  */
+#define ODJI_POOL_E_BUF      0x00u   /* element+0x00: DMA buffer         */
+#define ODJI_POOL_E_CAP      0x08u   /* element+0x08: DMA capacity       */
+#define ODJI_POOL_STOCK_CAP  0x800u
+#define ODJI_POOL_STOCK_N    5u
+#define ODJI_POOL_NELEM      5u
+#define ODJI_POOL_LO         0x61000000u  /* USBHEAP + LK SRAM (MPU R4)   */
+#define ODJI_POOL_HI         0x61200000u
+
+struct odji_pool_info {
+    uint32_t opened;      /* DEV_OPEN_ID handle                            */
+    uint32_t delta;       /* class = opened - delta, 0 when not identified  */
+    uint32_t class_ptr;
+    uint32_t cfg0_size, cfg0_count;     /* class+0x08 / +0x0c (dev->host) */
+    uint32_t cfg1_size, cfg1_count;     /* class+0x10 / +0x14 (host->dev) */
+    uint32_t ring_mask;   /* class+0x3c                                    */
+    uint32_t wp_pool, wp_mp, wp_count, wp_array;
+    uint32_t rp_pool, rp_count;
+    uint32_t node_size;   /* build-time ODJI_USB_POOL_NODE                  */
+    uint32_t can_widen;   /* 1 when this image has the widen action        */
+    uint32_t widened;     /* 1 when the pool is currently widened          */
+    uint32_t elem[ODJI_POOL_NELEM];
+    uint32_t ebuf[ODJI_POOL_NELEM];
+    uint32_t ecap[ODJI_POOL_NELEM];
+};
+
+#if ODJI_USB_POOL_WIDEN
+/* Five replacement elements, one per pool slot.  Non-cacheable RAM (MPU R4,
+ * TEX/C/B = 0), so the DWC3 sees the bytes without a clean and the ring
+ * track's cacheable alias cannot alias it. */
+static uint8_t  g_pool_buf[ODJI_POOL_NELEM][ODJI_USB_POOL_NODE]
+                    __attribute__((aligned(64)));
+static uint32_t g_pool_class;
+static uint32_t g_pool_pool;
+static uint32_t g_pool_array;
+static uint32_t g_pool_elem[ODJI_POOL_NELEM];
+static uint32_t g_pool_save_buf[ODJI_POOL_NELEM];
+static uint32_t g_pool_save_cap[ODJI_POOL_NELEM];
+static uint32_t g_pool_size;
+static uint32_t g_pool_widened;
+#endif
+
+static int pool_ram(uint32_t a)
+{
+    return a >= ODJI_POOL_LO && a < ODJI_POOL_HI;
+}
+
+/* Enumerate the device->host pool of `classp` through the mp pointer array.
+ * strict=1 additionally requires the stock 0x800 capacity on every element,
+ * which is what identifies the class in the first place.  Returns the element
+ * count or -1.  Every pointer is range-checked before it is dereferenced, so
+ * a wrong candidate fails instead of faulting the AP. */
+static __attribute__((noinline)) int pool_elems(uint32_t classp, int strict,
+                      uint32_t *out_pool, uint32_t *out_mp, uint32_t *out_arr,
+                      uint32_t *elem, uint32_t *buf, uint32_t *cap)
+{
+    if (!pool_ram(classp) || !pool_ram(classp + ODJI_POOL_WPOOL + 4u)) return -1;
+    uint32_t pool = REG32(classp + ODJI_POOL_WPOOL);
+    if (!pool_ram(pool) || !pool_ram(pool + 4u)) return -1;
+    uint32_t mp = pool + 4u;
+    if (!pool_ram(mp + ODJI_POOL_MP_CNT + 4u)) return -1;
+    uint32_t n   = REG32(mp + ODJI_POOL_MP_CNT);
+    uint32_t arr = REG32(mp + ODJI_POOL_MP_ARR);
+    if (n != ODJI_POOL_STOCK_N) return -1;
+    if (!pool_ram(arr) || !pool_ram(arr + 4u * n)) return -1;
+
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t e = REG32(arr + 4u * i);
+        if (!pool_ram(e) || !pool_ram(e + ODJI_POOL_E_CAP + 4u)) return -1;
+        uint32_t b = REG32(e + ODJI_POOL_E_BUF);
+        uint32_t c = REG32(e + ODJI_POOL_E_CAP);
+        if (!pool_ram(b)) return -1;
+        if (strict ? (c != ODJI_POOL_STOCK_CAP)
+                   : (c < 0x100u || c > 0x8000u)) return -1;
+        if (elem) elem[i] = e;
+        if (buf)  buf[i]  = b;
+        if (cap)  cap[i]  = c;
+    }
+    if (out_pool) *out_pool = pool;
+    if (out_mp)   *out_mp   = mp;
+    if (out_arr)  *out_arr  = arr;
+    return (int)n;
+}
+
+/* The dev handle is the class' embedded usbd_interface, so the class sits a
+ * fixed distance behind it.  The stock class is identified by its two
+ * (0x800, 5) config words *and* a live five-element pool, which no other
+ * object in USBHEAP is going to satisfy. */
+static __attribute__((noinline)) uint32_t pool_find_class(void *dev, uint32_t *out_delta)
+{
+    static const uint8_t kDelta[4] = { 0x1cu, 0x48u, 0x00u, 0x2cu };
+    uint32_t d = (uint32_t)(uintptr_t)dev;
+    if (!pool_ram(d)) return 0u;
+    for (uint32_t i = 0; i < 4u; i++) {
+        uint32_t c = d - kDelta[i];
+        if (!pool_ram(c) || !pool_ram(c + ODJI_POOL_RINGMASK)) continue;
+        if (REG32(c + ODJI_POOL_CFG0) != ODJI_POOL_STOCK_CAP) continue;
+        if (REG32(c + ODJI_POOL_CFG0 + 4u) != ODJI_POOL_STOCK_N) continue;
+        if (REG32(c + ODJI_POOL_CFG1) != ODJI_POOL_STOCK_CAP) continue;
+        if (REG32(c + ODJI_POOL_CFG1 + 4u) != ODJI_POOL_STOCK_N) continue;
+        if (pool_elems(c, 1, NULL, NULL, NULL, NULL, NULL, NULL) !=
+            (int)ODJI_POOL_STOCK_N) continue;
+        if (out_delta) *out_delta = kDelta[i];
+        return c;
+    }
+    return 0u;
+}
+
+/* Is the class we widened still the same object with the same elements?
+ *
+ * The stock class creates its elements once and usbd_bulk_start reuses an
+ * existing pool (0xa95c: `ldr r0,[r4,#0xb4]` / `cbz` / reuse), so a bus reset,
+ * replug or re-enumeration does NOT re-create them and this stays true.  It is
+ * checked anyway because the start error path (0xa9ca) does destroy the pool,
+ * and because a later firmware could add a class deinit: writing a stale
+ * element array would be a use-after-free, not a failed bench. */
+#if ODJI_USB_POOL_WIDEN
+static int pool_ident_ok(void)
+{
+    if (!g_pool_widened || !g_pool_class) return 0;
+    if (!pool_ram(g_pool_class) || !pool_ram(g_pool_pool) || !pool_ram(g_pool_array))
+        return 0;
+    if (REG32(g_pool_class + ODJI_POOL_WPOOL) != g_pool_pool) return 0;
+    if (REG32(g_pool_pool + 4u + ODJI_POOL_MP_ARR) != g_pool_array) return 0;
+    for (uint32_t i = 0; i < ODJI_POOL_NELEM; i++) {
+        if (REG32(g_pool_array + 4u * i) != g_pool_elem[i]) return 0;
+        /* Still *our* widen, not a stock element that landed on the same
+         * address after a re-create (which would make the saved buf stale). */
+        if (REG32(g_pool_elem[i] + ODJI_POOL_E_BUF) !=
+            (uint32_t)(uintptr_t)g_pool_buf[i]) return 0;
+        if (REG32(g_pool_elem[i] + ODJI_POOL_E_CAP) != g_pool_size) return 0;
+    }
+    return 1;
+}
+#endif
+
+static __attribute__((noinline)) void pool_report(void *dev, struct odji_pool_info *info)
+{
+    for (uint32_t i = 0; i < sizeof(*info) / 4u; i++) ((uint32_t *)info)[i] = 0u;
+    info->opened     = (uint32_t)(uintptr_t)dev;
+    info->node_size  = ODJI_USB_POOL_NODE;
+    info->can_widen  = ODJI_USB_POOL_WIDEN;
+#if ODJI_USB_POOL_WIDEN
+    info->widened    = g_pool_widened;
+#endif
+    uint32_t delta = 0u;
+    uint32_t classp = 0u;
+#if ODJI_USB_POOL_WIDEN
+    /* After a widen the stock-shape check no longer holds (cap is no longer
+     * 0x800), so re-use the class the widen validated -- but only while it is
+     * still that class with those elements.  A torn-down class drops the
+     * record here (widened=2) so a later revert cannot write stale pointers. */
+    if (g_pool_widened == 1u) {
+        if (pool_ident_ok()) {
+            classp = g_pool_class;
+            delta  = (uint32_t)(uintptr_t)dev - classp;
+        } else {
+            g_pool_widened = 2u;
+        }
+    }
+#endif
+    if (!classp) classp = pool_find_class(dev, &delta);
+    if (!classp) return;
+
+    info->delta     = delta;
+    info->class_ptr = classp;
+    info->cfg0_size  = REG32(classp + ODJI_POOL_CFG0);
+    info->cfg0_count = REG32(classp + ODJI_POOL_CFG0 + 4u);
+    info->cfg1_size  = REG32(classp + ODJI_POOL_CFG1);
+    info->cfg1_count = REG32(classp + ODJI_POOL_CFG1 + 4u);
+    info->ring_mask = REG32(classp + ODJI_POOL_RINGMASK);
+    info->rp_pool   = REG32(classp + ODJI_POOL_RPOOL);
+
+    /* The write pool is already validated by pool_find_class(). */
+    pool_elems(classp, 0, &info->wp_pool, &info->wp_mp, &info->wp_array,
+               info->elem, info->ebuf, info->ecap);
+    int n = pool_elems(classp, 0, NULL, NULL, NULL, NULL, NULL, NULL);
+    info->wp_count = (n > 0) ? (uint32_t)n : 0u;
+    /* The read pool has its own (identical) mp; report its count only. */
+    uint32_t rp = info->rp_pool;
+    if (pool_ram(rp) && pool_ram(rp + 4u + ODJI_POOL_MP_CNT + 4u)) {
+        info->rp_count = REG32(rp + 4u + ODJI_POOL_MP_CNT);
+    }
+}
+
+/* Widen (or restore) the device->host pool.  Returns a status code:
+ *   0 ok, 1 not built, 2 shape mismatch, 3 bad magic, 5 nothing to revert,
+ *   6 unsupported element size, 7 already widened, 8 endpoint busy
+ *   (fewer than five elements parked, i.e. a transfer is armed), 9 the class
+ *   was torn down since the widen, so the record is dropped and nothing is
+ *   written. */
+static int pool_widen(void *dev, uint32_t size, uint32_t magic)
+{
+#if ODJI_USB_POOL_WIDEN
+    if (magic != ODJI_POOL_MAGIC) return 3;
+    /* Any 512-byte-aligned size up to the built-in slot works; the slot is
+     * ODJI_USB_POOL_NODE (16384 by default) so 8192 and 16384 are both real
+     * experiments in the default widen build.  Larger needs a rebuild. */
+    if (size < 0x1000u || size > ODJI_USB_POOL_NODE || (size & 0x1ffu)) return 6;
+    if (g_pool_widened == 1u) {
+        if (pool_ident_ok()) return 7;
+        g_pool_widened = 2u;          /* class changed; widen the new one */
+    }
+
+    uint32_t classp = pool_find_class(dev, NULL);
+    if (!classp) return 2;
+    uint32_t elem[ODJI_POOL_NELEM], buf[ODJI_POOL_NELEM], cap[ODJI_POOL_NELEM];
+    uint32_t mp = 0u, arr = 0u, pool = 0u;
+    if (pool_elems(classp, 0, &pool, &mp, &arr, elem, buf, cap) !=
+        (int)ODJI_POOL_NELEM) return 2;
+    /* Only touch the descriptors when all five elements are parked in the
+     * mailbox: rewriting buf/cap under an armed transfer would hand the
+     * completion callback a different buffer than the TRB describes. */
+    if (REG32(mp + ODJI_POOL_MP_FREE) != ODJI_POOL_NELEM) return 8;
+
+    g_pool_class = classp;
+    g_pool_pool  = pool;
+    g_pool_array = arr;
+    g_pool_size  = size;
+    for (uint32_t i = 0; i < ODJI_POOL_NELEM; i++) {
+        g_pool_elem[i]     = elem[i];
+        g_pool_save_buf[i] = buf[i];
+        g_pool_save_cap[i] = cap[i];
+    }
+    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+    for (uint32_t i = 0; i < ODJI_POOL_NELEM; i++) {
+        REG32(elem[i] + ODJI_POOL_E_BUF) = (uint32_t)(uintptr_t)g_pool_buf[i];
+        REG32(elem[i] + ODJI_POOL_E_CAP) = size;
+    }
+    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+    g_pool_widened = 1u;
+    return 0;
+#else
+    (void)dev; (void)size; (void)magic;
+    return 1;
+#endif
+}
+
+static int pool_revert(void)
+{
+#if ODJI_USB_POOL_WIDEN
+    if (g_pool_widened != 1u) return 5;
+    if (!pool_ident_ok()) { g_pool_widened = 2u; return 9; }
+    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+    for (uint32_t i = 0; i < ODJI_POOL_NELEM; i++) {
+        REG32(g_pool_elem[i] + ODJI_POOL_E_BUF) = g_pool_save_buf[i];
+        REG32(g_pool_elem[i] + ODJI_POOL_E_CAP) = g_pool_save_cap[i];
+    }
+    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+    g_pool_widened = 0u;
+    return 0;
+#else
+    return 1;
+#endif
+}
+
 /* Trigger Hardware I/Q Dump Engine (via live base *(0x71201ddc)) + L1C RXDFE_DUMP_CTRL
  * (0x71202e64) into SHARERAM 0x731d8000.
  *
@@ -949,7 +1434,7 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     uint32_t base = get_live_dump_base();
     if (cfg == 0u)      cfg      = 0x00103100u; /* RXDFE post-filter (30.72 MSPS, DC-removed) */
     if (len == 0u)      len      = 0x00078000u; /* 491,520 B = 2 ms x 2 antennas @ 30.72 MSPS */
-    if (len > IQ_DUMP_MAX) len   = IQ_DUMP_MAX;
+    if (len > IQ_CAPTURE_MAX) len   = IQ_CAPTURE_MAX;
     if (ant_mask == 0u) ant_mask = 0x0cu;       /* ANT2 + ANT3 (N3 active 2x2 MIMO chains) */
     if (sf_count == 0u) sf_count = 0xffffu;
     if (timeout_ms == 0u) timeout_ms = 250u;
@@ -966,7 +1451,7 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     REG32(base + 0x20u) = 0x55aau;
     REG32(base + 0x24u) = cfg;
     REG32(base + 0x28u) = len;
-    REG32(base + 0x2cu) = IQ_DUMP_DST;
+    REG32(base + 0x2cu) = IQ_CAPTURE_DST;
     (void)REG32(base + 0x5cu);
     REG32(base + 0x5cu) = 0u;
     REG32(base + 0x30u) = 1u;
@@ -996,15 +1481,15 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     uint32_t moved = 0u;
     for (uint32_t t = 0; t < timeout_ms; t++) {
         st = REG32(base + 0x5cu);
-        if (st >= IQ_DUMP_DST) {
+        if (st >= IQ_CAPTURE_DST) {
             if (prev_st > st) {
                 wrapped = 1u;
                 break;
             }
-            if (st >= IQ_DUMP_DST + len) break;
+            if (st >= IQ_CAPTURE_DST + len) break;
             if (sf_count != 0xffffu) {
                 uint32_t done_sf = (REG32(L1C_RXDFE_DUMP_CTL + 0x10u) >> 16) & 0xffu;
-                if (done_sf >= sf_count && st > IQ_DUMP_DST) {
+                if (done_sf >= sf_count && st > IQ_CAPTURE_DST) {
                     if (st == prev_st) {
                         if (++settle >= 3u) break;
                     } else {
@@ -1017,7 +1502,7 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
         if (st != last_move) {
             last_move = st;
             stalled = 0u;
-            if (st > IQ_DUMP_DST) moved = 1u;
+            if (st > IQ_CAPTURE_DST) moved = 1u;
         } else if (++stalled >= (moved ? 15u : 60u)) {
             break;
         }
@@ -1033,7 +1518,7 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     /* Report what actually landed, not what was asked for: a dead window must
      * not make the host demodulate the previous capture.  Whole 8-byte pairs. */
     uint32_t filled = wrapped ? len
-                    : (st >= IQ_DUMP_DST) ? (st - IQ_DUMP_DST) : 0u;
+                    : (st >= IQ_CAPTURE_DST) ? (st - IQ_CAPTURE_DST) : 0u;
     if (filled > len) filled = len;
     return filled & ~7u;
 }
@@ -1134,7 +1619,7 @@ static void odji_sdr_task(void *arg)
             }
             uint32_t st = 0, start = 0;
             uint32_t len = run_iq_capture(0x00103100u, 0x1e0000u, ant, 0xffffu, 500u, &st);
-            const uint8_t *ring = (const uint8_t *)(uintptr_t)IQ_DUMP_DST;
+            const uint8_t *ring = (const uint8_t *)(uintptr_t)IQ_CAPTURE_DST;
             uint32_t rc = len < 8u ? 2u : (uint32_t)fm_sync_window((const volatile uint32_t *)ring,
                 len / 8u, iq_wrap_offset(st, len) / 8u, lane, win / 8u, offset, &start);
             if (rc) {
@@ -1152,7 +1637,7 @@ static void odji_sdr_task(void *arg)
         case CMD_IQ_CAPTURE: {
             uint32_t st = 0u;
             uint32_t cap_len = run_iq_capture(req->a0, req->a1, req->a2, req->a3, 500u, &st);
-            send_rsp(opened, CMD_IQ_CAPTURE, st, (const void *)(uintptr_t)IQ_DUMP_DST, cap_len);
+            send_rsp(opened, CMD_IQ_CAPTURE, st, (const void *)(uintptr_t)IQ_CAPTURE_DST, cap_len);
             break;
         }
         case CMD_BENCH_TX: {
@@ -1180,10 +1665,10 @@ static void odji_sdr_task(void *arg)
             res[1] = cap_len;
             res[2] = REG32(base + 0x5cu);
             res[3] = REG32(base + 0x24u);
-            res[4] = REG32(IQ_DUMP_DST + 0u);
-            res[5] = REG32(IQ_DUMP_DST + 4u);
-            res[6] = REG32(IQ_DUMP_DST + 8u);
-            res[7] = REG32(IQ_DUMP_DST + 12u);
+            res[4] = REG32(IQ_CAPTURE_DST + 0u);
+            res[5] = REG32(IQ_CAPTURE_DST + 4u);
+            res[6] = REG32(IQ_CAPTURE_DST + 8u);
+            res[7] = REG32(IQ_CAPTURE_DST + 12u);
             send_rsp(opened, CMD_IQ_ARM_ONLY, st, res, sizeof(res));
             break;
         }
@@ -1265,7 +1750,7 @@ static void odji_sdr_task(void *arg)
             /* Pass 1: mean DC (32-bit safe for up to 16384 samples) */
             if (nsamp > 16384u) nsamp = 16384u;
             int32_t sum_i2 = 0, sum_q2 = 0, sum_i3 = 0, sum_q3 = 0;
-            const volatile uint32_t *p = (const volatile uint32_t *)(uintptr_t)IQ_DUMP_DST;
+            const volatile uint32_t *p = (const volatile uint32_t *)(uintptr_t)IQ_CAPTURE_DST;
             for (uint32_t k = 0; k < nsamp; k++) {
                 uint32_t w2 = p[2u * k];
                 uint32_t w3 = p[2u * k + 1u];
@@ -1317,6 +1802,11 @@ static void odji_sdr_task(void *arg)
             break;
         }
         case CMD_RESTORE_DIGITAL: {
+#if ODJI_M7_DCACHE
+            /* Safety net: if a packed command was cut short, make sure the window and
+             * the cache are back to stock before the digital path resumes. */
+            m7c_off(&g_m7c_hw);
+#endif
             restore_digital_stock();
             uint32_t ok = REG32(L1C_SCAN_BW);
             send_rsp(opened, CMD_RESTORE_DIGITAL, 0u, &ok, 4u);
@@ -1338,6 +1828,22 @@ static void odji_sdr_task(void *arg)
             res[0] = res[1] = res[2] = res[3] = 0u;
             uint32_t st = gain_dc_apply(req->a0, req->a1, res);
             send_rsp(opened, CMD_SET_GAIN, st, res, sizeof(res));
+            break;
+        }
+        case CMD_USB_POOL: {
+            /* Bulk-class pool: report (read-only), widen, revert.
+             * See the block comment above pool_report(). */
+            struct odji_pool_info info;
+            uint32_t st = 0u;
+            if (req->a0 == 1u)      st = (uint32_t)pool_widen(opened, req->a1, req->a2);
+            else if (req->a0 == 2u) st = (uint32_t)pool_revert();
+            else if (req->a0 != 0u) st = 4u;
+            if (st == 4u) {
+                send_rsp(opened, CMD_USB_POOL, st, NULL, 0u);
+            } else {
+                pool_report(opened, &info);
+                send_rsp(opened, CMD_USB_POOL, st, &info, sizeof(info));
+            }
             break;
         }
         case CMD_FM_FE_BENCH: {

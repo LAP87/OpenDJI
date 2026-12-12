@@ -201,7 +201,7 @@ class ManifestTests(unittest.TestCase):
         mod = load_module()
         m = mod.load_manifest(MANIFEST)
         self.assertEqual(m.schema, 1)
-        self.assertEqual(len(m.mods), 21)
+        self.assertEqual(len(m.mods), 22)
         # every table key is the id, every dep exists
         for key, entry in m.mods.items():
             self.assertEqual(key, entry.id)
@@ -211,6 +211,10 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(m.mods["resource-redirect"].devices, ["n3", "g3"])
         self.assertIn("resource-redirect", m.defaults("n3"))
         self.assertEqual(m.mods["vendor-test"].installable, False)
+        # clip-poll: interposing, opt-in, N3-only until the G3 image is checked.
+        self.assertTrue(m.mods["clip-poll"].preload)
+        self.assertFalse(m.mods["clip-poll"].default)
+        self.assertEqual(m.mods["clip-poll"].devices, ["n3"])
 
     def test_mini_parser_matches_tomllib(self):
         try:

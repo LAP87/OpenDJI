@@ -65,8 +65,7 @@ $ARM_NM s2_ap_hook_g3_wm1695.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 
 # Transmit-path variant: same hook with the TXDFE guard lifted.
 # ODJI_TX_ENABLE=1 ./build.sh builds s2_ap_hook_tx.bin / s2_ap_hook_g3_tx.bin / s2_ap_hook_g3_wm1695_tx.bin.
-if [ -n "${ODJI_TX_ENABLE:-}" ]; then
-    $ARM_CC $CFLAGS -DODJI_TX_ENABLE -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_tx.elf
+if [ -n "${ODJI_TX_ENABLE:-}" ]; then    $ARM_CC $CFLAGS -DODJI_TX_ENABLE -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_tx.elf
     $ARM_OBJCOPY -O binary s2_ap_hook_tx.elf s2_ap_hook_tx.bin
     echo "Built s2_ap_hook_tx.bin ($(stat -c%s s2_ap_hook_tx.bin) bytes, TXDFE writable)"
     $ARM_CC $CFLAGS -DODJI_TX_ENABLE -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_tx.elf
@@ -75,6 +74,23 @@ if [ -n "${ODJI_TX_ENABLE:-}" ]; then
     $ARM_CC $CFLAGS -DODJI_TX_ENABLE -DTARGET_G3_WM1695 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_wm1695_tx.elf
     $ARM_OBJCOPY -O binary s2_ap_hook_g3_wm1695_tx.elf s2_ap_hook_g3_wm1695_tx.bin
     echo "Built s2_ap_hook_g3_wm1695_tx.bin ($(stat -c%s s2_ap_hook_g3_wm1695_tx.bin) bytes, TXDFE writable)"
+fi
+
+# Bulk-class pool widening variant: CMD_USB_POOL a0=1 (widen) + 5 x 16 KiB of
+# replacement DMA element buffers in .bss.  Off by default; the default image
+# only carries the read-only CMD_USB_POOL report.
+# ODJI_USB_POOL_WIDEN=1 ./build.sh builds s2_ap_hook_pool.bin (and the G3 pair).
+if [ -n "${ODJI_USB_POOL_WIDEN:-}" ]; then
+    $ARM_CC $CFLAGS -DODJI_USB_POOL_WIDEN=1 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_pool.elf
+    $ARM_OBJCOPY -O binary s2_ap_hook_pool.elf s2_ap_hook_pool.bin
+    echo "Built s2_ap_hook_pool.bin ($(stat -c%s s2_ap_hook_pool.bin) bytes, pool widen)"
+    $ARM_NM s2_ap_hook_pool.elf | grep -E "odji_omc_hook|__bss"
+    $ARM_CC $CFLAGS -DODJI_USB_POOL_WIDEN=1 -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_pool.elf
+    $ARM_OBJCOPY -O binary s2_ap_hook_g3_pool.elf s2_ap_hook_g3_pool.bin
+    echo "Built s2_ap_hook_g3_pool.bin ($(stat -c%s s2_ap_hook_g3_pool.bin) bytes, pool widen)"
+    $ARM_CC $CFLAGS -DODJI_USB_POOL_WIDEN=1 -DTARGET_G3_WM1695 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_wm1695_pool.elf
+    $ARM_OBJCOPY -O binary s2_ap_hook_g3_wm1695_pool.elf s2_ap_hook_g3_wm1695_pool.bin
+    echo "Built s2_ap_hook_g3_wm1695_pool.bin ($(stat -c%s s2_ap_hook_g3_wm1695_pool.bin) bytes, pool widen)"
 fi
 
 # Cross-compile freestanding static aarch64 USB 3.0 client & SDR daemon for N3 E3T Linux
@@ -208,6 +224,20 @@ if [ -f iq_wrap.h ] && [ -f test_iq_wrap.c ] && command -v gcc >/dev/null 2>&1; 
     gcc -O3 -Wall -Wextra -I. test_iq_wrap.c -o "$BUILD_TMP"/test_iq_wrap_build
     "$BUILD_TMP"/test_iq_wrap_build
     rm -f "$BUILD_TMP"/test_iq_wrap_build
+fi
+
+# D-cache window for the AP hook: model test of the MPU/CCR/maintenance sequence.
+# A simulation, not hardware evidence — see findings/sdr/m7-dcache.md.
+if [ -f m7_cache.h ] && [ -f test_m7_cache.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra -I. test_m7_cache.c -o "$BUILD_TMP"/test_m7_cache_build
+    "$BUILD_TMP"/test_m7_cache_build
+    rm -f "$BUILD_TMP"/test_m7_cache_build
+fi
+
+# Quiet-window bench probe: only the verdict logic runs here.  The device run that
+# actually samples 0x73340000 while stock runs is a bench step, not a host test.
+if [ -f quiet_window_probe.py ] && command -v python3 >/dev/null 2>&1; then
+    python3 quiet_window_probe.py --selftest
 fi
 
 # fast_atan2f / fast_recip accuracy (the hardware divide was replaced).
