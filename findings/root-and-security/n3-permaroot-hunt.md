@@ -147,6 +147,10 @@ subfolder image) — i.e. this SWARM upgrade family is the mechanism behind the
   from `su:s0` is blocked by the same `/tmp` flock + rmlsync attr as on G3.
 - **Consequence:** the `sys_perf` hooks remain the working cold-boot perma-root; the
   md-upgrade sink needs a local `duss_event_send_self` helper or an MB loopback route.
+- **Operational hazard (observed twice, 2026-12-12):** `route_control` on the live
+  `00/89` shell can drop the RNDIS/adb route and hang the USB gadget (RNDIS still pings,
+  adbd and the MI4 bulk endpoint die). The route table is in-memory; a physical
+  power-cycle restores it. Do not use `route_control` on a live USB session.
 
 ## 8. Open / not verified
 
