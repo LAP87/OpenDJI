@@ -162,7 +162,33 @@ hop away from `vt_gnd` (sdrs/gfsk/wl_manager).
      that way could own a `@/duss/mb` socket / attach the shm and proxy
      duss_shell's requests, or run capture directly.
 
+## The two USB compositions and the toolya switch (live, 23:24–23:50)
+
+Replugging the goggles produces a **full reboot into a second composition** —
+the "PC/service" mode:
+
+| | composition (2ca3:0020) | interfaces |
+|---|---|---|
+| PC mode (after replug) | IF0 BT-radio (224/1/3), IF1 CDC-data, **IF2 mass-storage** (8/6/80), **IF3–IF7 vendor ff/43/01** — MI3–MI7, **MI4 = bulk 0x04/0x85** | no ADB |
+| after toolya (`adb_enable.py --send --yes`) | IF0 CDC-ctrl, IF1 CDC-data, IF2 **ADB** (255/66/1) | **no MI04** |
+
+- The toolya scan ran clean on MI4 in PC mode: replies from `0xbc` (identity)
+  on cmd `07/60`, ACKs from `0x1b` on `07/62`/`07/63`, and the disconnect
+  success signal came after `07/65` — the unit **rebooted** (uptime 3 min at
+  first contact) into the CDC+ADB composition with root ADB
+  (`uid=0, context=u:r:su:s0`).
+- The LSM hiding survives this boot: 286 threads but only base-Android
+  processes visible in ps; the pigeon reporter (pid 330) and friends stay
+  hidden. MI04 is gone again, so the blackbox-RCE-over-MI04 route must be run
+  **in PC mode before the toolya ADB-enable** — that ordering is the next
+  bench step.
+- Gotcha: interface class tuples from pyusb print **decimal** — vendor
+  subclass `0x43` shows as `(255, 67, 1)`. An interface edited to match
+  `0x67` (103) never matches.
+
 ## On-device disk logs — the hidden services' output is readable
+
+
 
 While the LSM hides the service *processes*, it does not hide their **disk
 logs** under `/blackbox/system/` (all readable over adb):
