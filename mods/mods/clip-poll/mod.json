@@ -1,0 +1,10 @@
+{
+  "id": "clip-poll",
+  "name": "Answer DJI's background-clip question once (analog CPU)",
+  "version": "0.1.0",
+  "so": "mod_clip_poll.so",
+  "type": "app",
+  "default": false,
+  "preload": true,
+  "note": "LD_PRELOAD interposition of media_recorder_get_param (exported by libMediaRecorderClient.so, called through libapp_util.so's PLT). While /data/local/tmp/odji/analog.conf has mode=1, DJI's one query for the last O4 background clip (mask 0x10, recorder id 1) is answered from the first successful reply; every other query forwards via dlsym(RTLD_NEXT). The cache is dropped after a 10 s pause in the asking, when the kept answer is 10 s old, on another recorder handle, on a failed call, and outside analog. No file of DJI's is touched; no inline patch. MIT, original code."
+}

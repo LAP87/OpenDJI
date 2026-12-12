@@ -55,7 +55,8 @@ LOADER_DST = "/vendor/libodji_loader.so"
 MODS_DIR = "/vendor"          # flat mod directory; ODJI_MODS_DIR points here
 # Mods that interpose a host symbol (open/openat, buzzer_*, push_frame) must
 # be in LD_PRELOAD, not merely dlopen()ed by the loader.
-INTERPOSING_MODS = {"display-hook", "sounds", "background", "input-guard"}
+INTERPOSING_MODS = {"display-hook", "sounds", "background", "input-guard",
+                    "clip-poll"}
 VENDOR_PUSH = os.path.join(REPO, "tools", "root", "vendor_push.py")
 
 

@@ -53,6 +53,28 @@
   Predicted 8/16 KiB → 67/83 MB/s (third-party fit, not measured). Addresses, mechanism, bench plan and the
   falsification table are in [`findings/sdr/usbdev-bulk-pool.md`](findings/sdr/usbdev-bulk-pool.md);
   no hardware run yet.
+- **`mod_clip_poll`: the analog CPU spent on O4's background-clip question, removed
+  (N3 fw 0900).** While O4's background recorder is idle, `RecordManager::bgRecTask`
+  in `dji_glasses` asks the media service for the last background clip every second.
+  The service caches nothing: `MediaBackgroundRecorderObj::getPlayBackUrl()` opens
+  every `.mov` in `/mnt/media_rw/emulated` and runs `avformat_find_stream_info` on
+  each to read its length, so the cost is one ffmpeg probe per clip per second. In
+  analog that recorder never starts and the loop runs for the whole flight at UI
+  priority. The new mod interposes `media_recorder_get_param` (exported by
+  `libMediaRecorderClient.so`, called through `libapp_util.so`'s PLT) and answers
+  only mask `0x10` / recorder id `1` from the first successful reply while
+  `analog.conf` says `mode=1`; every other query — including DJI's own frame-rate and
+  record-state calls — forwards through `dlsym(RTLD_NEXT, ...)`. The kept answer is
+  dropped after a 10 s pause in the asking, on another recorder handle, on a failed
+  call, outside analog, and after 10 s of age (our addition: with only the pause rule,
+  1 Hz polling refreshes the timer forever and a new O4 clip would never be seen).
+  Only the 8-byte head and the 256-byte path at `+0x54` are written back. Opt-in,
+  `LD_PRELOAD` (a dlopen-only copy is not in the PLT's lookup order); host test covers
+  hit, pause, freshness, pass-through, handle change, failure, analog off and the
+  `analog.conf` parser. Firmware evidence (addresses, mask literal, the ffmpeg call
+  chain), the upstream G3 numbers (9.3 % → 2.7 % of four cores, **theirs, not ours**),
+  the A/B measurement plan and the interaction with `setprop dji.media_server 0` are
+  in [`findings/firmware/analog-cpu-re.md`](findings/firmware/analog-cpu-re.md) §5/§7/§8.1.
 
 - **Depth-N host USB reads (`sdr/usb_bulk.c`).** The host used one blocking
   `USBDEVFS_BULK` per 64 KiB (25.5 MB/s, 2.45 ms per transfer). A new freestanding

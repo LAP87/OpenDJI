@@ -192,7 +192,7 @@ for f in libodji_loader.so; do
     fi
 done
 for mod in mod_display_hook.so mod_menu_inject.so mod_analog_menu.so mod_sdr_view.so \
-           mod_sounds.so mod_background.so mod_input_guard.so; do
+           mod_sounds.so mod_background.so mod_input_guard.so mod_clip_poll.so; do
     if [ -f "$REPO_ROOT/mods/build/$mod" ]; then
         adb_push_file "$REPO_ROOT/mods/build/$mod" "$ODJI_DIR/mods/$mod"
     else
@@ -231,7 +231,7 @@ if [ "${SKIP_SCAN:-0}" -eq 0 ]; then
 fi
 
 UI_PRELOAD="$ODJI_DIR/libodji_loader.so"
-for mod in mod_display_hook.so mod_sounds.so mod_background.so mod_input_guard.so; do
+for mod in mod_display_hook.so mod_sounds.so mod_background.so mod_input_guard.so mod_clip_poll.so; do
     [ -f "$REPO_ROOT/mods/build/$mod" ] && \
         UI_PRELOAD="$UI_PRELOAD:$ODJI_DIR/mods/$mod"
 done
