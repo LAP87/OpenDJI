@@ -145,3 +145,24 @@ does not use it, and the only clean fix is a die-side command we have not found.
 test is to log the GFSK burst timing (or the 1403 SPI traffic) alongside the
 analog stream and correlate it with the 507 ms cycle and with periodic artifacts.
 
+
+### 5.3 The RF power pins are reachable from userspace
+
+`etc/dji.json` gives `sdrs_agent_service.configuration`:
+
+| Pin | Group/port/index | GPIO | Effect of writing 0 |
+|---|---|---|---|
+| `sys_power_pin` | 3/0/0 | **96** (`f8039000.gpio3`, already `out`, value 1) | the Sparrow2 AP disappears from USB (`2ca3:1020` gone); setting it back to 1 does **not** restore it — a full `s2_ap_bringup.py` is required |
+| `fem_power_pin` | 3/0/3 | **99** (`out`, value 1 after export) | the AP survives; this is the safe lever for a front-end on/off test |
+
+Both are reachable through `/sys/class/gpio`, so a test does not need the agent.
+The map matches the G3 values in `sdrs-agent-surface.md` §1, so it is the same
+configuration on N3.
+
+**Not measured:** whether either pin changes the 2.4 GHz emission. That needs a
+receiver at 2.4 GHz, which we do not have locally. The designed test is a blink:
+toggle GPIO 99 every few seconds while an external analyzer watches the
+2460/2472 MHz carriers. If they blink with the pin, the emission is the SDR
+front end; if they do not, it is a clock/LO inside the AP or another device
+entirely. `sys_power_pin` must not be used for this: it takes the AP down and
+costs a bring-up each cycle.
