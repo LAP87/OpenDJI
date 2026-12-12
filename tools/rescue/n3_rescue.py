@@ -340,7 +340,7 @@ def cmd_rearm(args) -> int:
             print(f"missing asset: {local}")
             return 2
         want = sha256_file(local)
-        rc, out = adb("push", str(local), f"/data/dji/{name}")
+        rc, out, _err = adb("push", str(local), f"/data/dji/{name}")
         if rc != 0:
             print(f"push failed: {out}")
             return 2
