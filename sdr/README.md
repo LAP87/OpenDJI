@@ -20,7 +20,8 @@ See [`../findings/sdr/sparrow2-architecture.md`](../findings/sdr/sparrow2-archit
 | `analog_offline.c` | Host PC | Offline decoder for `host16`/`host8`/`ap8` captures → PPM (companion to the RAW route and `s2_usb3_ctl`). |
 | `analog_matrix.sh` | Host PC | Live route × antenna matrix runner: writes `analog.cmd`, reads `analog.status`, and emits a CSV for N3/G3. |
 | `analog_ctl.sh` | Host PC | One-line toggle helper: `route`, `antenna`, `scan`, `mode`, `status`, `matrix`. |
-| `s2_usb3_ctl.c` | E3T Linux (ARM64) | Static `usbfs` CLI (`ping`, `tune`, `bw`, `scan`, `iq <outfile> [len] [cfg] [ant] [sfc]`, `stream`, `streamraw`, `demods8`, `ant`, `antsurvey`, `hold`, `swap`, `restore`, `bench`, `r32`, `w32`). |
+| `s2_usb3_ctl.c` | E3T Linux (ARM64) | Static `usbfs` CLI (`ping`, `tune`, `bw`, `scan`, `iq <outfile> [len] [cfg] [ant] [sfc]`, `stream`, `streamraw`, `demods8`, `ant`, `antsurvey`, `hold`, `swap`, `restore`, `bench`, `bench-async`, `r32`, `w32`). |
+| `usb_bulk.c` / `.h`, `test_usb_bulk.c` | E3T Linux / Host | Ordered depth-N bulk-IN pipeline: K URBs of S bytes, sequence-numbered reassembly, refill-before-consume, short-URB top-up, failed-URB stop, synchronous fallback. 98 host checks; `bench-async` sweep in [`findings/sdr/urb-pool.md`](../findings/sdr/urb-pool.md). |
 | `s2_ap_bringup.py` | Host PC | Auto-detects N3 (`e3t_zv300`) vs G3 (`e3t_zv902`), boots Sparrow2 to LK, patches Band 4 (`5470.5–5969.5 MHz`), injects the matching hook binary, and restarts `dji.sdrs_agent_service`. |
 | `sparrow2_lk_dump.py` | Host PC | Cross-platform helper library + plaintext RAM dumper for Sparrow2 LK (`] `) UART console + fastboot (`e3t_zv300` & `e3t_zv902`). |
 | `odji_analog_start.sh` | Host PC | One-command bringup, deployment to `/data/local/tmp/odji/`, daemon launch, `--status`, and `--stop` stock restore. |
@@ -259,6 +260,8 @@ adb shell '/data/local/tmp/s2_usb3_ctl scan 0a3c'
 adb shell '/data/local/tmp/s2_usb3_ctl ant 0a3b g3'      # probe RXDFE0..3, pick strongest
 adb shell '/data/local/tmp/s2_usb3_ctl demods8 0x40000 0x04 0 /data/local/tmp/odji/phase.s8'
 adb shell '/data/local/tmp/s2_usb3_ctl streamraw 0x800000 0x04 0 1 /data/local/tmp/odji/iq.bin'
+# depth-N host bench: stop the daemon first (it owns interface 10)
+adb shell '/data/local/tmp/s2_usb3_ctl bench-async 0x731d8000 0x800000 8192 8'
 
 # Route / antenna toggles on the daemon
 ODJI_ROUTE=ap8 ODJI_ANT=div ./sdr/odji_analog_start.sh

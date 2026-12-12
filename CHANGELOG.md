@@ -2,6 +2,19 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 3 SDR Parity & Public Cleanup)
 
+- **Depth-N host USB reads (`sdr/usb_bulk.c`).** The host used one blocking
+  `USBDEVFS_BULK` per 64 KiB (25.5 MB/s, 2.45 ms per transfer). A new freestanding
+  ordered pipeline posts K bulk-IN URBs of S bytes (`bench-async`, default
+  8 KiB × 8; up to 64 KiB × 128), reaps with the non-blocking form of
+  `USBDEVFS_REAPURB`, refills before consuming, and reassembles strictly by
+  submission sequence. A short URB is topped up, a failed URB stops at the gap,
+  and a refused submit falls back to synchronous reads. 98 host checks cover
+  FIFO/LIFO/random completions, shorts, failure, refill and fallback. The old
+  `streamraw ... async` path wrote completions in reap order; it now uses the
+  same ordered pipeline. `bash sdr/build.sh` and CI run the new test. The
+  chunk × depth matrix and the pool-dependent 31/67/94 MB/s prediction are in
+  [`findings/sdr/urb-pool.md`](findings/sdr/urb-pool.md); no hardware run yet.
+
 - **Analog ecosystem survey and `gate_stats.py`.** [`findings/mods-and-ui/analog-ecosystem-and-borrowables.md`](findings/mods-and-ui/analog-ecosystem-and-borrowables.md) reads tinkerglass PR #84 (AGPL, ideas only), `tinkerglass-upstream`, AnalG3N (MIT fork) and the MacieGx fork docs, states the licence boundary, and ranks what to re-implement clean-room: a mod contract with cross-processor `build.images`, safety invariants + a recovery ladder, a single device contract, a compatibility matrix, a latency budget; and panel pacing, per-ms antenna pick, torn-line replacement, QUALITY/FAST modes, 10/20 MHz, H.264 recording and the USB transfer-size repoint. [`tools/gate_stats.py`](tools/gate_stats.py) turns a `gate-scan.txt` into period, strong-phase duty, chain lockstep and stall counts, with an offline `--selftest` (a synthetic `500 ms` cycle) now run in CI.
 
 - **Clipping-aware antenna diversity (off by default).** A +30 dB overload that clips one RXDFE lane damages rows while the H-sync counter stays put, and normalising a clipped vector cannot recover its angle. `sdr/rx_diversity.c` adds an integer-only, freestanding, libgcc-free selector: per 256-sample block it counts samples at the rail (default 2040 for the 12-bit samples the dump engine delivers in int16), rejects a silent lane, requires a 4× clip advantage before moving, and uses two-block hysteresis. `set-diversity 0|1` / `--diversity 0|1` wires it into `host16`/`host16raw` with `mimo*`/`div*` only; `host8`/`ap8`/`raw` carry one lane and `combine*` keeps its sum. Disabled, the decode path is byte-identical. Host suites: `test_rx_diversity.c` (clean, one/both clipped, silent, threshold, hysteresis, odd counts, phase continuity) and `test_fm_cvbs --diversity`, which reruns the transient scenario through the real selector: at 2 ms the damaged rows go 31→0 NTSC and 31→0 PAL, PSNR back to the clean 25.08/24.83 dB, at the cost of ~1 block of residual clipping. The I/Q and overload are synthetic; the bench plan (rail verification, real lane delay/SNR, CPU) is in [`findings/sdr/clip-diversity.md`](findings/sdr/clip-diversity.md).
