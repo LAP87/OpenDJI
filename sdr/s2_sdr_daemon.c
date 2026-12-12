@@ -2435,8 +2435,12 @@ int c_main(int argc, char **argv)
                                     }
                                 }
                             }
-                            write_file_atomic(ODJI_DIR "/memscan.tmp", ODJI_DIR "/memscan.txt",
-                                              sbuf, (size_t)(sp - sbuf));
+                            {
+                                char mt[ODJI_DIR_MAX + 32u], mf[ODJI_DIR_MAX + 32u];
+                                odji_path(mt, sizeof(mt), "memscan.tmp");
+                                odji_path(mf, sizeof(mf), "memscan.txt");
+                                write_file_atomic(mt, mf, sbuf, (size_t)(sp - sbuf));
+                            }
                         } else if (starts_with(line, "capture")) {
                             if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x000f0000u, g_ant_mask, 0xffffu,
                                        &rsp, g_iq_buf, sizeof(g_iq_buf), 5000) == 0) {
