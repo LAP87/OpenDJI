@@ -254,8 +254,8 @@ for c in 8192 16384 32768 65536; do
 done
 ```
 
-16 runs × 8 MiB. At the current 25 MB/s the depth-1 rows take ~5 s each; the whole
-matrix is ~1–2 minutes plus command overhead. Each line prints:
+16 runs × 8 MiB. At the current 25 MB/s a depth-1 run is ~0.34 s, so the whole
+matrix is well under a minute plus command overhead. Each line prints:
 
 ```
 BENCH_ASYNC src=0x731d8000 bytes=8388608/8388608 chunk=8192 depth=128 high_water=128 mode=async in ... ms (... MB/s)
@@ -335,9 +335,9 @@ queue is not the missing 1.8 ms.
    depth, lower it and read `dmesg` for `usbfs`/`xHCI` warnings.
 3. **Device-side depth is still 1.** The host queue only helps if the device's
    blocking `DEV_WRITE` completes as soon as a host buffer is posted. If the class
-   waits for a completion interrupt, or the DWC3 event ring (512 B = 32 events)
-   back-pressures a 128-URB queue, depth buys little. The 8 KiB depth sweep is the
-   test; the first row of §5 is the failure mode.
+   waits for a completion interrupt, or the 512-byte buffer (32 × 16-byte events,
+   *if* that is the event ring) back-pressures a 128-URB queue, depth buys little.
+   The 8 KiB depth sweep is the test; the first row of §5 is the failure mode.
 4. **No per-URB timeout in usbfs async.** The tool polls `REAPURBNDELAY` with a 5 s
    idle deadline, so a stalled device fails the run instead of hanging forever, but
    a device that stops mid-stream can still wedge the endpoint until a fresh
