@@ -101,7 +101,47 @@ Two consequences worth keeping straight:
 
 Not established: whether any 2.4 GHz harmonic or intermodulation product lands in
 the 5.8 GHz passband, whether the bursts perturb the analog AGC, and whether the
-sleep state is reachable from the AP side without the stock agent. The next cheap
+sleep state is reachable from the AP side without the stock agent.
+
+### 5.2 Attempting to turn it off (2026-12-12, N3)
+
+First, the Android side is ruled out completely: `/sys/class/net` contains only
+`lo` and `rndis0`, there are no SDIO devices, no `/sys/class/ieee80211` and no
+`/sys/class/bluetooth`. The SoC's WiFi/BT combo is not even enumerated, so the
+emission cannot come from the Android stack.
+
+The die reports the link as active before and after every attempt:
+
+```
+09/45 -> 01 00 02 00 00 00 00 00 00 00
+```
+
+Commands tried against the die (`0x0e`) and the goggles target (`0x1b`), each
+followed by a fresh `09/45` read:
+
+| Command | Payload | Reply | Link status after |
+|---|---|---|---|
+| `0x00/0x36` deactivate_device → `0x1b` | `01` | none | unchanged |
+| `0x00/0x36` deactivate_device → `0x0e` | `01` | none | unchanged |
+| `0x09/0x0d` channel select → `0x0e` | `0000` | none | unchanged |
+| `0x09/0x0d` channel select → `0x0e` | `ffff` | none | unchanged |
+| `0x00/0x8d` sleep negotiate → `0x0e` | `01` | none | unchanged |
+
+**We could not turn it off from the exposed surface.** The die answers the
+`09/45` query but ignores these writes, so the 2.4 GHz link is driven either by
+a path we have not mapped (the die→`1403` SPI command set: `activate`,
+`up41/42/4F`, `up81..85`) or by the stock UI. Nothing was transmitted, and the
+goggles stayed reachable throughout.
+
+**The decisive test is still RF, not software:** power the goggles off and
+re-measure the same span. If the carriers at 2460/2472 MHz persist, they are not
+the goggles at all but a nearby O4 air unit or RC — which would also explain the
+−25 dBm level. Until that is done, "the goggles keep transmitting" is an
+inference, not a measurement.
+
+Why this matters for the analog stack and for Tinkerglass: if the link is the
+goggles', it is a permanent battery and self-interference cost in a mode that
+does not use it, and the only clean fix is a die-side command we have not found. The next cheap
 test is to log the GFSK burst timing (or the 1403 SPI traffic) alongside the
 analog stream and correlate it with the 507 ms cycle and with periodic artifacts.
 
