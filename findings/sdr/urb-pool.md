@@ -444,3 +444,31 @@ a per-byte term rather than node splitting.
 
 Not measured: G3 (disconnected), the daemon's own loop through this path, and
 whether a larger depth with a device-side change moves the ~30 MB/s ceiling.
+
+---
+
+## 6. The ceiling, found: one 2 KiB class element per DMA
+
+The depth sweep above removes the host and leaves a flat ~30–32 MB/s. That is
+**one 0x800-byte CherryUSB pool element per DMA transfer**: in the live N3
+`0900` image the class stores `(0x800, 5)` twice at `0xa458..0xa462` and
+`usbd_bulk_write` (`0xab80`) loops `n = min(elem->cap, remaining); memcpy;
+queue` once per element, so a 64 KiB `DEV_WRITE` is 32 submissions on EP `0x8b`
+with 32 completions, ZLPs and task wakeups. 2048 B / 32.6 MB/s = 62.8 µs per
+element, against the third-party `47 µs + 9.2 ns/B` fit's 65.8 µs at 2 KiB
+(31.1 MB/s) — the same mechanism, measured on two units.
+
+The element size is plain RAM and all five elements are enumerable through
+`mp+0x14`/`mp+0x18`, so it can be widened from our hook. That, the addresses,
+the `CMD_USB_POOL` report/widen command (default off) and the bench plan are in
+[`usbdev-bulk-pool.md`](usbdev-bulk-pool.md). Predicted: 8 KiB → 67, 16 KiB →
+83, 32 KiB → 94 MB/s.
+
+Two consequences for this document's table:
+
+* The §3.4 "stock 2 KiB pool" column is the world we are in; the "widened 32 KiB
+  pool" column is reachable from the hook, not from a stock-firmware change.
+* The §4.1 first command still stands as the discriminator, but its expected
+  rows collapse: at depth 8 the answer is 29.5 MB/s (stock pool), which is why
+  the matrix has to be run again after a widen to see the new knee.
+

@@ -26,6 +26,29 @@
   (`duss_shell msg_send host_id=0x904 cmd_set=0x0 cmd_id=0xb data=0002`), that
   the shell is itself a `0x00/0x89` command, and the two-step test that
   separates "route resolves" from "RF actually drops".
+- **The device-side USB cap is one 2 KiB class element per DMA (`CMD_USB_POOL`).**
+  Host depth is solved (PR #49/#50) and saturates at ~30–32 MB/s. That ceiling is
+  the stock CherryUSB `f_bulk` pool: in the live N3 `01.00.0900` image
+  `usbd_bulk_init` stores `(0x800, 5)` twice at `0xa458..0xa462` and
+  `usbd_bulk_write` (`0xab80`) loops `n = min(elem->cap, remaining); memcpy;
+  queue`, so a 64 KiB `DEV_WRITE` is **32 submissions on EP `0x8b`**, each with
+  its own completion, ZLP and task wakeup. 2048 B / 32.6 MB/s = **62.8 µs per
+  element**, against the third-party `47 µs + 9.2 ns/B` fit's 65.8 µs (31.1
+  MB/s) for the same stock pool — the same mechanism on two units. That also
+  excludes our own chunking (the matrix is flat 8→64 KiB at depth ≥ 8), the
+  512-byte max packet (4 packets ≈ 5 µs of a 63 µs element) and the host
+  handshake (depth 8→32 does not move). `sdr/s2_ap_hook.c` gains
+  `CMD_USB_POOL` (id 19): a **read-only report** of the class, both `(size,
+  count)` configs, the ring mask and all five `{elem, buf, cap}` triples in
+  every build, plus a **widen/revert** action that exists only in an
+  `ODJI_USB_POOL_WIDEN=1` build, needs a magic word, refuses unless the class
+  still matches the stock shape, requires all five elements parked (idle), and
+  range-checks every pointer before dereferencing it. Five 16 KiB replacement
+  buffers live in `.bss` (184,512 B, inside the 256 KiB `HOOK_RAM`).
+  `s2_usb3_ctl pool [report|widen [size]|revert]` drives it. Predicted
+  8/16/32 KiB → 67/83/94 MB/s. Addresses, mechanism, bench plan and the
+  falsification table are in [`findings/sdr/usbdev-bulk-pool.md`](findings/sdr/usbdev-bulk-pool.md);
+  no hardware run yet.
 
 - **Depth-N host USB reads (`sdr/usb_bulk.c`).** The host used one blocking
   `USBDEVFS_BULK` per 64 KiB (25.5 MB/s, 2.45 ms per transfer). A new freestanding
