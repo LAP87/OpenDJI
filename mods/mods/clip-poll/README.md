@@ -69,3 +69,8 @@ sh mods/mods/clip-poll/test_host.sh
 Host test (`test_clip_poll.c`) covers the hit, the pause rule, the freshness
 rule, pass-through of every other query, another handle, a failure, analog off,
 the `analog.conf` parser and that a hit writes only the head and the path.
+
+`test_interpose.sh` builds the mod as an `LD_PRELOAD` beside a fake
+`libMediaRecorderClient` and a driver that calls the symbol through the PLT,
+exactly like `libapp_util.so`; it proves the binding, that the mod is inert until
+`init()` arms it, and that one real call then serves the following ones.
