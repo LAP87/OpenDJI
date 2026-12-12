@@ -291,16 +291,18 @@ def cmd_detect(_args) -> int:
 # ------------------------------------------------------------------- backup
 
 def cmd_backup(args) -> int:
+    outdir = Path(args.out).expanduser()
+    outdir.mkdir(parents=True, exist_ok=True)
     sr = REPO / "tools" / "safe-restore" / "safe_restore.py"
-    cmd = [sys.executable, str(sr), "backup", "--out", str(args.out)]
+    cmd = ["python3", str(sr), "backup", "--out", str(outdir)]
     if args.full:
         cmd.append("--full")
     if args.with_data:
         cmd.append("--with-data")
-    rc, out = run(cmd, timeout=1800)
+    rc, out, _err = run(cmd, timeout=1800)
     print(out)
     if rc == 0:
-        man = args.out / "manifest.json"
+        man = outdir / "manifest.json"
         if man.exists():
             print(f"backup manifest: {man}")
     return rc

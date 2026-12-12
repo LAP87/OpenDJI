@@ -22,6 +22,29 @@ as the on-device side is already set up. `sdr/rc_link_capture.py` also works
 because it only drives adb, but it needs a `die_probe` session that is already
 running on the goggles.
 
+### N3: ADB is not the same thing as the blackbox shell
+
+On the N3 the root step (`exp_blackbox_rce.py`) gives you a **root shell**, not
+an ADB device. ADB appears only when the USB composition includes `acm,adb`;
+the stock composition (`rndis,mass_storage,bulk`) has no ADB interface, so
+Windows shows only the vendor bulk interfaces and `adb devices` stays empty.
+
+- Root shell: `py .\tools\duml\exp_blackbox_rce.py --shell --send --yes`. This
+  is the blackbox/telnet shell, not adb.
+- ADB: from that root shell run `sh /data/dji/boot-adb.sh` (N3 `0900`), or run
+  `python .\tools\root\adb_enable.py --send --yes` on the G3. That switches the
+  composition to `rndis,mass_storage,bulk,acm,adb`; only then does an ADB
+  interface exist for `adb.exe`.
+- If `adb devices` is still empty, the ADB interface has no driver: bind
+  `MI_02` (class `ff/42/01`) to WinUSB with Zadig, or install the Google USB
+  driver, then replug. The libusb binding the pyusb tools use is not the same
+  thing and does not make the device visible to `adb.exe`.
+- `adb tcpip 5555` is a dead end on N3 `0900`: `adbd` only listens on
+  `127.0.0.1:5037`, the command drops the device off USB, and no listener ever
+  opens on 5555 (`/proc/net/tcp` has no `0x15B3`). Use USB.
+- Session root does not survive a replug or a power cycle; rerun the root step
+  before expecting `adb shell id` to return `uid=0(root)`.
+
 ## 2. USB capture — the part Windows is actually better at
 
 `USBPcap` + Wireshark records every control, bulk and interrupt transfer. That

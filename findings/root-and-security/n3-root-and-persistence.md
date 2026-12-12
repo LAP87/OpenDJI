@@ -5,6 +5,7 @@
 2. **ADB root activation:** Running `/data/dji/boot-adb.sh` from that shell frees port 5037 (`/system/bin/adb kill-server`), sets `service.adb.root=1`, and toggles `sys.usb.config` to `rndis,mass_storage,bulk,acm,adb`, spawning `adbd --root_seclabel=u:r:su:s0`.
 3. **Why `sys_perf` persistence fails cold reboots (live finding):** Although `sys_perf_monitor` executes unquoted filenames matching `ktop.log.*` inside `/blackbox/system/sys_perf/{0..3}`, it rotates the active directory `mod 4` on every boot and clears the new active directory before scanning. Therefore, cold reboots require a host-side trigger (`tools/root/n3_auto_root.sh`), while `sys_perf` hooks survive session/daemon cycles.
 4. **Fw `01.00.1000` sanitization:** `dji_blackbox` added `bb_misc_path_char_whitelist_check` (`0x381f0`, 360 B), blocking shell metacharacters across all three export paths. `sys_perf_monitor` remained identical between `0900` and `1000`, and `/data` + `/blackbox` survive OTA updates.
+5. **Fw `01.00.1100` (reported on issue #1, not mapped here):** the `0x19/0x31` handler still answers (`e8` = "ran, grep found nothing", not "no handler"; `e0` would mean no handler), so the injection point survives, but the paths around it differ: `/data/dji/boot-adb.sh` is absent on the reporting unit and the id map is not the `0900` one (`0xbc` and `0x3c` both answer `zv300 gl Ver.02`, `0x1c` answers `WM150 GL`). Treat `1100` as a separate profile until a unit is mapped; the practical route reported so far is a downgrade to `0900`.
 
 ---
 
