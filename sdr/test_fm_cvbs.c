@@ -458,8 +458,113 @@ static int run_sweep(const char *csv_path)
     return 0;
 }
 
+/* Offline only: inject a level step before a model 12-bit converter. A second
+ * coherent lane sees the same step with 24 dB attenuation and 90° phase shift.
+ * Pick phase differences, not IQ words, so lane swaps don't add phase jumps. */
+static int16_t adc12(double x)
+{
+    return x >= 2047 ? 2047 : x <= -2048 ? -2048 : (int16_t)lrint(x);
+}
+
+static int run_transients(void)
+{
+    enum { FS = 15360000, BLOCK = 256 };
+    enum { CLEAN, SINGLE, NORMALIZED, DIVERSITY, SILENT, BOTH_CLIP };
+    static uint32_t ref[640 * 288];
+    static fm_cvbs_demod_t d, clean;
+    static const int durations[] = { 0, 200, 2000, 10000 };
+    static const char *names[] = { "single", "normalized", "diversity", "silent_backup", "both_clip" };
+    int failures = 0;
+    make_ref_image(ref);
+    for (int y = 240; y < 288; ++y)
+        memcpy(ref + 640*y, ref + 640*(y-240), 640*sizeof(*ref));
+    puts("standard,step_db,us,mode,primary_clips,selected_clips,backup_blocks,hsync_delta,affected_rows,psnr_db");
+    for (int pal = 0; pal <= 1; ++pal) {
+        int h = pal ? 288 : 240;
+        uint32_t n;
+        g_rng = 0x13572468u;
+        int16_t *iq = synthesize_fm_iq_std(ref, FS, 3, 30, 0, 4000000, 0, 1, 0, pal, &n);
+        int8_t *phase = malloc(n);
+        if (!iq || !phase) { free(iq); free(phase); return 1; }
+        /* Inject into the active region of the last field, after acquisition. */
+        uint32_t begin = n - (pal ? 307200u : 255768u) + FS / 250;
+        for (unsigned t = 0; t < sizeof(durations)/sizeof(*durations); ++t) {
+            uint32_t end = begin + (uint64_t)FS * durations[t] / 1000000u;
+            int single_rows = 0;
+            for (int mode = t ? SINGLE : CLEAN; mode <= BOTH_CLIP; ++mode) {
+                unsigned primary = 0, selected = 0, backup = 0;
+                int16_t prev[2][2] = {{0}};
+                for (uint32_t base = 0; base < n; base += BLOCK) {
+                    unsigned clips[2] = {0};
+                    unsigned active[2] = {0};
+                    int8_t ph[2][BLOCK];
+                    unsigned count = n - base < BLOCK ? n - base : BLOCK;
+                    for (unsigned k = 0; k < count; ++k) {
+                        uint32_t i = base + k;
+                        double gain = (i >= begin && i < end ? 31.6227766 : 1.0) / 12.0;
+                        double a = iq[2*i] * gain, b = iq[2*i+1] * gain;
+                        for (int lane = 0; lane < 2; ++lane) {
+                            double attenuation = mode == SILENT ? 0 : mode == BOTH_CLIP ? 1 : 1.0/16;
+                            int16_t x = adc12(lane ? -b * attenuation : a);
+                            int16_t y = adc12(lane ?  a * attenuation : b);
+                            active[lane] += abs(x) + abs(y) >= 16;
+                            clips[lane] += x == -2048 || x == 2047 || y == -2048 || y == 2047;
+                            if (mode == NORMALIZED && !lane && (x || y)) {
+                                double scale = 8192.0 / hypot(x,y);
+                                x = (int16_t)lrint(x * scale);
+                                y = (int16_t)lrint(y * scale);
+                            }
+                            ph[lane][k] = odji_fm_s8_phase(prev[lane][0], prev[lane][1], x, y);
+                            prev[lane][0] = x;
+                            prev[lane][1] = y;
+                        }
+                    }
+                    int pick = mode >= DIVERSITY && active[1] > count/2 && clips[0] > clips[1];
+                    primary += clips[0];
+                    selected += clips[pick];
+                    backup += pick;
+                    memcpy(phase + base, ph[pick], count);
+                }
+                fm_cvbs_init(&d, FS, 1);
+                fm_cvbs_set_std(&d, pal ? CVBS_STD_PAL : CVBS_STD_NTSC);
+                fm_cvbs_process_phase_i8(&d, phase, n);
+                if (mode == CLEAN) { clean = d; continue; }
+                int affected = 0;
+                for (int y = 0; y < h; ++y) {
+                    int sum = 0;
+                    for (int x = 20; x < 620; ++x) {
+                        int at = y*640+x;
+                        uint32_t a = d.fb[at], b = clean.fb[at];
+                        int dr = (int)((a >> 16) & 255) - (int)((b >> 16) & 255);
+                        int dg = (int)((a >> 8) & 255) - (int)((b >> 8) & 255);
+                        int db = (int)(a & 255) - (int)(b & 255);
+                        sum += abs(77*dr + 150*dg + 29*db);
+                    }
+                    if (sum > 600*8*256) ++affected;
+                }
+                double psnr = compute_luma_psnr_h(ref, d.fb, h);
+                printf("%s,%d,%d,%s,%u,%u,%u,%d,%d,%.2f\n", pal ? "PAL" : "NTSC",
+                       t ? 30 : 0, durations[t], names[mode-SINGLE], primary, selected,
+                       backup, (int)d.hsync_count-(int)clean.hsync_count, affected, psnr);
+                if (!t && (primary || backup || (mode != NORMALIZED && affected))) failures++;
+                if (mode == SINGLE) single_rows = affected;
+                if (mode == SILENT || mode == BOTH_CLIP) {
+                    if (backup || affected != single_rows || selected != primary) failures++;
+                }
+                if (t && mode == DIVERSITY && affected >= single_rows) failures++;
+                if (t && (!primary || (mode == DIVERSITY && (!backup || selected)))) failures++;
+                if (!isfinite(psnr) || (mode == DIVERSITY && psnr < 20)) failures++;
+            }
+        }
+        free(phase);
+        free(iq);
+    }
+    return failures != 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--transients")) return run_transients();
     const char *ppm_out = (argc > 1) ? argv[1] : NULL;
     const char *sweep_csv = getenv("ODJI_SWEEP_CSV");
     if (sweep_csv) return run_sweep(sweep_csv);
