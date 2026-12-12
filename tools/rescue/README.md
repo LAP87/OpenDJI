@@ -6,18 +6,22 @@ Host-side, stdlib-only (pyusb optional, only `detect` uses it).
 ```bash
 # 0) baseline + pre-flight (before any rw experiment)
 python3 tools/rescue/n3_rescue.py detect
-python3 tools/rescue/n3_rescue.py backup --out 2026-12-11-critical
+python3 tools/rescue/n3_rescue.py backup --all --snapshot-live \
+    --out ~/goggles-backup/n3-$(date +%Y%m%d)       # full 26-target kit
 python3 tools/rescue/n3_rescue.py rearm --yes      # needs root adb
-python3 tools/rescue/n3_rescue.py verify
+python3 tools/rescue/n3_rescue.py verify --against ~/goggles-backup/n3-...
 
 # cheat sheet
 python3 tools/rescue/n3_rescue.py matrix
 ```
 
+`backup --all --skip-mounted` takes the faster boot-critical kit (≈1.95 GiB)
+without the four rw-mounted data partitions.
+
 | Subcommand | Writes? | What it does |
 |---|---|---|
 | `detect` | no | USB enumeration + adb + DUML probes → state class + matched recipe |
-| `backup` | **no** (read-only streams) | wraps `tools/safe-restore/safe_restore.py backup` (critical set by default) |
+| `backup` | **no** (read-only streams) | wraps `tools/safe-restore/safe_restore.py backup`; `--all` = every GPT partition + boot0/boot1, `--skip-mounted` = stable boot-critical kit, `--snapshot-live` = best-effort rw data snapshots |
 | `rearm` | `/data/dji/*` + `/blackbox/system/sys_perf/*` only | push `assets/boot-adb.sh` + `assets/usb_adb.sh`, arm all 16 hook files (`--yes` required) |
 | `verify` | no | root adb, services, hook count, kill switch, backup freshness |
 | `slot show` | no | A/B slot env keys via on-device `unrd` (⚠️ CLI surface pending live confirmation) |

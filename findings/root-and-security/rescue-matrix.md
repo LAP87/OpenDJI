@@ -6,8 +6,10 @@
 live-verified on the bench G3 2026-12-11) · **Purpose:** make rw experiments safe — for
 every way a Goggles N3 (E3T `zv300`) can stop answering, "which ways in remain, and how do
 we restore?".
-**Tool:** [`tools/rescue/n3_rescue.py`](../../tools/rescue/n3_rescue.py)
-(`detect` / `backup` / `rearm` / `verify` / `slot show|switch` / `recovery` / `lk-logs` / `matrix`).
+**Tools:** [`tools/rescue/n3_rescue.py`](../../tools/rescue/n3_rescue.py)
+(`detect` / `backup` / `rearm` / `verify` / `slot show|switch` / `recovery` / `lk-logs` / `matrix`)
+and [`tools/safe-restore/safe_restore.py`](../../tools/safe-restore/safe_restore.py)
+(`backup --all` / `verify --complete` / `restore` / `rehearse` / `selftest`).
 
 **Iron rules (from the findings):**
 - `/dev/block/mmcblk0rpmb` is write-once — never written by any tool here.
@@ -26,12 +28,24 @@ we restore?".
 ## 0. Standing safety procedure (before ANY rw experiment)
 
 1. `python3 tools/rescue/n3_rescue.py detect` — record the healthy baseline.
-2. `python3 tools/rescue/n3_rescue.py backup --out <date>-critical` — boot0, boot1, env +
-   the factory/cali/meta/panic/scp/tos small partitions (read-only streams).
+2. `python3 tools/rescue/n3_rescue.py backup --all --snapshot-live --out <date>-full` —
+   every GPT partition (`gpt`, `env`, factory/cali/meta/panic/scp/tos, both A/B slots,
+   data) + `boot0`/`boot1`, read-only. `--skip-mounted` takes the faster boot-critical
+   kit (≈1.95 GiB) without the four rw-mounted data partitions. Live-verified 2026-12-12.
 3. `python3 tools/rescue/n3_rescue.py rearm --yes` — arm the boot hooks so a crash/reboot
    re-roots without host help; `verify` confirms.
 4. Only then run the experiment; keep the backup dir until the unit has rebooted cleanly
    twice.
+5. Re-check drift before relying on the kit: `safe_restore.py verify <dir> --complete --live`.
+   `vendor`/`vendor_2`/`cali`/`cali_raw1` are written at boot by `dji_sdrs_agent`'s
+   `sa_switch_multi_firmware` (rw remount → firmware re-link → NVRAM copy → ro remount);
+   the tool waits for write quiescence, but the live comparison is authoritative.
+6. Restores run through `dji_services`, not `su`: under enforcing SELinux `su:s0` is
+   denied block-device writes. `safe_restore.py restore ... --auto` probes and falls
+   back to the `dji_blackbox` `19/31` RCE (fw 0900), chunking the image through
+   `/data/local/tmp`; `--via-services` forces it. Live-verified on inactive `vendor`
+   (144 MiB) and `system` (624 MiB). On fw 1000+ `19/31` is closed — the `0x54/0x30`
+   md-upgrade sink is the replacement transport.
 
 ## 1. Entry surfaces (what is reachable, per state)
 
@@ -88,7 +102,10 @@ it has the `acm,adb` trigger (that is toolya's path) and the branch matters ther
 
 `python3 tools/rescue/n3_rescue.py verify --against <backup-dir>` — root adb, the three
 critical services, hook count, kill switch, backup freshness. `slot show` reads the full
-env slot state (live-verified). Partition-level certainty: `safe_restore.py verify <dir> --live`.
+env slot state (live-verified). Partition-level certainty:
+`safe_restore.py verify <dir> --complete --live` (all 26 targets) and a live write-path
+proof with `safe_restore.py rehearse <dir> --yes` (writes the exact `panic` bytes back and
+verifies the readback; no brick vector touched).
 
 ## 4. Pending
 
@@ -98,5 +115,8 @@ env slot state (live-verified). Partition-level certainty: `safe_restore.py veri
 - Mass-storage LUN: exact exported block node + FBE state (needs a live file-transfer session).
 - `/res/keys` identity (recovery L2 signer set) and the kernel-side `/dev/unrd` +
   `/dev/block/mirror/*` drivers (encrypted kernel).
-- Live-fire tests on the N3: `rearm --yes` (hook arming), `slot show` (N3's unrd path),
-  and the `0x54/0x30` md-upgrade trigger (host→event transport still unmapped).
+- Live restore of `boot0`/`boot1` (deliberately not exercised: the write path is proven on
+  `panic`, and the gate + `force_ro` handling is in place; restoring the active LK copy is
+  a last-resort operation).
+- The `0x54/0x30` md-upgrade trigger (host→event transport still unmapped;
+  `duss_event_shell` `msg_send` is the leading candidate).

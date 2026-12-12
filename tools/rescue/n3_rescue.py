@@ -295,11 +295,20 @@ def cmd_backup(args) -> int:
     outdir.mkdir(parents=True, exist_ok=True)
     sr = REPO / "tools" / "safe-restore" / "safe_restore.py"
     cmd = ["python3", str(sr), "backup", "--out", str(outdir)]
+    if args.all_parts:
+        cmd.append("--all")
     if args.full:
         cmd.append("--full")
     if args.with_data:
         cmd.append("--with-data")
-    rc, out, _err = run(cmd, timeout=1800)
+    if args.skip_mounted:
+        cmd.append("--skip-mounted")
+    if args.snapshot_live:
+        cmd.append("--snapshot-live")
+    if args.resume:
+        cmd.append("--resume")
+    # A full 7.4 GiB kit is ~15 min at the N3's ~10 MiB/s USB read rate.
+    rc, out, _err = run(cmd, timeout=7200)
     print(out)
     if rc == 0:
         man = outdir / "manifest.json"
@@ -578,6 +587,13 @@ def main() -> int:
     b.add_argument("--out", required=True)
     b.add_argument("--full", action="store_true")
     b.add_argument("--with-data", action="store_true")
+    b.add_argument("--all", dest="all_parts", action="store_true",
+                   help="every partition incl. gpt + boot0/boot1 + data")
+    b.add_argument("--skip-mounted", action="store_true",
+                   help="stable boot-critical kit (skips rw-mounted data)")
+    b.add_argument("--snapshot-live", action="store_true",
+                   help="best-effort single-read snapshots for rw data")
+    b.add_argument("--resume", action="store_true")
     r = sub.add_parser("rearm", help="re-arm boot hooks from root adb (--yes)")
     r.add_argument("--yes", action="store_true")
     v = sub.add_parser("verify", help="post-recovery health check")

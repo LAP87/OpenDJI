@@ -2,6 +2,27 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 3 SDR Parity & Public Cleanup)
 
+- **Recovery kit live-verified on N3 (`safe_restore.py` v2.0).** The shipped tool
+  could not actually run against the unit: toybox `dd` rejects `bs=4M` and has
+  `conv=` disabled, `adb exec-in` does not exist, and `adb exec-out` merges
+  stderr into stdout. v2.0 uses numeric `bs=1048576`, double-read confirmation,
+  streaming hashes (no multi-GiB RAM), `2>/dev/null` on reads, stdin writes via
+  `adb shell dd ... && sync` (no `/data` staging), `force_ro` handling for
+  `boot0`/`boot1`, a 180 s stall watchdog, and `--all` / `--complete` /
+  `--snapshot-live` / `rehearse`. A full 26-target kit (24 GPT partitions +
+  `boot0`/`boot1`, 7.3 GiB) was taken and `verify --complete --live` matched
+  22/22 non-snapshot partitions; the live write path was proven with `rehearse`
+  on `panic` and an inactive-slot `vendor` restore. The kit also exposed a real
+  drift: `dji_sdrs_agent` remounts `/vendor` rw at boot to switch the Sparrow2
+  multi-type firmware and copy NVRAM into `/cali`; a write-quiescence guard now
+  waits for the block counters to settle before a snapshot. Under enforcing
+  SELinux `su:s0` cannot open block devices, so restores use the
+  `dji_services` `19/31` RCE (`--auto` / `--via-services`) with unique chunked
+  staging and a completion marker; verified on inactive `vendor` (144 MiB) and
+  `system` (624 MiB). See
+  [`tools/safe-restore/README.md`](tools/safe-restore/README.md) and
+  [`findings/root-and-security/rescue-matrix.md`](findings/root-and-security/rescue-matrix.md).
+
 - **Depth-N host USB reads (`sdr/usb_bulk.c`).** The host used one blocking
   `USBDEVFS_BULK` per 64 KiB (25.5 MB/s, 2.45 ms per transfer). A new freestanding
   ordered pipeline posts K bulk-IN URBs of S bytes (`bench-async`, default

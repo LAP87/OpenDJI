@@ -22,7 +22,7 @@ Lean host-side utilities required for **ADB root**, **read-only status/recon**, 
 
 ### `tools/safe-restore/` — Partition Backup & BootROM Die Rescue
 - [`tools/safe-restore/README.md`](safe-restore/README.md) — 9 safety gates and brick recovery matrix.
-- `tools/safe-restore/safe_restore.py` — double-verified SHA-256 partition `backup`, `verify`, multi-gated `restore`, and offline `selftest`.
+- `tools/safe-restore/safe_restore.py` — double-verified SHA-256 partition `backup` (`--all` = 24 GPT partitions + boot0/boot1), `verify --complete`, multi-gated `restore`, live `rehearse` (write-path proof on `panic`), and offline `selftest`. Live-verified on N3 `fw 0900` 2026-12-12 (toybox `dd` needs numeric `bs`, no `conv=`; `su:s0` cannot open block devices under enforcing SELinux, so `restore --auto` uses the `dji_services` `19/31` RCE with chunked staging).
 - `tools/safe-restore/rescue_die.py` — automated BootROM (`gpio0` → `2ca3:0040`) → `brload` → LK (`18d1:d00d`) rescue confirmation for Sparrow2.
 
 ### `tools/rescue/` — Triage & Recovery for Bricked Units
