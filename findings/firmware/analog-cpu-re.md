@@ -218,7 +218,10 @@ forwards; the cache is dropped after a 10 s pause in the asking, on another
 recorder handle, on a failed call, outside analog, **and after 10 s of age** (our
 addition — with only the pause rule, 1 Hz polling refreshes the timer forever and a
 new O4 background clip would never be seen). Because it only replaces an answer,
-it touches no file and no graph state.
+it touches no file and no graph state. One property makes a kept answer tolerable
+at all: `bgRecTask` only asks while the background recorder is idle (state `1`); a
+recording takes the state-`3` branch and asks nothing, so a stale answer can only
+span the gap between recordings, never a recording.
 
 **Remaining candidates** from the old §7 list, still unmeasured: the liveview/stream
 graph with no consumer, `dji_wlm`/`dji_sdrs_agent` polling, `sys_perf_monitor`

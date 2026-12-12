@@ -43,7 +43,9 @@ The kept answer is dropped and the service asked again when:
 5. the real call fails (nothing is kept).
 
 Only the 8-byte head and the 256-byte path at `+0x54` are copied back; the rest
-of the caller's `media_rec_param` is untouched.
+of the caller's `media_rec_param` is untouched. DJI asks only while the background
+recorder is **idle** (`bgRecTask` takes the state-`3` branch and asks nothing while
+it records), so a kept answer can only span the gap between recordings.
 
 ## Load it
 
