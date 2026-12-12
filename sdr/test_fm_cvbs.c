@@ -23,6 +23,7 @@
 
 #include "fm_cvbs_demod.h"
 #include "fm_s8_ap.h"
+#include "rx_diversity.h"
 
 #define TWO_PI 6.28318530717958647692
 
@@ -466,6 +467,39 @@ static int16_t adc12(double x)
     return x >= 2047 ? 2047 : x <= -2048 ? -2048 : (int16_t)lrint(x);
 }
 
+/* Per-lane DC of a 2x2 frame, matching what the daemon removes before the
+ * demodulator so a lane switch cannot inject a DC step. */
+static void frame_dc(const int16_t *lanes, uint32_t n, int32_t dc[4])
+{
+    int64_t s[4] = {0, 0, 0, 0};
+    for (uint32_t k = 0; k < n; k++)
+        for (int w = 0; w < 4; w++)
+            s[w] += lanes[4u * k + (uint32_t)w];
+    for (int w = 0; w < 4; w++)
+        dc[w] = (int32_t)(s[w] / (int64_t)n);
+}
+
+static unsigned count_clips_i16(const int16_t *iq, uint32_t n)
+{
+    unsigned c = 0;
+    for (uint32_t k = 0; k < n; k++)
+        if (iq[2u * k] >= 2047 || iq[2u * k] <= -2048 ||
+            iq[2u * k + 1u] >= 2047 || iq[2u * k + 1u] <= -2048)
+            c++;
+    return c;
+}
+
+static unsigned count_lane_clips(const int16_t *lanes, uint32_t n, int lane)
+{
+    unsigned c = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        int16_t i = lanes[4u * k + 2u * (uint32_t)lane + 0u];
+        int16_t q = lanes[4u * k + 2u * (uint32_t)lane + 1u];
+        if (i >= 2047 || i <= -2048 || q >= 2047 || q <= -2048) c++;
+    }
+    return c;
+}
+
 static int run_transients(void)
 {
     enum { FS = 15360000, BLOCK = 256 };
@@ -673,10 +707,120 @@ static int run_timing(void)
     return failures != 0;
 }
 
+/* Offline measurement for the daemon-side selector.  The two lanes are built
+ * exactly as in run_transients(), but instead of selecting phase differences
+ * per block (the old experiment) the IQ words go through rx_diversity.c — the
+ * same state machine the daemon links — and the demodulator runs on the lane
+ * it selects.  The row-damage metric is the one from run_transients(). */
+static int run_diversity(void)
+{
+    enum { FS = 15360000, BLOCK = 256 };
+    enum { SINGLE, DIVERSITY };
+    static uint32_t ref[640 * 288];
+    static fm_cvbs_demod_t d, clean;
+    static const int durations[] = { 0, 200, 2000, 10000 };
+    static const char *names[] = { "single", "diversity" };
+    int failures = 0;
+
+    make_ref_image(ref);
+    for (int y = 240; y < 288; ++y)
+        memcpy(ref + 640*y, ref + 640*(y-240), 640*sizeof(*ref));
+    puts("standard,step_db,us,mode,primary_clips,selected_clips,backup_blocks,switches,hsync_delta,affected_rows,psnr_db");
+    for (int pal = 0; pal <= 1; ++pal) {
+        int h = pal ? 288 : 240;
+        uint32_t n;
+        g_rng = 0x13572468u;
+        int16_t *iq = synthesize_fm_iq_std(ref, FS, 3, 30, 0, 4000000, 0, 1, 0, pal, &n);
+        int16_t *lanes = malloc((size_t)n * 4u * sizeof(int16_t));
+        int16_t *sel = malloc((size_t)n * 2u * sizeof(int16_t));
+        int16_t *ref_iq = malloc((size_t)n * 2u * sizeof(int16_t));
+        if (!iq || !lanes || !sel || !ref_iq) {
+            free(iq); free(lanes); free(sel); free(ref_iq);
+            return 1;
+        }
+
+        /* Clean reference: the same 12-bit scaling with no overload. */
+        for (uint32_t i = 0; i < n; i++) {
+            ref_iq[2u * i]     = adc12(iq[2u * i]     / 12.0);
+            ref_iq[2u * i + 1] = adc12(iq[2u * i + 1] / 12.0);
+        }
+        fm_cvbs_init(&clean, FS, 1);
+        fm_cvbs_set_std(&clean, pal ? CVBS_STD_PAL : CVBS_STD_NTSC);
+        fm_cvbs_process_i16(&clean, ref_iq, n);
+
+        /* Inject into the active region of the last field, after acquisition. */
+        uint32_t begin = n - (pal ? 307200u : 255768u) + FS / 250;
+        for (unsigned t = 0; t < sizeof(durations)/sizeof(*durations); ++t) {
+            uint32_t end = begin + (uint64_t)FS * durations[t] / 1000000u;
+            int32_t dc[4];
+            for (uint32_t i = 0; i < n; i++) {
+                double gain = (i >= begin && i < end ? 31.6227766 : 1.0) / 12.0;
+                double a = iq[2u * i] * gain, b = iq[2u * i + 1u] * gain;
+                lanes[4u * i + 0u] = adc12(a);
+                lanes[4u * i + 1u] = adc12(b);
+                lanes[4u * i + 2u] = adc12(-b / 16.0);
+                lanes[4u * i + 3u] = adc12( a / 16.0);
+            }
+            frame_dc(lanes, n, dc);
+            for (int mode = SINGLE; mode <= DIVERSITY; ++mode) {
+                unsigned primary = count_lane_clips(lanes, n, 0);
+                unsigned selected, backup_blocks = 0;
+                uint64_t switches = 0;
+                if (mode == SINGLE) {
+                    odji_div_copy(lanes, n, 0, dc, sel);
+                } else {
+                    odji_div_cfg_t cfg;
+                    odji_div_state_t st;
+                    odji_div_cfg_default(&cfg);
+                    cfg.block_size        = BLOCK;
+                    cfg.clip_threshold    = 2047;   /* model 12-bit rail */
+                    cfg.silence_floor     = 4u;
+                    cfg.hysteresis_blocks = 2u;
+                    odji_div_init(&st, &cfg);
+                    (void)odji_div_process(&st, lanes, n, dc, sel);
+                    backup_blocks = (unsigned)st.blocks_lane[1];
+                    switches = st.switches;
+                }
+                selected = count_clips_i16(sel, n);
+
+                fm_cvbs_init(&d, FS, 1);
+                fm_cvbs_set_std(&d, pal ? CVBS_STD_PAL : CVBS_STD_NTSC);
+                fm_cvbs_process_i16(&d, sel, n);
+
+                int affected = 0;
+                for (int y = 0; y < h; ++y) {
+                    int sum = 0;
+                    for (int x = 20; x < 620; ++x) {
+                        int at = y*640+x;
+                        uint32_t a = d.fb[at], b = clean.fb[at];
+                        int dr = (int)((a >> 16) & 255) - (int)((b >> 16) & 255);
+                        int dg = (int)((a >> 8) & 255) - (int)((b >> 8) & 255);
+                        int db = (int)(a & 255) - (int)(b & 255);
+                        sum += abs(77*dr + 150*dg + 29*db);
+                    }
+                    if (sum > 600*8*256) ++affected;
+                }
+                double psnr = compute_luma_psnr_h(ref, d.fb, h);
+                printf("%s,%d,%d,%s,%u,%u,%u,%llu,%d,%d,%.2f\n",
+                       pal ? "PAL" : "NTSC", t ? 30 : 0, durations[t],
+                       names[mode], primary, selected, backup_blocks,
+                       (unsigned long long)switches,
+                       (int)d.hsync_count - (int)clean.hsync_count,
+                       affected, psnr);
+                if (!t && (primary || backup_blocks || affected || switches)) failures++;
+                if (!isfinite(psnr) || psnr < 20.0) failures++;
+            }
+        }
+        free(iq); free(lanes); free(sel); free(ref_iq);
+    }
+    return failures != 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--transients")) return run_transients();
     if (argc == 2 && !strcmp(argv[1], "--timing")) return run_timing();
+    if (argc == 2 && !strcmp(argv[1], "--diversity")) return run_diversity();
     const char *ppm_out = (argc > 1) ? argv[1] : NULL;
     const char *sweep_csv = getenv("ODJI_SWEEP_CSV");
     if (sweep_csv) return run_sweep(sweep_csv);
