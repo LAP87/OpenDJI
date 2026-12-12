@@ -1,0 +1,17 @@
+standard,step_db,us,mode,primary_clips,selected_clips,backup_blocks,switches,hsync_delta,affected_rows,psnr_db
+NTSC,0,0,single,0,0,0,0,0,0,25.08
+NTSC,0,0,diversity,0,0,0,0,0,0,25.08
+NTSC,30,200,single,3072,3072,0,0,0,3,24.96
+NTSC,30,200,diversity,3072,209,13,2,0,0,25.08
+NTSC,30,2000,single,30720,30720,0,0,0,31,23.98
+NTSC,30,2000,diversity,30720,209,121,2,0,0,25.08
+NTSC,30,10000,single,153600,153600,0,0,0,156,21.69
+NTSC,30,10000,diversity,153600,209,601,2,0,0,25.08
+PAL,0,0,single,0,0,0,0,0,0,24.84
+PAL,0,0,diversity,0,0,0,0,0,0,24.84
+PAL,30,200,single,3072,3072,0,0,0,3,24.75
+PAL,30,200,diversity,3072,256,12,2,0,0,24.83
+PAL,30,2000,single,30720,30720,0,0,0,31,24.01
+PAL,30,2000,diversity,30720,256,120,2,0,0,24.83
+PAL,30,10000,single,153600,153600,0,0,0,154,22.09
+PAL,30,10000,diversity,153600,256,600,2,0,0,24.83

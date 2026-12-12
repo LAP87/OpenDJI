@@ -94,7 +94,7 @@ if command -v clang >/dev/null 2>&1; then
         PROFILE_FLAG=""
         [ -n "${ODJI_PROFILE:-}" ] && PROFILE_FLAG="-DODJI_PROFILE"
         # -mtune=cortex-a55 schedules for the E3T A55 while keeping the A53 ISA.
-        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $PROFILE_FLAG $MATH_FLAG $LTO_FLAG $PGO_FLAG -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static $AARCH64_LD -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c
+        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $PROFILE_FLAG $MATH_FLAG $LTO_FLAG $PGO_FLAG -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static $AARCH64_LD -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c rx_diversity.c
         echo "Built s2_sdr_daemon ($(stat -c%s s2_sdr_daemon) bytes)"
     fi
     if [ -f fm_cvbs_demod.c ]; then
@@ -105,8 +105,10 @@ if command -v clang >/dev/null 2>&1; then
 fi
 
 if [ -f fm_cvbs_demod.c ] && [ -f test_fm_cvbs.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O3 $MATH_FLAG -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c test_fm_cvbs.c -lm -o "$BUILD_TMP"/test_fm_cvbs_build
+    gcc -O3 $MATH_FLAG -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c rx_diversity.c test_fm_cvbs.c -lm -o "$BUILD_TMP"/test_fm_cvbs_build
     "$BUILD_TMP"/test_fm_cvbs_build
+    "$BUILD_TMP"/test_fm_cvbs_build --transients
+    "$BUILD_TMP"/test_fm_cvbs_build --diversity
     rm -f "$BUILD_TMP"/test_fm_cvbs_build
 fi
 
@@ -114,6 +116,14 @@ if [ -f analog_routes.c ] && [ -f test_analog_routes.c ] && command -v gcc >/dev
     gcc -O2 -Wall -Wextra analog_routes.c test_analog_routes.c -o "$BUILD_TMP"/test_analog_routes_build
     "$BUILD_TMP"/test_analog_routes_build
     rm -f "$BUILD_TMP"/test_analog_routes_build
+fi
+
+# Clipping-aware antenna diversity: detector, selection rules, hysteresis and
+# the phase-continuity property the daemon relies on.
+if [ -f rx_diversity.c ] && [ -f test_rx_diversity.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra -I. rx_diversity.c test_rx_diversity.c -o "$BUILD_TMP"/test_rx_diversity_build
+    "$BUILD_TMP"/test_rx_diversity_build
+    rm -f "$BUILD_TMP"/test_rx_diversity_build
 fi
 
 if [ -f video_state.h ] && [ -f test_video_state.c ] && command -v gcc >/dev/null 2>&1; then
@@ -174,6 +184,18 @@ if [ -f fm_fe_m7.c ] && command -v arm-none-eabi-gcc >/dev/null 2>&1; then
     rm -f "$BUILD_TMP"/fm_fe_m7_sf.o "$BUILD_TMP"/fm_fe_m7_hf.o
 fi
 
+# The diversity selector must stay libgcc-free for a later Cortex-M7 build.
+if [ -f rx_diversity.c ] && command -v arm-none-eabi-gcc >/dev/null 2>&1; then
+    arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -Wall -Wextra -c rx_diversity.c -o "$BUILD_TMP"/rx_diversity_m7.o
+    if arm-none-eabi-nm -u "$BUILD_TMP"/rx_diversity_m7.o | grep -q .; then
+        echo "ERROR: rx_diversity.c pulls in a libgcc helper (the hook is -nostdlib)" >&2
+        arm-none-eabi-nm -u "$BUILD_TMP"/rx_diversity_m7.o
+        exit 1
+    fi
+    echo "Verified Cortex-M7 cross-compile of rx_diversity.c (libgcc-free, $(stat -c%s "$BUILD_TMP"/rx_diversity_m7.o) B)"
+    rm -f "$BUILD_TMP"/rx_diversity_m7.o
+fi
+
 # Circular DMA snapshot: two-segment read must be bit-identical to rotating.
 if [ -f iq_wrap.h ] && [ -f test_iq_wrap.c ] && command -v gcc >/dev/null 2>&1; then
     gcc -O3 -Wall -Wextra -I. test_iq_wrap.c -o "$BUILD_TMP"/test_iq_wrap_build
@@ -190,7 +212,7 @@ fi
 
 if [ -f analog_offline.c ] && command -v gcc >/dev/null 2>&1; then
     gcc -O2 -Wall -Wextra analog_offline.c fm_cvbs_demod.c analog_routes.c -lm -o "$BUILD_TMP"/analog_offline_build
-    gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c test_fm_cvbs.c -lm -o "$BUILD_TMP"/test_fm_cvbs_dump
+    gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c rx_diversity.c test_fm_cvbs.c -lm -o "$BUILD_TMP"/test_fm_cvbs_dump
     ODJI_DUMP_PHASE="$BUILD_TMP"/odji_phase.bin "$BUILD_TMP"/test_fm_cvbs_dump >/dev/null
     "$BUILD_TMP"/analog_offline_build ap8 "$BUILD_TMP"/odji_phase.bin "$BUILD_TMP"/odji_phase.ppm >/dev/null
     ODJI_DUMP_IQ16="$BUILD_TMP"/odji_iq16.bin "$BUILD_TMP"/test_fm_cvbs_dump >/dev/null

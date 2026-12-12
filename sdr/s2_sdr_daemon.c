@@ -34,6 +34,7 @@ typedef unsigned long      size_t;
 #include "fm_cvbs_demod.h"
 #include "analog_routes.h"
 #include "iq_wrap.h"
+#include "rx_diversity.h"
 #include "video_state.h"
 
 /* ---- Linux aarch64 syscall numbers ---- */
@@ -739,6 +740,15 @@ static u32             g_std_sel = 0u;
 static int             g_disc_mode = 0;
 static u32             g_last_hsync = 0u;
 
+/* Clipping-aware antenna diversity (set-diversity 0|1).  Off by default: the
+ * decode path is byte-identical to the pre-diversity build until the operator
+ * enables it.  Only the two-lane int16 routes can use it; see
+ * diversity_active(). */
+static u32             g_diversity = 0u;
+static int             g_div_inited = 0;
+static odji_div_state_t g_div;
+static int diversity_active(void);
+
 /* (Re)initialise the demod at a route's sample rate while preserving the
  * user's standard choice: fm_cvbs_init() resets force_std to AUTO. */
 static void demod_init(u32 rate)
@@ -1083,6 +1093,16 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "decim="); p = buf_u64(p, g_phase_decim); p = buf_str(p, "\n");
     p = buf_str(p, "bw="); p = buf_u64(p, g_bw_code); p = buf_str(p, "\n");
     p = buf_str(p, "window="); p = buf_u64(p, analog_iq_bytes()); p = buf_str(p, "\n");
+    /* Clipping-aware diversity.  `diversity` is the operator setting,
+     * `div_active` is whether the current route/antenna can use it, and
+     * `div_lane`/`div_switches`/`div_clips` are the selector's own evidence. */
+    p = buf_str(p, "diversity="); p = buf_u64(p, g_diversity); p = buf_str(p, "\n");
+    p = buf_str(p, "div_active="); p = buf_u64(p, diversity_active() ? 1u : 0u); p = buf_str(p, "\n");
+    p = buf_str(p, "div_lane="); p = buf_u64(p, (u64)g_div.lane); p = buf_str(p, "\n");
+    p = buf_str(p, "div_switches="); p = buf_u64(p, g_div.switches); p = buf_str(p, "\n");
+    p = buf_str(p, "div_blocks="); p = buf_u64(p, g_div.blocks); p = buf_str(p, "\n");
+    p = buf_str(p, "div_clips="); p = buf_u64(p, g_div.clips[0]); p = buf_str(p, ";");
+    p = buf_u64(p, g_div.clips[1]); p = buf_str(p, "\n");
     p = buf_str(p, "detected="); p = buf_str(p, g_demod.detected_std == CVBS_STD_PAL ? "pal" : "ntsc"); p = buf_str(p, "\n");
     /* Raw evidence behind `detected`: lines counted in the last complete field
      * (312 PAL / 262 NTSC) and the active height the decoder is rendering.
@@ -1519,6 +1539,56 @@ static void resolve_ant(void)
     }
 }
 
+/* Clipping-aware diversity only has two lanes to choose from on the int16
+ * capture routes.  host8/ap8/raw stream one chain after the dump engine has
+ * already picked a word, so there is nothing to select there.  COMBINE keeps
+ * its phase-aligned sum; the selector would replace it rather than improve it.
+ * MIMO and DIV both capture a pair and both currently demodulate lane 0. */
+static int diversity_active(void)
+{
+    odji_ant_role_t role;
+    if (!g_diversity) return 0;
+    if (g_route != ODJI_ROUTE_HOST_I16 && g_route != ODJI_ROUTE_HOST_I16_RAW)
+        return 0;
+    role = odji_ant_role_for(g_ant_mode);
+    return role == ODJI_ANT_ROLE_MIMO || role == ODJI_ANT_ROLE_DIV;
+}
+
+/* Copy the selected lane of a (possibly wrapped) 2x2 int16 capture into the
+ * linear demod buffer.  The decision itself lives in rx_diversity.c so the
+ * host test drives exactly the same state machine. */
+static void diversity_copy(const u8 *raw, u32 nbytes, u32 wrap_off, u32 npairs,
+                           int16_t *out)
+{
+    static s16 blk[ODJI_DIV_MAX_BLOCK * 4];
+    s64 s0i = 0, s0q = 0, s1i = 0, s1q = 0;
+    u32 base = 0;
+
+    for (u32 k = 0; k < npairs; k++) {
+        s0i += iq_s16_at(raw, nbytes, wrap_off, k, 0u);
+        s0q += iq_s16_at(raw, nbytes, wrap_off, k, 1u);
+        s1i += iq_s16_at(raw, nbytes, wrap_off, k, 2u);
+        s1q += iq_s16_at(raw, nbytes, wrap_off, k, 3u);
+    }
+    /* Per-lane DC removed before the copy: a switch must not inject a step. */
+    int32_t dc[4] = {
+        (int32_t)(s0i / (s64)npairs), (int32_t)(s0q / (s64)npairs),
+        (int32_t)(s1i / (s64)npairs), (int32_t)(s1q / (s64)npairs)
+    };
+    while (base < npairs) {
+        u32 n = npairs - base;
+        int lane;
+        if (n > g_div.cfg.block_size) n = g_div.cfg.block_size;
+        for (u32 k = 0; k < n; k++) {
+            for (u32 w = 0; w < 4u; w++)
+                blk[4u * k + w] = iq_s16_at(raw, nbytes, wrap_off, base + k, w);
+        }
+        lane = odji_div_block(&g_div, blk, n);
+        odji_div_copy(blk, n, lane, dc, out + 2u * base);
+        base += n;
+    }
+}
+
 static s32 phase_rms_to_dbm(u32 rms_x10)
 {
     s32 dbm = -112 + approx_20log10(rms_x10 + 1u) - 10;
@@ -1590,7 +1660,8 @@ static s32 process_phase_frame(const u8 *raw, u32 nbytes, u32 *out_hsync, int *o
 
 /* ---- Process live I/Q buffer: FFT + Waterfall + FM Discriminator + FM-CVBS Video + RSSI ---- */
 static s32 process_iq_frame(const u8 *raw, u32 nbytes, int pair_capture, int force_chain,
-                            int combine, u32 wrap_off, u32 *out_hsync, int *out_cvbs_ok)
+                            int combine, int diversity, u32 wrap_off,
+                            u32 *out_hsync, int *out_cvbs_ok)
 {
     u32 npairs = nbytes / 8u;
     if (npairs < 512u) {
@@ -1655,6 +1726,9 @@ static s32 process_iq_frame(const u8 *raw, u32 nbytes, int pair_capture, int for
             int sign = odji_combine_sign((const int16_t *)raw,
                                          npairs > 8192u ? 8192u : npairs, &dot);
             odji_combine_i16((const int16_t *)raw, npairs, sign, g_demod_iq);
+        } else if (diversity && pair_capture) {
+            if (!g_div_inited) { odji_div_init(&g_div, NULL); g_div_inited = 1; }
+            diversity_copy(raw, nbytes, wrap_off, npairs, g_demod_iq);
         } else {
             s64 full_si = 0, full_sq = 0;
             for (u32 k = 0; k < seg0_pairs; k++) {
@@ -1960,6 +2034,9 @@ int c_main(int argc, char **argv)
         } else if (streq(argv[i], "--decim") && i + 1 < argc) {
             g_phase_decim = parse_dec(argv[++i]) ? 1u : 0u;
             if (g_phase_decim) g_bw_code = 4u;
+        } else if (streq(argv[i], "--diversity") && i + 1 < argc) {
+            g_diversity = parse_dec(argv[++i]) ? 1u : 0u;
+            g_div_inited = 0;
         } else if (streq(argv[i], "--bw") && i + 1 < argc) {
             u32 v = (u32)parse_dec(argv[++i]);
             if (v == 3u || v == 4u) { g_bw_code = v; if (v == 3u) g_phase_decim = 0; }
@@ -1980,7 +2057,7 @@ int c_main(int argc, char **argv)
         } else if (streq(argv[i], "--help") || streq(argv[i], "-h")) {
             out_str("Usage: s2_sdr_daemon [--daemon | --scan-once [common|all] | --analog <MHz> [--frames N] [--ppm file]]\n"
                     "       [--route host16|host8|ap8|raw] [--ant auto|ant2|ant3|rx0|rx1|mimo|div] [--target n3|g3]\n"
-                    "       [--std auto|ntsc|pal] [--decim 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>] [--canvas-shm]\n");
+                    "       [--std auto|ntsc|pal] [--decim 0|1] [--diversity 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>] [--canvas-shm]\n");
             return 0;
         }
     }
@@ -2017,7 +2094,7 @@ int c_main(int argc, char **argv)
         int cvbs_ok = 0;
         if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, 0x0003c000u, 0x0cu, 0xffffu,
                    &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) == 0) {
-            bdb = process_iq_frame(g_iq_buf, rsp.len, 1, -1, 0,
+            bdb = process_iq_frame(g_iq_buf, rsp.len, 1, -1, 0, 0,
                                      iq_wrap_offset(rsp.status, rsp.len), &hsync, &cvbs_ok);
             g_last_hsync = hsync; g_last_cvbs = (u32)cvbs_ok;
         }
@@ -2054,7 +2131,7 @@ int c_main(int argc, char **argv)
                     if (comb) unroll_iq_buf(rsp.len, rsp.status);
                     else wrap_off = iq_wrap_offset(rsp.status, rsp.len);
                     f_dbm = process_iq_frame(g_iq_buf, rsp.len, pair, force, comb,
-                                             wrap_off, &hsync, &cvbs_ok);
+                                             diversity_active(), wrap_off, &hsync, &cvbs_ok);
                     if (f_dbm > -75) break;
                 }
                 sleep_ms(35);
@@ -2224,6 +2301,7 @@ int c_main(int argc, char **argv)
                             if (am < ODJI_ANT_COUNT) {
                                 g_ant_mode = am;
                                 g_demod_inited = 0;
+                                g_div_inited = 0;
                                 resolve_ant();
                                 if (am == ODJI_ANT_AUTO && cur_mode == 1) {
                                     u32 aw = 0u, ar = 0u;
@@ -2247,6 +2325,7 @@ int c_main(int argc, char **argv)
                             if (rr < ODJI_ROUTE_COUNT) {
                                 g_route = rr;
                                 g_demod_inited = 0;
+                                g_div_inited = 0;
                                 g_video_sticky = 0;
                                 g_video_live = 0;
                                 write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
@@ -2286,6 +2365,17 @@ int c_main(int argc, char **argv)
                             g_demod_inited = 0;   /* re-init at the new rate */
                             g_video_sticky = 0;
                             g_video_live = 0;
+                            write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
+                                                (u32)((now_us() - t_start) / 1000000ULL));
+                        } else if (starts_with(line, "set-diversity ")) {
+                            /* 0 = off (byte-identical decode path), 1 = clipping-
+                             * aware per-block lane selection.  Only the two-lane
+                             * host16/host16raw routes with MIMO/DIV use it. */
+                            const char *a = line + 14;
+                            while (*a == ' ') a++;
+                            g_diversity = (*a >= '0' && *a <= '9' && parse_dec(a) != 0u) ? 1u : 0u;
+                            odji_div_init(&g_div, NULL);
+                            g_div_inited = 1;
                             write_analog_status(cur_mode && cur_dbm > -80, cur_dbm, frames,
                                                 (u32)((now_us() - t_start) / 1000000ULL));
                         } else if (starts_with(line, "set-window ")) {
@@ -2479,7 +2569,7 @@ int c_main(int argc, char **argv)
                         wrap_off = iq_wrap_offset(rsp.status, rsp.len);
                     }
                     cur_dbm = process_iq_frame(g_iq_buf, rsp.len, ant_pair, force, ant_comb,
-                                               wrap_off, &hsync, &cvbs_ok);
+                                               diversity_active(), wrap_off, &hsync, &cvbs_ok);
                     ok = 1;
                 }
             } else if (g_route == ODJI_ROUTE_HOST_I16_RAW) {
@@ -2487,7 +2577,7 @@ int c_main(int argc, char **argv)
                 if (s2_cmd(fd, CMD_IQ_STREAM_RAW, analog_iq_bytes(), g_ant_mask, 0u, 1u,
                            &rsp, g_iq_buf, sizeof(g_iq_buf), 6000) == 0) {
                     cur_dbm = process_iq_frame(g_iq_buf, rsp.len, ant_pair, force,
-                                               ant_comb, 0u, &hsync, &cvbs_ok);
+                                               ant_comb, diversity_active(), 0u, &hsync, &cvbs_ok);
                     ok = 1;
                 }
             } else if (g_route == ODJI_ROUTE_HOST_I8) {

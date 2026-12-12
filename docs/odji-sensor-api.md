@@ -49,6 +49,12 @@ clients so new fields can be added without a version bump.
 | `ant_scan` | list | last AUTO scan, `0xMASK:rms;0xMASK:rms;…` |
 | `ant_survey_n` | int | rows in the last survey |
 | `ant_survey_best` | `0xMASK:rms` | strongest row in the last survey |
+| `diversity` | 0/1 | operator setting (`set-diversity`) |
+| `div_active` | 0/1 | 1 when the configured route/antenna can use the selector |
+| `div_lane` | 0/1 | lane currently selected |
+| `div_switches` | int | lane changes since the setting was enabled |
+| `div_blocks` | int | decision blocks processed |
+| `div_clips` | `n;n` | cumulative clipped samples in lane 0;lane 1 |
 | `hsync` | 0..100 | H-sync lock score |
 | `cvbs` | 0/1 | decoded video present |
 | `video_sticky` | 0/1 | video has locked and is held across transient unlocks |
@@ -89,6 +95,7 @@ Append one command per line.  The daemon processes new lines on its next loop.
 | `set-mode digital` | — | restore stock digital mode |
 | `set-route` | `host16`, `host16raw`, `host8`, `ap8`, `raw` | select demod route |
 | `set-antenna` | mode name or raw mask | select chains/role |
+| `set-diversity` | `0` or `1` | off (default) / clipping-aware per-block lane selection on `host16`/`host16raw` with `mimo*` or `div*` |
 | `search` | `common` or `all` | 47/67-channel scan |
 | `ant-scan` | — | probe single chains, update AUTO |
 | `ant-survey` | — | probe every single + every pair, write CSV |
