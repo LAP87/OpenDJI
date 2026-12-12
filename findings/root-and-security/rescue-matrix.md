@@ -118,5 +118,7 @@ verifies the readback; no brick vector touched).
 - Live restore of `boot0`/`boot1` (deliberately not exercised: the write path is proven on
   `panic`, and the gate + `force_ro` handling is in place; restoring the active LK copy is
   a last-resort operation).
-- The `0x54/0x30` md-upgrade trigger (host→event transport still unmapped;
-  `duss_event_shell` `msg_send` is the leading candidate).
+- The `0x54/0x30` md-upgrade trigger: the sink is registered on fw 0900, but the event is
+  self-host (`0x1c01`); `duss_event_shell msg_send` cannot route to it (`-1007`/`e0`) and a
+  raw DUML set answers `e0`. Needs `duss_event_send_self` or a loopback route. The
+  `sys_perf` hooks remain the working perma-root.

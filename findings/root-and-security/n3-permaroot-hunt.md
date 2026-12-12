@@ -6,7 +6,9 @@
 root-exec sinks (`dji_agent` temp.zip, `dji_blackbox` log_export) complete the picture.
 Full static sweep of `dji_sys`, `dji_agent`, `dji_blackbox`, `dji_config_store`,
 `dji_upgrade`, `dji_hms`, `dji_amt`, `dji_sdrs_agent` (fw 1000 decomp, cross-checked against
-the 9-version function index); live-verification is still pending.
+the 9-version function index). Live registration + host-transport test on fw 0900
+(2026-12-12): the `0x54/0x30` sink is registered, but the event is self-host and the
+`duss_event_shell` cannot route to it — see §7.
 
 ---
 
@@ -99,9 +101,8 @@ registers the SWARM file-transfer handlers (`0x54/0x10..12`) that fill
 expected payload: it reads `/blackbox/dji_file_trans/trans_file/up_fw/ota.zip` (a `upgrade`
 subfolder image) — i.e. this SWARM upgrade family is the mechanism behind the
 `dji_file_trans` file-transfer upgrade sessions. The exact host↔event transport for set
-`0x54` (direct DUML set on the `0x1c01` system service vs. an mb-published request from
-`dji_upgrade`/the FC) is not yet mapped — that is the one open question before the trigger
-can be sent from a bench session.
+`0x54` is self-host on the `0x1c01` system service; the event shell cannot route to it
+(see §7). It is not a direct DUML set: `0x54/0x30` over DUML answers `e0`.
 
 ## 6. Negative results (no perma-root in these paths)
 
@@ -131,11 +132,24 @@ can be sent from a bench session.
 - No init service on N3 execs anything from `/data`, `/blackbox`, `/cache` or `/sdcard`
   (§4 of `bootchain-ab-and-recovery.md` remains the only mount surface).
 
-## 7. Open / not verified
+## 7. Live host-transport result (2026-12-12, N3 fw 0900)
 
-- Whether the SWARM `0x54/0x30` request is accepted from an unauthenticated DUML peer
-  (the goggles are already at `u:r:dji_services:s0` from the `19/31` chain, so the
-  practical requirement is only a USB session, not prior root).
+- **The sink is registered.** Disassembly of the live `dji_sys` shows
+  `duss_event_register_dynamic_command(client, 0x54, 0x30, handler)` in
+  `sys_platform_e1e_wm280_post_init` (`0x116480`; `mov w1,#0x54`, `mov w2,#0x30`).
+- **`duss_event_shell msg_send` is the event path** (`libduml_frwk.so` `0x1a850c` calls
+  `duss_event_send`), but `0x1c01` is the **local** `dji_sys` host and is absent from the
+  MB route table. From the `0x3c` shell (self) → `-1007`; from `0xbc`/`0x8e` with
+  `target_machine=0x900` → `-1007`; with `target_machine=0x0` → `e0`; raw DUML
+  `0x54/0x30` → `e0`. No `SWARM:` log and no `md_upgrade` execution.
+- **Missing primitive:** `duss_event_send_self` (present in `libduml_frwk.so`) or a
+  loopback route for `0x1c01`; neither is exposed by `duss_event_shell`. `duss_shell`
+  from `su:s0` is blocked by the same `/tmp` flock + rmlsync attr as on G3.
+- **Consequence:** the `sys_perf` hooks remain the working cold-boot perma-root; the
+  md-upgrade sink needs a local `duss_event_send_self` helper or an MB loopback route.
+
+## 8. Open / not verified
+
 - Whether `/blackbox/system/md_upgrade.zip` is validated anywhere else in `dji_sys` (the
   static sweep found no other reference to the path or to `md_upgrade/upgrade_script.sh`).
 - `agent_internal_script_upgrade`'s zip is written from a received session buffer — the
