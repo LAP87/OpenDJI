@@ -1037,7 +1037,9 @@ static u32 g_search_hold = 0u, g_gain_db = 0u, g_slow_dc = 0u;
 /* ---- Write atomic /data/local/tmp/odji/analog.status ---- */
 static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_s)
 {
-    char buf[1536], *p = buf;
+    /* 41 status lines; the buffer had no bounds guard, so leave headroom for the
+     * fields that get added over time (dump_cfg was the one that prompted this). */
+    char buf[2048], *p = buf;
     s32 tc = read_soc_temp_c();
     p = buf_str(p, "link=");      p = buf_u64(p, (u64)(link ? 1 : 0)); p = buf_str(p, "\n");
     p = buf_str(p, "armed=0\n");

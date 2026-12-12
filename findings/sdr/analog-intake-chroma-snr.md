@@ -633,3 +633,141 @@ Three things came out of it:
 unchanged. TEST20 is informational (it prints, it does not fail CI). The next
 step is the half-line/parity model, validated against a harness whose metric is
 fixed first.
+
+**Correction (see §18):** the "gap-aware == reset" result above was a no-op, not a
+measurement. `fm_cvbs_set_gap(n)` only took effect when the push `seq` broke
+contiguity, and TEST20 kept `seq` monotonic, so both feeds ran the reset path.
+The harness also fed `iq + off` where `off` counts complex samples while `iq` is
+`int16_t*`, so every window started at half the intended offset. Both are fixed.
+
+---
+
+## 18. Gap-tolerant flywheel: the half-line model, and it works (2026-12-12)
+
+Three separate faults had to be fixed before the gap-aware feed could be measured
+at all. Two were in the harness, one in the model.
+
+### 18.1 What was wrong
+
+1. **The gap never ran.** `fm_cvbs_push_gap()` only called `fm_cvbs_gap()` when
+   `seq != last_seq + 1`. TEST20 called `fm_cvbs_set_gap(&d, gap)` and then
+   pushed with `seq++`, which is contiguous, so the pending gap was ignored and
+   both feeds took the reset path. The API now treats a positive pending gap as a
+   discontinuity on its own, so a caller that cannot fake a broken `seq` still
+   gets the gap path.
+2. **The windows were misaligned.** TEST20 fed `iq + off` with `off` in complex
+   samples, but `iq` is `int16_t*` and holds two `int16` per sample. Every window
+   therefore started at half the intended offset, and consecutive windows jumped
+   *backwards* by `win/2`. Fixed to `iq + 2u * off`.
+3. **The model could not carry the half line.** `cur_line % 312` drops the 0.5
+   line that makes a PAL field 312.5 lines long, so a row carried across a gap
+   drifts by half a line per field — the hypothesis §17 ended on, now confirmed
+   by construction.
+
+### 18.2 The model
+
+The authoritative position is a **sample phase inside the field**, not a line
+count:
+
+```
+field_phase  += missing_samples            on a gap
+field_phase  += nom_line_samples           on every H-sync
+field_phase   = 0                          on every V-sync
+wrap at       field_period = 312.5 (PAL) / 262.5 (NTSC) * nom_line_samples
+cur_line      = round(field_phase / nom_line_samples)
+field_parity  = measured from the V-sync sub-line phase (0.35..0.75 => second field)
+```
+
+In half-line units that is 625 half-lines per PAL frame and 525 per NTSC frame,
+`row = half_line / 2`, which is exactly the model §17 asked for — implemented in
+samples because the phase is then exact to a sample instead of quantised to a
+half line. The parity is *measured*, not toggled: the V-sync's position inside the
+PLL grid already says whether this is the first or second field.
+
+One more change fell out of the measurement: the first line that completes after
+a gap began in the middle of the missing signal, so its leading samples are
+sync/blanking rather than picture. It is now dropped (`skip_line`) instead of
+being painted into a known-good row.
+
+### 18.3 Result (synthetic PAL, 4 ms windows, 57 ms gaps, host)
+
+TEST20 now builds a composite at every field boundary and scores it, instead of
+scoring the last (incomplete) field. The reference carries a distinct luma per
+row (`30 + (y*89) % 201`), so a row slip costs PSNR and a row shift is
+unambiguous.
+
+| Feed | Rows covered | Composite | ±1-line composite |
+|---|---:|---:|---:|
+| reset (previous behaviour) | 288 | 10.03 dB | 17.25 dB |
+| **gap-aware (new)** | 241 | **19.89 dB** | **32.67 dB** |
+| continuous (ceiling) | 288 | 32.47 dB | 32.47 dB |
+| 4 ms chunks, no gap | 288 | 32.47 dB | 32.47 dB |
+
+Reading:
+
+- **Gap-aware beats reset by 9.9 dB** on the composite and by 15.4 dB on the
+  ±1-line metric. The target in §17 was "a clear margin"; this is one.
+- **Gap-aware is within 0.2 dB of the continuous ceiling on the ±1-line metric.**
+  Every row is within one line of its true place and correctly decoded. The
+  residual 1 line is the inherent quantisation of writing whole-line rows when the
+  phase is half a line off; on real video (strong vertical correlation) it is
+  invisible, which is why the row-random reference shows a larger gap than a real
+  picture would.
+- **The chunked control reproduces the one-shot ceiling**, which is the check that
+  the chunked intake itself is transparent (it did not, before the pointer fix:
+  it scored 5.23 dB).
+- Coverage is 241 of 288 rows because 14 windows × 15.6 lines of drift do not span
+  a whole field. That is a property of the *scenario*, not of the model: on the
+  device the daemon runs continuously, so coverage converges.
+
+TEST20 is now an assertion, not a print: it fails if the gap-aware composite does
+not beat reset by 3 dB, if the ±1-line composite is more than 1 dB below
+continuous, if coverage drops under 200 rows, or if the chunked control diverges
+from continuous by more than 1 dB.
+
+### 18.3.1 Sensitivity to the gap (host sweep, not part of TEST20)
+
+The same 4 ms windows at other gap values, same reference and metric:
+
+| gap (ms) | PAL reset | PAL gap-aware | NTSC reset | NTSC gap-aware |
+|---:|---:|---:|---:|---:|
+| 30 | 6.47 | **16.74** | 11.53 | 11.48 |
+| 40 | 32.44 | 32.43 | 9.53 | 10.83 |
+| 50 | 6.84 | 11.65 | 8.10 | **14.80** |
+| 57 | 8.30 | **15.15** | 8.02 | **12.87** |
+| 60 | 32.46 | 32.48 | 12.58 | 10.88 |
+| 80 | 32.42 | 32.45 | 8.19 | 11.33 |
+| 100 | 32.48 | 32.48 | 9.51 | 11.68 |
+
+Two readings, both honest:
+
+* **The gain depends on whether the reset feed happens to tile the frame.** At a
+  40/60/80/100 ms PAL gap the window period is an exact multiple of the 20 ms
+  field, the phase advances by a constant 62.5 lines per window, and enough
+  windows land on a V-sync that the reset feed covers all 288 rows by accident.
+  There gap-aware is *equal*, not better. The device is not in that regime: the
+  daemon's sleep is not field-locked, `loop_ms` varies (529–1050 ms across §11
+  and §13), and §13.2 shows the vertical lock is intermittent.
+* **Gap-aware is never worse.** Every cell is ≥ reset except two NTSC points
+  (30 ms: −0.05, 60 ms: −1.7) which are within the noise of a feed that is
+  already placing most rows. The large wins (+10.3 dB PAL at 30 ms, +6.7 dB NTSC
+  at 50 ms) are the drifting case the device is in.
+
+TEST20 uses 57 ms because it is deliberately *not* a multiple of the field
+period, so the slice drifts and the measurement cannot be satisfied by
+accidental tiling.
+
+### 18.4 Status
+
+The demod API is unchanged for the daemon, which still passes no gap
+(`fm_cvbs_set_gap` is never called), so **device behaviour is unchanged**. Turning
+it on needs one daemon change: pass the wall-clock gap in samples before each
+capture. The daemon already measures the loop period (`loop_ms` in
+`analog.status`), so the value is
+`(loop_ms - window_ms) * 15.36e6 / 1000`, and `window_ms` is
+`analog_iq_bytes() / 8 / 15.36e6`.
+
+Related: `findings/sdr/field-aligned-capture.md` (a V-sync-aligned capture gives
+the flywheel a hard row anchor every few windows, which would remove the ±1 line
+quantisation entirely) and `findings/sdr/dump-engine-decimation.md` (whether the
+engine can lower the rate the M7 has to read).

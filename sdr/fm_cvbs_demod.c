@@ -290,6 +290,7 @@ void fm_cvbs_reset_line(fm_cvbs_demod_t *d)
     d->stage_n       = 0;
     d->stage_lost    = 0;
     d->line_unplaced = 1;
+    d->skip_line     = 0;
     d->resync        = 1;
     d->in_sync       = 0;
     d->sync_run      = 0;
@@ -959,6 +960,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
                 d->field_parity = d->resync;
             }
             d->field_phase = 0.0f;
+            d->skip_line   = 0;   /* a new field starts clean */
         }
     } else {
         d->sync_int -= 2.0f;
