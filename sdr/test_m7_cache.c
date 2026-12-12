@@ -10,10 +10,14 @@
  *   T2  clean-then-disable writes a dirty frame buffer back
  *   T3  an access outside the window is never cached
  *   T4  the target/window gate refuses the shipped ring and accepts the quiet window
- *   T5  a cacheable stock region that overlaps the window makes m7c_on refuse
+ *   T5  a cacheable stock region overlapping the window refuses (M7C_ERR_OVERLAP), and
+ *       a cacheable region elsewhere still refuses (M7C_ERR_STOCK_CACHEABLE)
  *   T6  a DMA write is invisible until an invalidate (why the per-frame invalidate exists)
  *   T7  the cacheable window outranks the non-cacheable SHARERAM region (R13 > R12)
  *   T8  m7c_off leaves CCR.DC clear, RASR[13] = 0 and RNR back at 12
+ *   T9  the mapped window is exactly [0x73340000, 0x733c0000): first and last byte
+ *       cacheable, the bytes either side not
+ *   T10 the ring + frame buffer arithmetic that the hook's compile-time checks enforce
  *
  * It cannot prove anything about the real core: no timing, no AXI behaviour, no
  * interaction with the radio's own tasks, and no guarantee that the modelled MPU
@@ -277,12 +281,15 @@ static const struct m7_cache_hw hw = { hw_wr, hw_rd, hw_barrier, hw_irq_off, hw_
 
 /* ---- fixture ------------------------------------------------------------- */
 
-#define QUIET_BASE 0x73340000u
-#define QUIET_LEN  0x00080000u
+#define QUIET_BASE M7C_QUIET_BASE
+#define QUIET_LEN  M7C_QUIET_LEN
 #define RING_BASE  0x731d8000u
 #define RING_LEN   0x001e0000u
-#define FB_ADDR    (QUIET_BASE + 0x78000u)     /* frame buffer inside the window */
-#define OUT_ADDR   0x73100000u                 /* uncached .bss stand-in */
+#define SUBFRAME   M7C_SUBFRAME
+#define RING_BYTES (4u * SUBFRAME)              /* 4 subframes = 0x78000 */
+#define FB_ADDR    (QUIET_BASE + RING_BYTES)    /* 0x733b8000, frame buffer */
+#define FB_LEN     (QUIET_LEN - RING_BYTES)     /* 0x8000 = 32 KiB */
+#define OUT_ADDR   0x73100000u                  /* uncached .bss stand-in */
 
 static void reset(void)
 {
@@ -379,6 +386,8 @@ static void t4_target_gate(void)
           "stock I/Q block A must be refused");
     CHECK(m7c_range_ok(M7C_TARGET_N3_0900, 0x733c0000u, 0x00040000u) == M7C_ERR_RANGE,
           "CP window at 0x733c0000 must be refused");
+    CHECK(m7c_range_ok(M7C_TARGET_N3_0900, QUIET_BASE - 0x40000u, QUIET_LEN) == M7C_ERR_RANGE,
+          "a window starting one 256 KiB below the quiet base must be refused");
     CHECK(m7c_range_ok(M7C_TARGET_G3_1400, QUIET_BASE, QUIET_LEN) == M7C_ERR_RANGE,
           "G3 1400 must be refused (no plaintext image, no evidence)");
     CHECK(m7c_range_ok(M7C_TARGET_G3_1600, QUIET_BASE, QUIET_LEN) == M7C_ERR_RANGE,
@@ -405,16 +414,33 @@ static void t4_target_gate(void)
 
 static void t5_stock_cacheable_interlock(void)
 {
-    printf("T5 a cacheable stock region anywhere refuses the switch\n");
+    printf("T5 cacheable stock regions: overlap refuses specifically, elsewhere refuses too\n");
+    /* A cacheable region that covers the window: that is the memory stock's own DMA
+     * writes, so it must be named and refused before anything is mapped. */
     reset();
     m.mpu[5].base = 0x73200000u;               /* covers 0x73200000..0x733fffff */
     m.mpu[5].size = 0x00200000u;
     m.mpu[5].rasr = m7c_rasr(0x00200000u, 0u);  /* stock left it write-back cacheable */
-    CHECK(m7c_stock_cacheable(&hw) == 6, "expected region 5 (5+1), got %d", m7c_stock_cacheable(&hw));
+    CHECK(m7c_overlap_cacheable(&hw, QUIET_BASE, QUIET_LEN) == 6,
+          "expected region 5 (5+1), got %d", m7c_overlap_cacheable(&hw, QUIET_BASE, QUIET_LEN));
     int rc = m7c_on(&hw, M7C_TARGET_N3_0900, QUIET_BASE, QUIET_LEN);
-    CHECK(rc == M7C_ERR_STOCK_CACHEABLE, "expected M7C_ERR_STOCK_CACHEABLE, got %d", rc);
+    CHECK(rc == M7C_ERR_OVERLAP, "expected M7C_ERR_OVERLAP, got %d", rc);
     CHECK((m.ccr & M7C_CCR_DC) == 0u, "CCR.DC set despite refusal");
     CHECK((m.mpu[13].rasr & M7C_RASR_EN) == 0u, "region 13 mapped despite refusal");
+
+    /* The window's last byte is 0x733bffff, so a cacheable region that ends exactly at
+     * 0x73340000 does not overlap and must not be reported by the overlap interlock. */
+    reset();
+    m.mpu[7].base = 0x73300000u;
+    m.mpu[7].size = 0x00040000u;               /* 0x73300000..0x7333ffff */
+    m.mpu[7].rasr = m7c_rasr(0x00040000u, 0u);
+    CHECK(m7c_overlap_cacheable(&hw, QUIET_BASE, QUIET_LEN) == 0,
+          "a region ending at the window base must not overlap");
+    /* ... but CCR.DC is core-wide, so m7c_on must still refuse it. */
+    CHECK(m7c_stock_cacheable(&hw) == 8, "expected region 7 (7+1), got %d",
+          m7c_stock_cacheable(&hw));
+    rc = m7c_on(&hw, M7C_TARGET_N3_0900, QUIET_BASE, QUIET_LEN);
+    CHECK(rc == M7C_ERR_STOCK_CACHEABLE, "non-overlapping cacheable region must refuse, got %d", rc);
 
     /* A cacheable region that does not overlap the window is just as dangerous: with
      * CCR.DC on, stock would allocate lines for memory it gives to a DMA and never
@@ -475,6 +501,52 @@ static void t8_off_restores_stock(void)
     CHECK(m.writebacks == wb, "second cycle wrote back %u line(s)", m.writebacks - wb);
 }
 
+static void t9_window_boundaries(void)
+{
+    printf("T9 the mapped window is exactly [0x73340000, 0x733c0000)\n");
+    reset();
+    int rc = m7c_on(&hw, M7C_TARGET_N3_0900, QUIET_BASE, QUIET_LEN);
+    CHECK(rc == M7C_OK, "m7c_on rc=%d", rc);
+    /* first and last byte of the window are ours */
+    CHECK(region_for(QUIET_BASE) == 13, "first byte region %d", region_for(QUIET_BASE));
+    CHECK(region_for(QUIET_BASE + QUIET_LEN - 1u) == 13,
+          "last byte region %d", region_for(QUIET_BASE + QUIET_LEN - 1u));
+    CHECK(addr_cacheable(QUIET_BASE), "first byte not cacheable");
+    CHECK(addr_cacheable(QUIET_BASE + QUIET_LEN - 1u), "last byte not cacheable");
+    /* the bytes either side fall through to R12 (non-cacheable) */
+    CHECK(region_for(QUIET_BASE - 1u) == 12, "byte below window region %d",
+          region_for(QUIET_BASE - 1u));
+    CHECK(!addr_cacheable(QUIET_BASE - 1u), "byte below the window became cacheable");
+    CHECK(!addr_cacheable(QUIET_BASE + QUIET_LEN), "byte above the window became cacheable");
+    /* and the whole span is ours, including the last ring word and the frame buffer */
+    CHECK(addr_cacheable(QUIET_BASE + RING_BYTES - 4u), "last ring word not cacheable");
+    CHECK(addr_cacheable(FB_ADDR), "frame buffer not cacheable");
+    m7c_off(&hw);
+}
+
+static void t10_ring_arithmetic(void)
+{
+    printf("T10 ring + frame buffer arithmetic the hook's compile-time checks enforce\n");
+    /* One subframe is 15,360 complex sample pairs x 8 B (2 lanes x [I:s16,Q:s16]). */
+    CHECK(SUBFRAME == 15360u * 8u, "subframe = %u, expected 122,880", (unsigned)SUBFRAME);
+    /* bw=4: 15.36 MSPS x 2 lanes x 8 B = 122,880 B/ms -> 4 subframes = 4 ms.
+     * bw=5: 30.72 MSPS x 2 lanes x 8 B = 245,760 B/ms -> 4 subframes = 2 ms. */
+    CHECK(SUBFRAME == 122880u, "bw=4 byte rate is 122,880 B/ms");
+    CHECK(RING_BYTES == 4u * 122880u, "4 subframes = %u B", (unsigned)RING_BYTES);
+    CHECK(RING_BYTES == 0x78000u, "ring = 0x%x, expected 0x78000", (unsigned)RING_BYTES);
+    CHECK((RING_BYTES % SUBFRAME) == 0u, "ring must be whole subframes");
+    /* ring + frame buffer fill the quiet window exactly */
+    CHECK(RING_BYTES + FB_LEN == QUIET_LEN, "ring %u + fb %u != window %u",
+          (unsigned)RING_BYTES, (unsigned)FB_LEN, (unsigned)QUIET_LEN);
+    CHECK(FB_ADDR == 0x733b8000u, "frame buffer at 0x%08x", FB_ADDR);
+    CHECK(FB_LEN == 0x8000u, "frame buffer = 0x%x, expected 32 KiB", (unsigned)FB_LEN);
+    /* a fifth subframe does not fit, which is why the ring stops at four */
+    CHECK(RING_BYTES + SUBFRAME > QUIET_LEN, "a 5th subframe would fit; revisit the size");
+    /* and the frame buffer ends exactly at the window end */
+    CHECK(FB_ADDR >= QUIET_BASE && FB_ADDR + FB_LEN == QUIET_BASE + QUIET_LEN,
+          "frame buffer escapes the window");
+}
+
 int main(void)
 {
     printf("m7_cache model test (simulated 8 KiB 4-way D-cache, 32-byte lines, 16-region MPU)\n");
@@ -486,6 +558,8 @@ int main(void)
     t6_dma_invisible_until_invalidate();
     t7_region_priority();
     t8_off_restores_stock();
+    t9_window_boundaries();
+    t10_ring_arithmetic();
     if (failures) {
         printf("m7_cache model test: %d FAILURE(S)\n", failures);
         return 1;

@@ -5,10 +5,8 @@ adb, no network.  Everything below is either **read from source/images we have**
 (`[static]`), **measured earlier on our own hardware** (`[measured]`, with the memo it
 came from), **measured by them** (`[theirs]`), or **inferred** (`[inference]`).
 
-Analysed tree: this worktree, base `origin/main` `028f98b`.  The brief named `1dc9a8b` as
-the base; that object does not exist in this clone (`git cat-file -t 1dc9a8b` fails,
-`origin/main` is `028f98b`), so the work sits on `028f98b`.  Rebase if `1dc9a8b` was a
-later push.
+Analysed tree: this worktree, rebased onto `origin/main` `841563d` (the first version of
+this memo sat on `028f98b`; the brief named `1dc9a8b`, which is an ancestor of `841563d`).
 
 Their code is read from the local checkouts `/home/lenny/Projekt/Tinkerglass-PR125` and
 `/home/lenny/Projekt/Tinkerglass-upstream` (`mods/analog/hook/hook.c`).  Nothing is
@@ -18,29 +16,39 @@ copied; the technique is re-implemented in our own code.
 
 ## 0. The short version
 
-1. **The mechanism is ported and default-off.** `sdr/m7_cache.h` is a header-only,
-   host-testable implementation of "map one window write-back cacheable in MPU R13,
-   invalidate, enable `CCR.DC`, maintain by set/way, clean + disable + drop on exit".
-   `run_iq_demod_s8` uses it when the hook is built `-DODJI_M7_DCACHE=1` **and** the
-   command sets bit 25 of its `a3` word.  With the switch off the built
-   `s2_ap_hook.bin` / `s2_ap_hook_g3.bin` are **byte-identical** to `028f98b`
-   (`dd55b18…` / `951121b…`), so nothing shipped changes.
-2. **The ring cannot be cached where it is.** Our ring at `0x731d8000`, 1.875 MiB,
-   crosses three of stock's named SHARERAM buffers and two live stock I/Q blocks.
-   Caching it as-is reproduces exactly the artefacts the third party reported.
+1. **The ring is moved and the mechanism is ported.**  The streaming ring now lives in the
+   quiet 512 KiB at `0x73340000` (`-DODJI_RING_QUIET=0` restores the old base), and that
+   is **on by default** because the old placement overlapped stock's live I/Q DMA.  The
+   D-cache itself is still **default-off**: `sdr/m7_cache.h` maps the same window
+   write-back cacheable in MPU R13, invalidates, enables `CCR.DC`, maintains by set/way,
+   and cleans + disables + drops the region on exit.  `run_iq_demod_s8` uses it when the
+   hook is built `-DODJI_M7_DCACHE=1` **and** the command sets bit 25 of its `a3` word.
+   With both switches off the built `s2_ap_hook.bin` / `s2_ap_hook_g3.bin` are
+   **byte-identical** to `841563d` (`dd55b18…` / `951121b…`).
+2. **The ring could not be cached where it was.**  The old 1.875 MiB ring at
+   `0x731d8000` crossed three of stock's named SHARERAM buffers and two live stock I/Q
+   blocks.  Caching it as-is reproduces exactly the artefacts the third party reported.
 3. **The ring-placement answer is better than expected on N3 0900 and empty on G3 1400.**
    On N3 the stock AP's own partition table plus two independent code paths bound the
    stock I/Q pool to `0x73200000..0x7333ffff`; the 512 KiB at
    `0x73340000..0x733bffff` is addressed by nothing we can find.  On G3 1400 we have no
-   plaintext M7 image at all, so **the port must not be enabled there**, and the code
-   refuses.
-4. **The window is smaller than theirs.** 512 KiB = 4 subframes = **2 ms** of ring at
-   `bw=4` with two lanes (245,760 B/ms), or 4 ms with one lane.  That is the price of a
-   provably-quiet window and it is the main thing the bench has to settle.
-5. **The model test proves the sequence, not the hardware.** Eight checks on a simulated
-   8 KiB 4-way cache + 16-region MPU; it has teeth (three deliberate mutations each make
-   it fail).  It cannot tell you anything about AXI behaviour, timing, or what the
-   radio's own tasks do while `CCR.DC` is on.
+   plaintext M7 image at all, so the ring stays where it is and **the cache must not be
+   enabled there**; the code refuses at run time.
+4. **The window is 4 subframes, which is 4 ms at `bw=4`, not 2 ms.**  One subframe is
+   122,880 B = 15,360 sample pairs × 8 B, and at `bw=4` two lanes deliver
+   **122,880 B/ms**, so 4 subframes = 491,520 B = **4.000 ms** (2.000 ms at `bw=5`,
+   245,760 B/ms).  The earlier version of this memo quoted the `bw=5` rate against `bw=4`.
+   Four is the largest whole-subframe ring that still leaves a 32 KiB frame buffer inside
+   the 512 KiB window.
+5. **The model test proves the sequence, not the hardware.** Ten checks on a simulated
+   8 KiB 4-way cache + 16-region MPU, including the window's exact first and last byte and
+   the ring arithmetic; it has teeth (deliberate mutations each make it fail).  It cannot
+   tell you anything about AXI behaviour, timing, or what the radio's own tasks do while
+   `CCR.DC` is on.
+6. **Whether the window is quiet at run time is now a runnable bench step.**
+   `sdr/quiet_window_probe.py` samples the window and a positive control (stock's
+   `HARQRAM0`) through the existing `CMD_READ_MEM` path.  It needs no new firmware, writes
+   nothing, and its verdict logic is covered by a `--selftest` that CI runs.
 
 ---
 
@@ -48,27 +56,35 @@ copied; the technique is re-implemented in our own code.
 
 | File | What |
 |---|---|
-| `sdr/m7_cache.h` | New.  Header-only, no libc, no hardware dependency: MPU region planner (power-of-two region + sub-region disable mask), RASR encoder, `m7c_on` / `m7c_off`, whole-cache maintenance by set/way, span clean/invalidate, and the target/range gate. |
-| `sdr/s2_ap_hook.c` | `#include "m7_cache.h"` under `ODJI_M7_DCACHE`; a `struct m7_cache_hw` over `REG32` + `cpsid i`; `run_iq_demod_s8` takes the cached path when `a3` bit 25 is set; `CMD_RESTORE_DIGITAL` calls `m7c_off` as a safety net. |
-| `sdr/test_m7_cache.c` | New host test: simulated memory, cache, MPU, DMA master. |
-| `sdr/build.sh` | Runs the host test. |
+| `sdr/m7_cache.h` | Header-only, no libc, no hardware dependency: MPU region planner (power-of-two region + sub-region disable mask), RASR encoder, `m7c_on` / `m7c_off`, whole-cache maintenance by set/way, span clean/invalidate, the target/range gate, and the two cacheability interlocks (overlap, and core-wide). |
+| `sdr/s2_ap_hook.c` | One ring-placement block (`ODJI_RING_QUIET`, default 1) that every streaming consumer uses; `#include "m7_cache.h"` under `ODJI_M7_DCACHE`; a `struct m7_cache_hw` over `REG32` + `cpsid i`; `run_iq_demod_s8` takes the cached path when `a3` bit 25 is set; `CMD_RESTORE_DIGITAL` calls `m7c_off` as a safety net. Compile-time checks tie the ring + frame buffer to the window `m7_cache.h` allows. |
+| `sdr/test_m7_cache.c` | Host test: simulated memory, cache, MPU, DMA master; exact window boundaries and the ring arithmetic. |
+| `sdr/quiet_window_probe.py` | Bench probe: samples the window, stock's `HARQRAM0` (positive control) and the old ring bottom (negative control) through `CMD_READ_MEM`. `--selftest` covers the verdict logic. |
+| `sdr/build.sh` | Runs both host tests. |
 | `sdr/s2_usb3_ctl.c` | `demods8 … --dcache` sets `a3` bit 25 and reports a refusal instead of a short read. |
+| `.github/workflows/test.yml` | Runs the probe selftest in CI. |
 
-### 1.1 The switch
+### 1.1 The two switches
 
 ```c
-#ifndef ODJI_M7_DCACHE
+#ifndef ODJI_RING_QUIET   /* ring placement: default ON, it is a correctness fix */
+#define ODJI_RING_QUIET 1
+#endif
+#ifndef ODJI_M7_DCACHE    /* the cache itself: default OFF */
 #define ODJI_M7_DCACHE 0
 #endif
 ```
 
-* Off (default): the code is preprocessed out.  Verified: `sha256sum s2_ap_hook.bin` is
-  `dd55b187…f2fe6e` and `s2_ap_hook_g3.bin` is `951121bf…c3d5128d` both before and after
-  this branch, i.e. the shipped images are unchanged.
-* On: `+763 B` of text on N3 (8617 → 9380 B of the 24 KiB ITCM slot), entry still at
+* Both off (`-DODJI_RING_QUIET=0`, cache off): `sha256sum s2_ap_hook.bin` is
+  `dd55b187…f2fe6e` and `s2_ap_hook_g3.bin` is `951121bf…c3d5128d`, i.e. byte-identical
+  to `841563d`.  Verified by building the base hook from `git show 841563d:sdr/…`.
+* Ring move on, cache off (the default build): N3 image changes (the ring constants are
+  in it); the G3 images stay byte-identical because `ODJI_RING_QUIET` is forced to 0 on
+  both G3 targets — the window is unverified there.
+* Cache on: `+855 B` of text on N3 (8621 → 9476 B of the 24 KiB ITCM slot), entry still at
   `0x00051000`, `arm-none-eabi-nm -u` empty on all three targets (libgcc-free).
-* Even with the switch on, the old path is what an unmodified host gets: the cached path
-  needs bit 25 of `a3`, which only `demods8 --dcache` sets.
+* Even with the cache switch on, the old path is what an unmodified host gets: the cached
+  path needs bit 25 of `a3`, which only `demods8 --dcache` sets.
 
 ### 1.2 The sequence
 
@@ -76,14 +92,20 @@ copied; the technique is re-implemented in our own code.
 
 1. `m7c_range_ok(target, base, len)` — the window must lie inside a range our own static
    analysis found free of stock references, and must be expressible exactly (§1.3).
-2. `m7c_stock_cacheable()` — walk all 16 MPU regions; if **any** enabled region other than
-   R13 is Normal-cacheable (`TEX∈{0,1}` and `C=1`), refuse.  `CCR.DC` is a core-wide
-   switch: a cacheable stock region anywhere would start allocating lines for memory stock
-   hands to a DMA, which stock has no reason to clean.  Returns the region number so the
-   hook can log it (`[ODJI-AP] dcache refused rc=-3 stockR=5`).
-3. `RNR=13`, `RBAR = region_base | VALID | 13`, `RASR = XN|AP=3|TEX=001|C=1|B=1|SRD|SIZE|EN`,
+2. `m7c_overlap_cacheable(base, len)` — walk all 16 MPU regions; if any enabled region
+   other than R13 is Normal-cacheable **and overlaps the window**, refuse with
+   `M7C_ERR_OVERLAP`.  This is the hazard the task names: that memory would be cached
+   behind the back of whatever DMA owns it.  A region with sub-regions disabled is
+   treated as fully overlapping (conservative).
+3. `m7c_stock_cacheable()` — walk all 16 MPU regions; if **any** enabled region other than
+   R13 is Normal-cacheable (`TEX∈{0,1}` and `C=1`), refuse with
+   `M7C_ERR_STOCK_CACHEABLE`.  `CCR.DC` is a core-wide switch: a cacheable stock region
+   anywhere would start allocating lines for memory stock hands to a DMA, which stock has
+   no reason to clean.  Returns the region number so the hook can log it
+   (`[ODJI-AP] dcache refused rc=-4 stockR=5`).
+4. `RNR=13`, `RBAR = region_base | VALID | 13`, `RASR = XN|AP=3|TEX=001|C=1|B=1|SRD|SIZE|EN`,
    `dsb; isb`.
-4. If `CCR.DC` is clear: **invalidate the whole cache by set/way (`DCISW`), then set
+5. If `CCR.DC` is clear: **invalidate the whole cache by set/way (`DCISW`), then set
    `CCR.DC`**, `dsb; isb`.  Invalidate *before* enable because the contents of a disabled
    D-cache are architecturally undefined — a stale valid line must not be able to answer a
    read of memory the DMA has overwritten.
@@ -186,12 +208,12 @@ base), `0x733c6000`/`0x733c9610` (CP), `0x733e0000..0x733f4800` (DSP).
 
 **Therefore, on N3 0900:**
 
-* `0x731d8000..0x733b8000` — our shipped ring — is **not** a stock buffer.  It is an
-  arbitrary 1.875 MiB window that starts 160 KiB below `HARQRAM0`, runs through all of
-  `HARQRAM0`, and ends 736 KiB into `HARQRAM1`.  The first 160 KiB is inside `SHARERAM`,
-  the next 1 MiB is `HARQRAM0` (stock's live I/Q pool), and the last 736 KiB is the bottom
-  of `HARQRAM1` — whose first 256 KiB is stock's `im read` target and whose top 256 KiB
-  holds CP's `0x733c6000` and the DSP's buffers.
+* `0x731d8000..0x733b8000` — the ring we used to ship — is **not** a stock buffer.  It
+  is an arbitrary 1.875 MiB window that starts 160 KiB below `HARQRAM0`, runs through all
+  of `HARQRAM0`, and ends 736 KiB into `HARQRAM1`.  The first 160 KiB is inside
+  `SHARERAM`, the next 1 MiB is `HARQRAM0` (stock's live I/Q pool), and the last 736 KiB
+  is the bottom of `HARQRAM1` — whose first 256 KiB is stock's `im read` target and whose
+  top 256 KiB holds CP's `0x733c6000` and the DSP's buffers.
 * The only 512 KiB in the aperture that **no stock image addresses** is
   `0x73340000..0x733bffff`: above the `im read` bound and the L1C list terminator
   (`0x73340000`), below CP's `0x733c6000`, far below the DSP's `0x733e0000`.
@@ -200,23 +222,42 @@ base), `0x733c6000`/`0x733c9610` (CP), `0x733e0000..0x733f4800` (DSP).
   stock's own choice — but the two `HARQRAM0` blocks are written by a different engine
   and keep running whether or not we are capturing.
 
+**What moved, and what did not.**  The placement block in `sdr/s2_ap_hook.c` now owns one
+base and one ring length, and every streaming consumer derives from it:
+
+| Consumer | Command | Ring before | Ring now | Why |
+|---|---|---|---|---|
+| `run_iq_demod_s8` | `CMD_IQ_DEMOD_S8` | 16 subframes (16 ms) | 4 subframes + 32 KiB frame buffer | the packer's discriminator needs whole subframes; this is the path the cache is for |
+| `run_iq_stream_i8` | `CMD_IQ_STREAM_I8` | 16 subframes | 4 subframes | same DMA, same stock overlap |
+| `run_iq_stream_raw` | `CMD_IQ_STREAM_RAW` | 1.5 MiB (12.8 subframes) | 4 subframes | zero-copy needs 64-byte slices; 0x78000 is one |
+| `run_iq_capture` | `CMD_IQ_CAPTURE`, `ALIGN`, `ARM_ONLY`, tune probe | 1.95 MiB (16 ms) | **unchanged at `0x731d8000`** | the analog decoder wants 16 ms and no 1.9 MiB window in the aperture is quiet |
+
+The one-shot snapshot path is the remaining overlap, and it is the path the default
+`HOST_I16` analog route uses.  Moving it would cut the decoder's window from 16 ms to
+4 ms, which is a decode regression, not a correctness fix; so it stays, and the bench
+probe measures whether stock is actually writing through it.
+
 ### 2.3 N3 0900 — not established
 
 * **That nothing writes `0x73340000..0x733bffff`.**  What we have is *evidence of
   absence*: no loaded constant, no table entry, no code path we found addresses it.  A
   DMA source programmed from a table we did not decode, or a stock task using `HARQRAM1`
   as a scratch area at a moment we did not model, would not show up.  `HARQRAM1` is a
-  named 1 MiB buffer, and we are using its middle 512 KiB.
+  named 1 MiB buffer, and we are using its middle 512 KiB.  `sdr/quiet_window_probe.py`
+  (bench step 1 in §4) now samples it and settles this without a cache.
 * **That the two `HARQRAM0` blocks are written while our capture runs.**  We infer it
-  (the L1C programs them per mode, and the third party measured continuous writes with
-  their capture stopped) but we have not sampled the region on N3.  Bench step 1 in §4
-  settles it and needs no cache at all.
+  (L1C programs them per mode, and the third party measured continuous writes with their
+  capture stopped) but we have not sampled the region on N3.  The same probe reads
+  `0x73200000..0x73277fff` as its positive control, so one run answers both questions.
 * **Whether the dump engine tolerates a non-`shminfo` base.**  We program `+0x2c`
   ourselves already (`0x731d8000`), so re-pointing it is the same register write, but no
   capture has ever been taken at `0x73340000`.
-* **Whole-subframe arithmetic.**  Our ring length is 16 × 122,880 B today; the cached ring
-  is 4 × 122,880 B.  Their measurement says a non-integral ring costs ~5 % and a glitch
-  per lap; we stay integral, but we have not measured a 4-subframe ring.
+* **What a 4-subframe ring costs the packer.**  Their measurement says a non-integral ring
+  costs ~5 % and a glitch per lap; we stay integral.  But the loop's lap guard keeps only
+  `ring_len / 4` of fresh data when the reader falls behind, so a 4-subframe ring gives
+  1 ms of contiguous phase per iteration instead of 4 ms on the old 16-subframe ring.
+  With the cache on (≈15.36 MB/s of phase) the reader keeps up and the duty recovers;
+  uncached it drops more often.  That trade is measurable in step 2, not offline.
 
 ### 2.4 G3 1400 — nothing established
 
@@ -233,14 +274,16 @@ with `n_used=12`.  The layout differs from N3 (different offsets), so **the N3 b
 addresses must not be assumed**, and the G3 1600 numbers in
 `tinkerglass-4ant-20mhz.md` are another unit and another firmware.
 
-**Conclusion for G3 1400: do not enable.**  `m7c_range_ok` returns `M7C_ERR_RANGE` for
-every window on `M7C_TARGET_G3_1400` and `M7C_TARGET_G3_1600`, so the hook answers
-`0xe0000005` and leaves the uncached path in place.  That is deliberate: the safe answer
-without a plaintext image is "no".
+**Conclusion for G3 1400: do not enable, and do not move the ring.**  `ODJI_RING_QUIET` is
+forced to 0 on both G3 targets (a hard override, not a default), so the G3 images are
+byte-identical to `841563d`.  `m7c_range_ok` returns `M7C_ERR_RANGE` for every window on
+`M7C_TARGET_G3_1400` and `M7C_TARGET_G3_1600`, so the hook answers `0xe0000005` and leaves
+the uncached path in place.  That is deliberate: the safe answer without a plaintext image
+is "no".
 
 ---
 
-## 3. Why caching the shipped ring would corrupt the picture
+## 3. Why caching the old ring would have corrupted the picture
 
 With the cache on and the region covering `0x73200000`, stock keeps writing that memory
 through its own non-cacheable mapping while our core holds lines for it.  Two failures:
@@ -270,32 +313,45 @@ been run.
 ### Step 0 — baseline, and the refusal must be visible
 
 ```sh
-s2_usb3_ctl ping                     # dump_dst=0x731d8000, hook alive
+s2_usb3_ctl ping                     # hook alive; after a capture dump_dst=0x73340000
 s2_usb3_ctl demods8 0x40000 0x04 0   # 8 runs; record MB/s and signal_db
 s2_usb3_ctl demods8 0x40000 0x04 0 --dcache   # expect 0xe0000005 if the window is refused
 ```
 
 If step 0's last line prints `hook refused the D-cache window (0xe0000005)`, the gate is
-working; if it prints a rate, the ring-placement rule did not fire and the build is wrong.
+working; if it prints a rate, the build is wrong.  `ping`'s `dump_dst` reads the engine's
+`+0x2c`, so after any streaming command it reports the new base — a quick way to confirm
+the image is the moved-ring one.
 
 ### Step 1 — is the window actually quiet? (no cache, this is the decisive one)
 
-Read the whole 512 KiB four times over ~10 s with stock running and **no** capture armed,
-then repeat while a capture is armed at the old ring base:
+`sdr/quiet_window_probe.py` reads three windows through `CMD_READ_MEM`, repeated, and
+compares consecutive samples.  It needs the bring-up and the daemon stopped (the daemon
+owns the interface), and it writes nothing to the device:
 
 ```sh
-for i in 1 2 3 4; do
-  s2_usb3_ctl read 0x73340000 0x80000 /tmp/opencode/q$i.bin
-  sleep 2
-done
-sha256sum /tmp/opencode/q?.bin          # all four must be equal
-s2_usb3_ctl iq /tmp/opencode/armed.bin 0x1e8000 0x00103100 0x0c 0xffff   # arm at 0x731d8000
-for i in 1 2 3; do s2_usb3_ctl read 0x73340000 0x80000 /tmp/opencode/r$i.bin; sleep 1; done
-sha256sum /tmp/opencode/r?.bin          # must be equal, and equal to q1
+# after the normal bring-up, with no daemon running (the bring-up leaves none)
+python3 sdr/quiet_window_probe.py --adb --samples 30 --interval-ms 100
 ```
 
-Any difference between the reads means the window is **not** quiet and the port must stop
-for that firmware.  This test is worth doing on any new build even without the cache.
+`--adb [serial]` runs the staged `s2_usb3_ctl` on the device (`$ODJI_STAGE_DIR`, default
+`/data/local/tmp/odji`) and pulls each 512 KiB readout; without it the script expects
+`s2_usb3_ctl` on this host (`--tool`, or `$ODJI_USB3_CTL`).
+
+* `quiet` `0x73340000+0x80000` — must never change.
+* `harqram0` `0x73200000+0x78000` — stock's two live I/Q blocks, the **positive control**.
+* `shareram` `0x731d8000+0x20000` — the old ring bottom, a negative control.
+
+Verdicts: `CONFIRMED` (exit 0) if the quiet window held while the control moved;
+`REFUTED` (exit 2) if the quiet window changed — do not cache it and do not keep the ring
+there; `INCONCLUSIVE` (exit 3) if the control was idle too, in which case run it again in
+a mode that drives `HARQRAM0` (digital O4 search or a live capture) — a quiet window with
+a dead control proves nothing.
+
+Because each read is a full 512 KiB snapshot and the loop runs back-to-back, any write to
+the window leaves a trace that the next sample sees.  A write that stores the same value
+that was already there is the one case this cannot catch; that is what the checksums in
+the corruption detectors are for.
 
 ### Step 2 — A/B the packer on one boot
 
@@ -376,22 +432,32 @@ Ordered by how badly they end.
    the cache stays on with our region mapped — the same exposure as any interrupted
    command, but with a bigger blast radius than a stuck DMA.  The hook has no watchdog for
    this; `restore` from the host is the recovery.
-5. **The 2 ms ring.**  4 subframes at `bw=4` with two lanes (245,760 B/ms).  The ring only
-   avoids an overrun if the reader sustains ~15.36 MB/s of phase bytes; below that it laps
-   and takes the counted skip (the same failure as today, just more often).  A reader
-   stall longer than 2 ms loses samples and the discriminator restarts (`have_prev = 0`).
-   If the bench lands under 12 MB/s, the fix is one lane (`ant_mask 0x04` or `0x08`), which
-   halves the DMA rate and doubles the ring to 4 ms at the cost of the second antenna.
-   `bw=5` halves it to 1 ms and should not be attempted with this window.
+5. **The 4 ms ring.**  4 subframes at `bw=4` with two lanes is 122,880 B/ms, i.e. 4.000 ms
+   (2.000 ms at `bw=5`).  The ring only avoids a lap if the reader sustains ~15.36 MB/s of
+   phase bytes; below that it laps and takes the counted skip.  Worse than the old
+   16-subframe ring, the lap guard leaves only `ring_len/4` of fresh data, so each
+   iteration gets 1 ms of contiguous phase instead of 4 ms.  With the cache on that is
+   roughly real time and the duty recovers; uncached it drops more often than today.  If
+   step 2 lands under 12 MB/s, the fix is one lane (`ant_mask 0x04` or `0x08`), which
+   halves the DMA rate and doubles the ring to 8 ms at the cost of the second antenna.
+   `bw=5` halves it to 2 ms and should not be attempted with this window.
 6. **The frame buffer is 32 KiB, not 64 KiB**, because 4 subframes plus 32 KiB is exactly
-   the 512 KiB window.  At depth 1 that is a smaller USB transfer per iteration; if step 2
-   shows the rate limited by USB, trade a subframe for buffer (3 + 96 KiB) and re-measure.
-7. **Partial caching on a smaller window.**  Nothing stops someone from passing a smaller
-   window; the code will cache it and the ring will not fit, which is a logic error, not a
-   memory-safety one.  The constants are compile-time and the ring length is derived from
-   them.
+   the 512 KiB window.  That halves the cached path's USB chunk versus the 64 KiB
+   `g_stream_buf` the uncached path still uses; if step 2 shows the rate limited by USB,
+   trade a subframe for buffer (3 + 96 KiB) and re-measure — that is a one-line change to
+   `IQ_RING_SUBFRAMES`.
+7. **Partial caching on a smaller window.**  The hook's compile-time checks tie the ring +
+   frame buffer to the window `m7_cache.h` allows, so a mismatch is a build error, not a
+   silent 80 %-cached ring (which is what the third-party branch ships).  A caller can
+   still pass a smaller window to `m7c_on` directly; `m7c_plan` then covers it exactly, and
+   the ring would not fit — a logic error, not a memory-safety one.
 8. **We are using a buffer stock has a name for.**  `HARQRAM1` is stock's.  Nothing in the
-   images addresses our slice, but "no constant" is not "no writer".
+   images addresses our slice, but "no constant" is not "no writer".  Step 1 is the guard.
+9. **The 16 ms snapshot path still overlaps `HARQRAM0`.**  `CMD_IQ_CAPTURE` (the default
+   `HOST_I16` analog route) cannot move into a 512 KiB window, so it still writes
+   `0x731d8000..`.  Step 1's positive control measures exactly that region; if it moves,
+   the default analog capture is being corrupted by stock and that is a bigger finding
+   than the cache.
 
 **Unsafe targets, stated plainly:** G3 1400 and G3 1600.  No plaintext image, therefore no
 evidence, therefore the code refuses and the default build has no cache code at all.
@@ -403,11 +469,14 @@ evidence, therefore the code refuses and the default build has no cache code at 
 * Whether the D-cache actually makes the packer faster, and by how much.  Everything in
   §4's expected range is an inference from their cycles/sample and our stub measurement.
 * Whether `0x73340000..0x733bffff` is quiet at run time.  Static absence of references is
-  the strongest statement the images can support.
-* Whether the dump engine behaves identically with a base other than `0x731d8000`.
-* Whether `m7c_stock_cacheable` trips on real N3/G3 MPU tables.  We have R0 and R12 from
-  live reads (`0x1308002b` for R12) but no full 16-region dump; the first bench run will
-  say (it logs the offending region).
+  the strongest statement the images can support; `quiet_window_probe.py` is the step that
+  turns it into a measurement.
+* Whether the dump engine behaves identically with a base other than `0x731d8000`.  The
+  register write is the same one we already do; no capture has been taken at the new base.
+* Whether the 4-subframe ring costs the packer continuity in practice (risk 5).
+* Whether `m7c_stock_cacheable` / `m7c_overlap_cacheable` trip on real N3/G3 MPU tables.
+  We have R0 and R12 from live reads (`0x1308002b` for R12) but no full 16-region dump;
+  the first bench run will say (the hook logs the offending region).
 * Whether a stock ISR runs in the window during a command.
 * Whether the model's MPU priority, sub-region and maintenance semantics match this
   particular Cortex-M7 implementation.  `test_m7_cache.c` proves the *sequence* is right
@@ -429,5 +498,6 @@ evidence, therefore the code refuses and the default build has no cache code at 
 * Our measurements: `findings/sdr/analog-intake-chroma-snr.md` §15–15.2,
   `findings/sdr/rxdfe-and-iq-streaming.md` (MPU table, dump engine, `bw` table),
   `findings/sdr/tinkerglass-4ant-20mhz.md` (P2/P3), `findings/sdr/tinkerglass-iq-transport.md`.
-* This branch: `sdr/m7_cache.h`, `sdr/test_m7_cache.c`, `sdr/tools/shareram_refs.py`, `sdr/s2_ap_hook.c`,
-  `sdr/s2_usb3_ctl.c`, `sdr/build.sh`.
+* This branch: `sdr/m7_cache.h`, `sdr/test_m7_cache.c`, `sdr/quiet_window_probe.py`,
+  `sdr/tools/shareram_refs.py`, `sdr/s2_ap_hook.c`, `sdr/s2_usb3_ctl.c`, `sdr/build.sh`,
+  `.github/workflows/test.yml`.

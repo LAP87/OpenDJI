@@ -11,14 +11,21 @@
  * the duration of the command, do maintenance by set/way, and on exit clean, disable and
  * drop the region so stock sees exactly the state it booted with.
  *
- * Three safety properties are enforced here rather than trusted:
+ * Four safety properties are enforced here rather than trusted:
  *   1. the window must be a naturally aligned power of two >= 32 B, so it can be
  *      expressed by one MPU region with no sub-regions and no over-coverage;
  *   2. the window must lie inside a range that our own static analysis of the stock
- *      images found free of SHARERAM constants (m7c_range_ok);
- *   3. no *other* enabled MPU region that overlaps the window may be cacheable, because
- *      turning CCR.DC on is a core-wide act and stock code would start allocating lines
- *      for memory it believes is uncached (m7c_stock_cacheable).
+ *      images found free of SHARERAM constants (m7c_range_ok), and the R13 plan must
+ *      cover it *exactly* (m7c_plan returns M7C_ERR_ALIGN otherwise);
+ *   3. no other enabled MPU region that overlaps the window may be cacheable
+ *      (m7c_overlap_cacheable) — that region's memory would silently become cached
+ *      behind the back of whatever DMA owns it;
+ *   4. and because turning CCR.DC on is a core-wide act, no cacheable region anywhere
+ *      is tolerated either (m7c_stock_cacheable): stock code would allocate lines for
+ *      memory it hands to a DMA and has no reason to clean.
+ *
+ * (3) is checked first so the log names the specific hazard; (4) subsumes it and is
+ * what actually keeps a shipped unit safe today.
  */
 #ifndef ODJI_M7_CACHE_H
 #define ODJI_M7_CACHE_H
@@ -57,8 +64,17 @@
 #define M7C_OK                    0
 #define M7C_ERR_ALIGN            -1   /* not a power-of-two aligned window */
 #define M7C_ERR_RANGE            -2   /* window not inside a proven-quiet range */
-#define M7C_ERR_STOCK_CACHEABLE  -3   /* a stock region overlaps and is cacheable */
-#define M7C_ERR_BUSY             -4   /* on() without off() */
+#define M7C_ERR_OVERLAP          -3   /* a cacheable stock region overlaps the window */
+#define M7C_ERR_STOCK_CACHEABLE  -4   /* a cacheable stock region exists anywhere */
+#define M7C_ERR_BUSY             -5   /* on() without off() */
+
+/* The one window our static analysis found quiet on N3 0900: 0x73340000..0x733bffff.
+ * 512 KiB.  One RXDFE subframe is 122,880 B (15,360 sample pairs x 8 B), so the
+ * window is 4 subframes plus a 32 KiB frame buffer — see sdr/s2_ap_hook.c for the
+ * arithmetic and findings/sdr/m7-dcache.md §2 for the evidence. */
+#define M7C_QUIET_BASE 0x73340000u
+#define M7C_QUIET_LEN  0x00080000u
+#define M7C_SUBFRAME   122880u
 
 /* Targets, for m7c_range_ok(). */
 #define M7C_TARGET_N3_0900  0
@@ -93,11 +109,13 @@ static inline int m7c_window_valid(uint32_t base, uint32_t len)
 
 /* Work out the MPU region that covers [base, base+len) exactly, using sub-regions.
  *
- * A 1 MiB region with 128 KiB sub-regions can cover 0x73340000..0x733bffff (the only
- * quiet window we found on N3) without also mapping the two stock I/Q blocks below it
- * or the DSP/CP structures above it, because the disabled sub-regions simply fall
- * through to the lower-priority non-cacheable SHARERAM region.  Over-coverage is the
- * thing to avoid, so the plan is exact or it fails.
+ * A 1 MiB region with 128 KiB sub-regions can cover M7C_QUIET_BASE..+M7C_QUIET_LEN
+ * (0x73340000..0x733bffff, the only quiet window we found on N3) without also mapping
+ * the two stock I/Q blocks below it or the DSP/CP structures above it, because the
+ * disabled sub-regions simply fall through to the lower-priority non-cacheable
+ * SHARERAM region.  Over-coverage is the thing that kills a cached ring — the
+ * third-party branch caches 80 % of its ring and none of its output buffer by
+ * accident — so the plan is exact or it fails.
  *
  * On success *rlen is the power-of-two region size, *rbase its aligned base and *srd
  * the sub-region disable mask. */
@@ -159,8 +177,9 @@ static inline int m7c_within(uint32_t base, uint32_t len, uint32_t lo, uint32_t 
 
 /* Is [base,base+len) a window we are willing to cache on this target?
  *
- * N3 0900: yes, but only inside [0x73340000, 0x733c0000).  That 512 KiB is the only
- * part of the 4 MiB SHARERAM aperture that no stock image refers to:
+ * N3 0900: yes, but only inside [M7C_QUIET_BASE, M7C_QUIET_BASE+M7C_QUIET_LEN), i.e.
+ * [0x73340000, 0x733c0000).  That 512 KiB is the only part of the 4 MiB SHARERAM
+ * aperture that no stock image refers to:
  *   - L1C programs two 4-descriptor I/Q blocks at 0x73200000 and 0x73280000, each
  *     4 x 122,880 B (one bw=4 subframe), i.e. 0x73200000..0x732f7fff (see
  *     findings/sdr/m7-dcache.md);
@@ -168,7 +187,9 @@ static inline int m7c_within(uint32_t base, uint32_t len, uint32_t lo, uint32_t 
  *   - CP uses 0x733c6000 and 0x733c9610, DSP uses 0x733e0000..0x733f4800;
  *   - L1C's own structures sit at 0x731d0000..0x731d7fff, just below the dump area.
  * Nothing else in the window is claimed by a constant we could find.  This is evidence
- * of absence, not proof: a DMA source loaded from a table can still write there.
+ * of absence, not proof: a DMA source loaded from a table can still write there.  That
+ * is why the ring move is a correctness fix that stands on its own and why the bench
+ * probe (sdr/quiet_window_probe.py) samples the window before anything is cached.
  *
  * G3 1400 and G3 1600: no.  The G3 M7 images in our archive are PRAK/TBIE encrypted and
  * decrypted only on-device, so we have no G3 L1C/CP/DSP image to analyse; the G3 1600
@@ -178,7 +199,7 @@ static inline int m7c_range_ok(uint32_t target, uint32_t base, uint32_t len)
     uint32_t rb, rl, srd;
     if (!m7c_window_valid(base, len)) return M7C_ERR_ALIGN;
     if (target == M7C_TARGET_N3_0900) {
-        if (!m7c_within(base, len, 0x73340000u, 0x00080000u)) return M7C_ERR_RANGE;
+        if (!m7c_within(base, len, M7C_QUIET_BASE, M7C_QUIET_LEN)) return M7C_ERR_RANGE;
         return m7c_plan(base, len, &rb, &rl, &srd);
     }
     (void)base; (void)len;
@@ -225,6 +246,33 @@ static inline void m7c_clean_span(const struct m7_cache_hw *hw, uint32_t addr, u
     hw->barrier();
 }
 
+/* Which enabled MPU region other than ours is cacheable *and* overlaps
+ * [base,base+len)?
+ *
+ * Returns 0 for none, or region number + 1.  This is the named interlock: a
+ * cacheable region over the window means that memory would be cached behind the
+ * back of whatever DMA owns it, and the DMA would have no reason to clean.  A
+ * region with sub-regions disabled is treated as fully overlapping (conservative:
+ * it can only refuse more, never less). */
+static inline int m7c_overlap_cacheable(const struct m7_cache_hw *hw,
+                                        uint32_t base, uint32_t len)
+{
+    uint32_t r;
+    for (r = 0u; r < 16u; r++) {
+        uint32_t rasr, rbase, rsize;
+        if (r == M7C_REGION_ID) continue;
+        hw->wr(M7C_MPU_RNR, r);
+        hw->barrier();
+        rasr = hw->rd(M7C_MPU_RASR);
+        if ((rasr & M7C_RASR_EN) == 0u) continue;
+        if (!m7c_rasr_cacheable(rasr)) continue;
+        rbase = hw->rd(M7C_MPU_RBAR) & ~0x1fu;
+        rsize = m7c_rasr_size(rasr);
+        if (rbase < base + len && base < rbase + rsize) return (int)r + 1;
+    }
+    return 0;
+}
+
 /* Which enabled MPU region other than ours describes cacheable Normal memory?
  *
  * Returns 0 for none, or region number + 1.  Deliberately not limited to regions that
@@ -262,6 +310,7 @@ static inline int m7c_on(const struct m7_cache_hw *hw, uint32_t target,
     if (rc != M7C_OK) return rc;
     rc = m7c_plan(base, len, &rb, &rl, &srd);
     if (rc != M7C_OK) return rc;
+    if (m7c_overlap_cacheable(hw, base, len) != 0) return M7C_ERR_OVERLAP;
     if (m7c_stock_cacheable(hw) != 0) return M7C_ERR_STOCK_CACHEABLE;
 
     hw->irq_off();
