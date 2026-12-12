@@ -562,9 +562,121 @@ static int run_transients(void)
     return failures != 0;
 }
 
+/* Sparse replay. Only truth[] selects RF samples; the receiver sees differences
+ * of (possibly inaccurate) absolute stamps, never the injected errors. */
+enum { RX_FS = 15360000, RX_WIN = RX_FS / 250, RX_N = 14 };
+enum timing_mode { RESET_LINE, EXACT, NOMINAL, JITTER8, JITTER100, SLOW, FAST, NMODES };
+
+static int64_t rx_stamp(enum timing_mode mode, int i, uint32_t start, int ms)
+{
+    static const int jitter[] = { 0, 5, -7, 8, -2, -8, 3, 1, -4, 7, 0, -6, 2, -1 };
+    double t = start;
+    if (mode == NOMINAL) return i * ms * (RX_FS / 1000);
+    if (mode == SLOW || mode == FAST) t *= mode == SLOW ? 0.9999 : 1.0001;
+    if (mode == JITTER8 || mode == JITTER100)
+        t += jitter[i] * (mode == JITTER8 ? 1.0 : 12.5) * RX_FS / 1e6;
+    return llround(t);
+}
+
+static int run_timing(void)
+{
+    static const char *names[] = {
+        "reset", "exact", "nominal", "jit8us", "jit100us", "-100ppm", "+100ppm"
+    };
+    static uint32_t ref[640 * 288], image[640 * 288];
+    static fm_cvbs_demod_t d;
+    int failures = 0;
+    for (int y = 0; y < 288; y++)
+        for (int x = 0; x < 640; x++) {
+            unsigned g = 30 + y * 89 % 201 + ((x / 40) & 1) * 20;
+            ref[y * 640 + x] = 0xff000000u | g * 0x010101u;
+        }
+
+    puts("synthetic std cadence_ms mode PSNR_dB rows height mean_age_ms max_age_ms");
+    for (int pal = 1; pal >= 0; pal--) {
+        int h = pal ? 288 : 240;
+        uint32_t n;
+        g_rng = 0x13572468u;
+        int16_t *iq = synthesize_fm_iq_std(ref, RX_FS, pal ? 40 : 48, 30, 0,
+                                           4000000, 1, 1, !pal, pal, &n);
+        if (!iq) return 1;
+        for (int schedule = 0; schedule < 3; schedule++) {
+            int ms = schedule == 0 ? 60 : 61;
+            uint32_t truth[RX_N] = {0};
+            for (int i = 1; i < RX_N; i++) {
+                int dt = schedule == 2 ? (i & 1 ? 60 : 62) : ms;
+                truth[i] = truth[i-1] + dt * (RX_FS / 1000);
+            }
+            if (truth[RX_N-1] + RX_WIN > n) {
+                free(iq);
+                return 1;
+            }
+            double score[NMODES], max_age[NMODES];
+            int rows[NMODES] = {0};
+            for (int mode = 0; mode < NMODES; mode++) {
+                fm_cvbs_init(&d, RX_FS, 1);
+                fm_cvbs_set_std(&d, pal ? CVBS_STD_PAL : CVBS_STD_NTSC);
+                memset(image, 0, sizeof(image));
+                int last[288] = {0}; /* 1-based window, zero = unseen */
+                int64_t end = 0;
+                for (int i = 0; i < RX_N; i++) {
+                    int64_t stamp = rx_stamp(mode, i, truth[i], ms);
+                    if (i && mode != RESET_LINE) {
+                        int64_t gap = stamp - end;
+                        if (gap <= 0 || gap > UINT32_MAX) {
+                            free(iq);
+                            return 1;
+                        }
+                        fm_cvbs_set_gap(&d, (uint32_t)gap);
+                    }
+                    end = stamp + RX_WIN;
+                    /* Scope the interpolation/coverage maps to this push.
+                     * A boundary can move fresh writes to row_prev. */
+                    memset(d.row_written, 0, sizeof(d.row_written));
+                    memset(d.row_prev, 0, sizeof(d.row_prev));
+                    uint32_t seq = 1 + i * (mode == RESET_LINE ? 2 : 1);
+                    fm_cvbs_push_i16(&d, iq + 2u * truth[i], RX_WIN, seq);
+                    for (int y = 0; y < h; y++) {
+                        if (!d.row_written[y] && !d.row_prev[y]) continue;
+                        last[y] = i + 1;
+                        memcpy(image + y * 640, d.fb + y * 640, 640 * sizeof(*image));
+                    }
+                }
+                double sum = 0, oldest = 0;
+                for (int y = 0; y < h; y++) {
+                    if (!last[y]) continue;
+                    double age = (truth[RX_N-1] - truth[last[y]-1]) * 1000.0 / RX_FS;
+                    sum += age;
+                    if (age > oldest) oldest = age;
+                    rows[mode]++;
+                }
+                score[mode] = compute_luma_psnr_h(ref, image, h);
+                max_age[mode] = oldest;
+                printf("SIM %s %s %s %.2f %d %d %.1f %.1f\n", pal ? "PAL" : "NTSC",
+                       schedule == 2 ? "60/62" : ms == 60 ? "60" : "61", names[mode],
+                       score[mode], rows[mode], h, rows[mode] ? sum / rows[mode] : NAN,
+                       rows[mode] ? oldest : NAN);
+                if (!rows[mode] || !isfinite(score[mode])) failures++;
+            }
+            if (schedule != 2 && (score[EXACT] != score[NOMINAL] ||
+                                  rows[EXACT] != rows[NOMINAL])) failures++;
+            /* Repeated PAL phase should refresh the same narrow stripe.
+             * With a walking phase the composite must include older rows. */
+            if (pal && !schedule && (rows[EXACT] >= 80 || max_age[EXACT] != 0)) failures++;
+            if (schedule == 1 && (rows[EXACT] < 220 || max_age[EXACT] < 600 ||
+                score[EXACT] < score[RESET_LINE] + 3 ||
+                score[EXACT] < score[JITTER100] + 1)) failures++;
+        }
+        free(iq);
+    }
+    if (failures) fprintf(stderr, "FAIL timing: %d checks\n", failures);
+    return failures != 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--transients")) return run_transients();
+    if (argc == 2 && !strcmp(argv[1], "--timing")) return run_timing();
     const char *ppm_out = (argc > 1) ? argv[1] : NULL;
     const char *sweep_csv = getenv("ODJI_SWEEP_CSV");
     if (sweep_csv) return run_sweep(sweep_csv);
