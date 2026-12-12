@@ -1194,9 +1194,12 @@ struct odji_pool_info {
 static uint8_t  g_pool_buf[ODJI_POOL_NELEM][ODJI_USB_POOL_NODE]
                     __attribute__((aligned(64)));
 static uint32_t g_pool_class;
+static uint32_t g_pool_pool;
+static uint32_t g_pool_array;
 static uint32_t g_pool_elem[ODJI_POOL_NELEM];
 static uint32_t g_pool_save_buf[ODJI_POOL_NELEM];
 static uint32_t g_pool_save_cap[ODJI_POOL_NELEM];
+static uint32_t g_pool_size;
 static uint32_t g_pool_widened;
 #endif
 
@@ -1266,6 +1269,34 @@ static __attribute__((noinline)) uint32_t pool_find_class(void *dev, uint32_t *o
     return 0u;
 }
 
+/* Is the class we widened still the same object with the same elements?
+ *
+ * The stock class creates its elements once and usbd_bulk_start reuses an
+ * existing pool (0xa95c: `ldr r0,[r4,#0xb4]` / `cbz` / reuse), so a bus reset,
+ * replug or re-enumeration does NOT re-create them and this stays true.  It is
+ * checked anyway because the start error path (0xa9ca) does destroy the pool,
+ * and because a later firmware could add a class deinit: writing a stale
+ * element array would be a use-after-free, not a failed bench. */
+#if ODJI_USB_POOL_WIDEN
+static int pool_ident_ok(void)
+{
+    if (!g_pool_widened || !g_pool_class) return 0;
+    if (!pool_ram(g_pool_class) || !pool_ram(g_pool_pool) || !pool_ram(g_pool_array))
+        return 0;
+    if (REG32(g_pool_class + ODJI_POOL_WPOOL) != g_pool_pool) return 0;
+    if (REG32(g_pool_pool + 4u + ODJI_POOL_MP_ARR) != g_pool_array) return 0;
+    for (uint32_t i = 0; i < ODJI_POOL_NELEM; i++) {
+        if (REG32(g_pool_array + 4u * i) != g_pool_elem[i]) return 0;
+        /* Still *our* widen, not a stock element that landed on the same
+         * address after a re-create (which would make the saved buf stale). */
+        if (REG32(g_pool_elem[i] + ODJI_POOL_E_BUF) !=
+            (uint32_t)(uintptr_t)g_pool_buf[i]) return 0;
+        if (REG32(g_pool_elem[i] + ODJI_POOL_E_CAP) != g_pool_size) return 0;
+    }
+    return 1;
+}
+#endif
+
 static __attribute__((noinline)) void pool_report(void *dev, struct odji_pool_info *info)
 {
     for (uint32_t i = 0; i < sizeof(*info) / 4u; i++) ((uint32_t *)info)[i] = 0u;
@@ -1279,10 +1310,16 @@ static __attribute__((noinline)) void pool_report(void *dev, struct odji_pool_in
     uint32_t classp = 0u;
 #if ODJI_USB_POOL_WIDEN
     /* After a widen the stock-shape check no longer holds (cap is no longer
-     * 0x800), so re-use the class the widen validated. */
-    if (g_pool_widened && g_pool_class) {
-        classp = g_pool_class;
-        delta  = (uint32_t)(uintptr_t)dev - classp;
+     * 0x800), so re-use the class the widen validated -- but only while it is
+     * still that class with those elements.  A torn-down class drops the
+     * record here (widened=2) so a later revert cannot write stale pointers. */
+    if (g_pool_widened == 1u) {
+        if (pool_ident_ok()) {
+            classp = g_pool_class;
+            delta  = (uint32_t)(uintptr_t)dev - classp;
+        } else {
+            g_pool_widened = 2u;
+        }
     }
 #endif
     if (!classp) classp = pool_find_class(dev, &delta);
@@ -1312,19 +1349,27 @@ static __attribute__((noinline)) void pool_report(void *dev, struct odji_pool_in
 /* Widen (or restore) the device->host pool.  Returns a status code:
  *   0 ok, 1 not built, 2 shape mismatch, 3 bad magic, 5 nothing to revert,
  *   6 unsupported element size, 7 already widened, 8 endpoint busy
- *   (fewer than five elements parked, i.e. a transfer is armed). */
+ *   (fewer than five elements parked, i.e. a transfer is armed), 9 the class
+ *   was torn down since the widen, so the record is dropped and nothing is
+ *   written. */
 static int pool_widen(void *dev, uint32_t size, uint32_t magic)
 {
 #if ODJI_USB_POOL_WIDEN
     if (magic != ODJI_POOL_MAGIC) return 3;
-    if (size != ODJI_USB_POOL_NODE) return 6;
-    if (g_pool_widened) return 7;
+    /* Any 512-byte-aligned size up to the built-in slot works; the slot is
+     * ODJI_USB_POOL_NODE (16384 by default) so 8192 and 16384 are both real
+     * experiments in the default widen build.  Larger needs a rebuild. */
+    if (size < 0x1000u || size > ODJI_USB_POOL_NODE || (size & 0x1ffu)) return 6;
+    if (g_pool_widened == 1u) {
+        if (pool_ident_ok()) return 7;
+        g_pool_widened = 2u;          /* class changed; widen the new one */
+    }
 
     uint32_t classp = pool_find_class(dev, NULL);
     if (!classp) return 2;
     uint32_t elem[ODJI_POOL_NELEM], buf[ODJI_POOL_NELEM], cap[ODJI_POOL_NELEM];
-    uint32_t mp = 0u;
-    if (pool_elems(classp, 0, NULL, &mp, NULL, elem, buf, cap) !=
+    uint32_t mp = 0u, arr = 0u, pool = 0u;
+    if (pool_elems(classp, 0, &pool, &mp, &arr, elem, buf, cap) !=
         (int)ODJI_POOL_NELEM) return 2;
     /* Only touch the descriptors when all five elements are parked in the
      * mailbox: rewriting buf/cap under an armed transfer would hand the
@@ -1332,6 +1377,9 @@ static int pool_widen(void *dev, uint32_t size, uint32_t magic)
     if (REG32(mp + ODJI_POOL_MP_FREE) != ODJI_POOL_NELEM) return 8;
 
     g_pool_class = classp;
+    g_pool_pool  = pool;
+    g_pool_array = arr;
+    g_pool_size  = size;
     for (uint32_t i = 0; i < ODJI_POOL_NELEM; i++) {
         g_pool_elem[i]     = elem[i];
         g_pool_save_buf[i] = buf[i];
@@ -1354,7 +1402,8 @@ static int pool_widen(void *dev, uint32_t size, uint32_t magic)
 static int pool_revert(void)
 {
 #if ODJI_USB_POOL_WIDEN
-    if (!g_pool_widened) return 5;
+    if (g_pool_widened != 1u) return 5;
+    if (!pool_ident_ok()) { g_pool_widened = 2u; return 9; }
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
     for (uint32_t i = 0; i < ODJI_POOL_NELEM; i++) {
         REG32(g_pool_elem[i] + ODJI_POOL_E_BUF) = g_pool_save_buf[i];

@@ -173,7 +173,7 @@ We keep our own host pipeline, our own frame format and our own daemon.
 | `a0` | Action |
 |---|---|
 | 0 | **report** — read-only. Returns the class address, the `(size,count)` configs, the ring mask, the two pools, `mp`, the element array and all five `{elem, buf, cap}` triples. Available in *every* build; touches nothing. |
-| 1 | **widen** — `a1` = element size, `a2` = `0x0d1b0001`. Only in an `ODJI_USB_POOL_WIDEN=1` build. |
+| 1 | **widen** — `a1` = element size (512-aligned, 4 KiB…`ODJI_USB_POOL_NODE`), `a2` = `0x0d1b0001`. Only in an `ODJI_USB_POOL_WIDEN=1` build. |
 | 2 | **revert** — restores the saved `{buf, cap}` pairs. |
 
 Safety properties, all of them load-bearing:
@@ -198,6 +198,10 @@ Safety properties, all of them load-bearing:
   already describes.
 * **Idempotent and reversible.** A second widen returns 7; revert restores the
   exact saved values.
+* **Revalidated before every revert.** The widen records the class, the pool,
+  the `mp` array and all five element pointers; `revert` re-checks them and
+  returns 9 (writing nothing) if any of them changed, dropping the record. A
+  report that finds the class gone also drops it (`widened=2`). See §4.1.
 * **Transparent to small callers.** The class delivers `min(request, cap)`, so
   the daemon's 2 KiB command reads are unchanged; only callers that ask for more
   (the bench, the streamer) see the larger transfers.
@@ -210,9 +214,55 @@ ODJI_USB_POOL_WIDEN=1 bash build.sh        # -> s2_ap_hook_pool.bin (+ G3 pair)
 # default build stays s2_ap_hook.bin, report only
 
 ./s2_usb3_ctl pool                 # report: expect wp count=5, cap=2048
-./s2_usb3_ctl pool widen 16384     # status=0, then cap=16384 on all five
+./s2_usb3_ctl pool widen 8192      # status=0, cap=8192 on all five
+./s2_usb3_ctl pool widen 16384     # or the full slot (the default)
 ./s2_usb3_ctl pool revert          # back to 2048
 ```
+
+`size` is 512-aligned and must not exceed the build's `ODJI_USB_POOL_NODE`
+(16384), because the five replacement buffers are one static slot each; a
+larger slot is a rebuild (`-DODJI_USB_POOL_NODE=<n>`), and 32 KiB does not fit
+today (5 × 32 KiB on top of the existing ~100 KiB exceeds the 256 KiB
+`HOOK_RAM`, so it also needs a linker-script change). The tool prints that
+guidance on status 6 instead of silently refusing.
+
+### 4.1 Teardown and reconnect
+
+The element descriptors are created once, in `usbd_bulk_init`, and
+`usbd_bulk_start` (`0xa924`) **reuses** an existing pool:
+
+```
+0xa95c  ldr.w r0, [r4, #0xb4]    ; pool already there?
+0xa960  cbz   r0, 0xa976         ; NULL -> create
+0xa962  b     0xa97c             ; else store it back unchanged
+```
+
+So a bus reset, a replug or a host re-enumeration (which re-runs the class
+start on `SET_CONFIGURATION`) does **not** re-create the elements, and the
+widened `buf`/`cap` survive. The only destroy sites in the whole image are the
+start *error* path (`0xa9ca`, after a failed second `pool_create`) and one
+unrelated class deinit at `0x286dc`/`0x286e6` that operates on pools at
+`+0x14`/`+0x18`, not the bulk class' `+0xb0`/`+0xb4`. There is no bulk-class
+deinit that frees the pools.
+
+Two things follow, and the code implements both:
+
+* **The node is what a destructor gets, not the buffer.** Pool destroy
+  (`0x15344`) walks the `mp` array and calls `[elem+0x28]` with `r0 = elem-8`,
+  i.e. the `malloc`'d node base. The stock `buf` is an *interior* pointer
+  (`node+0x3c`), so a destructor that freed `buf` would already be wrong for
+  the stock layout; it frees the node. Our `.bss` buffer is therefore never
+  handed to the allocator. What a teardown *would* invalidate is our record,
+  not our memory.
+* **A stale record is still a use-after-free write.** If a destroy ever runs,
+  `g_pool_elem[]` dangles and `pool revert` would write into freed memory. So
+  `revert` revalidates class → pool → array → element[i], *and* that each
+  element still points at our buffer with our cap (so a stock element that
+  landed on the same address after a re-create cannot be "reverted" to a stale
+  saved pointer). Any mismatch returns status 9, writes nothing, and drops the
+  record (`widened=2`).
+  Operationally: widen immediately before a bench and revert immediately after
+  it; do not leave a unit widened across a bring-up.
 
 ---
 
@@ -259,7 +309,7 @@ cmp /tmp/w.bin /tmp/sync.bin          # /tmp/sync.bin from before the widen
 |---|---|
 | report shows `cap=2048`, `count=5`, `buf=elem+0x3c` | The 2 KiB-element hypothesis holds on our unit. |
 | report shows `delta=0` or a different shape | The class layout differs from `0900`; do **not** widen. Re-locate `usbd_bulk_init` and re-derive the offsets. |
-| widen → ~83 MB/s at 8 KiB | Confirmed: the element size is the cap. Ship the host pipeline + this widen; then the 32 KiB variant needs buffers outside `.bss` (SHARERAM `0x73340000`) and is a separate change. |
+| widen → ~83 MB/s at 16 KiB (or ~67 at 8 KiB) | Confirmed: the element size is the cap. Ship the host pipeline + this widen; then the 32 KiB variant needs buffers outside `.bss` (SHARERAM `0x73340000`) and is a separate change. |
 | widen → ~67 MB/s | Confirmed, and the class is also paying a per-*call* cost on top of the element cost (our `DEV_WRITE` chunk is still 64 KiB). Then re-run with `ODJI_USB_XFER_CHUNK` matched to the element size. |
 | widen → still ~31 MB/s | **Refuted.** The 63 µs is not the element completion but something per *transfer* that a bigger element does not amortise (e.g. the ZLP is per submission and the endpoint stalls until the host reaps). Next suspects: `wMaxPacketSize`, the 64-TRB endpoint ring, or the DWC3 event buffer. |
 | widen → falls over / wedge | The element `{buf, cap}` layout is not what the queue path reads. Revert is impossible once wedged: re-run `s2_ap_bringup.py`. Budget one bring-up. |
@@ -267,11 +317,12 @@ cmp /tmp/w.bin /tmp/sync.bin          # /tmp/sync.bin from before the widen
 
 ### 5.2 The measurement that decides the *next* step
 
-If 16 KiB lands at ~83 MB/s, the remaining 12 % to 94 is the per-call cost of
-our 64 KiB `DEV_WRITE`; a 1 MiB chunk build (`ODJI_USB_XFER_CHUNK=1048576`)
-should close it. If 16 KiB lands at 67, the per-call cost is already visible and
-the chunk is the thing to raise. Either way the *next* decision is made by the
-same two commands.
+If 16 KiB lands at ~83 MB/s, the remaining 12 % to the 94 MB/s asymptote is the
+per-call cost of our 64 KiB `DEV_WRITE`; a 1 MiB chunk build
+(`ODJI_USB_XFER_CHUNK=1048576`) should close it. If 16 KiB lands at 67, the
+per-call cost is already visible and the chunk is the thing to raise. Either way
+the *next* decision is made by the same two commands. All of these rates are
+predictions from the third-party fit, not measurements.
 
 ---
 
@@ -284,26 +335,37 @@ same two commands.
    A wedge still costs a bring-up — the revert path only helps if the AP is
    alive.
 2. **A widened element changes the host-visible framing.** The host sees fewer,
-   larger short packets. `streamraw`/`bench-async` handle any completion size;
-   the daemon's `bulk_read_exact` does too, but any code that assumed a 2048-byte
-   maximum (e.g. a fixed 2 KiB receive buffer) would break. The daemon reads
-   commands into `g_rx_buf[2048]`, so it stays at 2048 by construction.
-3. **Overlap with the ring / D-cache track (same hook).** The replacement
+   larger short packets — that is the only wire-visible difference, and no
+   descriptor changes. `streamraw`/`bench-async` handle any completion size and
+   the daemon's `bulk_read_exact` does too, but any host code that assumed a
+   2048-byte maximum would break. The daemon reads commands into
+   `g_rx_buf[2048]`, so its reads stay at 2048 by construction.
+   The class never derives the element from the buffer at queue time: the TRB is
+   built from `[elem+0]` (buf) and `[elem+8]` (cap) in `usb_ep_alloc_request`
+   (`0x5024 ldrd r1,r2,[r5]` / `0x502a str r1,[r0]`), and the completion path
+   finds the element through `elem+0x20`/`req[1]`, not by subtracting `0x3c`
+   from `buf`. The node base appears only in pool destroy.
+3. **A teardown while widened is a stale record, not corruption.** See §4.1:
+   the destructor receives the node base, so the `.bss` buffer is never freed,
+   and `revert` refuses (status 9) once the class no longer matches. The
+   practical rule is still "widen, bench, revert", because a record that
+   outlives its class is only *detectable*, not *useful*.
+4. **Overlap with the ring / D-cache track (same hook).** The replacement
    buffers live in the hook's `.bss` at `0x61180000`, inside MPU R4, which is
    normal non-cacheable memory. The ring track moves the I/Q ring to
    `0x73340000` and makes *that* region cacheable for the duration of a command;
    it does not touch R4, so the two changes do not alias. The widen build grows
    `.bss` from ~100 KiB to ~180 KiB (still inside the 256 KiB `HOOK_RAM`), which
    is the one thing the ring track must not assume is free.
-4. **This is a RAM patch of stock state, not a stock-code change.** It survives
+5. **This is a RAM patch of stock state, not a stock-code change.** It survives
    until the next bring-up, exactly like the MPU/ITCM patches. That is the same
    contract as the rest of the hook, but it should be said in the daemon's
    bring-up notes if it ever ships.
-5. **G3 is untested.** The images build (`s2_ap_hook_g3_pool.bin`,
+6. **G3 is untested.** The images build (`s2_ap_hook_g3_pool.bin`,
    `s2_ap_hook_g3_wm1695_pool.bin`) and the code is target-independent, but the
    class layout was read from `0900` only. The report is the gate: run
    `pool` first on G3 and compare `delta`/`cfg`/`cap`.
-6. **One unit.** Every hardware number here is from one N3. The 31 vs 30–32
+7. **One unit.** Every hardware number here is from one N3. The 31 vs 30–32
    agreement is between two *different* units and two different codebases, which
    is why it is convincing, but the post-widen number is still a prediction.
 

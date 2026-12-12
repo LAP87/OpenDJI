@@ -45,8 +45,12 @@
   still matches the stock shape, requires all five elements parked (idle), and
   range-checks every pointer before dereferencing it. Five 16 KiB replacement
   buffers live in `.bss` (184,512 B, inside the 256 KiB `HOOK_RAM`).
-  `s2_usb3_ctl pool [report|widen [size]|revert]` drives it. Predicted
-  8/16/32 KiB → 67/83/94 MB/s. Addresses, mechanism, bench plan and the
+  `s2_usb3_ctl pool [report|widen [size]|revert]` drives it; `size` is
+  512-aligned up to the built slot (16 KiB by default, so 8 and 16 KiB are both
+  real experiments; 32 KiB needs a rebuild *and* a bigger `.bss`). The widen
+  records the class/pool/array/element identity and `revert` revalidates it, so
+  a torn-down class drops the record instead of writing stale pointers.
+  Predicted 8/16 KiB → 67/83 MB/s (third-party fit, not measured). Addresses, mechanism, bench plan and the
   falsification table are in [`findings/sdr/usbdev-bulk-pool.md`](findings/sdr/usbdev-bulk-pool.md);
   no hardware run yet.
 

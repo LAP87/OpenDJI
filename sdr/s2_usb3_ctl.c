@@ -655,7 +655,8 @@ int c_main(int argc, char **argv)
                 "  hold [on|off|status]                 G3 za530_pro O4 search-hold toggle/query\n"
                 "  gain <db_dec|stock> [slowdc|stockdc] G3 za530_pro manual RX gain + slow DC\n"
                 "  streamraw ... [out|-] [async [chunk] [depth]]  depth-N ordered URB path\n"
-                "  pool [report|widen [size]|revert]   bulk-class DMA element size (2 KiB stock)\n");
+                "  pool [report|widen [size]|revert]   bulk-class DMA element size (2 KiB stock)\n"
+                "                                       widen: 512-aligned, 4096..ODJI_USB_POOL_NODE\n");
         return 2;
     }
 
@@ -689,8 +690,10 @@ int c_main(int argc, char **argv)
          *           submissions, which is the ~31 MB/s ceiling.
          * widen   - replace the five element buffers with 5 x size bytes of
          *           hook RAM and raise cap (needs an ODJI_USB_POOL_WIDEN=1
-         *           hook image).  The rate then follows the *host* chunk:
-         *           ~67 MB/s at 8 KiB, ~83 at 16 KiB, ~94 at 32 KiB.
+         *           hook image).  size is 512-aligned, 4 KiB..the hook's
+         *           ODJI_USB_POOL_NODE (16384 default).  The rate then follows
+         *           the *host* chunk: ~67 MB/s predicted at 8 KiB, ~83 at
+         *           16 KiB (third-party fit, not measured here).
          * revert  - restore the stock buffers and caps. */
         u32 mode = 0u, size = 0u;
         if (argc >= 3) {
@@ -707,6 +710,15 @@ int c_main(int argc, char **argv)
             rsp.len > sizeof(info) ||
             bulk_read_exact(fd, (u8 *)info, rsp.len, 3000) != 0) { rc = 1; goto out; }
         out_str("status="); out_u64(rsp.status);
+        if (rsp.status == 1u)
+            out_str(" (report only: rebuild the hook with -DODJI_USB_POOL_WIDEN=1)");
+        else if (rsp.status == 6u)
+            out_str(" (size must be 512-aligned, 4 KiB..ODJI_USB_POOL_NODE;"
+                    " rebuild with -DODJI_USB_POOL_NODE=<n> for a larger slot)");
+        else if (rsp.status == 8u)
+            out_str(" (endpoint busy: stop the stream, all five elements must be parked)");
+        else if (rsp.status == 9u)
+            out_str(" (class was torn down since the widen; record dropped, nothing written)");
         out_str(" opened=0x"); out_hex32(info[0]);
         out_str(" delta=0x"); out_hex32(info[1]);
         out_str(" class=0x"); out_hex32(info[2]);
@@ -716,6 +728,7 @@ int c_main(int argc, char **argv)
         out_str(" node_size="); out_u64(info[14]);
         out_str(" can_widen="); out_u64(info[15]);
         out_str(" widened="); out_u64(info[16]);
+        if (info[16] == 2u) out_str("(stale record dropped)");
         out_str("\n  wp pool=0x"); out_hex32(info[8]);
         out_str(" mp=0x"); out_hex32(info[9]);
         out_str(" count="); out_u64(info[10]);
