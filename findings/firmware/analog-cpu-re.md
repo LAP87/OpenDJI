@@ -145,6 +145,14 @@ Caveat: confirm nothing in the analog display path lives in `dji_media_server`. 
 UI, the compositor and the dmabuf overlay are in `dji_glasses`; the media server is the
 O4/DVR/liveview pipeline.
 
+**Interaction with the clip-poll fix (§7).** Stopping the service removes the clip
+polling too, and removes the whole graph; the clip-poll cache removes only the
+polling and leaves the graph alive. Prefer the cache when O4 may come back in the
+same session (it is what the stock aircraft switch expects), and keep this property
+as the big hammer for a pure-analog session. Do not combine the two in one
+measurement: they overlap, and `dji_media_server 0` already takes the clip cost to
+zero.
+
 ---
 
 ## 6. The ACPU is probably 1.2 GHz, not 1.8 GHz
@@ -167,19 +175,55 @@ scaled by 1.5×, and the historical "160 ms CPU/field" is far less implausible.
 
 ---
 
-## 7. What this does *not* explain
+## 7. The background-clip polling loop: 5–7 % of all four cores
 
-The compositor and EW are event-driven, and the DVR is hardware, so the "all four cores
-at 90–95 %" observation is **not** explained by the obvious suspects. Candidates left:
+The "all four cores at 90–95 %" observation is not the compositor and not the DVR.
+One concrete, measured consumer is a **1 Hz question that re-decodes every stored
+clip**, and it is the one item on the old candidate list that is now fully located
+in our own image.
 
-- `dji_media_server` still running its liveview/stream graph with no consumer.
-- `dji_wlm` / `dji_sdrs_agent` polling (many `wlm_*` tasks; `dji_sdrs_agent` has
-  `usleep(param_2 * 1000)` command handlers and a radio proxy loop).
-- `sys_perf_monitor` (10 %) + `trace_mmc.sh` if it survived.
-- The daemon itself plus the display mod's 20 Hz blit.
-- A low CPU OPP (1.2 GHz) making normal work look like 90 %.
+**The loop.** In O4 the goggles keep the last seconds of video in the background.
+While that recorder is idle, `RecordManager::bgRecTask` in `dji_glasses` asks the
+media service for the last background clip, `sleep(1)`, and asks again. The service
+caches nothing: for that one query it opens **every** `.mov` in
+`/mnt/media_rw/emulated` and runs `avformat_find_stream_info` on each just to read
+its length. In analog the background recorder never starts, so the loop runs for
+the whole flight, at the UI's priority.
 
-The point of §8 is to replace this list with numbers.
+**Where it is in the 0900 image** (all from the archive; addresses are vaddrs):
+
+| Image | Function | What it shows |
+|---|---|---|
+| `libapp_util.so` | `RecordManager::bgRecTask` @ `0x19c2f0` | `sleep(1)` @ `0x19c520`; when `getRecordStateByID(rm,1)==1` it calls `media_recorder_get_param(rm->handle, &param)` @ `0x19c558`; `param[0..7]` = `{0x10, 1}` loaded from `.rodata 0x1241d0`; handle = `RecordManager+0x18`, created once by `createRecordClient` |
+| `libapp_util.so` | `RecordManager::init` @ `0x19be20` | the only other `get_param` calls: mask `0x1` id `0` (normal record state) and mask `0x1` id `1` (background record state) — both must keep passing |
+| `libMediaRecorderServer.so` | `MediaBackgroundRecorderObj::getParameter` @ `0x2da00` | mask bit 4 (`0x10`) → `getPlayBackUrl()`; the reply is `__strcpy_chk(param+0x54, url, 0x100)` |
+| `libMediaRecorderServer.so` | `MediaBackgroundRecorderObj::getPlayBackUrl` @ `0x2d200` | `opendir("/mnt/media_rw/emulated")`, skip directories, keep `*.mov` without `.trinf`, `access()` to drop incomplete files, sort, then per file `getVideoFileDuriation()` |
+| `libMediaRecorderServer.so` | `getVideoFileDuriation` @ `0x2cd60` | `avformat_open_input` → `avformat_find_stream_info` → `avformat_close_input`, duration from `AVFormatContext+0x440` |
+
+So the cost is **linear in the number of `.mov` files** in that directory: each
+question runs one full ffmpeg stream-info probe per clip, every second. That is the
+"clip count affects the gain" rule — eight clips is the upstream bench case; an
+empty or single-clip card hides the whole effect.
+
+**Upstream confirmation (G3 01.00.1600, not our unit).** tinkerglass PR #139
+(MacieGx) hit the same loop and interposed `media_recorder_get_param` to answer the
+`0x10`/recorder-1 query from the first reply while analog is on. Their bench, eight
+clips stored, analog on, no transmitter, three 20 s runs: `dji_media_server`
+**9.2–9.4 % → 2.6–2.7 % of all four cores**, idle **15.0–15.8 % → 22.1–24.0 %**.
+Those figures are theirs and must not be quoted as ours until §8 is run on the N3.
+
+**Our port.** `mods/mods/clip-poll/` does the same interposition in the odji-mods
+framework: only mask `0x10` / recorder `1` is answered from cache, everything else
+forwards; the cache is dropped after a 10 s pause in the asking, on another
+recorder handle, on a failed call, outside analog, **and after 10 s of age** (our
+addition — with only the pause rule, 1 Hz polling refreshes the timer forever and a
+new O4 background clip would never be seen). Because it only replaces an answer,
+it touches no file and no graph state.
+
+**Remaining candidates** from the old §7 list, still unmeasured: the liveview/stream
+graph with no consumer, `dji_wlm`/`dji_sdrs_agent` polling, `sys_perf_monitor`
+(§2) + `trace_mmc.sh` if it survived, our own daemon and overlay, and the low CPU
+OPP (§6). §8 is the measurement plan that separates them.
 
 ---
 
@@ -211,6 +255,8 @@ setprop ctl.stop sys_perf_log        # or enable=0 in /etc/sys_perf_common.conf
 # 4. stop the media pipeline in analog, measure
 setprop dji.media_server 0
 # compare; restore with: setprop dji.media_server 1
+# (this also removes the clip polling of §7; see the A/B in §8.1 for the
+#  narrower fix that keeps the graph alive)
 
 # 5. pin the daemon to a core the media server is not using
 taskset -p 4 $(pidof s2_sdr_daemon)  # CPU 2 (or 2/4 = CPU1, after step 4)
@@ -225,6 +271,51 @@ cross-core contention; **step 3** recovers ~0.1 core + flash writes. None requir
 code change; all are reversible. If step 4 breaks the analog canvas, restore
 `dji.media_server 1` and stop there.
 
+### 8.1 The clip-poll A/B (read-only, no TX)
+
+Purpose: confirm on the N3 that the `0x10` query is what burns the media server's
+CPU, and that the cache removes it. Analog on, **no transmitter**, nothing else
+changed between the two runs.
+
+```sh
+# 0. one-time, read-only: how many clips does the loop probe? (linear cost)
+adb shell 'ls -l /mnt/media_rw/emulated | grep -c "\.mov$"'   # may be denied: see note
+
+# 1. before, with the stock media service (no mod)
+adb shell 'pidof dji_media_server'
+for i in 1 2 3; do
+  adb shell 'top -H -b -n 1 -p $(pidof dji_media_server)' | tail -n +7
+  sleep 20
+done
+
+# 2. after: same session, clip-poll mod in LD_PRELOAD, UI restarted
+adb shell 'cat /data/local/tmp/odji/clip-poll.state'   # hits= fetches= passes=
+for i in 1 2 3; do
+  adb shell 'top -H -b -n 1 -p $(pidof dji_media_server)' | tail -n +7
+  sleep 20
+done
+```
+
+The polling thread is named **`bg_rec_task`** (the name passed to `gs_create_thread`
+in `RecordManager::init`), so the per-thread `%CPU` line to compare is that one,
+plus the process total. Expect the process total to drop by the upstream amount only
+if the card holds several clips: the cost is one `avformat_find_stream_info` per
+`.mov` per second, so eight clips is the upstream case and a nearly empty card will
+show almost nothing. `clip-poll.state` is the cross-check: `fetches=` should grow by
+about one every 10 s (our freshness cap), `hits=` by about one per second, and
+`passes=` must keep growing — if `passes=` stops, the mod is swallowing queries it
+should not.
+
+On the shared unit `/mnt/media_rw/emulated` is not readable from the adb context
+(`ls` returns "Permission denied" even as root). Count the clips from the Album UI
+instead, or read the media server's own log line `[MediaRecorderServer] File list:
+%s` (tag `DUSS85`) if it is visible.
+
+Note: the stock service keeps the graph alive, so this A/B is the safe one for a
+session that may switch back to O4. `setprop dji.media_server 0` (step 4) is the
+bigger hammer and must not be combined with it in the same measurement.
+
+
 ---
 
 ## 9. Follow-ups for REA (binary-level, when useful)
@@ -235,8 +326,9 @@ code change; all are reversible. If step 4 breaks the analog canvas, restore
   for a hardware 640×360 → 1280×720 scale instead of the mod's CPU blit. The EW addon
   `libc2d_eng.so` (`C2dEngine::doScale` / `doComposing`, opened on `/dev/dji_c2d`) is
   the in-process implementation to target.
-- `libwl_codec.so` / `libduml_vcodec.so` `bgRecTask` / `wl_venc_async_send_task` — how
-  much of the media graph runs when no client consumes the stream.
+- `libwl_codec.so` / `libduml_vcodec.so` `wl_venc_async_send_task` — how much of the
+  media graph runs when no client consumes the stream. (`bgRecTask` itself is
+  resolved: see §7 and `mods/mods/clip-poll/`.)
 - `dji_sdrs_agent` radio-proxy loop — its polling rate and whether it can be throttled
   while the AP hook owns `usb0bulk10`.
 

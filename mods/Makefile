@@ -24,7 +24,8 @@ MODS    := $(BUILD)/mod_menu_inject.so \
            $(BUILD)/mod_input_guard.so \
            $(BUILD)/mod_display_hook.so \
            $(BUILD)/mod_sounds.so \
-           $(BUILD)/mod_background.so
+           $(BUILD)/mod_background.so \
+           $(BUILD)/mod_clip_poll.so
 
 BUILD_H := build_host
 
@@ -64,6 +65,9 @@ $(BUILD)/mod_sounds.so: mods/sounds/sounds.c api.h | $(BUILD)
 $(BUILD)/mod_background.so: mods/background/background.c api.h | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
 
+$(BUILD)/mod_clip_poll.so: mods/clip-poll/clip_poll.c api.h | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
+
 # Host syntax check when no cross compiler is available:
 check-host:
 	$(HOSTCC) -fsyntax-only -I. loader/loader.c \
@@ -73,11 +77,12 @@ check-host:
 	    mods/input-guard/input_guard.c \
 	    mods/display-hook/display_hook.c \
 	    mods/sounds/sounds.c \
-	    mods/background/background.c
+	    mods/background/background.c \
+	    mods/clip-poll/clip_poll.c
 	@echo "host syntax OK"
 
 test-host: test-health test-menu test-analog test-sdr-view test-input \
-	   test-display-hook test-sounds test-background
+	   test-display-hook test-sounds test-background test-clip-poll
 	python3 -m unittest discover -s host -p test_elf_validate.py -v
 
 # Standalone host test for the menu-inject mod (fake EW data source).
@@ -115,6 +120,10 @@ test-sounds:
 test-background:
 	sh mods/background/test_host.sh
 	python3 host/background.py --self-test
+
+# clip-poll: the analog-gated answer to DJI's background-clip query.
+test-clip-poll:
+	sh mods/clip-poll/test_host.sh
 
 # render health: api.h signal/flag helpers + field_daemon frames parsing.
 test-health:
