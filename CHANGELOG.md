@@ -2,6 +2,31 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 3 SDR Parity & Public Cleanup)
 
+- **Pigeon shutdown: the `0x0049xx` word decoded, and the stock path corrected.**
+  [`findings/sdr/radio-control-and-telemetry.md`](findings/sdr/radio-control-and-telemetry.md)
+  §5.5–§5.8 now answer the last two open questions from the agent's own code.
+  The "class word" is not one field: the 32-bit constant at message `+0x06` is
+  `dst_host` (`0x0900` profile, `0x0904` reboot, `0x0907` route switch) plus
+  `attrib = 0x0040`, proven by the `mov w8,#0xb` / `mov w9,#0x904` /
+  `movk w9,#0x40,lsl#16` / `stur w9,[x8,#0xff]` sequence in
+  `sa_relay_shutdown_pigeon` (`0x2d1ac`)
+  and by `duss_event_send_sync_v2`'s own `to machine/host` log format. Host type
+  9 is `vt_air` in `libduml_frwk`'s 32-entry name table (`duss_parse_host_id`),
+  so `0x0904` is `vt_air:4`; `dji_sys`'s `sys_platform_e1e_wm260_reset`
+  (`0xe19c0`) sends the identical `0x00/0x0B` frame to peer `0x0904` after
+  printing "Send power off cmd to sdrs_agent for rebooting p1". The relay handle
+  is the agent's DUSS event client (`sa_info+0x20`, route table
+  `sdrs_agent_service/sdrs_agent`, host `0x0e04`), not a CDC/ttyACM channel.
+  **Correction:** the relay path never runs on stock — `sa_relay_init` is gated
+  on `-r` and on a `relay` config object that `dji.json` does not have, the boot
+  kmsg shows the non-relay branch (`brload`), and no blackbox log line mentions
+  "relay". What does run is WLM's `0x51/0x1D` (54 B, power level at data[4]) to
+  `0x0e04`; with no `reboot_host` configured, level 2 only holds reset and cuts
+  GPIO 96/99. Also documented: the exact `duss_shell` grammar
+  (`duss_shell msg_send host_id=0x904 cmd_set=0x0 cmd_id=0xb data=0002`), that
+  the shell is itself a `0x00/0x89` command, and the two-step test that
+  separates "route resolves" from "RF actually drops".
+
 - **Depth-N host USB reads (`sdr/usb_bulk.c`).** The host used one blocking
   `USBDEVFS_BULK` per 64 KiB (25.5 MB/s, 2.45 ms per transfer). A new freestanding
   ordered pipeline posts K bulk-IN URBs of S bytes (`bench-async`, default
