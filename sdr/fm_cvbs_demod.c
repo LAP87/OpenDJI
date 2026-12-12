@@ -159,6 +159,9 @@ static void fm_cvbs_apply_std(fm_cvbs_demod_t *d)
     d->resync_run_s = (int)(fs * 3.5e-6f);
     d->vsync_s      = (int)(fs * 13.5e-6f);
     d->line_limit   = d->nom_line_samples * 1.06f;
+    /* 312.5 PAL / 262.5 NTSC lines per field: the half line is why the phase is
+     * kept in samples rather than in whole lines. */
+    d->field_period = (is_pal ? 312.5f : 262.5f) * d->nom_line_samples;
 }
 
 void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
@@ -225,29 +228,52 @@ void fm_cvbs_set_gap(fm_cvbs_demod_t *d, uint32_t missing_samples)
 }
 
 /* Gap between two capture windows.  If the row is known, keep it: advance the
- * field line by the number of lines that elapsed and stay placed, so the lines
+ * field phase by the exact number of missing samples and stay placed, so the lines
  * in this window land on their real rows instead of being staged and dropped.
- * The H-sync phase still has to re-lock (the sub-line offset is unknown). */
+ *
+ * The phase is a sample count, not a line count, because an interlaced field is
+ * 312.5 (PAL) or 262.5 (NTSC) lines.  Advancing a whole-line counter loses half a
+ * line per field, which after a handful of gaps is several rows of drift — the
+ * reason the first attempt at this (whole lines, `cur_line % 312`) showed no gain.
+ * A gap therefore advances the phase by `missing` exactly, wraps by the *field*
+ * period (not by the active-line count) and flips the field parity on each wrap.
+ * The H-sync phase still has to re-lock: the sub-line offset is unknown, so the
+ * first line after the gap may be short. */
 static void fm_cvbs_gap(fm_cvbs_demod_t *d)
 {
     uint32_t missing = d->gap_missing_samples;
     d->gap_missing_samples = 0u;
-    if (missing == 0u || d->line_unplaced) {
+    if (!d->seq_valid || missing == 0u || d->line_unplaced || !d->vsync_count) {
+        d->gap_lines = 0;
         fm_cvbs_reset_line(d);
         return;
     }
-    const int is_pal = (d->detected_std == CVBS_STD_PAL);
-    const int field_len = is_pal ? 312 : 262;
     float nls = d->nom_line_samples;
     if (!(nls > 1.0f)) nls = (float)(d->sample_rate_hz ? d->sample_rate_hz : 15360000u) / 15625.0f;
-    int lines = (int)((float)missing / nls + 0.5f);
-    if (lines > 4 * field_len) lines %= field_len;
-    d->cur_line = (d->cur_line + lines) % field_len;
-    d->vsync_cooldown -= lines;
+    float period = d->field_period;
+    if (!(period > nls)) period = 312.5f * nls;
+
+    d->field_phase += (float)(d->sample_pos - d->phase_pos) + (float)missing;
+    d->phase_pos = d->sample_pos;
+    d->last_hsync_pos = d->last_vsync_pos = 0;
+    while (d->field_phase >= period) {
+        d->field_phase -= period;
+        d->field_parity ^= 1;
+    }
+
+    int lines = (int)(d->field_phase / nls + 0.5f);
+    if (lines < 0) lines = 0;
+    /* Keep the predicted row inside one field; the next V-sync re-anchors anyway. */
+    int max_lines = (int)(period / nls) - 1;
+    if (lines > max_lines) lines = max_lines;
+    d->cur_line  = lines;
+    d->gap_lines = lines;
+    d->vsync_cooldown -= (int)((float)missing / nls);
     if (d->vsync_cooldown < 0) d->vsync_cooldown = 0;
     d->stage_n       = 0;
     d->stage_lost    = 0;
     d->resync        = 1;
+    d->skip_line     = 1;
     d->in_sync       = 0;
     d->sync_run      = 0;
     d->sync_int      = 0.0f;
@@ -259,6 +285,9 @@ static void fm_cvbs_gap(fm_cvbs_demod_t *d)
 
 void fm_cvbs_reset_line(fm_cvbs_demod_t *d)
 {
+    d->skip_line = 0;
+    d->gap_missing_samples = 0;
+    d->last_hsync_pos = d->last_vsync_pos = 0;
     /* Samples were dropped between capture windows: the line counter no longer tells
      * where we are inside the field, and the daemon sleeps between captures, so a
      * staged line from the previous window is not adjacent to this window's V-sync.
@@ -381,6 +410,14 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
 
     int y = d->cur_line - first_active;
     uint32_t *dst;
+    if (!d->line_unplaced && d->skip_line) {
+        /* First line after a capture gap: it began mid-signal, so its leading
+         * samples are not picture.  Drop it rather than paint a torn row; the
+         * neighbouring windows overlap it and interpolate_missing() can fill a
+         * single-row hole at field end. */
+        d->skip_line = 0;
+        return;
+    }
     if (d->line_unplaced) {
         /* No known row yet: stage the line; place_staged() addresses it at the next V-sync. */
         int slot = d->stage_head;
@@ -824,7 +861,13 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
                 int lead = d->sync_run + (int)(fs * 0.35e-6f);
                 int trim = d->line_len - lead;
                 if (trim > 0) d->line_len = trim;
-                if (d->hsync_locked) {
+                if (d->skip_line && !d->line_unplaced) {
+                    /* Locate this edge, including the partial line since restart. */
+                    float at = d->field_phase + (float)(d->sample_pos - d->phase_pos) - lead;
+                    if (at >= d->field_period) at -= d->field_period;
+                    d->cur_line = (int)(at / d->nom_line_samples + 0.5f);
+                    d->skip_line = 0;
+                } else if (d->hsync_locked) {
                     decode_scanline(d);
                 }
 
@@ -875,7 +918,12 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
             }
             /* Rebuild rows this field never produced, then start a fresh map. */
             interpolate_missing(d);
-            for (int i = 0; i < CVBS_OUT_H_MAX; i++) d->row_written[i] = 0;
+            for (int i = 0; i < CVBS_OUT_H_MAX; i++) d->row_prev[i] = d->row_written[i];
+            d->rows_last_field = 0;
+            for (int i = 0; i < CVBS_OUT_H_MAX; i++) {
+                if (d->row_written[i]) d->rows_last_field++;
+                d->row_written[i] = 0;
+            }
             d->lines_last_field = d->cur_line;
             {
                 const float fsf = (float)d->sample_rate_hz;
@@ -915,7 +963,13 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
             {
                 float vph = d->line_pos / d->nom_line_samples;
                 d->resync = (vph > 0.35f && vph < 0.75f) ? 1 : 0;
+                /* Parity is *measured*, not toggled: the sub-line phase of the
+                 * V-sync edge says which field of the frame this is.  A field that
+                 * starts half a line into the PLL grid is the second one. */
+                d->field_parity = d->resync;
             }
+            d->field_phase = 0.0f;
+            d->phase_pos = d->sample_pos - (uint32_t)vsync_s;
         }
     } else {
         d->sync_int -= 2.0f;
@@ -947,7 +1001,12 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
         if (d->cur_line >= 350) {
             if (d->line_unplaced) place_staged(d);
             interpolate_missing(d);
-            for (int i = 0; i < CVBS_OUT_H_MAX; i++) d->row_written[i] = 0;
+            for (int i = 0; i < CVBS_OUT_H_MAX; i++) d->row_prev[i] = d->row_written[i];
+            d->rows_last_field = 0;
+            for (int i = 0; i < CVBS_OUT_H_MAX; i++) {
+                if (d->row_written[i]) d->rows_last_field++;
+                d->row_written[i] = 0;
+            }
             d->cur_line = 0;
             d->frames_completed++;
             field_done = 1;
@@ -1014,10 +1073,18 @@ int fm_cvbs_process_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t c
     return fields;
 }
 
-/* Shared continuity gate for the push_* wrappers. */
+/* Shared continuity gate for the push_* wrappers.
+ *
+ * A pending gap counts as a discontinuity on its own: `fm_cvbs_set_gap(n)` with
+ * n > 0 means "n samples are missing", so the caller does not also have to fake a
+ * broken sequence number.  (The first version only honoured the gap when `seq`
+ * broke contiguity, so a caller that kept `seq` monotonic silently got the reset
+ * path — which is why the first gap-aware harness measured no difference at all.) */
 static void fm_cvbs_push_gap(fm_cvbs_demod_t *d, uint32_t seq)
 {
-    if (!d->seq_valid || seq != d->last_seq + 1u) fm_cvbs_gap(d);
+    if (!d->seq_valid || seq != d->last_seq + 1u || d->gap_missing_samples > 0u) {
+        fm_cvbs_gap(d);
+    }
     d->last_seq = seq;
     d->seq_valid = 1;
 }
