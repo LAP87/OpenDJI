@@ -1131,6 +1131,7 @@ static void odji_sdr_task(void *arg)
             uint32_t total = req->a0 ? req->a0 : 0x00400000u;
             uint32_t src   = req->a1 ? req->a1 : IQ_DUMP_DST;
             uint32_t t0 = XTASK_GET_TICK();
+            (void)t0;
             struct odji_rsp hdr = { ODJI_MAGIC, CMD_BENCH_TX, t0, total };
             usb_send_all(opened, (const uint8_t *)&hdr, sizeof(hdr));
             uint32_t rem = total;
@@ -1326,6 +1327,7 @@ static void odji_sdr_task(void *arg)
             REG32(0xe0001000u) |= 1u;               /* DWT_CTRL: CYCCNTENA */
 
             uint32_t t0 = XTASK_GET_TICK();
+            (void)t0;
 
             fm_fe_m7_t fe;
             fe.sample_rate_hz = 15360000u;
@@ -1376,6 +1378,7 @@ static void odji_sdr_task(void *arg)
             rep.samples    = nsamp;
             rep.iterations = iters;
             rep.cycles     = c1 - c0;
+            rep.mode       = mode;
             rep.tick_ms    = (t1 > t0) ? (t1 - t0) : 1u;
             rep.mode       = mode;
             rep.sync_edges = fe.sync_edges;
