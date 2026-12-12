@@ -65,3 +65,34 @@ Static RE of `zv300_1403_v48.00.07.47_20260113.pro.fw.sig` (`88,128 B`, IM\*H `P
   - The `"KEY:%02x...IV:%02x..."` string at `0x12828` is **dead data with zero xrefs** — it does not print cleartext keys.
   - Contains zero CVBS/FM/NTSC/PAL/IQ strings — `1403` is the 2.4 GHz GFSK control link, not an analog video path.
 - **Safety:** DTM / TX functions are never exercised (receive-only policy).
+
+### 5.1 It keeps transmitting in analog mode
+
+A user-supplied SpectrumV6 capture (centre 2440.808 MHz, span 244.8 MHz, 2.4 GHz
+band) taken while the goggles were decoding analog shows two strong carriers at
+about **2460 and 2472 MHz, −25 dBm**, plus a broad hump near 2415–2425 MHz. On
+the same unit in that state:
+
+- `settings get global wifi_on` and `bluetooth_on` return nothing, and no WiFi,
+  Bluetooth, `wpa_supplicant`, `hostapd` or `dji_*` process exists — the whole
+  user space is `init`, `logd`, `vold`, `netd`, five `usb_bulk_raw`, `adbd` and
+  our daemon.
+- So the emission is **not** Android WiFi/BT and not our SDR: it is the `1403`
+  GFSK control link, which runs on its own MCU over SPI and is independent of
+  the AP takeover and of the Android stack.
+
+Two consequences worth keeping straight:
+
+- The 2.4 GHz link is the RC/telemetry path. It has `activate`, `APP_SLEEP_STATE`
+  and `APP_PAIR_STATE` states, so a sleep command exists in principle, but
+  disabling it means losing the RC link; nothing here was transmitted or changed.
+- It is the most likely owner of the **507 ms L1C2 slot cycle** we have been
+  trying to verify (`analog-receive-cycle.md` §5): a 50 × 10.13 ms control-link
+  schedule would explain both the period and why it survives an analog tune.
+
+Not established: whether any 2.4 GHz harmonic or intermodulation product lands in
+the 5.8 GHz passband, whether the bursts perturb the analog AGC, and whether the
+sleep state is reachable from the AP side without the stock agent. The next cheap
+test is to log the GFSK burst timing (or the 1403 SPI traffic) alongside the
+analog stream and correlate it with the 507 ms cycle and with periodic artifacts.
+
