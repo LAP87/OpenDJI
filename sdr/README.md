@@ -34,6 +34,8 @@ See [`../findings/sdr/sparrow2-architecture.md`](../findings/sdr/sparrow2-archit
 
 ## Analog routes & antenna toggles
 
+See the [N3 field cadence and antenna bench](../findings/sdr/n3-bench.md) for offline replay, the experimental progressive AP8 reader and IQ8×4 layout checks.
+
 Every live path is selectable at runtime. The same choices are exposed by the
 daemon CLI, `analog.cmd`, `analog.status`, the analog-menu rows, and the
 launcher environment.

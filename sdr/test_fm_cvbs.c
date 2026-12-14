@@ -816,8 +816,118 @@ static int run_diversity(void)
     return failures != 0;
 }
 
+/* Compare identical, synchronous lanes. The oracle uses the known channel
+ * and equal noise variance. It is an upper reference, never a live mode. */
+static int run_n3_pairs(void)
+{
+    enum { FS = 15360000, BLOCK = 3840, LANES = 4 };
+    enum { ANT2, ANT3, AUTO, SIGN, QUADRANT, DIFFERENTIAL, GUARDED, MRC2, MRC4 };
+    const char *names[] = {"ant2","ant3","auto_power","sign","quadrant",
+                           "diff2","guarded","oracle2","oracle4"};
+    const char *cases[] = {"balanced","fade2","clip2","delayed3"};
+    static uint32_t ref[640*240];
+    static fm_cvbs_demod_t d;
+    uint32_t n;
+    make_ref_image(ref);
+    int16_t *src = synthesize_ntsc_fm_iq(ref, FS, 4, 80, 0, 4000000, 0, &n);
+    int16_t (*x)[LANES][2] = malloc(n * sizeof(*x));
+    int8_t *phase = malloc(n);
+    if (!src || !x || !phase) { free(src); free(x); free(phase); return 1; }
+    puts("scenario,method,fields,hsync,vsync,color,psnr_db,chroma_mae");
+    int failures = 0;
+    for (int test = 0; test < 4; ++test) {
+        const double theta[] = {0, 1.65, -1.2, 2.4};
+        double a[LANES], b[LANES];
+        for (int k = 0; k < LANES; ++k) {
+            double gain = k == 0 && test == 1 ? 0.12 : 1;
+            a[k] = gain*cos(theta[k]);
+            b[k] = gain*sin(theta[k]);
+        }
+        g_rng = 1234567;
+        for (uint32_t i = 0; i < n; ++i) {
+            for (int k = 0; k < LANES; ++k) {
+                uint32_t j = test == 3 && k == 1 && i >= 3 ? i-3 : i;
+                double u = src[2*j]/12., v = src[2*j+1]/12.;
+                double scale = test == 2 && !k && i > n*3/4 ? 25 : 1;
+                x[i][k][0] = adc12(scale*(a[k]*u - b[k]*v + 150*rand_gauss()));
+                x[i][k][1] = adc12(scale*(b[k]*u + a[k]*v + 150*rand_gauss()));
+            }
+        }
+        for (int mode = ANT2; mode <= MRC4; ++mode) {
+            phase[0] = 0;
+            int pick = 0;
+            for (uint32_t start = 0; start < n; start += BLOCK) {
+                uint32_t end = start+BLOCK < n ? start+BLOCK : n;
+                double re = 0, im = 0, power[2] = {0};
+                unsigned clips[2] = {0};
+                for (uint32_t i = start; i < end; i++) {
+                    for (int k = 0; k < 2; ++k) {
+                        double u = x[i][k][0], v = x[i][k][1];
+                        power[k] += u*u + v*v;
+                        clips[k] += fabs(u) >= 2047 || fabs(v) >= 2047;
+                    }
+                    re += x[i][0][0]*x[i][1][0] + x[i][0][1]*x[i][1][1];
+                    im += x[i][0][1]*x[i][1][0] - x[i][0][0]*x[i][1][1];
+                }
+                if (power[1-pick] > 1.25*power[pick]) pick = 1-pick;
+                int use = mode;
+                if (mode == AUTO) use = pick;
+                if (mode == GUARDED) {
+                    use = DIFFERENTIAL;
+                    if (clips[0] != clips[1]) use = clips[0] > clips[1];
+                    else if (re*re + im*im < 0.25*power[0]*power[1] ||
+                             power[pick] > 2*power[1-pick]) use = pick;
+                }
+                if (mode == QUADRANT && fabs(im) > fabs(re)) {
+                    re = 0; im = im < 0 ? -1 : 1;
+                } else { re = re < 0 ? -1 : 1; im = 0; }
+                /* Apply the same decision to both samples at a block seam. */
+                for (uint32_t i = start ? start : 1; i < end; ++i) {
+                    double dot = 0, cross = 0, prev_i = 0, prev_q = 0;
+                    for (uint32_t j = i-1; j <= i; j++) {
+                        double u = 0, v = 0;
+                        if (use == DIFFERENTIAL) {
+                            if (j != i) continue;
+                            for (int k = 0; k < 2; ++k) {
+                                dot += x[i-1][k][0]*x[i][k][0] + x[i-1][k][1]*x[i][k][1];
+                                cross += x[i-1][k][0]*x[i][k][1] - x[i-1][k][1]*x[i][k][0];
+                            }
+                            break;
+                        } else if (use <= ANT3) {
+                            u = x[j][use][0]; v = x[j][use][1];
+                        } else if (use == SIGN || use == QUADRANT) {
+                            u = x[j][0][0] + re*x[j][1][0] - im*x[j][1][1];
+                            v = x[j][0][1] + im*x[j][1][0] + re*x[j][1][1];
+                        } else {
+                            for (int k = 0; k < (use == MRC2 ? 2 : 4); ++k) {
+                                u += a[k]*x[j][k][0] + b[k]*x[j][k][1];
+                                v += a[k]*x[j][k][1] - b[k]*x[j][k][0];
+                            }
+                        }
+                        if (j < i) { prev_i = u; prev_q = v; }
+                        else { dot = prev_i*u + prev_q*v; cross = prev_i*v - prev_q*u; }
+                    }
+                    phase[i] = (int8_t)lrint(atan2(cross, dot)*254/TWO_PI);
+                }
+            }
+            fm_cvbs_init(&d, FS, 1);
+            fm_cvbs_set_std(&d, CVBS_STD_NTSC);
+            fm_cvbs_push_phase_i8(&d, phase, n, 1);
+            double psnr = compute_luma_psnr(ref, d.fb);
+            printf("%s,%s,%u,%u,%u,%d,%.2f,%.4f\n", cases[test], names[mode],
+                   d.frames_completed, d.hsync_count, d.vsync_count, d.color_locked,
+                   psnr, compute_chroma_mae(ref, d.fb));
+            if ((mode == GUARDED || (test == 0 && mode >= MRC2)) && (!d.color_locked || d.frames_completed < 2 || !isfinite(psnr) || psnr < 18))
+                failures++;
+        }
+    }
+    free(src); free(x); free(phase);
+    return failures != 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--n3-pairs")) return run_n3_pairs();
     if (argc == 2 && !strcmp(argv[1], "--transients")) return run_transients();
     if (argc == 2 && !strcmp(argv[1], "--timing")) return run_timing();
     if (argc == 2 && !strcmp(argv[1], "--diversity")) return run_diversity();
@@ -831,6 +941,18 @@ int main(int argc, char **argv)
     static uint32_t out_768m[640 * 240];
     double mae_norm = 0.0;   /* progressive-baseline chroma error, set by TEST1 */
     make_ref_image(ref_img);
+
+    if (argc == 2 && !strcmp(argv[1], "--ap8-fixture")) {
+        uint32_t n;
+        int16_t *iq = synthesize_ntsc_fm_iq_opt(ref_img, 15360000u, 60, 25.0f,
+                                                180000, 4000000, 1, 1, 1, &n);
+        if (!iq) return 1;
+        int8_t *phase = iq_to_fm_s8(iq, n);
+        int failed = !phase || fwrite(phase, 1, n, stdout) != n;
+        free(phase);
+        free(iq);
+        return failed;
+    }
 
     int failures = 0;
 

@@ -27,6 +27,13 @@ jobs:
           gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c rx_diversity.c test_fm_cvbs.c -lm -o /tmp/t_cvbs && /tmp/t_cvbs
           /tmp/t_cvbs --transients
           /tmp/t_cvbs --diversity
+          /tmp/t_cvbs --n3-pairs
+          bash ../mods/mods/sdr-view/test_host.sh
+          gcc -O2 -Wall test_canvas_shm_race.c -o /tmp/t_canvas && /tmp/t_canvas
+      - name: N3 DMA layout checks
+        run: |
+          python3 -m pip install numpy
+          python3 sdr/test_n3_lanes.py
       - name: field tools tests
         run: |
           python3 tools/gate_stats.py --selftest
