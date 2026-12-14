@@ -2,6 +2,16 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **Goggles 2 (`ZV900` / Pigeon) fullscreen `GRAP0` display fix + RTA7 `sh=8` / `--7m68` / `--lock-all-tables`.**
+  Added mutex-serialized `odji_display_hook_repush_with_pre` and
+  `odji_display_hook_set_hold_ui` in `display_hook.c` plus opt-in `g2-fullscreen`
+  3x `pre_push` scaling in `sdr_view.c` (eliminates alternating stock-UI flash on
+  Goggles 2; verified live with `setsid` launch). Upgraded `pigeon_rta7_hook.c`
+  with shift tier `8`, `mb[11]=pk`/`mb[12]=zw` diagnostics, and `CMD_STREAM_7M68`
+  (`--7m68` in `pigeon_sdr_daemon.c`/`pigeon_iq_tx.c`), and added opt-in
+  `--lock-all-tables` (`0x0E8DDC..0x0E8DF4` 5.8 GHz search table) to
+  `tools/pigeon/pigeon_patch_analog.py` and `sdr/g2_analog_start.sh`.
+
 - **Goggles 2 (`ZV900` / Pigeon) internal 5.8 GHz analog RX + Route C `VIDEO0` pipeline.**
   Added [`tools/pigeon/`](tools/pigeon/README.md) (`pigeon_unpack.py`,
   `pigeon_repack.py`, `pigeon_patch_analog.py`), Pigeon volatile bringup &
