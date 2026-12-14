@@ -23,6 +23,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 | **The N3 has four antennas; stock firmware clocks two.** DJI's FCC antenna datasheet for `ZV300` (exhibit 7755384) lists `Ant0`–`Ant3` (all 5.8 GHz linear; external omni 2.50 dBi, internal 4.00 dBi) and the product is **2T4R**, so the idle `RXDFE0/1` are a firmware state, not a board limit: all four blocks answer with the RFIC id `0xc4680000`, all four have programmed descriptor rings (`+0xa4`/`+0xac`), and only `+0xb4` differs (`0,0,1,1`). No single-bit enable in `0x5204xxxx`/`0x5200xxxx`; lead is the G3 O4-search receiver count (code, not a register), and static confirmation is blocked by the N3 `IM*H` `l1c.img` key. Value: pair corr `0.685` → 2-branch MRC ≈ **+0.75 dB**. Bonus fact: the dump format follows the chain count — `0x0c` → dual IQ16, `0x0f` → IQ8X4 with the dead pair exactly zero. | ⚠️ source + live | [antenna-paths-and-combos](sdr/antenna-paths-and-combos.md), Raven #4 |
 
+## 2026-12-14
+
+| Finding | Status | Source |
+|---|---|---|
+| **`0x54/0x30` in-process self-send: the site is found, but SELinux denies ptrace.** `tools/root/odji_patch_bl.c` (Android/NDK PIE) executes from `/vendor` (`vendor_file:execute`; `dji_services` cannot exec from `/data/local/tmp` or `/blackbox`) and resolves the `msg_send` call site in `dji_sys` (`site=0x702b63650c`, mapping `702b84a000-702b9f8000 r-xp 000be000 /system/lib64/libduml_frwk.so`). `PTRACE_ATTACH` from `dji_services` is denied; `/proc/sys/kernel/yama/ptrace_scope` does not exist, so this is SELinux, not Yama. `process_vm_writev`/`/proc/<pid>/mem` use the same check. The in-process patch is blocked; the `0x54/0x30` sink remains untriggerable from our host, and the `sys_perf` hooks remain the perma-root. Helper and debug files were removed afterwards; `/vendor` is `ro`. | ⚠️ scoped negative (live) | [n3-duss-event-self-helper](root-and-security/n3-duss-event-self-helper.md), [n3-permaroot-hunt](root-and-security/n3-permaroot-hunt.md) §7 |
+
 ## 2026-12-12
 
 | Finding | Status | Source |
