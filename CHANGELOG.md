@@ -2,6 +2,18 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **`tools/duml`: discovery no longer assumes `lsusb` or a fixed product id.**
+  `exp_blackbox_rce.py` gated every run on `lsusb -d 2ca3:0020`, which does not
+  exist on Windows, so the tool reported "no DJI DUML device on USB bus" on a
+  device the browser could see. Discovery now enumerates through pyusb (the
+  same path that later opens the pipe) and prints every DJI device it can see
+  when nothing matches, with the WinUSB/Zadig hint. `UsbTransport.find()` also
+  selects on the MI4 interface (`0x04`/`0x85`) instead of `idProduct 0x0020`,
+  because the goggles change PID with the USB mode — our own G3 enumerates as
+  `2ca3:0021` in video mode. A failed `find()` is now a one-line error instead
+  of a traceback. Tests: `tests/test_probe_usb.py` (5 cases, injected fake
+  `usb.core`, no hardware).
+
 - **Goggles 2 (`ZV900` / Pigeon) fullscreen `GRAP0` display fix + RTA7 `sh=8` / `--7m68` / `--lock-all-tables`.**
   Added mutex-serialized `odji_display_hook_repush_with_pre` and
   `odji_display_hook_set_hold_ui` in `display_hook.c` plus opt-in `g2-fullscreen`
