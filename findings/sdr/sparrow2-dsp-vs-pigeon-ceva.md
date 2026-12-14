@@ -55,6 +55,39 @@ Control — the Sparrow2 **ARM** images have a different start and no DSP header
 - Stats: 32-bit little-endian word histogram, zero fraction, byte entropy,
   top-100 word Jaccard.
 
+## Variant metadata (all Sparrow2 `dsp.img` generations)
+
+All six archived Sparrow2 `dsp.img` variants are `IM*H v2 auth=PRAK enc=TBIE`,
+`dsp / TBLD`, one `BLLK` chunk, entry `0x20730000`, BLLK load `0x0073200000`:
+
+| Variant | Container | BLLK | plain_cksum |
+|---|---:|---:|---|
+| `wa020` | 254,976 | 254,368 | `0x819a627b` |
+| `wa520` | 359,616 | 359,008 | `0xa0bb90a7` |
+| `wa521` | 359,616 | 359,008 | `0xa0bb90b3` |
+| `wa530` | 255,648 | 255,040 | `0x5d2663fa` |
+| `za530_lite` | 245,408 | 244,800 | `0xeb6d6606` |
+| `za530_pro` | 245,408 | 244,800 | `0xeb6d6605` |
+
+`za530_lite`/`za530_pro` are nearly identical (one-bit `plain_cksum` difference);
+`wa520`/`wa521` are 359 KB (larger); `wa020`/`wa530` are ~255 KB. The
+`dsp_bllk.bin` compared above is the `za530_lite` plaintext.
+
+**Offline decryption is not possible with the public keys.** All six public o-gs
+`TBIE` keys (`2021-08`, `2021-06`, `2020-04`, `2020-02`, `2019-11`, `2018-07`)
+fail the `plain_cksum` on the Sparrow2 `TBLD` generation; the content key is
+efuse/hardware-backed. The `dsp_bllk.bin` plaintext was obtained by staging the
+stock image through the radio LK's fastboot (the die decrypts it in RAM with its
+own key) and dumping the RAM — see
+[`sparrow2-architecture.md`](sparrow2-architecture.md) item 4 and
+[`../../sdr/sparrow2_lk_dump.py`](../../sdr/sparrow2_lk_dump.py).
+
+To compare the **code** of the other variants, repeat that volatile path for each
+`dsp.img` (`setprop dji.sdrs_agent_service 0` → `gpio0` pulse → BootROM
+`2ca3:0040` → `brload bootarea.img` → LK `18d1:d00d` → `fastboot flash dsp
+<variant>` → RAM dump → `setprop dji.sdrs_agent_service 1`). That is a die-side
+operation, not offline.
+
 ## Interpretation
 
 - **Shared, DSP-specific:** the 8-byte header `{1,0x1000}` and the NOP/padding
