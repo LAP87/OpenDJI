@@ -73,6 +73,11 @@ All six archived Sparrow2 `dsp.img` variants are `IM*H v2 auth=PRAK enc=TBIE`,
 `wa520`/`wa521` are 359 KB (larger); `wa020`/`wa530` are ~255 KB. The
 `dsp_bllk.bin` compared above is the `za530_lite` plaintext.
 
+**Generation boundary:** the `wa*` images are the G3/older generation
+(`wa530` = G3 1400, 255,648 B; `wa520`/`wa521` older, 359,008 B BLLK;
+`wa020` 254,368 B), while `za530_lite`/`za530_pro` are the N3 generation. The
+N3's LK only decrypts the `za` generation; see the live attempt below.
+
 **Offline decryption is not possible with the public keys.** All six public o-gs
 `TBIE` keys (`2021-08`, `2021-06`, `2020-04`, `2020-02`, `2019-11`, `2018-07`)
 fail the `plain_cksum` on the Sparrow2 `TBLD` generation; the content key is
@@ -87,6 +92,21 @@ To compare the **code** of the other variants, repeat that volatile path for eac
 `2ca3:0040` → `brload bootarea.img` → LK `18d1:d00d` → `fastboot flash dsp
 <variant>` → RAM dump → `setprop dji.sdrs_agent_service 1`). That is a die-side
 operation, not offline.
+
+### Live `wa520` attempt (N3, 2026-12-14)
+
+The N3's LK staged `wa520/dsp.img` (`modem-sparrow-dsp`, `I:Verify success`)
+and the first 128 KB at `0x73200000` was dumped. It is **ciphertext**:
+entropy 8.00 bit/B, zero 0.004, no `{1,0x1000}` header, top words all ~0.0 %.
+The N3's LK verifies the signature but its efuse key does not decrypt the
+**`wa`** generation. `za530_lite`/`pro` (N3) are the only ones the N3 decrypts;
+`dsp_bllk.bin` is the `za530_lite` plaintext. To compare the `wa`/G3 variants,
+use a **G3 (ZV902)** LK with the matching generation, or the `wa` key (not
+public).
+
+The full 359 KB `wa520` dump also failed at random 4 KB chunks (49 %/69 %);
+the 128 KB / 1 KB-chunk head succeeded. The tool could keep partial data and/or
+use smaller chunks, but the ciphertext makes the full dump moot on the N3.
 
 ## Interpretation
 
