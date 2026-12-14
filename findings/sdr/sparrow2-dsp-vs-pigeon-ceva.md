@@ -1,0 +1,103 @@
+# Sparrow2 DSP vs Pigeon CEVA X164/XC4500 — image-family comparison (preliminary)
+
+**Status:** ⚠️ offline/static, 2026-12-14. The decisive test (load the image in a
+CEVA X/XC disassembler) is still pending. This note only compares the **image
+header, padding/NOP words and word histograms**; it does **not** prove the
+instruction set.
+
+## TL;DR
+
+The Sparrow2 `dsp_bllk.bin` image starts with the **same DSP image header**
+`{format=1, 0x1000}` and the **same NOP/padding words** (`0x3ca03ca0`,
+`0xf8000000`, `0x00009aa0`, `0x0000daa0`, `0x3ca0f800`, `0xf800000x`) as the
+Pigeon **CEVA X1643 / XC4500** images. The Sparrow2 **ARM** BLLK images
+(`ap`/`cp`/`l1c`) do **not** share that header or those words — they start with
+the Cortex-M7 vector table and contain ARM opcodes. The header/padding is
+therefore **DSP-image-specific**, not a generic BLLK container artefact.
+
+Top-100 32-bit **code-word** overlap is low (X164 `0.042`, X450 `0.307`,
+X451 `0.22`), so the code differs; the shared header/padding makes the **same
+CEVA X/XC family** a strong hypothesis, not a proof. The decisive test is to
+disassemble `dsp_bllk.bin` at `0x20730000` with the CEVA X/XC tools and compare
+against `X164`/`X450`/`X451` at their load addresses.
+
+## Images compared
+
+| Image | Size | First 16 bytes | Top 5 32-bit words | Zero | Entropy |
+|---|---:|---|---|---:|---:|
+| Sparrow2 `dsp_bllk.bin` | 244,800 | `01 00 00 00 00 10 00 00 00…` | `0x00000000`, `0xf8000000`, `0x3ca03ca0`, `0x00009aa0`, `0x0000daa0` | 25.2 % | 6.35 bit/B |
+| Pigeon `X164` (X1643) | 995,808 | `01 00 00 00 00 10 00 00 00…` | `0x00000000`, `0x3ca03ca0`, `0x17171717`, `0x0a0a0a0a`, `0x11420a7a` | 34.2 % | 5.69 bit/B |
+| Pigeon `X450` (XC4500_0) | 827,584 | `01 00 00 00 00 10 00 00 00…` | `0x00000000`, `0x3ca03ca0`, `0xf8000000`, `0x00009aa0`, `0x3ca0f800` | 67.3 % | 3.23 bit/B |
+| Pigeon `X451` (XC4500_1) | 477,344 | `01 00 00 00 00 10 00 00 00…` | `0x00000000`, `0xf8000000`, `0x3ca03ca0`, `0x00009aa0`, `0x3ca0f800` | 70.3 % | 3.02 bit/B |
+
+Control — the Sparrow2 **ARM** images have a different start and no DSP header:
+
+| Image | Size | First 16 bytes | Top 5 32-bit words |
+|---|---:|---|---|
+| `ap_bllk.bin` (M7) | 330,212 | `00 e5 06 20 dd 37 00 00 …` | `0x00000000`, `0x4f464e49`, `0x00044c9c`, `0xff01ff01`, `0x4f525245` |
+| `cp_bllk.bin` (M7) | 431,892 | `00 83 06 20 d9 05 00 00 …` | `0x00000000`, `0x00002e67`, `0x41f0e92d` (push), `0x8ff0e8bd` (pop), `0x00004770` (bx lr) |
+| `l1c_bllk.bin` (M7) | 322,636 | `78 bd 08 20 89 06 00 00 …` | `0x00000000`, `0x00003fab`, `0x00004770`, `0xf44f2001`, `0xb2c01c40` |
+
+## Method / reproduce
+
+- Sparrow2 plaintext: `opendji-archive/artifacts/sparrow2-plaintext/dsp_bllk.bin`
+  (same file set referenced by [`m7-dcache.md`](m7-dcache.md) §…).
+- Pigeon chunks: extract from a Pigeon `cp.img` with the public o-gs key:
+  ```sh
+  python3 tools/pigeon/pigeon_unpack.py extract cp.img \
+    --ogs-path /path/to/dji-firmware-tools --key-name TBIE-2020-02 \
+    --out pigeon-cp
+  # -> cp_X164.bin, cp_X450.bin, cp_X451.bin
+  ```
+  The `cp.img` chunk map is in
+  [`pigeon-zv900-architecture.md`](pigeon-zv900-architecture.md) §4
+  (`X164` @ `0x12804000`, `X450` @ `0x12a04000`, `X451` @ `0x12c04000`).
+- Stats: 32-bit little-endian word histogram, zero fraction, byte entropy,
+  top-100 word Jaccard.
+
+## Interpretation
+
+- **Shared, DSP-specific:** the 8-byte header `{1,0x1000}` and the NOP/padding
+  family `0x3ca0…` / `0xf800…` / `0x9aa0` / `0xdaa0`. The ARM images do not
+  have them.
+- **Not shared:** the bulk of the code words (Jaccard 0.042 for X164; the
+  X450/X451 value is inflated by their high zero/padding fraction).
+- **Conclusion:** the Sparrow2 DSP is very likely the **same CEVA X/XC image
+  family** as Pigeon (same DSP boot header + NOP encoding), but a different
+  build/generation; the low code overlap means the ISA cannot be confirmed from
+  histograms alone.
+
+## Decisive test (pending)
+
+Load the image in the CEVA X/XC disassembler (TRACE32 or the CEVA toolchain):
+
+| Image | Load address |
+|---|---:|
+| Sparrow2 `dsp_bllk.bin` | `0x20730000` |
+| Pigeon `X164` | `0x12804000` |
+| Pigeon `X450` | `0x12a04000` |
+| Pigeon `X451` | `0x12c04000` |
+
+If `dsp_bllk.bin` decodes into plausible CEVA X/XC instructions (prologues,
+branch targets, the same opcode fields as `X164`/`X450`/`X451`), the Sparrow2
+DSP is CEVA-family and the TRACE32 Ceva X tools are relevant. If it does not,
+the Sparrow2 DSP is a different vendor core that merely shares the DSP image
+header/padding.
+
+## Caveats
+
+- The `{1,0x1000}` header and the `0x3ca0`/`0xf800` words could be **DSP
+  boot-image padding/NOP**, not an ISA fingerprint; the control (ARM BLLK
+  images) shows they are at least DSP-specific.
+- The Sparrow2 image is a **different generation** from Pigeon; a different
+  code build is expected even for the same ISA.
+- The repo's earlier label "custom VLIW-ish ISA / vendor DSP" in
+  [`sparrow2-firmware-map.md`](sparrow2-firmware-map.md) §3.6/§9 remains the
+  conservative description until the disassembler test is done.
+
+## Related
+
+- [`sparrow2-firmware-map.md`](sparrow2-firmware-map.md) §3.6, §9
+- [`pigeon-zv900-architecture.md`](pigeon-zv900-architecture.md) §4 (CEVA X1643/XC4500)
+- [`../../tools/pigeon/README.md`](../../tools/pigeon/README.md) (container extraction)
+- [`custom-sdr-firmware-options.md`](custom-sdr-firmware-options.md) (L3 DSP firmware is out of reach until the ISA is known)

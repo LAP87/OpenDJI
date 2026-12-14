@@ -229,6 +229,10 @@ between the `0300` and `1400` generations.
 ## 9. What remains unknown
 
 - DSP instruction set (custom core; would need a disassembler — candidate for emulation).
+  **Preliminary 2026-12-14:** the image shares the DSP-specific `{1,0x1000}` header
+  and the `0x3ca0`/`0xf800` NOP/padding words with Pigeon CEVA X164/XC4500 (the ARM
+  BLLK images do not), so the same CEVA X/XC family is likely; the disassembler test
+  is pending — see [`sparrow2-dsp-vs-pigeon-ceva.md`](sparrow2-dsp-vs-pigeon-ceva.md).
 - Full TXDFE register map beyond the IRQ masks / status / descriptor format (§5).
 - The exact semantics of each of the 25 IPC queues (names known, message formats not yet).
 - `bootarea.img` outer BootROM container (separate parser; see encryption doc §6).
