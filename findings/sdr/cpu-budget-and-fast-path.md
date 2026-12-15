@@ -329,8 +329,10 @@ code regression.
 - **M7 decimation of the phase stream:** a wash as a bandwidth trick (phase is already
   the minimum 1 B/sample), and at full rate the M7 cannot read the samples anyway.
   Useful only as part of dropping the hardware rate.
-- **S2 DSP:** `dsp.img` is a custom non-ARM VLIW-ish ISA (load address `0x20730000`)
-  with no public toolchain or ISA documentation in the repo. **Not a realistic target.**
+- **S2 DSP:** `dsp.img` is a CEVA-X family VLIW DSP. The ISA is now documented
+  (see [`../dsp/README.md`](../dsp/README.md)); it still has no loader path in OpenDJI
+  and the radio image is boot-verified, so it remains **not a realistic target** for our
+  own code today.
 - **S2 L1C / CP:** fixed-function PHY/MAC controllers, no general-purpose DSP path.
 - **A55 NEON:** present, but A55 float32 throughput is ~2 lanes/cycle, not 4. The
   1-pole IIR is a serial recurrence and cannot be vectorised across samples. The pixel

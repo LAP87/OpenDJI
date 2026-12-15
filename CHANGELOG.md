@@ -2,6 +2,38 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **Pigeon AMT continuous-RX tool (WIP) and IQ TX burst-mode tweaks.** Added
+  [`sdr/pigeon_amt_rx.c`](sdr/pigeon_amt_rx.c): a freestanding, strictly receive-only
+  ARMv7 tool to enter/exit Pigeon CP AMT continuous RX mode (`cp_state = 6`) through
+  `/dev/dmi_msg_amt_cmd` (`msg_id 0x0608`/`0x0602`, only RX modes 2/3 and exit mode 0
+  can be emitted; TX antenna bitmap held off). `sdr/pigeon_iq_tx.c` gains a contiguous
+  burst mode for `<=64`-half bursts waiting for RTA7 to finish and dropping empty/off-channel
+  bursts; `sdr/pigeon_rta7_hook.c` tracks whichever DMA half advances in AMT mode instead
+  of expecting SEARCH-mode ping-pong; `tools/rescue/n3_rescue.py` uses `/sbin/unrd` and
+  `/sbin/mmc_utils` and tolerates non-UTF-8 `adb` output. `.gitignore` ignores the
+  compiled `sdr/pigeon_amt_rx`.
+
+- **New `findings/dsp/` category: Sparrow2 CEVA-X DSP ISA, tooling and live N3 image.**
+  Extracted from `E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm` (AGPL-3.0 reference tree; facts
+  only, no code copied). Added [`findings/dsp/README.md`](findings/dsp/README.md),
+  [`core.md`](findings/dsp/core.md) (program/data memories, program/DMA CPM registers and
+  speeds, GIC-400 interrupts), [`isa.md`](findings/dsp/isa.md) (16-bit cells/line
+  reversal/lmap, packets, units, full instruction encodings), [`pitfalls.md`](findings/dsp/pitfalls.md)
+  (store saturation `modg 0x1B`, no-interlock latency table, `SQ.bkrep` rules, packet
+  boundaries, power/IO, speed), [`vector.md`](findings/dsp/vector.md) (two 64-byte vector
+  units, loads/stores/ALU, `vmpy`/`vmpyxp`, `vps0` shift table, vector latencies),
+  [`tooling.md`](findings/dsp/tooling.md), [`examples.md`](findings/dsp/examples.md) (all
+  35 device examples) and [`n3-live-verification.md`](findings/dsp/n3-live-verification.md).
+  Seven CSV tables under [`findings/dsp/data/`](findings/dsp/data) capture instructions,
+  encoder forms, 85 exact fixed encodings, latencies, `vps0`, core registers and examples.
+  Live N3 (`01.00.0900`, build 29024) verification: `/vendor/modem_firmware/sparrow2/dsp.img`
+  SHA-256 `bcf07066…fcc748` matches the archive copy, its `IM*H` v2 `TBIE` payload
+  `BLLK` 244,800 B has container entry/chunk `0x73200000`, and the decrypted payload's
+  word sum equals `plain_cksum 0xeb6d6606`; N3 `0900` and G3 `1600` BLLK share the first
+  `0x300` bytes. Existing DSP notes updated in `sparrow2-firmware-map.md`,
+  `cpu-budget-and-fast-path.md`, `pigeon-zv900-architecture.md`, `zv900-ghidra-pass.md`,
+  `LEXICON.md`, `README.md` and `FINDINGS_LOG.md`.
+
 - **Repo-wide link repair: every Markdown link now resolves.** Restored the missing
   `findings/mods-and-ui/g2-display-and-liveview.md` (375 lines) and the four tool trees the
   docs point at — `tools/g2/` (`README.md`, `pull_display.sh`), `tools/ghidra/`

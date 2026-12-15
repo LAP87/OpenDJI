@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-15
+
+| Finding | Status | Source |
+|---|---|---|
+| **The Sparrow2 `dsp` image is a CEVA-X family VLIW DSP, and the live N3 `0900` image is verified byte-for-byte.** The SDK `E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm` maps the ISA (16-bit cells, 16-byte line reversal, scalar `SC/S/M/LS/SQ` + two 64-byte vector units `VA/VB/VM`, `version` = `0x4500131F`), CPM program/data DMA (`0x08/0x0C/0x10`, `0x1C/0x20/0x24`, 2.3/3.3 GB/s), GIC-400 interrupts (IRQ P `0x80`, `SQ.trap3` P `0x2C0`), store-saturation/interlock/loop/packet pitfalls, vector complex multiply (`vps0` shift table) and 35 device examples. Live N3 pull: `/vendor/modem_firmware/sparrow2/dsp.img` (245,408 B, SHA-256 `bcf07066…fcc748`) matches the archive copy; `IM*H` v2 `PRAK`/`TBIE` one-chunk `BLLK` 244,800 B, container entry/chunk address `0x73200000`, `plain_cksum=0xeb6d6606` equals the word sum of the decrypted payload. N3 `0900` and G3 `1600` BLLK images share their first `0x300` bytes (vector-table stubs + entry), diverging at `0x361`; the N3 image decodes under the SDK (58,310 known cells, 64,090 unknown/data cells) and 18 instructions in `0x300`–`0x35E` re-encode byte-identically. No DSP code was executed by us — loading code into the core remains unreachable. | ✅ live (N3 read-only image) + ⚠️ third-party ISA | [dsp/README](dsp/README.md), [dsp/n3-live-verification](dsp/n3-live-verification.md) |
+
 ## 2026-12-14
 
 | Finding | Status | Source |

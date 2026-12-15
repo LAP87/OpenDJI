@@ -1,6 +1,6 @@
 # OpenDJI Findings Index
 
-Master index of verified research on **DJI Goggles N3 (`ZV300`)**, **DJI Goggles 3 (`ZV902`)** and **DJI Goggles 2 (`ZV900`)** — plus the **O4 air side** (`za530`/`za5305`) and the **SDR Transmission 2** (`DST-2501`) link in [`o4/`](o4/README.md), and third-party **digital video** (HDZero, Artosyn ArtLynk, display paths) in [`digital-video/`](digital-video/README.md).
+Master index of verified research on **DJI Goggles N3 (`ZV300`)**, **DJI Goggles 3 (`ZV902`)** and **DJI Goggles 2 (`ZV900`)** — plus the **O4 air side** (`za530`/`za5305`) and the **SDR Transmission 2** (`DST-2501`) link in [`o4/`](o4/README.md), third-party **digital video** (HDZero, Artosyn ArtLynk, display paths) in [`digital-video/`](digital-video/README.md), and the **Sparrow2 CEVA-X DSP** ISA/tooling in [`dsp/`](dsp/README.md).
 Status badges: ✅ live-verified on hardware · ⚠️ static RE / host-verified / partial · ❌ disproven (scoped by date & method).
 
 - **Quick lookups:** [`LEXICON.md`](LEXICON.md) (addresses, registers, frames, paths) · [`FINDINGS_LOG.md`](FINDINGS_LOG.md) (chronological ledger) · [`reversing/README.md`](reversing/README.md) (function index across N3 and G3 builds)
@@ -101,3 +101,20 @@ Third-party digital systems and the display paths that carry them. Category inde
 | [`digital-video/hdzero.md`](digital-video/hdzero.md) | HDZero on Goggles 3 via the onboard Sparrow2: OFDM (1024 FFT, CP 32, 889 carriers), narrowband 17 MS/s vs wideband 27 MS/s, data-link/OSD, DCT video, M7 3:2 hook, CPU budget, alpha limits | ⚠️ host-tested |
 | [`digital-video/artosyn-artlynk.md`](digital-video/artosyn-artlynk.md) | Artosyn AR8030/AR9201/AR9311, products, open host stacks (`ar_libre`, `ar8030-transport`, `FreeArtLynk`, `kestrel-gnd`), qualified 20 MHz/MCS8 waveform, why no DJI port | ⚠️ third-party |
 | [`digital-video/display-path.md`](digital-video/display-path.md) | No HDMI in: Virtual Flight (G2/Integra), PC Display (G3/tinkerglass), Wi-Fi, USB video out, HDMI-capture chain, latency, per-goggle support | ✅ / ⚠️ |
+
+## 7. Sparrow2 CEVA-X DSP
+
+The DSP in the S2 radio chip (`dsp`/`BLLK`): CEVA-X family VLIW core, version register
+`0x4500131F`, scalar + two vector units, CPM DMA and GIC-400 interrupts. Category index:
+[`dsp/README.md`](dsp/README.md). Reference tree: `E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm`
+(AGPL; facts extracted, no code copied).
+
+| Document | Summary | Status |
+|---|---|---|
+| [`dsp/core.md`](dsp/core.md) | Program/data memories, program DMA (`0x08/0x0C/0x10`), data DMA (`0x1C/0x20/0x24`, 2.3/3.3 GB/s), core registers, power/IO traps, GIC-400 interrupts/vector table | ⚠️ device |
+| [`dsp/isa.md`](dsp/isa.md) | Execution model (16-bit cells, line reversal/lmap, packets, units, registers), full instruction reference with encodings, system fixed encodings, unknown areas | ⚠️ device + encoding |
+| [`dsp/pitfalls.md`](dsp/pitfalls.md) | Store saturation (`modg 0x1B`), hidden `SQ` predicates, no-interlock latency table, `SQ.bkrep` rules, packet/fetch-line traps, power/IO, speed | ⚠️ device |
+| [`dsp/vector.md`](dsp/vector.md) | Two 64-byte vector units, setup prologue, loads/stores, vector ALU, `vmpy`/`vmpyxp` complex multiply, `vps0` shift table, vector latencies | ⚠️ device |
+| [`dsp/tooling.md`](dsp/tooling.md) | Assembler syntax, line/pack layouts, CLI, encoder coverage, Python API, simulator semantics/limits | ⚠️ third-party |
+| [`dsp/examples.md`](dsp/examples.md) | All 35 device-verified example programs and their headline results | ⚠️ device |
+| [`dsp/n3-live-verification.md`](dsp/n3-live-verification.md) | Our live N3 `0900` `dsp.img` pull (SHA-256, container, plaintext `plain_cksum`), N3↔G3 first `0x300` bytes identical, disassembly coverage, what was not executed | ✅ live read-only |
