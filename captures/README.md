@@ -177,3 +177,34 @@ route names as the live stack (`host16` / `host8` / `ap8`) and writes a 640×240
 - **To get a fully readable OSD, re-capture with less decimation** (VTX back on): `bw=3`
   (7.68 M) halves DFE production, or raise the drain rate, or take a continuous one-shot.
   The one-shot `iq` path has no ring-skip but is capped ~8 ms (< 1 NTSC field).
+
+---
+
+## `cap_c64k.bin` — re-capture with a larger USB chunk (2026-12-15, VTX back on)
+
+The readability fix was **not** bandwidth or carrier — it was the **USB chunk size**.
+Re-captured `streamraw 0x2000000 0x08 4 1 … async 65536 32` (chunk 64 KiB instead of
+8 KiB):
+
+| | chunk 8192 (earlier) | chunk 65536 (this) |
+|---|---|---|
+| drain rate | 4–9 MB/s | **17.6 MB/s** |
+| delivered | 30–74 MiB, `rc=-1` | 32 MiB full, `rc=-75` |
+| decode lock | 13 fields / 9 vsync | **15 fields / 13 vsync** |
+| OSD readability | partial | **clearly better** — "1.75v", "R:1:25", "0.01a", "AI865" legible + video content |
+
+Larger chunks mean fewer `DEV_WRITE`/USB transfers per byte, so the M7 ring-read keeps up
+with the DFE far better and the ring overflows (and skips) much less. This is the same
+"fewer, bigger transfers" lever §12 describes for the pure-USB path, now shown to matter
+on the live DFE route too.
+
+- Size 33,548,928 B = 4,193,616 samples; same dual-IQ16 8-byte layout (lane 0 live).
+- Still ~11 % phase-jumps and some low-amplitude blocks, so residual banding remains —
+  but the readable bands are wider and the OSD text is legible.
+- `bw=3` was tried first and was **worse** (0.55 MiB at 0.10 MB/s, then wedged the hook):
+  the lower DFE rate did not help and the reconfig misbehaved. The chunk lever is the fix.
+- Carrier rotation (−0.10 / −0.186 rad/sample) on this capture left the lock counts
+  unchanged (15/1468/13) — confirms the offset is not the limiter here either.
+- Decoded frame: `decode_c64k_chunk64k.png`.
+
+**Takeaway:** for live DFE captures use `async 65536 32` (or larger chunk), not 8192.
