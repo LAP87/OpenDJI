@@ -4,22 +4,27 @@ Raw I/Q recorded over the `usb0bulk10` pipe (`2ca3:1020`, iface 10) with the AP 
 streaming the RXDFE dump ring, then `adb pull`ed to the PC. Purpose: run the decoders
 (ap8 `demods8`, host16raw, `fm_cvbs`) offline without a live VTX.
 
-Capture tool: `sdr/s2_usb3_ctl streamraw <total> <ant> <bw> <tap> <out> async <chunk> <depth>`
-(NOT `s2_usb_bench` — that tool wedges the endpoint; see m7-usb-throughput §12).
+All files below were captured **2026-12-15** on Goggles 3 `e3t_zv902` build `38460`,
+SN `753XM747026X2U`, from an analog VTX on Raceband 1 = 5658 MHz (`nf=0x9a8`, locked,
+RXDFE rms ~15.7–19.2 k) — **after a VTX battery switch**, so this is a fresh-battery
+reference set. The earlier pre-battery-switch captures were overwritten.
+
+Capture tools (`sdr/s2_usb3_ctl`):
+- long stream: `streamraw <total> <ant> <bw> <tap> <out> async <chunk> <depth>`
+  (NOT `s2_usb_bench` — that tool wedges the endpoint; see m7-usb-throughput §12)
+- one-shot: `iq <out> <len> <cfg> <ant> <sfc>` (`CMD_IQ_CAPTURE`, `cfg=0x103100`
+  = RXDFE post-filter 30.72 MSPS DC-removed; `len` capped at 0x1e8000 ≈ 1.95 MiB)
 
 ---
 
-## `cap_vtx_5658_iq16.bin`
+## `cap_vtx_5658_iq16.bin` — long stream, single chain
 
 | | |
 |---|---|
-| Recorded | 2026-12-15, Goggles 3 `e3t_zv902` build `38460`, SN `753XM747026X2U` |
-| Source | analog VTX, Raceband 1 = 5658 MHz, tuned `nf=0x9a8` (locked) |
 | Route | host16raw (`CMD_IQ_STREAM_RAW`), `bw=4` (15.36 M), `tap=1` (post-filter), `ant=0x08` (single RXDFE chain 3) |
 | Capture | `async 8192 32` (chunk 8 KiB, depth 32) |
-| Size | 74,040,704 B = **9,255,088 samples** |
-| Requested vs delivered | asked 128 MiB, got 70.6 MiB (`rc=-1`, stream ended early; hook survived) |
-| RXDFE signal at capture time | chain rms ~18–19 k (strong); I/Q amplitude mean ~1050 (≈3 % of full scale) |
+| Size | 31,827,520 B = **3,978,440 samples** |
+| Requested vs delivered | asked 64 MiB, got 30.4 MiB (`rc=-1`, stream ended early; hook survived) |
 
 ### Sample format — dual-IQ16, 8 bytes per sample
 
@@ -31,12 +36,8 @@ byte  2..3 : Q   int16  little-endian   (lane 0)
 byte  4..7 : 00 00 00 00               (lane 1 — dead for a single-chain capture)
 ```
 
-Verified across all 9,255,088 samples: the lane-1 word is zero in **100 %** of them
-(a pair capture, `ant=0x03`-style, would fill lane 1 too).
-
-**To decode:** stride 8 bytes and read `int16 I, int16 Q` from bytes `[0:4]`; ignore
-`[4:8]`. Reading it as plain 4-byte IQ16 instead yields alternating real/zero samples
-(half the words are the dead lane) and will decode at half rate with gaps.
+Lane 1 is zero in 100 % of samples (verified). **To decode:** stride 8 bytes and read
+`int16 I, int16 Q` from bytes `[0:4]`; ignore `[4:8]`.
 
 ```python
 import struct
@@ -44,29 +45,94 @@ d = open('cap_vtx_5658_iq16.bin','rb').read()
 iq = [struct.unpack('<hh', d[s*8:s*8+4]) for s in range(len(d)//8)]  # [(I,Q), ...]
 ```
 
-### Caveats — read before trusting a decode
+### Caveats
 
-- **Decimated / possibly discontinuous.** The host drained at ~9.3 MB/s over ~8 s while
-  the bw=4 DFE produces far faster, so the quiet ring (480 KiB) overflowed and the hook's
-  `avail > 3/4 ring` skip dropped most of the DFE output. ~10.7 % of consecutive sample
-  boundaries show a >1 rad phase step. Some of that is ring-skip discontinuity; some is
-  **phase wrap** from the wide analog-FM deviation (±MHz-scale deviation at a ~7.68–15.36
-  Msps I/Q rate pushes instantaneous dphi past π, which `atan2` wraps). Treat the
-  **timebase as approximate** — confirm against the decoder's line/field lock, not wall clock.
-- **Amplitude is not constant** (mean ~1050, stdev ~780, max ~2895). Expected for a real
-  (noisy, fading) analog capture, but it is *not* a clean constant-envelope reference.
-- **Carrier offset.** Mean dphi ≈ −0.23 rad/sample implies a sizeable carrier offset at
-  the assumed I/Q rate; verify the VTX is exactly on 5658 MHz and the tune is centred
-  before judging demod quality.
-- This is a **single-chain** capture (chain 3). For an MRC / two-lane reference, re-capture
-  with a pair (`ant=0x03` or `0x09`, corr ~840 in the survey) so both lanes carry data.
+- **Decimated / discontinuous.** Host drained ~4.1 MB/s while the bw=4 DFE produces far
+  faster, so the 480 KiB quiet ring overflowed and the hook's `avail > 3/4 ring` skip
+  dropped most of the DFE output. Treat the **timebase as approximate** — confirm against
+  the decoder's line/field lock, not wall clock.
+- **Amplitude blocks.** The file alternates high-amplitude blocks (amp ~1400–1900) and
+  low-amplitude blocks (amp ~41–46) in 6 %-of-file segments. The low blocks are **still
+  phase-coherent** (dphi mean −0.29, stdev 0.47 — not noise), so the signal is present
+  throughout; the amplitude swing is AGC / ring-skip behaviour, not signal dropout.
+  Do not gate on amplitude alone.
+- **Carrier offset.** Mean dphi ≈ −0.22…−0.29 rad/sample implies a sizeable carrier
+  offset at the assumed I/Q rate; verify the VTX is exactly on 5658 MHz and the tune is
+  centred before judging demod quality.
+- Single-chain (chain 3). For a two-lane reference use `cap_dual.bin` below.
 
-### Re-capture options (if a cleaner reference is needed)
+---
 
-- **Lower decimation:** `bw=3` (7.68 M) halves the DFE rate so the host drain keeps up
-  better; trade-off is half the I/Q bandwidth.
-- **Guaranteed-continuous short snapshot:** the one-shot capture path
-  (`CMD_IQ_CAPTURE` / `run_iq_capture`, ~1.95 MiB max) snapshots the ring without the
-  streaming skip logic — clean but short (~0.1–0.25 s).
-- **Two-lane MRC reference:** `ant=0x09` (chains 0+3), pair corr ~836.
-- Keep each `streamraw` total ≤ ~64 MiB; the 128 MiB run ended early (`rc=-1`).
+## `cap_quad.bin` — one-shot, all four chains (IQ8X4)
+
+| | |
+|---|---|
+| Capture | `iq … 0x1e8000 0x103100 0x0f 0xffff` (ant mask 0x0f = all 4 chains) |
+| Size | 1,998,848 B = **249,856 time-samples × 4 chains** |
+| Duration | ~8 ms of signal (≈ half an NTSC field) — one-shot DMA, **continuous, no ring-skip** |
+
+**Format IQ8X4** — 8 bytes per time-sample, four 8-bit lanes:
+
+```
+byte 0: I0   byte 1: Q0   byte 2: I1   byte 3: Q1
+byte 4: I2   byte 5: Q2   byte 6: I3   byte 7: Q3
+```
+
+Each byte is **offset-binary** (mean ~127): signed value = `byte − 128`.
+All four chains are live on the G3 (per-lane stdev 116–127, no dead chains — unlike N3
+where chains 0/1 were zero).
+
+```python
+d = open('cap_quad.bin','rb').read()
+frames = [tuple(x-128 for x in d[s*8:s*8+8]) for s in range(len(d)//8)]  # (I0,Q0,I1,Q1,I2,Q2,I3,Q3)
+```
+
+**Caveat:** `analog_routes` (the video decoder) **rejects** 0x0f/0x07 — it accepts
+single chains or 0x0c dual. IQ8X4 needs the custom decode above (stride 8, `−128`).
+Use for antenna comparison / MRC / signal characterisation, not a full-frame decode.
+
+---
+
+## `cap_dual.bin` — one-shot, two chains (IQ16, `analog_routes`-acceptable)
+
+| | |
+|---|---|
+| Capture | `iq … 0x1e8000 0x103100 0x0c 0xffff` (ant mask 0x0c = chains 2+3) |
+| Size | 1,998,848 B = **249,856 time-samples × 2 chains** |
+
+**Format dual-IQ16** — 8 bytes per time-sample, both lanes live (lane-1 zero-frac 0.000):
+
+```
+byte 0..1: I0 int16 LE   byte 2..3: Q0 int16 LE
+byte 4..5: I1 int16 LE   byte 6..7: Q1 int16 LE
+```
+
+This is the format `analog_routes` accepts for a two-lane decode. Continuous (one-shot).
+
+---
+
+## `cap_ant01.bin` / `cap_ant02.bin` / `cap_ant04.bin` / `cap_ant08.bin` — one-shot, single chain each
+
+| | |
+|---|---|
+| Capture | `iq … 0x1e8000 0x103100 0x<mask> 0xffff`, mask = 0x01 / 0x02 / 0x04 / 0x08 |
+| Size | 1,998,848 B each = **249,856 samples** (one chain) |
+
+**Format** — same dual-IQ16 8-byte layout as the long capture, but for a single chain:
+lane 0 (bytes `[0:4]`) = I/Q int16 LE real data; lane 1 (bytes `[4:8]`) is dead
+(75.4 % exactly zero + small noise, |val| max 2047). Decode by striding 8 and reading
+`[0:4]`. `cap_ant08` amp mean ~1868, stdev ~420 (strong chain 3).
+
+Use these for per-chain signal characterisation (all four chains are live on the G3).
+`analog_routes` accepts a single chain directly.
+
+---
+
+### Re-capture notes
+
+- Keep each `streamraw` total ≤ ~64 MiB; both the 128 MiB and 64 MiB runs ended early
+  (`rc=-1`) but the hook survived and delivered 30–70 MiB.
+- For a cleaner continuous reference prefer the one-shot `iq` path (no ring-skip),
+  accepting the ~8 ms / 1.95 MiB length cap.
+- Lower decimation (`bw=3`, 7.68 M) halves the DFE rate so the host drain keeps up
+  better, at the cost of half the I/Q bandwidth.
