@@ -344,6 +344,7 @@ static void fm_cvbs_gap(fm_cvbs_demod_t *d)
     d->field_phase += (float)(d->sample_pos - d->phase_pos) + (float)missing;
     d->phase_pos = d->sample_pos;
     d->last_hsync_pos = d->last_vsync_pos = 0;
+    d->edge_filt = 0.0f;
     while (d->field_phase >= period) {
         d->field_phase -= period;
         d->field_parity ^= 1;
@@ -376,6 +377,7 @@ void fm_cvbs_reset_line(fm_cvbs_demod_t *d)
     d->skip_line = 0;
     d->gap_missing_samples = 0;
     d->last_hsync_pos = d->last_vsync_pos = 0;
+    d->edge_filt = 0.0f;
     /* Samples were dropped between capture windows: the line counter no longer tells
      * where we are inside the field, and the daemon sleeps between captures, so a
      * staged line from the previous window is not adjacent to this window's V-sync.
@@ -963,9 +965,27 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
                                                  : (d->line_pos > d->nom_line_samples * 0.55f));
             if (min_phase_ok) {
                 d->resync = 0;
-                /* Trim back to the actual falling edge (sync_run + ~0.35 us sync LPF delay) */
+                /* Trim back to the actual falling edge (sync_run + ~0.35 us sync LPF
+                 * delay), then correct to the filtered edge position.  The detected edge
+                 * sample jitters +-1-2 samples with noise/slope, which staggers each line
+                 * horizontally against its neighbours; trimming to edge_filt gives every
+                 * line the same horizontal origin. */
                 int lead = d->sync_run + (int)(fs * 0.35e-6f);
-                int trim = d->line_len - lead;
+                /* Per-line horizontal origin lock: the detected edge sample jitters
+                 * +-1-2 samples with noise/slope, staggering each line horizontally
+                 * against its neighbours.  Correct this line's origin by the negative of
+                 * its spacing error (gap minus the measured/nominal line length), which is
+                 * mean-zero and so removes the stagger without a ramp-lag bias. */
+                int serr = 0;
+                if (d->last_hsync_pos != 0u && d->sample_pos > d->last_hsync_pos) {
+                    float exp_gap = d->line_avg_x100 ? (float)d->line_avg_x100 / 100.0f
+                                                     : d->nom_line_samples;
+                    serr = (int)((float)(d->sample_pos - d->last_hsync_pos) - exp_gap + 0.5f);
+                    if (serr > 8) serr = 8;
+                    if (serr < -8) serr = -8;
+                }
+                int trim = d->line_len - lead - serr;
+                if (trim < 0) trim = 0;
                 if (trim > 0) d->line_len = trim;
                 if (d->skip_line && !d->line_unplaced) {
                     /* Locate this edge, including the partial line since restart. */

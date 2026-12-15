@@ -198,6 +198,9 @@ typedef struct {
     uint64_t line_sum;
     uint32_t line_n;
     uint32_t line_avg_x100;
+    float    edge_filt;        /* filtered H-sync falling-edge position (absolute sample index);
+                                * per-line horizontal origin is trimmed to it so adjacent lines
+                                * share one stable horizontal reference (kills 1-2 px stagger) */
     uint32_t vbi_blanked;      /* vertical-interval lines drawn black */
     uint32_t interp_rows;      /* rows rebuilt from neighbours at field end */
     uint8_t  row_written[CVBS_OUT_H_MAX];  /* rows written in the current field */
