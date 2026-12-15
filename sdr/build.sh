@@ -23,8 +23,15 @@ LTO_FLAG=""
 # ODJI_PGO=<profdata> applies a host-generated profile to the demod.
 PGO_FLAG=""
 [ -n "${ODJI_PGO:-}" ] && PGO_FLAG="-fprofile-instr-use=${ODJI_PGO}"
+# ODJI_M7_DCACHE=1 compiles the M7 D-cache window into the AP hooks (a3 bit 25
+# of CMD_IQ_DEMOD_S8 / CMD_IQ_STREAM_*).  The streaming ring then has to live in
+# the quiet 512 KiB at 0x73340000; on G3 targets that is only true when this
+# flag is set (see the override in s2_ap_hook.c).  Off by default: the shipped
+# hooks run with the core's D-cache disabled, exactly like stock.
+DCACHE_FLAG=""
+[ -n "${ODJI_M7_DCACHE:-}" ] && DCACHE_FLAG="-DODJI_M7_DCACHE=1"
 
-CFLAGS="-mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -nostdlib -Wall -Wextra"
+CFLAGS="-mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -nostdlib -Wall -Wextra $DCACHE_FLAG"
 
 if command -v arm-none-eabi-gcc >/dev/null 2>&1; then
     ARM_CC="arm-none-eabi-gcc"

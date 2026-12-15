@@ -698,6 +698,12 @@ fail:
 /* Analog route / antenna selection (toggles exposed via analog.cmd, CLI and menu). */
 static int             g_target_g3 = 0;
 static odji_route_t    g_route = ODJI_ROUTE_HOST_I16;
+/* D-cache window request (a3 bit 25) for the streaming commands.  Requested by
+ * default; the hook refuses with status 0xe0000005 on a unit where the quiet
+ * window is not cacheable (e.g. stock's MPU overlaps it), and the daemon then
+ * clears this and stops asking. */
+static u32             g_m7c_flag = 0x2000000u;
+#define ODJI_ERR_DCACHE_REFUSED 0xe0000005u
 /* G3's pair captures default to half the N3 snapshot size: the 1.9 MiB
  * 2-lane frame is ~12.5 ms and can lap the DMA ring before USB drains it.
  * `set-window` overrides this at runtime for measurement. */
@@ -2691,15 +2697,25 @@ int c_main(int argc, char **argv)
                         word = (u32)odji_div_choose((const int16_t *)g_iq_buf, rsp.len / 8u, &p0, &p1);
                     }
                 }
-                u32 flags = (word & 1u) | (g_phase_decim ? 0x1000000u : 0u);
+                u32 flags = (word & 1u) | (g_phase_decim ? 0x1000000u : 0u) | g_m7c_flag;
                 /* Large contiguous window: 1.5 MB of input (~102 ms of phase).
                  * With decim the output is 768 KB (7.68 MSPS) from the same
                  * 1.5 MB of input; without it the output is 1.5 MB (15.36 MSPS).
                  * The AP ring buffers ~122 ms and the bulk read outruns the
                  * producer, so the demod state sees near-continuous signal. */
                 u32 dem_bytes = (g_bw_code == 3u || g_phase_decim) ? 0x000c0000u : 0x00180000u;
-                if (s2_cmd(fd, CMD_IQ_DEMOD_S8, dem_bytes, g_ant_mask, g_bw_code, flags,
-                           &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) == 0) {
+                int crc = s2_cmd(fd, CMD_IQ_DEMOD_S8, dem_bytes, g_ant_mask, g_bw_code, flags,
+                                 &rsp, g_iq_buf, sizeof(g_iq_buf), 4000);
+                if (crc == 0 && rsp.status == ODJI_ERR_DCACHE_REFUSED &&
+                    (flags & 0x2000000u) != 0u) {
+                    /* The hook refused the D-cache window on this unit (its quiet
+                     * window is not cacheable here): stop asking and retry once
+                     * without the bit, so the route still works uncached. */
+                    g_m7c_flag = 0u;
+                    crc = s2_cmd(fd, CMD_IQ_DEMOD_S8, dem_bytes, g_ant_mask, g_bw_code,
+                                 flags & ~0x2000000u, &rsp, g_iq_buf, sizeof(g_iq_buf), 4000);
+                }
+                if (crc == 0) {
                     /* Context for the per-field publishes inside process_phase_frame
                      * (see publish_video_field). */
                     g_pub_freq_mhz = cur_freq;

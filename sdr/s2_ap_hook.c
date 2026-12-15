@@ -130,11 +130,15 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #endif
 
 /* The quiet window is an N3 0900 result.  Every G3 M7 image in the archive is
- * PRAK/TBIE-encrypted and decrypted only on-device, so we cannot show that
- * 0x73340000 is quiet on G3 at all; keep stock's dump destination there and let
- * m7c_range_ok refuse the D-cache switch at run time.  This is a hard override,
- * not a default: -DODJI_RING_QUIET=1 on a G3 target does nothing. */
-#if defined(TARGET_G3_1400) || defined(TARGET_G3_WM1695)
+ * PRAK/TBIE-encrypted and decrypted only on-device, so the image alone cannot
+ * show that 0x73340000 is quiet on G3 — the bench probe settled it empirically
+ * instead (quiet_window_probe.py on e3t_zv902 fw 01.00.1600, 2026-12-15: the
+ * window held across 30 samples while stock's HARQRAM0 kept moving).  G3 keeps
+ * the quiet ring only when the D-cache is compiled in, because the D-cache needs
+ * the ring inside the cacheable window anyway.  Without ODJI_M7_DCACHE the old
+ * hard override stands: stock's dump destination, and m7c_on() refuses the cache
+ * switch at run time. */
+#if (defined(TARGET_G3_1400) || defined(TARGET_G3_WM1695)) && !defined(ODJI_M7_DCACHE)
 #undef  ODJI_RING_QUIET
 #define ODJI_RING_QUIET 0
 #endif
