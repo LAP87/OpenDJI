@@ -938,11 +938,12 @@ int c_main(int argc, char **argv)
         u32 hw = 0, mode = 0, fb = 0;
         int arc = 0;
         if (want_async) {
-            arc = run_async_stream(fd, expected, achunk, adepth, ofd,
+            /* +16: the hook appends its four stats words after the data. */
+            arc = run_async_stream(fd, expected + 16u, achunk, adepth, ofd,
                                    &got, &hw, &mode, &fb);
         } else {
-            while (got < expected) {
-                u32 rem = expected - got;
+            while (got < expected + 16u) {
+                u32 rem = (expected + 16u) - got;
                 u32 chunk = rem > 65536u ? 65536u : rem;
                 s64 n = bulk_xfer(fd, EP_IN, g_xfer_buf, chunk, 5000);
                 if (n < 0) { err_str("ERROR: streamraw bulk IN rc="); out_s64(n); err_str("\n"); rc = 1; break; }

@@ -996,6 +996,8 @@ stop_s8:
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
 }
 
+static volatile uint32_t g_raw_stats[8] __attribute__((used));
+
 /* Zero-copy continuous raw 16-bit I/Q DMA streamer (CMD_IQ_STREAM_RAW):
  * Hands 64 KiB SHARERAM ring slices directly to CherryUSB DWC3 DMA without
  * Cortex-M7 CPU copying, bypassing the ~8.2 MB/s uncached AXI packing ceiling.
@@ -1051,10 +1053,17 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
     uint32_t rd_off = 0u;
     uint32_t out_sent = 0u;
     uint32_t stalls = 0u;
+    /* ODJI_RAW_STATS: [0]=total ticks [1]=ticks in avail<need wait [2]=slices
+     * [3]=ring skips.  Read back with r32 after the run (nm for addresses). */
+    uint32_t ts0 = XTASK_GET_TICK();
+    uint32_t tprev = ts0;
 
     while (out_sent < total_out_bytes) {
+        uint32_t t = XTASK_GET_TICK();
         uint32_t wr = REG32(base + 0x5cu);
         if (wr < ring_base || wr >= ring_base + ring_len) {
+            g_raw_stats[1] += t - tprev;
+            tprev = t;
             VTASK_DELAY(1);
             if (++stalls > 5000u) break;
             continue;
@@ -1062,17 +1071,21 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
         uint32_t wr_off = (wr - ring_base) & ~63u;
         uint32_t avail = (wr_off >= rd_off) ? (wr_off - rd_off) : (ring_len - rd_off + wr_off);
         if (avail > (ring_len * 3u) / 4u) {
+            g_raw_stats[3]++;
             rd_off = ((wr_off + ring_len - (ring_len / 4u)) % ring_len) & ~63u;
             avail  = ring_len / 4u;
         }
         uint32_t rem = total_out_bytes - out_sent;
         uint32_t need = rem < ODJI_USB_XFER_CHUNK ? rem : ODJI_USB_XFER_CHUNK;
         if (avail < need) {
+            g_raw_stats[1] += t - tprev;
+            tprev = t;
             if (avail < 16384u) VTASK_DELAY(1);
             if (++stalls > 50000u) break;
             continue;
         }
         stalls = 0u;
+        g_raw_stats[2]++;
 
         /* Cap contiguous DMA slice at end of ring so zero-copy pointer never wraps */
         uint32_t contig = ring_len - rd_off;
@@ -1085,6 +1098,15 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
         rd_off += chunk;
         if (rd_off >= ring_len) rd_off = 0u;
         out_sent += chunk;
+        tprev = XTASK_GET_TICK();
+    }
+    g_raw_stats[0] = XTASK_GET_TICK() - ts0;
+    /* ODJI_RAW_STATS_TAIL: append the four stats words to the bulk stream so a
+     * host that reads expected+16 bytes gets them while the pipe is alive. */
+    {
+        uint32_t st[4] = { g_raw_stats[0], g_raw_stats[1],
+                           g_raw_stats[2], g_raw_stats[3] };
+        (void)usb_send_all(dev, (const uint8_t *)st, sizeof(st));
     }
 
 stop_raw:
