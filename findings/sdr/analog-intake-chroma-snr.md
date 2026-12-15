@@ -773,3 +773,37 @@ defects remain.
 D-cache deploy wedged the hook (all commands incl. PING `bulk OUT rc=-110`; radio
 die still enumerated) **with the VTX off**; a full bringup recovered it and with
 signal the stack ran stable ~40 s. Cause unknown.
+
+### 17.4 Clarity: luma clamps fix the blow-out, banding remains (2026-12-15)
+
+A 12.1 s recording of the shm canvas (Goggles 3, ap8, NTSC VTX 5658) showed the
+picture blown out: 58-70 % of display pixels at >=250, 0 % black, saturation
+0.025-0.076 despite a "CLR" lock, with the scene detail surviving only as dense
+speckle bands torn into ~6 horizontal strips separated by white gaps. A Star Trek
+Klingon Bird-of-Prey model in front of the camera acted as the test chart: its
+hull plating resolves fine, so RF/demod bandwidth is not the bottleneck; the loss
+is placement (tearing), level (blow-out) and chroma (fragmented).
+
+Two changes (`d0bec4d`, branch `sdr-ap8-clarity`):
+
+1. **ap8 gap carry.** Each `CMD_IQ_DEMOD_S8` restarts DMA, so the phase stream has
+   a wall-clock gap between windows that the demod read as contiguous and
+   re-placed every line from. `process_phase_frame()` now estimates the missing
+   samples from the interval between consecutive calls minus the previous window
+   length (host16 no-skip model) and feeds `fm_cvbs_set_gap()` before the chunked
+   push.
+2. **Luma clamps.** (a) Envelope-collapse floor: on a dark scene the 450 kHz sync
+   LPF never reaches true white, `white_level` under-tracks, `glob_span`
+   collapses and `comp=(raw-blank)/video_span` inflates, blowing the scene to
+   white; floor `glob_span` at 3.5x the per-line sync height when it reads below
+   2.8x it. (b) Black-level clamp: a misdetected back-porch window picks up sync
+   tip or picture; clamp `blank_avg` to the nominal 0.286-of-envelope blanking
+   band +/- margin. The 3.5x floor initially failed host TEST21 (click case,
+   d32r2 1.07 dB below atan2); loosening the trigger to 2.8x restored ALL PASS.
+
+Live effect on the canvas framebuffer (pulled from shm): clipped-white 58-70 % ->
+**3.4 %**, black 0 % -> **29.7 %**, saturation 0.03 -> **0.23** (colour returns).
+Operator verdict "slightly better". The horizontal banding persists: ~2-3
+uniform-black rows per field are still unplaced (`fill_black`), i.e. within-window
+DMA skips / line placement, which the inter-loop gap carry does not address. That
+is the remaining clarity lever.
