@@ -497,6 +497,17 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"[!] L1C 0x{l1c_check:x} mismatch (skipping band expansion): {pre_l1c}", flush=True)
 
+        # Optional POC 1.4: L1C2 slot-scheduler byte patch (volatile RAM, this boot only).
+        # Format: ODJI_L1C2_PATCH="0xaddr:0xval[,0xaddr:0xval...]" (byte writes via mb).
+        l1c2_patch = os.environ.get("ODJI_L1C2_PATCH", "")
+        if l1c2_patch:
+            for item in l1c2_patch.split(","):
+                paddr, pval = item.split(":")
+                pre = lk_cmd(f"dw {paddr} 1")
+                lk_cmd(f"mb {paddr} {pval}", wait=0.05)
+                post = lk_cmd(f"dw {paddr} 1")
+                print(f"[*] L1C2 patch {paddr}: {pre} -> {post}", flush=True)
+
         # Redirect data-partition tbb entries (r5 in {2,3,4,5,6,8,9}) to 0x06 (stock AP boot path
         # at 0x6110bcd4: fastboot_okay + "ghs" + lk_init_level USB teardown + arch_chain_load(0x400))!
         for addr in (0x6110bcca, 0x6110bccb, 0x6110bccc, 0x6110bccd, 0x6110bcce, 0x6110bcd0, 0x6110bcd1):
