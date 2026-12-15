@@ -807,3 +807,17 @@ Operator verdict "slightly better". The horizontal banding persists: ~2-3
 uniform-black rows per field are still unplaced (`fill_black`), i.e. within-window
 DMA skips / line placement, which the inter-loop gap carry does not address. That
 is the remaining clarity lever.
+
+### 17.5 Per-line horizontal origin lock (2026-12-15)
+
+After §17.4 the operator still saw each line staggered horizontally by 1-2 px.
+The per-line horizontal origin is the detected H-sync falling edge, whose sample
+position jitters +-1-2 samples with noise/slope. `bf14828` corrects each line's
+origin by the negative of its spacing error (gap minus the measured/nominal line
+length) — mean-zero, so it removes the stagger without a ramp-lag bias. (A 1-pole
+filter on the absolute edge position lagged the ramp and stuck at its clamp,
+failing host TEST3 at 19.56 dB; the spacing-error form passes at 23.80 dB.)
+
+Live on Goggles 3 (ap8, NTSC VTX 5658): operator verdict "reduced" on the stagger;
+within-band adjacent-row alignment now mostly 0/+-1 px. The horizontal banding
+(unplaced rows, §17.4) is a separate defect and remains.
