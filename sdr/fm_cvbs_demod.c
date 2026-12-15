@@ -494,9 +494,11 @@ static __attribute__((noinline)) void interpolate_missing(fm_cvbs_demod_t *d)
         int y0 = y;
         while (y < h && !d->row_written[y]) y++;
         int y1 = y;
-        /* Only smooth short dropouts.  A long run is better left holding the previous
-         * field's rows than smeared between two distant neighbours. */
-        if (y1 - y0 > 4) continue;
+        /* Smooth dropouts up to a generous limit.  Holding a long run instead leaves
+         * it at the previous field's pixels, which cascade to black when the gap
+         * persists (observed on G3: wide mid-field black bars).  Blending between the
+         * two neighbours is preferable to a hard black bar. */
+        if (y1 - y0 > 40) continue;
         const uint32_t *above = (y0 > 0) ? &d->fb[(y0 - 1) * CVBS_OUT_W] : 0;
         const uint32_t *below = (y1 < h) ? &d->fb[y1 * CVBS_OUT_W] : 0;
         if (!above && !below) return;   /* nothing written this field at all */
