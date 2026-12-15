@@ -891,6 +891,70 @@ static u32 thermal_color(u8 v)
     return 0xff000000u | (r << 16) | (g << 8) | b;
 }
 
+/* Blit the demod's current field into the canvas, draw the video HUD bar and
+ * publish.  Shared by render_canvas() (once per loop) and publish_video_field()
+ * (per completed field on the ap8 route, see below).  The header fields are
+ * already set by the caller. */
+static void draw_video_frame(u32 freq_mhz, const char *band_lbl, u32 ch_num, s32 sig_db)
+{
+    fm_cvbs_blit_640x360(&g_demod, g_canvas.pixels, (int)CANVAS_W);
+    px_fill(0, 0, CANVAS_W, 24, 0xd0102434);
+    px_fill(0, 23, CANVAS_W, 1, 0xff2fd3c8);
+    char hud[128], *p = hud;
+    p = buf_str(p, "ODJI SDR ");
+    p = buf_str(p, band_lbl); p = buf_u64(p, ch_num);
+    p = buf_str(p, " "); p = buf_u64(p, freq_mhz); p = buf_str(p, "M | ");
+    p = buf_s64(p, sig_db); p = buf_str(p, "dBm | ");
+    p = buf_str(p, g_demod.detected_std == CVBS_STD_PAL ? "PAL " : "NTSC ");
+    p = buf_str(p, g_demod.color_locked ? "CLR | H" : "BW | H");
+    p = buf_u64(p, g_demod.hsync_count);
+    p = buf_str(p, " V"); p = buf_u64(p, g_demod.vsync_count);
+    if (!g_video_live) p = buf_str(p, " HOLD");
+    px_text(8, 8, hud, 0xffe8f7ff);
+    if (canvas_publish() != 0)
+        odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
+}
+
+/* Per-field canvas publish context (ap8 route).  The main loop refreshes these
+ * before each CMD_IQ_DEMOD_S8 window; publish_video_field() reuses them for the
+ * HUD between full render_canvas() calls. */
+static u32         g_pub_freq_mhz = 0u;
+static const char *g_pub_band_lbl = "";
+static u32         g_pub_ch_num   = 0u;
+static s32         g_pub_sig_db   = 0;
+static u32         g_pub_ant_sel  = 0u;
+static u32         g_pub_seq      = 0u;
+
+/* Publish the demod's current field right now, from inside process_phase_frame().
+ *
+ * The ap8 window is ~1.5 MB (~102 ms, ~5 fields).  Pushing it in one call decodes
+ * every field into the framebuffer, but the main loop can only render once per
+ * loop iteration — so only ~1.6 of the ~8.6 fields/s decoded ever reached the
+ * screen ("single frames").  process_phase_frame() now pushes the window in
+ * chunks of about one field and calls this on each completed field, while the
+ * framebuffer still holds it.
+ *
+ * Guarded the same way the main loop's gate is: only once the demod is locked or
+ * video is sticky (so a noise-only window keeps the meters canvas), and never
+ * faster than CANVAS_MIN_INTERVAL_US. */
+static void publish_video_field(void)
+{
+    if (!g_video_sticky && !g_demod.hsync_locked) return;
+    u64 tnow = now_us();
+    if ((tnow - g_canvas_last_us) < CANVAS_MIN_INTERVAL_US) return;
+    g_canvas_last_us = tnow;
+    g_canvas.hdr.magic       = SDR_CANVAS_MAGIC;
+    g_canvas.hdr.w           = CANVAS_W;
+    g_canvas.hdr.h           = CANVAS_H;
+    g_canvas.hdr.seq         = ++g_pub_seq;
+    g_canvas.hdr.mode        = 1u;
+    g_canvas.hdr.freq_mhz    = g_pub_freq_mhz;
+    g_canvas.hdr.signal_db   = g_pub_sig_db;
+    g_canvas.hdr.ant_sel     = g_pub_ant_sel;
+    g_canvas.hdr.hsync_score = g_demod.hsync_count > 100u ? 100u : g_demod.hsync_count;
+    draw_video_frame(g_pub_freq_mhz, g_pub_band_lbl, g_pub_ch_num, g_pub_sig_db);
+}
+
 static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_num,
                           s32 sig_db, u32 ant_sel, u32 hsync_score, u32 seq, int use_cvbs)
 {
@@ -905,22 +969,7 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
     g_canvas.hdr.hsync_score = hsync_score;
 
     if (use_cvbs) {
-        fm_cvbs_blit_640x360(&g_demod, g_canvas.pixels, (int)CANVAS_W);
-        px_fill(0, 0, CANVAS_W, 24, 0xd0102434);
-        px_fill(0, 23, CANVAS_W, 1, 0xff2fd3c8);
-        char hud[128], *p = hud;
-        p = buf_str(p, "ODJI SDR ");
-        p = buf_str(p, band_lbl); p = buf_u64(p, ch_num);
-        p = buf_str(p, " "); p = buf_u64(p, freq_mhz); p = buf_str(p, "M | ");
-        p = buf_s64(p, sig_db); p = buf_str(p, "dBm | ");
-        p = buf_str(p, g_demod.detected_std == CVBS_STD_PAL ? "PAL " : "NTSC ");
-        p = buf_str(p, g_demod.color_locked ? "CLR | H" : "BW | H");
-        p = buf_u64(p, g_demod.hsync_count);
-        p = buf_str(p, " V"); p = buf_u64(p, g_demod.vsync_count);
-        if (!g_video_live) p = buf_str(p, " HOLD");
-        px_text(8, 8, hud, 0xffe8f7ff);
-        if (canvas_publish() != 0)
-            odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
+        draw_video_frame(freq_mhz, band_lbl, ch_num, sig_db);
         return;
     }
 
@@ -1647,7 +1696,23 @@ static s32 process_phase_frame(const u8 *raw, u32 nbytes, u32 *out_hsync, int *o
     const u32 phase_rate = (g_bw_code == 3u || g_phase_decim) ? 7680000u : 15360000u;
     if (!g_demod_inited || g_demod_rate != phase_rate) demod_init(phase_rate);
     u32 h_before = g_demod.hsync_count;
-    fm_cvbs_push_phase_i8(&g_demod, ph, nbytes, ++g_demod_seq);
+    /* Per-field publish: push the window in chunks of about one field (~256 KiB
+     * of phase bytes = 262.5 lines x ~976 samples) and publish each completed
+     * field while the framebuffer still holds it.  The chunks are contiguous and
+     * seq stays monotonic, so the demod sees exactly the same stream as a single
+     * whole-buffer push — only the publish granularity changes. */
+    const u32 chunk = 0x40000u;
+    u32 f_before = g_demod.frames_completed;
+    for (u32 off = 0; off < nbytes; ) {
+        u32 len = nbytes - off;
+        if (len > chunk) len = chunk;
+        fm_cvbs_push_phase_i8(&g_demod, ph + off, len, ++g_demod_seq);
+        off += len;
+        if (g_demod.frames_completed != f_before) {
+            f_before = g_demod.frames_completed;
+            publish_video_field();
+        }
+    }
     u32 h_gain = g_demod.hsync_count - h_before;
     int cvbs_ok = (h_gain >= 20u || (g_demod.hsync_locked && g_demod.hsync_count >= 50u));
     if (out_cvbs_ok) *out_cvbs_ok = cvbs_ok;
@@ -2635,6 +2700,13 @@ int c_main(int argc, char **argv)
                 u32 dem_bytes = (g_bw_code == 3u || g_phase_decim) ? 0x000c0000u : 0x00180000u;
                 if (s2_cmd(fd, CMD_IQ_DEMOD_S8, dem_bytes, g_ant_mask, g_bw_code, flags,
                            &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) == 0) {
+                    /* Context for the per-field publishes inside process_phase_frame
+                     * (see publish_video_field). */
+                    g_pub_freq_mhz = cur_freq;
+                    g_pub_band_lbl = BAND_NAMES[cur_band];
+                    g_pub_ch_num   = cur_ch;
+                    g_pub_sig_db   = cur_dbm;
+                    g_pub_ant_sel  = (u32)g_ant_mode;
                     cur_dbm = process_phase_frame(g_iq_buf, rsp.len, &hsync, &cvbs_ok);
                     ok = 1;
                 }
