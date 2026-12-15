@@ -1702,6 +1702,26 @@ static s32 process_phase_frame(const u8 *raw, u32 nbytes, u32 *out_hsync, int *o
     const u32 phase_rate = (g_bw_code == 3u || g_phase_decim) ? 7680000u : 15360000u;
     if (!g_demod_inited || g_demod_rate != phase_rate) demod_init(phase_rate);
     u32 h_before = g_demod.hsync_count;
+    /* No-skip intake across ap8 loop boundaries: each CMD_IQ_DEMOD_S8 restarts
+     * DMA, so the phase stream has a wall-clock gap between two windows that the
+     * demod would otherwise read as contiguous and re-place every line from.
+     * Estimate the missing samples from the interval between two consecutive
+     * calls minus the previous window's own length; the command-issue/readout
+     * offsets cancel between neighbouring windows (same model as the host16
+     * no-skip intake).  fm_cvbs_gap() falls back to a reset when unlocked. */
+    static u64 s_prev_phase_us = 0u;
+    static u32 s_prev_phase_n  = 0u;
+    u64 t_phase_now = now_us();
+    if (s_prev_phase_us != 0u && s_prev_phase_n != 0u) {
+        s64 miss = (s64)(t_phase_now - s_prev_phase_us) * (s64)phase_rate / 1000
+                   - (s64)s_prev_phase_n;
+        if (miss > 0) {
+            if (miss > 0xffffffffll) miss = 0xffffffffll;
+            fm_cvbs_set_gap(&g_demod, (u32)miss);
+        }
+    }
+    s_prev_phase_us = t_phase_now;
+    s_prev_phase_n  = nbytes;
     /* Per-field publish: push the window in chunks of about one field (~256 KiB
      * of phase bytes = 262.5 lines x ~976 samples) and publish each completed
      * field while the framebuffer still holds it.  The chunks are contiguous and

@@ -581,6 +581,24 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
     float line_sync_h = blank_avg - sync_avg;
     float glob_span   = d->white_level - d->sync_level;
     if (glob_span < 0.05f) glob_span = 0.05f;
+    /* Envelope-collapse clamp: on a dark scene the 450 kHz sync LPF never reaches
+     * true white, so white_level under-tracks and glob_span collapses; video_span
+     * then collapses and comp = (raw-blank)/video_span inflates, blowing a dark
+     * scene out to white.  The sync pulse is always present and is 40 IRE, so
+     * sync-to-white (140 IRE) is 3.5 * line_sync_h: floor glob_span at that when
+     * the measured per-line sync height is plausible. */
+    if (line_sync_h > 0.02f && glob_span < 2.8f * line_sync_h)
+        glob_span = 3.5f * line_sync_h;
+    /* Black-level clamp: blank_avg is the luma black reference.  A misdetected
+     * back-porch window picks up sync tip (black too low -> comp inflates -> blown
+     * highlights) or picture (black too high -> crush).  Clamp it to the nominal
+     * blanking band (40/140 = 0.286 of the sync-to-white envelope) +/- margin. */
+    {
+        float b_lo = sync_avg + 0.20f * glob_span;
+        float b_hi = sync_avg + 0.40f * glob_span;
+        if (blank_avg < b_lo) blank_avg = b_lo;
+        if (blank_avg > b_hi) blank_avg = b_hi;
+    }
     float video_span = glob_span * 0.7143f;
     if (line_sync_h > glob_span * 0.14f && line_sync_h < glob_span * 0.45f) {
         /* 40 IRE sync -> 100 IRE white = 2.5 * sync_h */
