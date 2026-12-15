@@ -234,3 +234,17 @@ unreliable on gapped captures; force it if geometry looks wrong.
 for raw I/Q analysis use host16 with `async 65536 32`. The black bands in every route
 are the ring-skip decimation (DFE production ≫ M7/USB drain) and are inherent to the
 dump path on this build — a fully clean frame needs the live video path.
+## `cap_now_bw4.bin` / `cap_widen_bw4.bin` — stock vs pool-widen hook, bw=4 (2026-12-15, VTX off)
+
+Same command on both hooks: `streamraw 0x4000000 0x08 4 1 … async 65536 32`,
+64 MiB, VTX off (noise), one fresh bringup per run. The widen hook is
+`s2_ap_hook_g3_pool.bin` (`ODJI_USB_POOL_WIDEN=1`) with `pool widen 8192` applied.
+
+| | `cap_now_bw4.bin` (stock) | `cap_widen_bw4.bin` (widen) |
+|---|---|---|
+| Drain | 16.21 MB/s | 27.64 MB/s |
+| `analog_offline host16 … 15360000 0` | 24 fields, **7 hsync**, 1 vsync, color=0, 640×288 | 24 fields, **57 hsync**, 1 vsync, color=0, 640×240 |
+
+Both are gapped (ring-skip > 0); the widen run locks ~8× more hsync, i.e. more
+intact lines per field. Measured drain band, instrumented stream-loop stats and the
+remaining levers: `findings/sdr/m7-usb-throughput.md` §13.

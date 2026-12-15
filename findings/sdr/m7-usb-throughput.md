@@ -49,6 +49,12 @@ dump engine produces), [`analog-intake-chroma-snr.md`](analog-intake-chroma-snr.
   3. **Zero-copy the class ring** (AP side): let the bulk class DMA the
      caller's buffer instead of `memcpy`-ing into its ring. `[estimate]`
      removes (B) entirely; combined with (1) the ceiling becomes the link.
+* **Update (2026-12-15, §13):** the pool-widen build (`ODJI_USB_POOL_WIDEN=1`,
+  `pool widen 16384`) lifts the live route 16 → **44–59 MB/s** and the bare pipe to
+  **91–94 MB/s** `[measured]`. Instrumented stream-loop stats show the ring never
+  starves (wait ≈ 0–2 ticks): the ~55 live-route cap is the send loop, not ring
+  supply, slice size or agent contention. 61.44 (bw=4 continuity) still not reached;
+  levers ranked in §13.5.
 
 ---
 
@@ -748,3 +754,121 @@ or pool change lifts it.
   `can_widen=0` on this build; (2) the DFE producer rate on the live route (16–24 MB/s
   vs the 61.44 rating) — needs a strong VTX lock to separate "DFE rate" from "noise
   I/Q"; (3) ap8 is closed at ~4.4 MB/s unless the M7 demod itself is reworked.
+
+## 13. Pool widening measured: live route 16 → 44–59 MB/s; the bare pipe reaches 91–94; 61.44 still out of reach (2026-12-15)
+
+> **Status:** ✅ bench observation on this unit/build (G3 `e3t_zv902 … 38460`, SN
+> 753XM747026X2U). VTX **off** (noise) — the dump engine digitises at a fixed rate
+> regardless of signal (§12.2's strong-signal re-run already showed the producer rate
+> is not signal-limited), so the drain conclusions hold. Runs alternate between
+> `dji_sdrs_agent` running and stopped; §13.4 shows the agent is not the cap. Every
+> run through `s2_usb3_ctl … async`. `/data/local/tmp/odji` cleaned before each
+> sweep (§13.5: a full `/data` silently truncates runs).
+
+§12 left pool widening as the top remaining lever with `can_widen=0` on this build.
+That zero is a **build property, not a firmware property**: `ODJI_USB_POOL_WIDEN=1
+./build.sh` produces `s2_ap_hook_g3_pool.bin`, and swapping it over `s2_ap_hook_g3.bin`
+(stock kept off-repo) makes `pool report` say `can_widen=1`; `pool widen 8192` and
+`pool widen 16384` then both report `widened=1` with `node_size=16384`
+(`ODJI_USB_POOL_NODE`). The report's `cfg0=2048/5` keeps showing the stock config
+word — the widen action re-points the five element descriptors at non-cacheable
+hook RAM in place, it does not rewrite the class config.
+
+### 13.1 Drain matrix (bw=4, ant=0x08, `streamraw … async 65536 32` unless noted)
+
+The tool's printed "MB/s" is MiB/s (§12.1). "full" = requested bytes delivered;
+"early" = the run died mid-stream on a URB `-75` (§13.5).
+
+| hook / pool | route | rate | bytes |
+|---|---|---:|---|
+| stock (2 KiB pool) | live | 16.21 | 64 MiB full (`cap_now_bw4.bin`) |
+| stock | live | 16.44 | 32 MiB full |
+| widen 8192 | live | 39.49 / 50.05 / 27.64 | full, full, full |
+| widen 8192 | live | 33.54 | 7.1 MiB **partial, `rc=-6` = ENOSPC** (§13.5) |
+| widen 16384 | live | 50.71 / 44.09 / 41.22 | full, full, full (41.22 at depth 64) |
+| widen 16384 | live | 51.46 / 52.12 / 50.67 | full, full, early |
+| widen 16384 | live | 58.66 | 4 MiB early |
+| widen 16384, agent stopped | live | 43.90 / 52.20 | full, full |
+| widen 16384 | live, 1 MiB device slices | 51.62 | 16 MiB early |
+| widen 16384 | **pure USB** (`bench-async`) | **91.43 / 93.77** | 8 MiB full |
+
+Widening the pool moves the live route from ~16 to a **44–59 MB/s band** (best single
+run 58.66; high variance, occasional early death). The §12.1 prediction "67–94 MB/s"
+is **confirmed on the bare pipe** (91–94) but **not on the live route**: the live
+route lands ~20 % below the bare pipe even with the same widened pool, so §12.2's
+"M7 ring-read + `DEV_WRITE` wall" is the binding constraint, and widening moved it
+from ~24 to ~55 rather than removing it.
+
+### 13.2 Where the ~55 cap lives: instrumented stream loop
+
+The hook's `run_iq_stream_raw` now appends four stats words after the data
+(`[total ticks, ticks spent in the avail<need wait, slices sent, ring skips]`;
+tick ≈ 1 ms) and `s2_usb3_ctl` reads `expected+16` so the tail lands in the capture
+file. Full runs read:
+
+| device slice | agent | total | wait | slices | skips | rate |
+|---:|---|---:|---:|---:|---:|---:|
+| 16 KiB | stopped | 722 | **2** | 2057 | 57 | 43.90 |
+| 64 KiB | stopped | 300 | **1** | 259 | 25 | 52.20 |
+
+**The hook never starves.** 1–2 wait ticks out of 300–722: the DFE ring always held
+more than one slice when the loop looked, so the DFE producer is not the cap on the
+live route either. `skips > 0` on every full run confirms the hook runs *below* the
+DFE's 61.44: the ring overruns and the `avail > 3/4 ring` skip drops the overrun.
+The cap is inside the send loop itself (per-`DEV_WRITE` pacing against the ring and
+the gadget's completion behaviour), not in ring supply, not in slice size, not in the
+stock agent.
+
+Slice-size sweep at constant pool: 16 KiB / 64 KiB / 1 MiB device slices all land in
+the same 44–59 band (51.46 / 51.62 vs 52.20 / 50.71). The earlier "1 MiB slices are
+too big for the 1.5 MiB ring" reading was an **ENOSPC artifact** (the 15.01 MB/s run
+truncated at 24 MiB of a full `/data`); re-run clean it is 51.62, i.e. no slice-size
+penalty. A bigger ring (≥4 MiB so 1 MiB blocks fit without the skip reset) is
+therefore **not** a rate lever on this build, only a skip-rate lever.
+
+### 13.3 Agent contention re-checked
+
+§11 item 1 suspected `dji_sdrs_agent` contention. With the widen hook and the agent
+`pkill`ed, full runs still land 43.90 / 52.20 with wait≈0 — the same band as agent-on
+runs. **Not observed on this build:** agent contention as the cap. (The agent is
+still needed for bringup; stopping it only affects post-bringup runs.)
+
+### 13.4 Bench pitfalls observed on this build
+
+- **`/data` full truncates runs silently.** At 98 % used, `streamraw` dies mid-write
+  with `rc=-6` (the tool's `async_write` sees `sys_write ≤ 0`) after 7–24 MiB. Two
+  separate sweeps were contaminated this way before it was caught. Clean
+  `/data/local/tmp/odji/*.bin` before every sweep and check `df`.
+- **The die degrades after each `streamraw`.** The next bulk IN returns `-71`
+  (`ping`, `r32`, and even the next stream's bulk IN) within ~1 s and does not
+  recover in 15 s; control OUT still works. A full bringup is the only recovery, so
+  every bench number above is one-valid-run-per-bringup. The earlier "`-71` at depth
+  64" was this, not a depth limit: depth 64 on a fresh die completes (41.22).
+- **`-75` is ambiguous.** It is the terminating URB status: on full runs it is the
+  normal end code; on early runs the stream died at the same code with bytes short.
+  Distinguish by `bytes` vs requested, not by the rc.
+- **bw=3 `streamraw` is still broken** (`rc=-108`, ~0 bytes) on both the stock and
+  the widen hook — the bw=3 ring/subframe geometry, independent of the pool. Unchanged
+  by this work.
+- **The stats tail is lost on early deaths** (the loop breaks before appending it),
+  so stats only exist on full runs.
+
+### 13.5 Net and remaining levers
+
+- **bw=4 host16 continuity (61.44 MB/s) is not reached.** Best observed 58.66,
+  typical 44–59, high variance, occasional URB `-75` early death. Gapped bw=4
+  captures remain the working mode; `cap_widen_bw4.bin` (27.64 MB/s run) decodes to
+  57 hsync vs 7 for the stock-hook capture — line integrity improves with drain, but
+  the capture is still gapped (skips > 0).
+- **Levers, in order:** (1) fix the bw=3 `streamraw` ring geometry → 30.72 MB/s
+  payload fits under even the worst widen-hook run → gap-free capture today
+  `[estimate]`; (2) pool element **count** 5 → 8 (128 KiB of device-side buffering)
+  — may kill the early deaths but is not expected to lift the ~55 cap
+  `[estimate]`; (3) accept gapped bw=4 and mask skips with decoder coast/holdover
+  (the visor-free port of that policy is already on the list); (4) bypass the
+  CherryUSB bulk class for the stream (queue TRBs directly) — the only route that
+  attacks the ~55 send-loop wall itself, and the largest rebuild.
+- **Falsification rows:** §12.1 "pool widening → 67–94" — confirmed bare-pipe,
+  refuted live-route (44–59); §11 item 1 "agent contention caps the live route" —
+  not reproduced with the widen hook; §12.2 "the M7 ring-read + `DEV_WRITE` wall is
+  the next wall" — confirmed, now measured at ~55 with the widened pool.
