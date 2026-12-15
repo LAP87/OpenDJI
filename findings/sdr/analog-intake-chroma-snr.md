@@ -954,6 +954,13 @@ ap8 lever.** The ap8 depth sweep (run the ap8 route at depth 1/2/4/8) is the che
 falsification test: if ap8 throughput rises with depth, this section is wrong; if
 flat, it confirms the ceiling is upstream of USB.
 
+> **Bench status (2026-12-15):** the sweep was attempted on build `38460` but is
+> **blocked on a VTX**. With the agent stopped and no VTX, the DFE produces only
+> ~8–23 MB/s on noise I/Q and stops after a burst, so the ap8 demod bench returns
+> ~14 KiB per call and the host-route depth sweep stalls at the *source*, not at USB
+> ([m7-usb-throughput §11](m7-usb-throughput.md)). A locked DFE (VTX on) is needed
+> before depth 1/2/4/8 measures anything but the DFE's own burstiness.
+
 ### 18.5 Firmware observation: the on-device reader holds realtime over the same pipe
 
 Reading the unit's own on-device analog-reader firmware shows a different transfer

@@ -595,3 +595,52 @@ Two consequences for this document's plan:
 The exact slot count and buffer size are firmware observations on this unit/build;
 they are evidence for the mechanism, not a prescription — the right depth for our
 tooling is whatever §7 step 2 measures.
+
+---
+
+## 11. Bench: agent contention, a DFE-source-limited host route, and the ap8 wedge (2026-12-15)
+
+> **Status:** ⚠️ bench observation on this unit/build, **no VTX**, `dji_sdrs_agent`
+> stopped unless noted. These are the conditions under which the §7 step-2 depth sweep
+> was *attempted*; they show why the sweep must be re-run **with a VTX** before any
+> depth conclusion is drawn.
+
+`e3t_zv902` build `38460` (SN `753XM747026X2U`), dump engine self-armed by the hook
+(`run_iq_stream_raw` / `run_iq_demod_s8`), quiet ring `0x73340000` / `0x78000`.
+
+1. **The stock agent contends for the dump engine.** `streamraw` depth-8, 1 MiB:
+   **0.07 MB/s** with the agent running (5 s idle timeout, ~0.4 MiB) vs **23.54 MB/s**
+   with it stopped (1 039 808 B in 42 ms). The agent reprograms the dump engine
+   underneath a running stream, so every throughput experiment must
+   `stop dji_sdrs_agent` first. This is contention, not the agent feeding the DFE.
+
+2. **Without a VTX the DFE produces far below its bw=4 rating, so the host route is
+   source-limited, not USB-limited.** `streamraw` (host16raw, bw=4, 61.44 MB/s rating),
+   agent stopped: depth-1 completes 4 MiB cleanly at **8.17 MB/s**; depth 8 and 32 each
+   stall after ~3.5 MiB on the 5 s idle timeout. `high_water` reaches the target depth
+   in every run, so host-side pipelining is fine — the *producer* stops. The DFE
+   delivers ~8–23 MB/s on noise I/Q, below both the 61.44 MB/s rating and the ~30–32
+   MB/s device cap, so depth-N cannot lift what the source cannot feed. **A USB-bound
+   depth sweep needs a VTX** (a locked DFE at full rate), per §8 item 3.
+
+3. **The device-side pool cap is confirmed stock and non-widenable.** `pool report`:
+   `cfg0=2048/5` (5 × 2 KiB = 10 KiB), `can_widen=0 widened=0` on this G3 build. The
+   ~30–32 MB/s device cap noted at the pool comment (s2_ap_hook.c lines 1129–1148) is
+   therefore hard; depth ≥ 8 is required to approach it, and only against a VTX-fed DFE.
+
+4. **The `ap8` demod bench is not yet a usable throughput instrument on this build.**
+   Uncached (`--a3 0`; payload from `.bss` SRAM `0x61180000`): returns only **14 808 B
+   in 60.6 ms** — the ~60 ms is consistent with the handler's 2000-stall `avail`
+   timeout, i.e. the DFE write pointer stalls after ~14 KiB — then the hook wedges
+   (rc=-75). The D-cache variant (`--a3 0x2000000`; payload from SHARERAM
+   `IQ_FRAME_BUF`): de-enumerates the AP entirely (0 B, `2ca3:1020` → BootROM
+   `2ca3:0040`) after ~145 ms. The daemon's ap8 route historically reaches ~5 MB/s, so
+   the route works under the daemon's D-cache discipline; the bench tool's D-cache path
+   crashing is a build-specific open question, and the uncached path's early stall is
+   consistent with the SRAM-source `DEV_WRITE` give-up seen on `CMD_BENCH_TX`
+   (`0x61180000` → 8 192 B vs SHARERAM → 131 072 B, itself racy).
+
+**Consequence for §7 step 2 and the [analog-intake §18.4](analog-intake-chroma-snr.md)
+falsification:** both the host-route depth sweep and the ap8 sweep are **blocked on a
+VTX**. Without one the DFE is the limiter, and neither sweep measures the USB/device
+behaviour they are meant to measure.
