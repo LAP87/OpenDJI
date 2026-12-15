@@ -892,3 +892,96 @@ hook/DMA stall.  At 0-13 dB SNR the FM discriminator clicks, the sync edges jitt
 and the picture degrades and recovers with the link.  This is a link-margin floor:
 the demod is doing as well as the SNR allows.  The next lever is the RF path
 (VTX placement / channel / power), not further demod change.
+
+---
+
+## 18. The ap8 path cannot be made realtime, and the limit is architectural (2026-12-15)
+
+> **Status:** ⚠️ synthesis. The ap8 ceiling (§18.2–§18.3) is bench-measured on G3
+> (§15, §15.1, §17.3). The USB depth observation (§18.5) is a firmware read of the
+> unit's own on-device reader, not a bench sweep; the ap8 depth sweep that would
+> confirm §18.4 directly is still pending (goggles off the bench).
+
+An implicit question has run through the whole ap8 workstream: *can ap8 ever be a
+realtime, low-latency image?* This section answers **no**, and shows the reason is
+structural, not a tuning deficit that more effort would close.
+
+### 18.1 ap8 puts the M7 between the radio and the display
+
+The ap8 data path is:
+
+```
+DFE → SHARERAM ring → [M7: uncached per-sample reads + serial FM demod] → phase bytes → USB → E3T baseband → canvas
+```
+
+The M7 is the slowest element in the chain. Upstream (DFE, ring) and downstream
+(E3T baseband, canvas publish) are all faster. Every ap8 variant measured in §15
+keeps this shape; the six variants only change the M7's inner loop, never the path.
+
+### 18.2 The measured ceiling is ~3× below realtime
+
+§15 measured the stock ap8 loop at **2.8–3.0 MB/s** of phase bytes, `loop_ms`
+523–544, `cpu_usb` 74–88 %. §15.1 then replaced the discriminator with a cost stub
+(no multiplies, no division, no LUT) and measured **4.3–4.9 MB/s** — removing *all*
+per-sample arithmetic buys only ~1.4×. The uncached ring read plus loop overhead
+caps the path at ~5 MB/s. Realtime phase at 15.36 MSPS is **15.36 MB/s**, so the
+path sits ~3× short of realtime even with the demod free. §15.1's conclusion stands:
+*realtime on the M7 path is out of reach by micro-optimisation; it needs a different
+data path.*
+
+### 18.3 The windowed capture adds a burst-and-freeze cadence on top
+
+§17.3 measured the consequence of the M7 reading *windows* instead of a continuous
+stream: each `CMD_IQ_DEMOD_S8` loop delivers ~98 ms of signal, publishes ~5 fields
+in one burst, then blocks ~280 ms on the next command — a 0.45 s burst-and-freeze
+cadence, with dead gaps of 1.9 s and 4.8 s where the demod completed zero fields.
+A low-latency image needs a continuous feed; ap8's feed is gapped by construction,
+because the M7 cannot drain the ring faster than ~5 MB/s.
+
+### 18.4 USB depth is not ap8's constraint, so depth-N cannot lift its ceiling
+
+The single-transfer wall on the AP bulk pipe (`usb0bulk10`) is **25.5–27.5 MB/s**
+([m7-usb-throughput](m7-usb-throughput.md)). ap8's `in_mbps` (2.8) is ~9× *below*
+that wall: the USB pipe is not ap8's limit. The limit is the M7's ring read and
+serial demod, which sit **upstream** of USB.
+
+USB depth-N pipelining — keeping several transfers in flight to overlap the ~2.3 ms
+per-transfer cost — addresses USB transfer *latency*. It cannot lift a ceiling that
+is set upstream of USB. Depth-N might trim ap8's USB overhead marginally, but it
+cannot move the ~5 MB/s M7 ceiling, so it cannot make ap8 realtime. **This is why
+the depth-N work (§18.5, and the host-route track) is a host-route lever, not an
+ap8 lever.** The ap8 depth sweep (run the ap8 route at depth 1/2/4/8) is the cheap
+falsification test: if ap8 throughput rises with depth, this section is wrong; if
+flat, it confirms the ceiling is upstream of USB.
+
+### 18.5 Firmware observation: the on-device reader holds realtime over the same pipe
+
+Reading the unit's own on-device analog-reader firmware shows a different transfer
+discipline. The reader keeps **32 × 64 KiB USB transfers in flight** — a 32-deep
+pipeline that resubmits each slot the moment it is reaped — and holds
+**~32.768 MB/s**, *above* the single-transfer wall. Two conclusions follow:
+
+- The 25.5–27.5 MB/s wall is **depth-1 transfer discipline, not link capacity**.
+  The link enumerates at `5000M` (SuperSpeed); a deep pipeline drives it well past
+  the depth-1 number. This confirms hypothesis (A2) of
+  [m7-usb-throughput](m7-usb-throughput.md) and its loophole #2.
+- A deep pipeline sustains a **continuous realtime feed** over this pipe.
+
+The on-device reader takes I/Q **straight from the radio die** — no M7 demod in the
+path. That is the structural difference from ap8, and it is what lets it be realtime.
+(The URB depth/size are firmware observations; the ap8 ceiling in §18.2 is the
+bench-measured number. The two are not in tension: different data paths.)
+
+### 18.6 Conclusion: low latency means taking the M7 out of the data path
+
+ap8's ceiling is the M7 in the data path. It is not closable by USB tuning (§18.4)
+or by M7 micro-optimisation (§15.1, ~1.4× headroom). The low-latency path is a
+**host route**: I/Q streams straight to the E3T over USB, and the E3T demodulates
+**in parallel** — it is not bound by the M7's serial per-sample loop. The enabler is
+the same depth-N USB pipeline observed in §18.5, which breaks the single-transfer
+wall for the host route's payload; `host16raw` (61.44 MB/s) is the route that is
+USB-bound *at* the wall, so depth-N is exactly its lever.
+
+ap8 remains the "M7 does the work" path: useful for offloading the E3T, but it will
+not be a realtime, low-latency image at any tuning. The clarity work (§17.4–§17.7)
+improves ap8's picture *within* that ceiling; it does not raise the ceiling.

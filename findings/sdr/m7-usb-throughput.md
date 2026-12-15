@@ -554,3 +554,44 @@ descriptor fails enumeration, so keep the old hook image to hand.
   adding a cached alias would need a second region and a coherency story with
   L1C, which is why §4 item 8 is ranked low despite being the cleanest fix
   for (B).
+
+---
+
+## 10. Firmware read: the on-device reader already runs a 32-deep pipeline (2026-12-15)
+
+> **Status:** ⚠️ firmware observation, not a bench measurement. This does not
+> replace §7 — the depth sweep is still the direct hardware test — but it removes
+> the doubt about whether depth-N is *the* mechanism the silicon supports.
+
+Reading the unit's own on-device analog-reader firmware (the stock receiver's USB
+path, from the device's binaries) settles the shape of the fix without a bench run.
+The reader does **not** use a depth-1 blocking read. It:
+
+- allocates **32 USB transfer slots**, each a **64 KiB** buffer;
+- submits **all 32** up front (`USBDEVFS_SUBMITURB`);
+- reaps them **one at a time** (`USBDEVFS_REAPURB`), hands each buffer to the
+  decoder, then **resubmits the same slot immediately**, so 32 transfers are always
+  in flight (2.1 MiB outstanding).
+
+At 64 KiB × 1000 frames/s the stream it sustains is **~32.768 MB/s** — above the
+25.5–27.5 MB/s depth-1 wall measured in §1. That is only possible if the per-transfer
+cost is *latency that overlaps the wire* — hypothesis **(A2)**, §3 — and it is exactly
+loophole **#2** (depth-N pipeline), §4. The depth-1 number in §1 is therefore a
+property of *our* `bulk_read_exact()` discipline, not of the pipe or the link.
+
+Two consequences for this document's plan:
+
+- **§7 step 2 (depth sweep) is now a confirmation, not an exploration.** The
+  prediction table (§3) says depth 2/4/8 → 53/106/213 MB/s under (A2); the
+  firmware shows the vendor already relies on this. Run the sweep to pin the
+  numbers on our tooling, not to discover the mechanism.
+- **The lever is route-specific.** The reader takes I/Q straight from the radio
+  die; it has no M7 demod in the path. On the `ap8` route the ceiling is the M7
+  (upstream of USB), so depth-N cannot lift it — see
+  [analog-intake §18](analog-intake-chroma-snr.md). Depth-N pays off on the
+  **host routes**, where the payload (`host16raw`, 61.44 MB/s) is USB-bound *at*
+  the wall.
+
+The exact slot count and buffer size are firmware observations on this unit/build;
+they are evidence for the mechanism, not a prescription — the right depth for our
+tooling is whatever §7 step 2 measures.
