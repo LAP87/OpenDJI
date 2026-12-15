@@ -821,3 +821,30 @@ failing host TEST3 at 19.56 dB; the spacing-error form passes at 23.80 dB.)
 Live on Goggles 3 (ap8, NTSC VTX 5658): operator verdict "reduced" on the stagger;
 within-band adjacent-row alignment now mostly 0/+-1 px. The horizontal banding
 (unplaced rows, §17.4) is a separate defect and remains.
+
+### 17.6 The banding was V-blank mis-detection, not unplaced rows (2026-12-15)
+
+§17.4 attributed the remaining horizontal banding to ~2-3 uniform-black unplaced
+rows per field (within-window DMA skips).  Per-field instrumentation added to
+locate them (`black_rows`/`black_bands`/`black_y` from an exact 0xff000000 scan
+of the output framebuffer at field end, plus `black_short` for short unplaced
+lines and `vbi_last`/`vbi_ratio` for the V-blank rows and their sync-to-blanking
+ratio) refuted that: `black_short=0` on every sample — there were no unplaced
+rows at all.  The black rows were V-blanked rows (`black_rows ≈ vbi_last`), and
+they were scattered through the field (13-19 bands, y=0-239), not a contiguous
+block at the field top where the vertical interval lives.
+
+The ratio measurement explained it: the mis-detected rows sat at 20-40 % of the
+sync-to-blanking range.  Picture, even a very dark scene, sits at or above
+blanking level (ratio ~100); only a genuine V-blank/equalising pulse reaches the
+sync tip (ratio ~0).  The old trigger (0.4 of the range) therefore mis-fired on
+dark active picture and drew it as harsh uniform-black bands.  Tightening the
+trigger to 0.15 (`VBI_SYNC_FRAC`, `33ce52f`) collapses the mis-fire band from
+0-39 % to 0-14 % and fully-black rows per field from ~23 to ~16, while genuine
+V-blank rows are still detected (`vbi_last` unchanged).  Host suites pass.
+
+The residual ~16 scattered black rows are genuine sync-tip-level V-blank pulses
+landing mid-field; that is a field-timing/placement question, separate from the
+mis-detection fixed here.  The operator also reports the feed now locks and
+decodes structured content "sometimes" — the remaining intermittency is on the
+signal/lock side, not the level/placement side addressed in §17.4-17.6.
