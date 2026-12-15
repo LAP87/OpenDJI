@@ -848,3 +848,47 @@ landing mid-field; that is a field-timing/placement question, separate from the
 mis-detection fixed here.  The operator also reports the feed now locks and
 decodes structured content "sometimes" — the remaining intermittency is on the
 signal/lock side, not the level/placement side addressed in §17.4-17.6.
+
+### 17.7 Re-acquire after lock loss, rebuild long gaps, and the RF-margin floor (2026-12-15)
+
+Two further defects were observed on the G3 (ap8, NTSC VTX, R1 5658) after §17.6,
+both fixed and live-verified, and a floor was identified that is not a demod bug.
+
+**Lock loss that never re-acquired (`4119e44`).**  After a few seconds of clean
+video the demod dropped H-sync (`hsync=0`, `cvbs=0`, `video_live=0`) and stayed
+there until a daemon restart — the "picture stops, then the goggles show
+*interference* / *connecting to DJI air unit*" cycle the operator reported.  The
+goggles messages are a symptom, not the cause: the goggles' own radio loses the
+analog lock and falls back to hunting a digital air unit.  On-device the cause was
+the slice-threshold envelope: `sync_level` tracks down fast (0.03) and
+`white_level` down slow, so during a lock-loss gap `sync_level` sinks below the
+real sync tip and the slice threshold can never re-converge, leaving the demod
+free-running stuck.  A sustained-unlock reset (after ~0.5 s out of sync, re-run
+the min/max envelope capture via `level_init=0`) re-converges the trackers; it is
+gated on `ever_locked` so boot convergence is not disturbed (an ungated version
+reset every 0.5 s at boot and never locked at all).  Live: lock now holds
+`hsync=100 / cvbs=1 / video_live=1` for 24 s+ instead of sticking.  Host suites
+pass.
+
+**Wide mid-field black bars (`3c09ca7`).**  With lock holding, the canvas still
+showed wide contiguous black bands (fb y 88-96, 107-122, 186-213 — 9/16/28 rows)
+that moved between fields.  They were unwritten line ranges: the hook's lap-skips
+drop contiguous sample chunks, so the demod misses contiguous lines, and the runs
+were too long for `interpolate_missing` (limit 4), so they held the previous
+field's pixels and cascaded to black when the gap persisted.  Raising the
+smoothing limit to 40 blends mid-field gaps from their two neighbours.  Live:
+per-field `black_rows` 40 -> 5, the wide bars disappear, the picture is far more
+continuous and colour partly returns.  Host suites pass.
+
+**The remaining floor is RF link margin, not the demod.**  After both fixes the
+operator still reported residual V/H sync trouble.  Measuring the rendered canvas
+(content rows only, best adjacent-row x-shift) shows H-sync is now mostly stable —
+the shift histogram is dominated by 0 (50/87 rows) with only small ±1-2 jitter —
+and the V-sync threshold (13.5 us) and field placement are structurally correct.
+What moves is the radio: `signal_db` swings -68 to -76 (8 dB) and `snr_db` swings
+0 to 13 to 0 between one-second samples, with `black_rows` tracking it (38-62
+when SNR is low, recovering when it climbs).  `stall=0` throughout, so it is not a
+hook/DMA stall.  At 0-13 dB SNR the FM discriminator clicks, the sync edges jitter,
+and the picture degrades and recovers with the link.  This is a link-margin floor:
+the demod is doing as well as the SNR allows.  The next lever is the RF path
+(VTX placement / channel / power), not further demod change.
