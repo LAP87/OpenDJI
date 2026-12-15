@@ -208,3 +208,29 @@ on the live DFE route too.
 - Decoded frame: `decode_c64k_chunk64k.png`.
 
 **Takeaway:** for live DFE captures use `async 65536 32` (or larger chunk), not 8192.
+
+---
+
+## `cap_ap8.bin` — ap8 (M7 FM-S8 demod) route: the only COLOURED decode
+
+The raw-IQ routes (host16/host8) are luma-only in practice (`color=0`) because the
+colour burst is lost in the ring-skip decimation. The **ap8** route
+(`s2_usb3_ctl demods8 0x400000 0x08 0 …`, M7 FM-S8 phase bytes) decodes **with colour**:
+green grass, a colour figure, and "4 - 6 2" OSD. The M7 demodulates in real time and
+keeps the chroma subcarrier coherent, so `analog_offline ap8` locks colour that the
+raw-IQ path never does.
+
+- 2,097,152 B (2 MiB, demods8 cap) = 6 fields / 4 vsync, 3.21 MB/s drain.
+- Still banded (the demod ring also overflows/skips), but the coloured bands are
+  coherent and the image reads as a real scene — the best offline result on this build.
+- Decoded frame: `decode_ap8_color.png`.
+
+**Standard forcing:** `analog_offline` now honours `ODJI_STD=ntsc|pal|auto`
+(new `streq_ci` helper + `fm_cvbs_set_std`). On this capture auto and forced-NTSC both
+give 640×240; forced-PAL gives 640×288 with more hsync. The VTX standard auto-detect is
+unreliable on gapped captures; force it if geometry looks wrong.
+
+**Conclusion:** for the most readable *offline* image use the **ap8** route (colour);
+for raw I/Q analysis use host16 with `async 65536 32`. The black bands in every route
+are the ring-skip decimation (DFE production ≫ M7/USB drain) and are inherent to the
+dump path on this build — a fully clean frame needs the live video path.
