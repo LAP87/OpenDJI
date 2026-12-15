@@ -164,6 +164,16 @@ route names as the live stack (`host16` / `host8` / `ap8`) and writes a 640×240
 - `color=0` on the long capture = colour burst not locked (grayscale OSD); expected for
   a decimated, carrier-offset capture. `ODJI_DISC=1` (D32-R2 discriminator) did not
   change the lock counts.
-- The long capture's **carrier offset** (mean dphi ≈ −0.22…−0.29 rad/sample ≈ −0.6 MHz at
-  15.36 M) is the main demod-quality limiter; centring the tune / VTX would likely lift
-  `color` to 1 and clean the banding.
+- The long capture's **carrier offset** (mean dphi ≈ −0.19…−0.29 rad/sample ≈ −0.45…−0.6 MHz
+  at 15.36 M) is *not* the readability limiter. Offline I/Q rotation to cancel it
+  (swept −0.10…−0.35 rad/sample) raised the hsync counter but did **not** improve the
+  visible image — over-rotation collapses the frame to noise. The original `rot=0 @15.36M`
+  decode remains the most readable.
+- **The banding / partial readability is the ring-skip decimation**, not tuning: the host
+  drained at 4–9 MB/s while the bw=4 DFE produced far faster, so the 480 KiB quiet ring
+  overflowed and dropped most samples. Offline correction cannot recover dropped samples.
+  `color=0` is expected — the source is a monochrome OSD overlay (no camera color burst),
+  and the burst would be lost in decimation anyway.
+- **To get a fully readable OSD, re-capture with less decimation** (VTX back on): `bw=3`
+  (7.68 M) halves DFE production, or raise the drain rate, or take a continuous one-shot.
+  The one-shot `iq` path has no ring-skip but is capped ~8 ms (< 1 NTSC field).
