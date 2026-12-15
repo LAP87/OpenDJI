@@ -412,6 +412,40 @@ static void fill_black(uint32_t *dst)
     for (int x = 0; x < CVBS_OUT_W; x++) dst[x] = 0xff000000u;
 }
 
+/* Banding instrumentation: count fully-black rows of the output framebuffer.
+ * fill_black() writes exactly 0xff000000, so an exact match identifies rows the
+ * demod drew black (unplaced/short lines, V-blank); interpolated rows are blends
+ * and never match.  Also counts contiguous runs and the y extent, so black rows
+ * clustered at the field start (V-blank, expected) can be told apart from
+ * scattered placement loss. */
+static void count_black_rows(fm_cvbs_demod_t *d)
+{
+    const int h = d->out_h > 0 ? d->out_h : 240;
+    uint32_t rows = 0, bands = 0;
+    int y0 = -1, y1 = -1, in_run = 0;
+    for (int y = 0; y < h; y++) {
+        const uint32_t *row = &d->fb[y * CVBS_OUT_W];
+        int black = 1;
+        for (int x = 0; x < CVBS_OUT_W; x++) {
+            if (row[x] != 0xff000000u) { black = 0; break; }
+        }
+        if (black) {
+            rows++;
+            if (y0 < 0) y0 = y;
+            y1 = y;
+            if (!in_run) { bands++; in_run = 1; }
+        } else {
+            in_run = 0;
+        }
+    }
+    d->black_rows = rows;
+    d->black_bands = bands;
+    d->black_y0 = (y0 < 0) ? 0u : (uint32_t)y0;
+    d->black_y1 = (y1 < 0) ? 0u : (uint32_t)y1;
+    d->vbi_last = d->vbi_field_n;
+    d->vbi_field_n = 0;
+}
+
 /* Place the staged lines backwards from a V-sync that just arrived. */
 static __attribute__((noinline)) void place_staged(fm_cvbs_demod_t *d)
 {
@@ -524,7 +558,7 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
         /* Too short to decode.  While unplaced it must still occupy a ring slot so the
          * rest stay aligned; once placed, leave the row alone and let
          * interpolate_missing() rebuild it from its neighbours at field end. */
-        if (d->line_unplaced) fill_black(dst);
+        if (d->line_unplaced) { fill_black(dst); d->black_short++; }
         return;
     }
 
@@ -559,8 +593,13 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
 
     /* Vertical-interval line (equalising or broad pulse): sync is low again at
      * ~32.3..33.5 us where a normal line carries picture.  Draw it black instead of
-     * a torn row.  A black picture sits at blanking level, so only a real pulse
-     * reaches this threshold. */
+     * a torn row.  Only a pulse that reaches down to the sync tip counts: picture
+     * (even a very dark scene) sits at or above blanking level, so a loose trigger
+     * mis-draws dark active lines as harsh pure-black bands (observed on G3, ap8,
+     * dark scene: ratio 20-40 % rows scattered through the field).  0.15 of the
+     * sync-to-blanking range keeps genuine V-blank pulses (ratio ~0) and rejects
+     * dark picture. */
+#define VBI_SYNC_FRAC 0.15f
     {
         int w0 = (int)(32.3f * us_to_s);
         int w1 = (int)(33.5f * us_to_s);
@@ -569,10 +608,22 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
             for (int i = w0; i < w1; i++) m += d->line_buf[i];
             m /= (float)(w1 - w0);
             if ((blank_avg - sync_avg) > 0.05f &&
-                m < sync_avg + 0.4f * (blank_avg - sync_avg)) {
+                m < sync_avg + VBI_SYNC_FRAC * (blank_avg - sync_avg)) {
+                /* Diagnostic: how far below blanking is this row?  ratio 0 = at the
+                 * sync tip (real V-blank pulse); ratio -> 1 = at blanking (dark
+                 * picture mis-detected as VBI).  Track min/max over the field. */
+                int r100 = (int)((m - sync_avg) / (blank_avg - sync_avg) * 100.0f);
+                if (r100 < 0) r100 = 0;
+                if (r100 > 100) r100 = 100;
+                if (d->vbi_field_n == 0u) { d->vbi_r_min = (uint32_t)r100; d->vbi_r_max = (uint32_t)r100; }
+                else {
+                    if (r100 < (int)d->vbi_r_min) d->vbi_r_min = (uint32_t)r100;
+                    if (r100 > (int)d->vbi_r_max) d->vbi_r_max = (uint32_t)r100;
+                }
                 fill_black(dst);
                 if (!d->line_unplaced) d->row_written[y] = 1;
                 d->vbi_blanked++;
+                d->vbi_field_n++;
                 return;
             }
         }
@@ -1044,6 +1095,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
             }
             /* Rebuild rows this field never produced, then start a fresh map. */
             interpolate_missing(d);
+            count_black_rows(d);
             for (int i = 0; i < CVBS_OUT_H_MAX; i++) d->row_prev[i] = d->row_written[i];
             d->rows_last_field = 0;
             for (int i = 0; i < CVBS_OUT_H_MAX; i++) {
@@ -1127,6 +1179,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
         if (d->cur_line >= 350) {
             if (d->line_unplaced) place_staged(d);
             interpolate_missing(d);
+            count_black_rows(d);
             for (int i = 0; i < CVBS_OUT_H_MAX; i++) d->row_prev[i] = d->row_written[i];
             d->rows_last_field = 0;
             for (int i = 0; i < CVBS_OUT_H_MAX; i++) {

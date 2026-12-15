@@ -203,6 +203,21 @@ typedef struct {
                                 * share one stable horizontal reference (kills 1-2 px stagger) */
     uint32_t vbi_blanked;      /* vertical-interval lines drawn black */
     uint32_t interp_rows;      /* rows rebuilt from neighbours at field end */
+    /* Banding instrumentation: fully-black rows of the field that just ended
+     * (exact 0xff000000 match = rows the demod drew black), their contiguous
+     * run count, and the y extent.  Clustered at the field start = V-blank
+     * (expected); scattered = placement loss. */
+    uint32_t black_rows;
+    uint32_t black_bands;
+    uint32_t black_y0;
+    uint32_t black_y1;
+    uint32_t black_short;      /* of those: short (<64 sample) unplaced lines, i.e.
+                                * phase-stream discontinuities (hook ring lap-skips),
+                                * vs vbi_blanked vertical-interval lines */
+    uint32_t vbi_field_n;      /* VBI-blanked lines in the field in progress */
+    uint32_t vbi_last;         /* snapshot of vbi_field_n at the last field end */
+    uint32_t vbi_r_min;        /* min (m-sync)/(blank-sync)*100 of this field's VBI rows */
+    uint32_t vbi_r_max;        /* max ... (0 = real V-blank pulse, ~100 = dark picture) */
     uint8_t  row_written[CVBS_OUT_H_MAX];  /* rows written in the current field */
     /* Coverage of the field that just ended, snapshotted before row_written is
      * cleared.  Host harnesses need it to score a field on the rows it actually

@@ -1102,7 +1102,7 @@ static u32 g_search_hold = 0u, g_gain_db = 0u, g_slow_dc = 0u;
 /* ---- Write atomic /data/local/tmp/odji/analog.status ---- */
 static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_s)
 {
-    char buf[1536], *p = buf;
+    char buf[1792], *p = buf;
     s32 tc = read_soc_temp_c();
     p = buf_str(p, "link=");      p = buf_u64(p, (u64)(link ? 1 : 0)); p = buf_str(p, "\n");
     p = buf_str(p, "armed=0\n");
@@ -1185,6 +1185,18 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     /* Measured mean line length * 100 (PAL 98304, NTSC 97621 @ 15.36 MSPS). */
     p = buf_str(p, "line_avg="); p = buf_u64(p, g_demod.line_avg_x100); p = buf_str(p, "\n");
     p = buf_str(p, "fields="); p = buf_u64(p, g_demod.frames_completed); p = buf_str(p, "\n");
+    /* Banding evidence: fully-black rows of the last completed field, their run
+     * count and y extent.  black_y clustered low = V-blank (expected); scattered
+     * or high-extent runs = placement loss (unplaced rows drawn black). */
+    p = buf_str(p, "black_rows="); p = buf_u64(p, g_demod.black_rows); p = buf_str(p, "\n");
+    p = buf_str(p, "black_bands="); p = buf_u64(p, g_demod.black_bands); p = buf_str(p, "\n");
+    p = buf_str(p, "black_y="); p = buf_u64(p, g_demod.black_y0); p = buf_str(p, "-");
+    p = buf_u64(p, g_demod.black_y1); p = buf_str(p, "\n");
+    p = buf_str(p, "black_short="); p = buf_u64(p, g_demod.black_short); p = buf_str(p, "\n");
+    p = buf_str(p, "vbi_blanked="); p = buf_u64(p, g_demod.vbi_blanked); p = buf_str(p, "\n");
+    p = buf_str(p, "vbi_last="); p = buf_u64(p, g_demod.vbi_last); p = buf_str(p, "\n");
+    p = buf_str(p, "vbi_ratio="); p = buf_u64(p, g_demod.vbi_r_min); p = buf_str(p, "-");
+    p = buf_u64(p, g_demod.vbi_r_max); p = buf_str(p, "\n");
     p = buf_str(p, "snr_db="); p = buf_s64(p, (s64)(g_demod.est_snr_db + 0.5f)); p = buf_str(p, "\n");
     p = buf_str(p, "hsync="); p = buf_u64(p, g_last_hsync); p = buf_str(p, "\n");
     p = buf_str(p, "cvbs="); p = buf_u64(p, g_last_cvbs); p = buf_str(p, "\n");
