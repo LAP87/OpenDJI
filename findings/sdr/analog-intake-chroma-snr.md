@@ -675,3 +675,48 @@ Two things this run settles and one it does not:
    but still not fed back into the line timing; feeding it back (the measured-edge
    timing analogue) is the follow-up that would also shrink the between-V-sync
    drift.
+
+### 17.2 Measured-edge timing feedback, live-verified on G3 (2026-12-15)
+
+The §17.1 point-3 follow-up. `fm_cvbs_demod.c` now feeds the measured H-sync
+interval back into line timing. A helper `fm_eff_line_samples()` returns
+`line_avg_x100 / 100` when a measurement exists and lies within 0.8–1.25× of the
+nominal rate, and the nominal rate otherwise — so the change is a no-op until the
+signal has been measured. It replaces `nom_line_samples` at the three places that
+turn a sample count into a line number across a capture gap: the `fm_cvbs_gap()`
+row prediction, the post-gap `skip_line` re-identification, and the flywheel
+line-length subtraction. `fm_cvbs_gap()` additionally scales the field-wrap period
+by (measured / nominal), so the parity flip and the row clamp land on the true
+field boundary; without that the wrap runs ~3.6 lines late on this fast VTX and
+the two halves of the gap path disagree.
+
+Observed on Goggles 3 (`e3t_zv902`, fw `01.00.1600` / build `38460`), NTSC VTX at
+`5658 MHz` (raceband R1), `set-gain 20`, route `host16`, window `0xf0000` (8 ms),
+shm canvas; the radio die carried the volatile L1C2 patch (§POC 1.4) in both arms
+of the comparison, so the delta is the timing feedback alone:
+
+| Item | No-skip only | No-skip + measured edges |
+|---|---|---|
+| Operator visual verdict | clearly better, still rolls/flickers | **slightly better** (less roll) |
+| `line_avg_x100` vs nominal | ~96539 / 97620 | ~96539 / 97620 (VTX ~1.1 % fast) |
+| Fields completed/s | ~4.5 | ~3.9 (within run-to-run variance) |
+
+The first attempt at this read as "worse", but that run was confounded: the
+deployed binary carried the measured-edge edits on the *old* reset-per-window
+intake, where the `fm_cvbs_gap()` half is dead code, so it effectively compared
+"measured edges + reset intake" against "no-skip + nominal". Re-run on the no-skip
+intake it is a modest improvement — which is about what row placement alone can
+give.
+
+Two things this settles and one it does not:
+
+1. **The rate mismatch is now fed back** and the between-V-sync drift shrinks with
+   it. The roll is reduced, not removed.
+2. **Row placement was not the dominant bottleneck.** The picture still rolls and
+   flickers because the windowed feed caps the field rate (§17.1 point 2) and a
+   per-field mean cannot track per-line crystal jitter. The visor is flawless on
+   the same VTX because it drains the ring continuously and measures every edge,
+   not because it assumes a better line rate.
+3. **Not addressed:** rate and flicker. The remaining lever is a continuous feed
+   (DMA kept running, drained asynchronously — the `host16raw`/ap8 route or an
+   on-die demod), the rate ceiling §17.1 point 2 already identified.

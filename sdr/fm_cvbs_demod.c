@@ -287,6 +287,25 @@ void fm_cvbs_set_gap(fm_cvbs_demod_t *d, uint32_t missing_samples)
     d->gap_missing_samples = missing_samples;
 }
 
+/* Line-locked timing recovery (the measured-edge analogue): a VTX crystal runs
+ * about 1 % off the nominal standard rate, and every sample->line conversion
+ * that divides by the nominal rate misplaces rows across capture gaps — the
+ * visible roll.  `line_avg_x100` is the measured mean H-sync interval (x100);
+ * once it is available and within 20 % of nominal, use it instead of the
+ * nominal rate.  Before the first measurement (or on an implausible value)
+ * the nominal rate is returned, so behaviour is unchanged until the signal
+ * has been measured. */
+static float fm_eff_line_samples(const fm_cvbs_demod_t *d)
+{
+    float nom = d->nom_line_samples;
+    if (!(nom > 1.0f)) nom = 976.0f;
+    if (d->line_avg_x100 > 0u) {
+        float meas = (float)d->line_avg_x100 / 100.0f;
+        if (meas > nom * 0.8f && meas < nom * 1.25f) return meas;
+    }
+    return nom;
+}
+
 /* Gap between two capture windows.  If the row is known, keep it: advance the
  * field phase by the exact number of missing samples and stay placed, so the lines
  * in this window land on their real rows instead of being staged and dropped.
@@ -308,9 +327,18 @@ static void fm_cvbs_gap(fm_cvbs_demod_t *d)
         fm_cvbs_reset_line(d);
         return;
     }
-    float nls = d->nom_line_samples;
+    float nls = fm_eff_line_samples(d);
     if (!(nls > 1.0f)) nls = (float)(d->sample_rate_hz ? d->sample_rate_hz : 15360000u) / 15625.0f;
-    float period = d->field_period;
+    /* Keep the field wrap on the same line clock as the row prediction below.
+     * field_phase counts real samples and a field is a fixed 262.5/312.5 lines,
+     * so the field ends after (field_period / nom_line_samples) *measured* lines.
+     * Scaling the nominal period by (measured / nominal) puts the parity flip and
+     * the row clamp on the true field boundary instead of ~3.6 lines late; with no
+     * measurement fm_eff_line_samples() returns nominal and this is a no-op. */
+    float nom = d->nom_line_samples;
+    float period = (nom > 1.0f && d->field_period > 0.0f)
+                     ? (d->field_period / nom) * nls
+                     : d->field_period;
     if (!(period > nls)) period = 312.5f * nls;
 
     d->field_phase += (float)(d->sample_pos - d->phase_pos) + (float)missing;
@@ -925,7 +953,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
                     /* Locate this edge, including the partial line since restart. */
                     float at = d->field_phase + (float)(d->sample_pos - d->phase_pos) - lead;
                     if (at >= d->field_period) at -= d->field_period;
-                    d->cur_line = (int)(at / d->nom_line_samples + 0.5f);
+                    d->cur_line = (int)(at / fm_eff_line_samples(d) + 0.5f);
                     d->skip_line = 0;
                 } else if (d->hsync_locked) {
                     decode_scanline(d);
@@ -1045,7 +1073,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
     if (d->line_pos >= d->line_limit) {
         decode_scanline(d);
         d->line_len = 0;
-        d->line_pos -= d->nom_line_samples;
+        d->line_pos -= fm_eff_line_samples(d);
         d->cur_line++;
         d->missed_hsync++;
         if (d->missed_hsync >= 10) {
