@@ -16,8 +16,8 @@ signal is discontinuous, and may feed arbitrary-length chunks.
 | Item | Contract |
 |---|---|
 | Window (one-shot capture) | `analog_iq_bytes()` = `0x1e0000` (N3, 16 ms @ 15.36 MSPS) or `0x000f0000` (G3, 8 ms). Windows are separated by a daemon sleep, so they are **not** contiguous. |
-| Gap | `fm_cvbs_reset_line()` is called on a real discontinuity (new window, tune, antenna, standard, route). Lines decoded before the first V-sync are staged and placed backwards from that V-sync; an overflow is discarded, never guessed. A window that ends before a V-sync loses its staged tail. |
-| Continuous intake | `fm_cvbs_push_i16/i8/phase_i8(d, data, n, seq)` accepts arbitrary `n`. `seq` must increase by one for contiguous data; any other value, or `seq_valid == 0`, calls `fm_cvbs_reset_line()`. The streaming routes (`ap8`, `host8`) use this; the one-shot `host16` keeps the explicit reset. |
+| Gap | The `host16` route estimates the inter-window gap from the wall-clock interval between two consecutive captures minus the previous window's own length, passes it via `fm_cvbs_set_gap()`, and feeds with `fm_cvbs_push_i16()` (no-skip intake, §17.1). `fm_cvbs_gap()` keeps `cur_line`/`field_parity` when the demod is locked (`seq_valid`, a V-sync seen, row placed); before lock, after a tune/antenna/standard/route change, or when the estimate is non-positive it falls back to `fm_cvbs_reset_line()`. Lines decoded before the first V-sync are staged and placed backwards from that V-sync; an overflow is discarded, never guessed. |
+| Continuous intake | `fm_cvbs_push_i16/i8/phase_i8(d, data, n, seq)` accepts arbitrary `n`. `seq` must increase by one for contiguous data; any other value, or `seq_valid == 0`, calls `fm_cvbs_reset_line()`. A pending `fm_cvbs_set_gap(n > 0)` counts as a discontinuity on its own. The streaming routes (`ap8`, `host8`) use this; the one-shot `host16` uses the gap-estimated no-skip path (§17.1). |
 | Sample counters | `hsync_count`, `vsync_count`, `frames_completed`, `lines_last_field`, `field_len_hint`. The daemon's `frames` counts **published canvases**, not decoded fields. |
 | Telemetry | `est_snr_db` is the smoothed burst-power / back-porch-noise ratio (a control signal, **not** the RF SNR). `chroma_stage` is 0 full, 1 half (2-line), 2 quarter (4-line), 3 mono. |
 
@@ -631,8 +631,47 @@ Three things came out of it:
    half-line units (625 per frame) or a V-sync re-anchor whenever one is in the
    window.
 
-**Status:** the API is landed but **not enabled** — the daemon passes no gap, so
-`fm_cvbs_gap()` falls through to the existing reset and device behaviour is
-unchanged. TEST20 is informational (it prints, it does not fail CI). The next
-step is the half-line/parity model, validated against a harness whose metric is
-fixed first.
+**Status:** superseded by §17.1 — the API is now enabled on the `host16` route.
+TEST20 is informational (it prints, it does not fail CI).
+
+### 17.1 No-skip intake enabled on `host16`, live-verified on G3 (2026-12-15)
+
+The daemon's `host16` intake no longer calls `fm_cvbs_reset_line()` before every
+window. It estimates the gap from the wall-clock interval between two consecutive
+captures minus the previous window's own length (the freeze/readout offsets cancel
+between neighbouring windows), passes it via `fm_cvbs_set_gap()`, and feeds with
+`fm_cvbs_push_i16()` on a monotonic sequence. `fm_cvbs_gap()` then advances
+`cur_line`/`field_parity` by the true elapsed time, so lines decoded after the gap
+land on their real rows instead of being placed backwards from the next V-sync.
+Before lock, after a tune/antenna/standard/route change, or when the estimate is
+non-positive, `fm_cvbs_gap()` falls back to the reset path by itself.
+
+Observed on Goggles 3 (`e3t_zv902`, fw `01.00.1600` / build `38460`), NTSC VTX at
+`5658 MHz` (raceband R1), `set-gain 20`, route `host16`, window `0xf0000` (8 ms),
+shm canvas; the radio die carried the volatile L1C2 P1+P3-style patch
+(`0x7302af1e`/`0x7302af24` → `0xff`, §POC 1.4) in **both** arms of the comparison,
+so the delta is the intake path alone:
+
+| Item | Reset-per-window (before) | No-skip (after) |
+|---|---|---|
+| Operator visual verdict | rolled / noisy | **clearly better** (less rolling, fewer re-lock artifacts) |
+| Capture windows/s | ~11 | ~11.5 |
+| Fields completed/s | ~3–4 | ~4.5 |
+| `line_avg_x100` vs nominal | ~96385 / 97600 | ~96385 / 97600 (VTX ~1.3 % fast, unchanged) |
+| `cvbs` lock | stable | flaps 0↔1 between windows; `video_sticky` holds the last video frame, so the canvas does not flash |
+
+Two things this run settles and one it does not:
+
+1. **The §17 point-3 half-line obstacle did not block the live path.** NTSC
+   re-anchors at every V-sync, and the carried `field_parity` is re-measured from
+   the V-sync sub-line phase (`fm_cvbs_demod.c`, V-sync handler), so the drift
+   TEST20 predicted stays bounded between V-syncs.
+2. **The field-completion rate is gated by the windowed feed, not the demod.**
+   `frames_completed` still increments on a real V-sync pulse inside a capture
+   window (or a flywheel wrap), so ~4.5 fields/s at ~11.5 windows/s is the
+   windowed-feed ceiling; the gain is row placement, not rate. A continuous feed
+   (DMA kept running, drained asynchronously) is the remaining lever for rate.
+3. **Not addressed:** the ~1.3 % VTX rate mismatch. `line_avg_x100` is measured
+   but still not fed back into the line timing; feeding it back (the measured-edge
+   timing analogue) is the follow-up that would also shrink the between-V-sync
+   drift.

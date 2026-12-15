@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-15
+
+| Finding | Status | Source |
+|---|---|---|
+| **The `host16` no-skip intake is enabled and live-verified on G3: the daemon now estimates the inter-window gap from wall-clock and feeds `fm_cvbs_push_i16()` with `fm_cvbs_set_gap()` instead of `fm_cvbs_reset_line()` per window, so field phase and row placement carry across capture gaps.** On `e3t_zv902` (fw `01.00.1600` / build `38460`), NTSC VTX `5658 MHz`, `set-gain 20`, route `host16`, window `0xf0000`, shm canvas, with the volatile L1C2 P1+P3-style patch (`0x7302af1e`/`0x7302af24` → `0xff`) in **both** arms: the operator judged the picture **clearly better** than the reset-per-window baseline (less rolling, fewer re-lock artifacts). Fields/s ~3–4 → ~4.5 at ~11.5 windows/s — `frames_completed` is still gated by a real V-sync pulse inside a capture window, so the rate ceiling is the windowed feed and the gain is row placement; a continuous (asynchronously drained) feed is the remaining rate lever. `cvbs` lock flaps 0↔1 between windows and `video_sticky` holds the last video frame, so the canvas does not flash. The offline §17 half-line obstacle does not block the live path (NTSC re-anchors at every V-sync; `field_parity` is re-measured from the V-sync sub-line phase). The ~1.3 % VTX rate mismatch (`line_avg_x100` ≈ 96385 vs nominal 97600) is measured but still not fed back into line timing — feeding it back is the follow-up. | ✅ live (`e3t_zv902` `01.00.1600`) | [analog-intake-chroma-snr](sdr/analog-intake-chroma-snr.md) §17.1 |
+
 ## 2026-12-14
 
 | Finding | Status | Source |

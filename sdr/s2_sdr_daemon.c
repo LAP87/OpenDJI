@@ -1762,8 +1762,30 @@ static s32 process_iq_frame(const u8 *raw, u32 nbytes, int pair_capture, int for
             }
         }
         u32 h_before = g_demod.hsync_count;
-        fm_cvbs_reset_line(&g_demod);
-        fm_cvbs_process_i16(&g_demod, g_demod_iq, npairs);
+        /* No-skip intake: carry the field phase across the capture gap instead
+         * of dropping the staged tail and re-locking on every window.  The gap
+         * in samples is estimated from the wall-clock interval between two
+         * consecutive captures minus the previous window's own length; the
+         * freeze/readout offsets cancel between neighbouring windows.
+         * fm_cvbs_gap() then advances cur_line/field_parity by the true elapsed
+         * time, so lines decoded after the gap land on their real rows instead
+         * of being placed backwards from the next V-sync.  Before lock (or
+         * after a long interruption) fm_cvbs_gap() falls back to the reset path
+         * by itself.  See findings/sdr/analog-intake-chroma-snr.md section 17. */
+        static u64 s_prev_recv_us = 0u;
+        static u32 s_prev_npairs  = 0u;
+        u64 t_recv_now = now_us();
+        if (s_prev_recv_us != 0u && s_prev_npairs != 0u) {
+            s64 miss = (s64)(t_recv_now - s_prev_recv_us) * 15360 / 1000
+                       - (s64)s_prev_npairs;
+            if (miss > 0) {
+                if (miss > 0xffffffffll) miss = 0xffffffffll;
+                fm_cvbs_set_gap(&g_demod, (u32)miss);
+            }
+        }
+        s_prev_recv_us = t_recv_now;
+        s_prev_npairs  = npairs;
+        fm_cvbs_push_i16(&g_demod, g_demod_iq, npairs, ++g_demod_seq);
         u32 h_gain = g_demod.hsync_count - h_before;
         if (h_gain >= 20u || (g_demod.hsync_locked && g_demod.hsync_count >= 50u)) {
             cvbs_ok = 1;
