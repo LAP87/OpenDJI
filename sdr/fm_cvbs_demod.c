@@ -241,6 +241,8 @@ void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
     d->level_init  =  0.0f;
     d->line_pos    =  0.0f;
     d->cur_line    =  0;
+    d->unlock_run  =  0u;
+    d->ever_locked =  0u;
 
     d->burst_cos    = 1.0f;
     d->burst_sin    = 0.0f;
@@ -1074,6 +1076,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
                 d->cur_line++;
                 d->hsync_count++;
                 d->hsync_locked = 1;
+                d->ever_locked = 1;
                 d->missed_hsync = 0;
                 if (d->vsync_cooldown > 0) d->vsync_cooldown--;
             }
@@ -1156,6 +1159,21 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
             d->in_sync = 0;
             d->sync_run = 0;
         }
+    }
+
+    /* Sustained unlock: the envelope trackers (sync_level fast-down / white_level
+     * slow-down) can drift past the real sync tip during a lock-loss gap, leaving
+     * the slice threshold unable to re-acquire.  After ~0.5 s unlocked, re-run the
+     * min/max capture (level_init=0) so the trackers re-converge on the live signal
+     * and H-sync can be re-detected instead of free-running stuck. */
+    if (!d->in_sync) {
+        if (d->unlock_run < 0xfffffff0u) d->unlock_run++;
+        if (d->unlock_run > d->sample_rate_hz / 2u) {
+            d->level_init = 0.0f;
+            d->unlock_run = 0u;
+        }
+    } else {
+        d->unlock_run = 0u;
     }
 
     /* Flywheel free-run if an H-sync pulse was lost in heavy FPV noise */

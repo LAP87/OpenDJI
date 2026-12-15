@@ -218,6 +218,11 @@ typedef struct {
     uint32_t vbi_last;         /* snapshot of vbi_field_n at the last field end */
     uint32_t vbi_r_min;        /* min (m-sync)/(blank-sync)*100 of this field's VBI rows */
     uint32_t vbi_r_max;        /* max ... (0 = real V-blank pulse, ~100 = dark picture) */
+    uint32_t unlock_run;       /* consecutive out-of-sync samples; past ~0.5 s the
+                                * envelope trackers are re-initialised so a transient
+                                * lock loss can re-acquire instead of drifting stuck */
+    uint32_t ever_locked;      /* H-sync has locked at least once; the unlock-reset only
+                                * applies afterwards, so boot convergence is not disturbed */
     uint8_t  row_written[CVBS_OUT_H_MAX];  /* rows written in the current field */
     /* Coverage of the field that just ended, snapshotted before row_written is
      * cleared.  Host harnesses need it to score a field on the rows it actually
