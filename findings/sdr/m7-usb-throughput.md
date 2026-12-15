@@ -604,6 +604,13 @@ tooling is whatever §7 step 2 measures.
 > stopped unless noted. These are the conditions under which the §7 step-2 depth sweep
 > was *attempted*; they show why the sweep must be re-run **with a VTX** before any
 > depth conclusion is drawn.
+>
+> **Superseded in part by §12 (same day):** items 2 and 4 were measured with
+> `sdr/m7usb/s2_usb_bench`, which wedges the endpoint on every run (it breaks out of
+> its REAPURB loop without discarding outstanding URBs). Re-run through `s2_usb3_ctl`'s
+> async path, the host route is **not** source-limited to 32 KiB bursts and the ap8
+> bench **is** usable. Item 1 (agent contention) and item 3 (stock pool `can_widen=0`)
+> stand.
 
 `e3t_zv902` build `38460` (SN `753XM747026X2U`), dump engine self-armed by the hook
 (`run_iq_stream_raw` / `run_iq_demod_s8`), quiet ring `0x73340000` / `0x78000`.
@@ -644,3 +651,100 @@ tooling is whatever §7 step 2 measures.
 falsification:** both the host-route depth sweep and the ap8 sweep are **blocked on a
 VTX**. Without one the DFE is the limiter, and neither sweep measures the USB/device
 behaviour they are meant to measure.
+
+---
+
+## 12. Depth-N pipeline verified — the §11 "source-limited / ap8 wedge" was a `s2_usb_bench` artifact (2026-12-15)
+
+> **Status:** ✅ bench observation on this unit/build. VTX ON (Raceband 1, 5658 MHz),
+> but signal weak at measurement time (RXDFE rms ~1.5k vs ~15–19k earlier the same day;
+> best chain varies) — the dump engine digitises regardless, so the depth conclusions
+> hold. `dji_sdrs_agent` stopped. Every run goes through **`s2_usb3_ctl`'s async path**
+> (`bench-async`, `streamraw … async`), which discards outstanding URBs on exit
+> (`async_cancel` → `USBDEVFS_DISCARDURB`).
+
+The §11 numbers and the "blocked on a VTX" conclusion came from `sdr/m7usb/s2_usb_bench`,
+which **breaks out of its REAPURB loop on a URB error without discarding the still-outstanding
+URBs**, leaving the device endpoint in a state where the next open reads `rc=-71/-75`
+(wedge). Every streamraw/bench run capped at 2–64 KiB and wedged — a **tool teardown
+artifact, not DFE under-production**. A full bringup (~45 s) was the only recovery,
+which is why the sweep looked blocked.
+
+`s2_usb3_ctl`'s async path does not wedge: 16 consecutive `bench-async` runs, 4
+`streamraw … async` runs and 2 `demods8` runs all completed, `high_water` matched the
+target depth every time, and `ping` kept answering PONG throughout.
+
+### 12.1 Pure-USB depth matrix (`bench-async`, 8 MiB from `0x731d8000`, no DFE)
+
+The tool's `print_rate()` divides by 2^20, so the printed "MB/s" is MiB/s (×1.049 → MB/s).
+Every run: `mode=async`, `high_water == depth`, full `bytes=8388608/8388608`.
+
+| chunk | depth 1 | depth 8 | depth 32 | depth 128 |
+|---:|---:|---:|---:|---:|
+| 8 KiB | 11.46 | 28.09 | 28.69 | 26.57 |
+| 16 KiB | 10.78 | 26.93 | 28.20 | 27.81 |
+| 32 KiB | 9.01 | 24.03 | 27.55 | 28.20 |
+| 64 KiB | 9.63 | 24.59 | 24.37 | 27.28 |
+
+**Depth is the lever, and it saturates.** depth 1 → 9–11.5 (the host round trip is the
+serialiser); depth ≥ 8 → flat **~24–29 regardless of chunk**. That flat top is the
+device's stock 2 KiB pool ceiling (§3.4 predicted "depth 128 stock pool flat at 31.1";
+measured ~27–30, consistent within the MiB/MB and overhead margin). The §5 first
+falsification row ("no gain at any depth") is **refuted**; the second row ("depth alone
+is enough; the stock pool is the cap") is **confirmed**. Pool widening remains the next
+lever (predicted 67–94 MB/s) but `can_widen=0` on this G3 build (§11 item 3).
+
+### 12.2 host16raw route with the DFE (`streamraw … async`, bw=4, ant=0x01, 2 MiB)
+
+| depth | rate | bytes |
+|---:|---:|---|
+| 1 | 16.47 MB/s | 2097152/2097152 |
+| 8 | 20.91 MB/s | 2097152/2097152 |
+| 32 | 23.83 MB/s | 2097152/2097152 |
+| 128 | 16.39 MB/s | 2030144/2097152, `rc=-75` |
+
+Depth helps the live route too (16.5 → 23.8, depth 1→32). The DFE path sits **below**
+the pure-USB ceiling (16–24 vs 27–30 MB/s), so §11 item 2's "the producer limits the
+host route" is **partly right** — but the magnitude was wrong: the DFE delivers full
+2 MiB runs, not the 32 KiB bursts `s2_usb_bench` showed. depth 128 falls 67 008 B short
+and wedges: 128 × 8 KiB = 1 MiB in flight exceeds the 480 KiB quiet ring, so the dump
+engine overwrites unread slices (the hook's `avail > 3/4 ring` skip drops the overrun).
+**The practical depth range is 8–32.**
+
+**Strong-signal re-run (VTX re-locked, RXDFE rms ~16–19k vs ~1.5k on the noise runs):**
+`streamraw … async` ant=0x04, bw=4, 2 MiB — depth 1/8/32 = **15.5 / 18.7 / 21.5 MB/s**,
+i.e. the *same* band as the weak-signal runs above. The DFE producer rate is therefore
+**not signal-limited**: a locked strong VTX does not lift it. The live route's ~21 MB/s
+ceiling at depth 32 is the **M7 ring-read + `DEV_WRITE` path** (the hook reads the quiet
+ring and ships it; that read loop runs below the 27–30 MB/s pure-USB ceiling even though
+the USB pipe and the dump engine could feed more). This is the same M7-in-the-data-path
+wall §18 describes for ap8, one layer up: depth-N removes the *USB* serialiser, but the
+M7 ring read is the next wall, and it is ~25 % below what the bare pipe does. Lifting the
+live route toward the pure-USB ceiling is an M7 read-path job (larger `DEV_WRITE` chunks /
+fewer per-chunk stalls), not a USB or VTX job.
+
+### 12.3 ap8 route (`demods8`, synchronous only)
+
+| variant | rate | bytes |
+|---|---:|---|
+| uncached | 4.27 MB/s | 262144/262144 |
+| `--dcache` | 4.44 MB/s | 262144/262144 |
+
+ap8 is **M7-demod-bound, not USB-bound** (§18): `demods8` has no async/depth path
+(`bulk_read_exact`), and the D-cache window adds only ~4%. §11 item 4's "14 808 B then
+wedge" and "D-cache de-enumerates the AP" were **not reproduced** — both variants
+complete the full 256 KiB and the hook and die survive. The route is a usable throughput
+instrument on this build; its ~4.3–4.4 MB/s is the architectural ceiling and no depth
+or pool change lifts it.
+
+### 12.4 Net
+
+- **The USB depth-N pipeline is verified on both routes.** host16raw reaches ~24 MB/s at
+  depth 32; pure USB reaches the ~27–30 MB/s stock-pool ceiling at depth ≥ 8.
+- **The wedge was the instrument, not the device.** Use `s2_usb3_ctl … async`
+  (DISCARDURB on exit) for every multi-run sweep, not `s2_usb_bench` (breaks without
+  discarding).
+- **Remaining levers, in order:** (1) pool widening → predicted 67–94 MB/s, but
+  `can_widen=0` on this build; (2) the DFE producer rate on the live route (16–24 MB/s
+  vs the 61.44 rating) — needs a strong VTX lock to separate "DFE rate" from "noise
+  I/Q"; (3) ap8 is closed at ~4.4 MB/s unless the M7 demod itself is reworked.

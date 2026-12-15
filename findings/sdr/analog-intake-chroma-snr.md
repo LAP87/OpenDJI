@@ -898,9 +898,13 @@ the demod is doing as well as the SNR allows.  The next lever is the RF path
 ## 18. The ap8 path cannot be made realtime, and the limit is architectural (2026-12-15)
 
 > **Status:** ⚠️ synthesis. The ap8 ceiling (§18.2–§18.3) is bench-measured on G3
-> (§15, §15.1, §17.3). The USB depth observation (§18.5) is a firmware read of the
-> unit's own on-device reader, not a bench sweep; the ap8 depth sweep that would
-> confirm §18.4 directly is still pending (goggles off the bench).
+> (§15, §15.1, §17.3) and re-confirmed 2026-12-15: `demods8` returns 4.3 MB/s uncached
+> / 4.4 MB/s with the D-cache window, ~6× below the USB wall (§18.4 bench status). The
+> host-route depth sweep that §18.4 points to is now done
+> ([m7-usb-throughput §12](m7-usb-throughput.md)): depth ≥ 8 reaches the stock-pool
+> ceiling, so depth-N is a host-route lever, not an ap8 lever, exactly as this section
+> argues. The USB depth observation (§18.5) remains a firmware read of the unit's own
+> on-device reader, not a bench sweep.
 
 An implicit question has run through the whole ap8 workstream: *can ap8 ever be a
 realtime, low-latency image?* This section answers **no**, and shows the reason is
@@ -954,12 +958,19 @@ ap8 lever.** The ap8 depth sweep (run the ap8 route at depth 1/2/4/8) is the che
 falsification test: if ap8 throughput rises with depth, this section is wrong; if
 flat, it confirms the ceiling is upstream of USB.
 
-> **Bench status (2026-12-15):** the sweep was attempted on build `38460` but is
-> **blocked on a VTX**. With the agent stopped and no VTX, the DFE produces only
-> ~8–23 MB/s on noise I/Q and stops after a burst, so the ap8 demod bench returns
-> ~14 KiB per call and the host-route depth sweep stalls at the *source*, not at USB
-> ([m7-usb-throughput §11](m7-usb-throughput.md)). A locked DFE (VTX on) is needed
-> before depth 1/2/4/8 measures anything but the DFE's own burstiness.
+> **Bench status (2026-12-15, updated):** the "blocked on a VTX / ~14 KiB per call"
+> note was a `s2_usb_bench` artifact — that tool wedges the endpoint every run (it
+> breaks out of its REAPURB loop without discarding outstanding URBs). Re-run through
+> `s2_usb3_ctl`'s async path the picture is clean
+> ([m7-usb-throughput §12](m7-usb-throughput.md)):
+> **host route** — pure USB hits the ~27–30 MB/s stock-pool ceiling at depth ≥ 8, and
+> the live host16raw route rises 16.5 → 23.8 MB/s over depth 1→32, so depth-N *is* a
+> host-route lever as claimed; **ap8** — `demods8` is synchronous-only (no depth path
+> exists) and measures **4.3 MB/s uncached / 4.4 MB/s with the D-cache window**, ~6×
+> below the USB wall. That confirms this section's premise directly: ap8's ceiling is
+> set upstream of USB by the M7 demod, and no depth or pool change lifts it. The ap8
+> depth-1/2/4/8 sweep as written is not runnable (the route has no depth knob); the
+> flat ~4.4 MB/s across cached/uncached is the equivalent evidence.
 
 ### 18.5 Firmware observation: the on-device reader holds realtime over the same pipe
 
