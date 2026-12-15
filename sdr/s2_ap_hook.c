@@ -720,7 +720,7 @@ static void run_iq_stream_i8(void *dev, uint32_t ant_sel, uint32_t decim,
         uint32_t wr = REG32(base + 0x5cu);
         if (wr < ring_base || wr >= ring_base + ring_len) {
             VTASK_DELAY(1);
-            if (++stalls > 500u) break;
+            if (++stalls > 5000u) break;
             continue;
         }
         uint32_t wr_off = (wr - ring_base) & ~7u;
@@ -734,7 +734,7 @@ static void run_iq_stream_i8(void *dev, uint32_t ant_sel, uint32_t decim,
         /* Wait without sleeping an entire 1 ms tick unless ring is nearly empty */
         if (avail < in_stride_bytes * 256u) {
             if (avail < in_stride_bytes * 64u) VTASK_DELAY(1);
-            if (++stalls > 2000u) break;
+            if (++stalls > 50000u) break;
             continue;
         }
         stalls = 0u;
@@ -883,7 +883,7 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
         uint32_t wr = REG32(base + 0x5cu);
         if (wr < ring_base || wr >= ring_base + ring_len) {
             VTASK_DELAY(1);
-            if (++stalls > 500u) break;
+            if (++stalls > 5000u) break;
             continue;
         }
         uint32_t wr_off = (wr - ring_base) & ~7u;
@@ -896,7 +896,7 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
         }
         if (avail < 8u * 256u) {
             if (avail < 8u * 64u) VTASK_DELAY(1);
-            if (++stalls > 2000u) break;
+            if (++stalls > 50000u) break;
             continue;
         }
         stalls = 0u;
@@ -1056,7 +1056,7 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
         uint32_t wr = REG32(base + 0x5cu);
         if (wr < ring_base || wr >= ring_base + ring_len) {
             VTASK_DELAY(1);
-            if (++stalls > 500u) break;
+            if (++stalls > 5000u) break;
             continue;
         }
         uint32_t wr_off = (wr - ring_base) & ~63u;
@@ -1069,7 +1069,7 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
         uint32_t need = rem < ODJI_USB_XFER_CHUNK ? rem : ODJI_USB_XFER_CHUNK;
         if (avail < need) {
             if (avail < 16384u) VTASK_DELAY(1);
-            if (++stalls > 2000u) break;
+            if (++stalls > 50000u) break;
             continue;
         }
         stalls = 0u;

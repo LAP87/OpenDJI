@@ -32,6 +32,16 @@
  *
  * The device node must be writable (root) and nothing else may hold the
  * interface: stop s2_sdr_daemon first.
+ *
+ * KNOWN LIMITATION (2026-12-15, findings/sdr/m7-usb-throughput.md §12): when a
+ * run breaks out of its reap loop on a URB error *before* the hook has sent the
+ * full payload, the host stops draining and the hook is left blocked device-side
+ * in DEV_WRITE waiting for TX-pool space; the endpoint then reads rc=-71/-75 on
+ * the next open and only a full s2_ap_bringup.py recovers it.  For multi-run
+ * depth/chunk sweeps prefer `s2_usb3_ctl bench-async` / `streamraw … async`,
+ * whose async_cancel() discards outstanding URBs and which drains the payload to
+ * completion, so the hook is never left mid-write.  This tool is fine for single
+ * runs that complete the full payload.
  */
 
 typedef unsigned char      u8;
@@ -400,6 +410,14 @@ int c_main(int argc, char **argv)
             out_str(" MB/s\n");
         }
     }
+
+    /* Teardown: discard any URB still outstanding so the host side is clean for
+     * the next opener (matches s2_usb3_ctl's async_cancel).  DISCARDURB on an
+     * already-completed URB is a harmless no-op.  NOTE: this clears the *host*
+     * queue only; if the run broke early the hook can still be blocked device-side
+     * in DEV_WRITE (see the KNOWN LIMITATION above), which needs a bringup. */
+    for (i = 0; i < o.depth; i++)
+        sys_ioctl(fd, USBDEVFS_DISCARDURB, &g_urb[i]);
 
     {
         u32 iface = IFACE_BULK10;
