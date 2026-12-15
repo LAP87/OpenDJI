@@ -355,36 +355,63 @@ int c_main(int argc, char **argv) {
         u32 rd = 0U, batch_n = 0U;
         i32 pi = 1, pq = 0;
 
-        for (;;) {
+        if (chunk_halves <= 64U) {
+            /* Contiguous burst mode (<=64 halves < 128 ring slots): wait for RTA7
+             * to finish the entire burst first so ovr==0 is guaranteed, and drop
+             * empty/off-channel noise bursts (pk < 20) before they hit USB/demod. */
+            while (mb[2] == stream_cmd) {
+                sc3(SYS_nanosleep, (i32)&poll_ts, 0, 0);
+            }
             u32 wr = mb[8];
-            if (rd < wr) {
-                if ((wr - rd) > 100U) {
-                    overruns += (wr - rd) - 4U;
-                    rd = wr - 4U;
-                    pi = 1; pq = 0;
-                }
-                u32 slot = rd & (RING_SLOTS - 1U);
-                const u32 *src = (const u32 *)(ring_map + (i32)(slot * half_iq8_b));
-                convert_half_to_fms8(src, g_fms8_batch + batch_n * half_fms8_b,
-                                     half_samps, is_7m, &pi, &pq, &acc_copy, &acc_lut);
-                rd++;
-                sent_halves++;
-                batch_n++;
-                if (batch_n >= batch_halves) {
-                    if (flush_usb_batch(ufd, batch_n, half_fms8_b, &acc_usb) <= 0) {
-                        mb[2] = 0U;
-                        return 0;
+            if (wr > RING_SLOTS) wr = RING_SLOTS;
+            if (wr >= 24U && mb[11] >= 20U) {
+                for (rd = 0U; rd < wr; rd++) {
+                    const u32 *src = (const u32 *)(ring_map + (i32)(rd * half_iq8_b));
+                    convert_half_to_fms8(src, g_fms8_batch + batch_n * half_fms8_b,
+                                         half_samps, is_7m, &pi, &pq, &acc_copy, &acc_lut);
+                    sent_halves++;
+                    batch_n++;
+                    if (batch_n >= batch_halves) {
+                        if (flush_usb_batch(ufd, batch_n, half_fms8_b, &acc_usb) <= 0) {
+                            mb[2] = 0U;
+                            return 0;
+                        }
+                        batch_n = 0U;
                     }
-                    batch_n = 0U;
                 }
-                continue;
             }
-            if (mb[2] != stream_cmd) {
-                wr = mb[8];
-                if (rd < wr) continue;
-                break;
+        } else {
+            for (;;) {
+                u32 wr = mb[8];
+                if (rd < wr) {
+                    if ((wr - rd) > 100U) {
+                        overruns += (wr - rd) - 4U;
+                        rd = wr - 4U;
+                        pi = 1; pq = 0;
+                    }
+                    u32 slot = rd & (RING_SLOTS - 1U);
+                    const u32 *src = (const u32 *)(ring_map + (i32)(slot * half_iq8_b));
+                    convert_half_to_fms8(src, g_fms8_batch + batch_n * half_fms8_b,
+                                         half_samps, is_7m, &pi, &pq, &acc_copy, &acc_lut);
+                    rd++;
+                    sent_halves++;
+                    batch_n++;
+                    if (batch_n >= batch_halves) {
+                        if (flush_usb_batch(ufd, batch_n, half_fms8_b, &acc_usb) <= 0) {
+                            mb[2] = 0U;
+                            return 0;
+                        }
+                        batch_n = 0U;
+                    }
+                    continue;
+                }
+                if (mb[2] != stream_cmd) {
+                    wr = mb[8];
+                    if (rd < wr) continue;
+                    break;
+                }
+                sc3(SYS_nanosleep, (i32)&poll_ts, 0, 0);
             }
-            sc3(SYS_nanosleep, (i32)&poll_ts, 0, 0);
         }
 
         if (batch_n > 0U) {

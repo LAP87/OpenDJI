@@ -346,19 +346,24 @@ void rta7_hook_body(void) {
 
         for (u32 n = 0; n < limit; n++) {
             u32 half = n & 1U;
-            u32 t_idx = half ? (CAP_WORDS - 2U) : (HALF_WORDS - 2U);
-            u32 pa = half ? h1_a : h0_a;
-            u32 pb = half ? h1_b : h0_b;
             u32 w = 0U;
-            while (w < 600000U) {
-                u32 ca = s[t_idx];
-                u32 cb = s[t_idx + 1U];
-                if (ca != pa || cb != pb) {
-                    if (half) { h1_a = ca; h1_b = cb; }
-                    else      { h0_a = ca; h0_b = cb; }
+            /* SEARCH mode ping-pongs both DMA halves; AMT continuous RX
+             * updates only one of them and leaves the other static.  Take
+             * whichever half advanced instead of waiting on a fixed
+             * alternation: a static half would spin past the CP watchdog and
+             * reset Pigeon the moment the stream starts in AMT. */
+            for (;;) {
+                if (s[HALF_WORDS - 2U] != h0_a || s[HALF_WORDS - 1U] != h0_b) {
+                    half = 0U;
+                    h0_a = s[HALF_WORDS - 2U]; h0_b = s[HALF_WORDS - 1U];
                     break;
                 }
-                w++;
+                if (s[CAP_WORDS - 2U] != h1_a || s[CAP_WORDS - 1U] != h1_b) {
+                    half = 1U;
+                    h1_a = s[CAP_WORDS - 2U]; h1_b = s[CAP_WORDS - 1U];
+                    break;
+                }
+                if (++w >= 600000U) break;
             }
             if (w == 0U) zero_wait++;
             if (w >= 600000U) {
