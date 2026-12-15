@@ -720,3 +720,56 @@ Two things this settles and one it does not:
 3. **Not addressed:** rate and flicker. The remaining lever is a continuous feed
    (DMA kept running, drained asynchronously — the `host16raw`/ap8 route or an
    on-die demod), the rate ceiling §17.1 point 2 already identified.
+
+### 17.3 Continuous feed live: per-field publish, the G3 D-cache, and what is left (2026-12-15)
+
+Three changes stacked on §17.2, all live-verified on Goggles 3 (`e3t_zv902`, fw
+`01.00.1600` / build `38460`), NTSC VTX at `5658 MHz` (raceband R1), `set-gain
+20`, route `ap8` (continuous 1.5 MB window, ~102 ms of phase), shm canvas.
+
+**Per-field canvas publish (`6a264d4`).** The ap8 loop used to publish the shm
+canvas once per `DEMOD_S8` command, i.e. ~1.6/s regardless of how many fields the
+command completed. `draw_video_frame()` is now factored out of `render_canvas()`
+and `publish_video_field()` publishes each completed field inside
+`process_phase_frame()`, with the ap8 push chunked at 0x40000. Canvas publish rate
+went 1.6/s → 10.2–11.5/s, tracking the field rate. Operator verdict: "way smoother,
+still stuttering every ~1 s".
+
+**G3 D-cache unblocked (`bdfc659`).** The quiet-window question for G3 was open
+because the G3 M7 images in the archive are PRAK/TBIE-encrypted and decrypted
+only on-device. `quiet_window_probe.py` settled it empirically instead: on this
+unit the 0x73340000..0x733bffff window held across 30 samples while stock's
+HARQRAM0 I/Q blocks kept moving 13.3 MB (positive control) — CONFIRMED. With that,
+`m7c_range_ok` accepts G3_1400/G3_1600 for the window, the G3 ring-quiet override
+applies only when the D-cache is compiled out, and the daemon requests the D-cache
+bit by default with a refusal fallback (status `0xe0000005` → clear the bit, retry
+once uncached). The refusal path was not exercised live: this unit accepts the bit.
+
+Measured effect of the D-cache itself, manual `demods8` with the daemon stopped:
+uncached 4.30 MB/s vs cached 4.73–4.85 MB/s — about **+10 %**, not the 1.9× the
+line-fill argument suggested. The field-rate ceiling (~10–11 fields/s) is
+unchanged. The large win in the live stack is the publish rate, not the cache.
+
+**Full-stack live verdict:** "slightly better, the video image and the drone UI
+is much more recognizable, but the video still stops for a second and then
+continues." Fields ~10.6–11.6/s, canvas 11.5/s, `cvbs=1`, `loop_ms` 452–708.
+
+**Video analysis** (12.1 s 1080p HEVC recording, frame-diff curve): two distinct
+defects remain.
+
+1. **0.45 s burst+freeze cadence.** Content changes in bursts every 0.43–0.47 s
+   — exactly `loop_ms` — each burst ~5 frames (~0.17 s) of real video, then ~0.28 s
+   of a held frame. This is the windowed ap8 architecture: each loop delivers ~98 ms
+   of signal (~5–6 fields), publishes them in one burst, then blocks ~280 ms on the
+   next `DEMOD_S8`.
+2. **Dead gaps.** Two stretches (1.9 s and 4.8 s) where nothing changes at all:
+   the demod completes **zero fields** (no new vsync), so there is nothing to
+   publish. The held frames are valid video, so the demod had locked and then
+   stopped producing fields. Cause unidentified: signal loss vs demod wedge vs
+   command stall. Instrumenting per-loop `fields_completed` delta + command
+   duration is the cheap next step; not done in this session.
+
+**Not observed on this build:** the hook wedging with signal present. The first
+D-cache deploy wedged the hook (all commands incl. PING `bulk OUT rc=-110`; radio
+die still enumerated) **with the VTX off**; a full bringup recovered it and with
+signal the stack ran stable ~40 s. Cause unknown.
