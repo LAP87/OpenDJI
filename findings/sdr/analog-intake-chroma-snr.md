@@ -714,9 +714,9 @@ Two things this settles and one it does not:
    it. The roll is reduced, not removed.
 2. **Row placement was not the dominant bottleneck.** The picture still rolls and
    flickers because the windowed feed caps the field rate (§17.1 point 2) and a
-   per-field mean cannot track per-line crystal jitter. The visor is flawless on
-   the same VTX because it drains the ring continuously and measures every edge,
-   not because it assumes a better line rate.
+   per-field mean cannot track per-line crystal jitter. A continuous-drain decoder
+   that measures every edge is flawless on the same VTX, not because it assumes a
+   better line rate.
 3. **Not addressed:** rate and flicker. The remaining lever is a continuous feed
    (DMA kept running, drained asynchronously — the `host16raw`/ap8 route or an
    on-die demod), the rate ceiling §17.1 point 2 already identified.
