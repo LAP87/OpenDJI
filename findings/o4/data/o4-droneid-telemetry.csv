@@ -1,0 +1,22 @@
+offset,size,type,field,scale,note
+0,1,u8,unknown_0,1,not named by the source parser
+1,1,u8,version,1,
+2,2,u16,seq_num,1,LE
+4,2,u16,state,1,LE bitfield
+6,16,ascii,serial_number,1,NUL padded
+22,4,i32,longitude,rad_to_deg,LE
+26,4,i32,latitude,rad_to_deg,LE
+30,2,i16,altitude,1,LE
+32,2,i16,height,0.1,LE
+34,2,i16,x,1,LE
+36,2,i16,y,1,LE
+38,2,i16,z,1,LE
+40,2,i16,yaw,0.01,LE
+42,8,u64,gps_time_ms,1,LE epoch ms
+50,4,i32,pilot_latitude,rad_to_deg,LE
+54,4,i32,pilot_longitude,rad_to_deg,LE
+58,4,i32,home_longitude,rad_to_deg,LE
+62,4,i32,home_latitude,rad_to_deg,LE
+66,1,u8,product_type,1,maps to model name
+67,1,u8,uuid_length,1,
+68,,ascii,uuid,1,length from offset 67

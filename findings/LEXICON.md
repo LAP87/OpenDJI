@@ -25,6 +25,10 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 | **R1–R5 (Rejected)** | Rejected external analog workarounds (`kepyur`/RTL8812BU, OpenVRX/C5VRX, HDMI/AVIN, paid plugin ecosystems). Analog is solved 100% internally via Sparrow2. |
 | **UavSwitch menu** | `DuStatusMenuUavSwitchDataSource` — the `Status → Switch Aircraft` Embedded Wizard auto-object in `libew_gls.so` (N3 `0900` auto-object @ `0x640c730`); the switch/pairing flow is F1-driven (`ConfirmPairingF1Switching`). |
 | **GUI state (ac103)** | `dji_glasses` reports gui stat `0/1` to `dji_sys` (`ac103_gui_info_callback`); `0` = inactive → `ac103_usb0_into_suspend(1)` — USB/ADB drops after ~5 min without recognized input; `KEY_UNKNOWN` `sendevent` pokes do not reset the idle counter. |
+| **HDZero** | Divimath's low-latency digital FPV system; DM5680 baseband, open VTX/goggle firmware. On G3, an alpha mod receives 540p60 narrowband on Sparrow2 `bw=5` (20 MHz, 30.72 MS/s) — see `digital-video/hdzero.md`. |
+| **ArtLynk / AR8030** | Artosyn's link stack: AR8030 radio baseband (USB ground / SDIO air), AR9201 "Sirius" app+radio SoC, AR9311 AArch64 host. 20 MHz downlink, 2048-FFT, 16-QAM, QC-LDPC. No DJI-goggle receiver. |
+| **Virtual Flight** | Stock G2/Integra USB video mode (H.264 in, 1080p100, 0 B-frames); used by `goggles-bridge`, G2SimLink, Goggles2Stream. Display only. |
+| **PC Display** | tinkerglass G3 mod: encoded video over `ff/54/03` USB or TCP `42420`, head pose back at 100 Hz; host side `eyepiece-pc`. Display only. |
 
 ---
 
@@ -85,7 +89,26 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 
 ---
 
-## 5. Key DUML `set/id` Commands
+## 5. O4 Air Side (`za530` / `za5305` / SDR 2) ⚠️
+
+| Item | Value | Status |
+|---|---|---|
+| O4 Lite / Air Unit root | `dst 0x1D`, `set 0x19`, `id 0x31`, payload `01 02 00 <len> <string> 00`; `dji_blackbox` → `system("busybox df \| grep …")` | ⚠️ third-party live |
+| Goggles N3 equivalent | `dst 0x5D`, same set/id and payload | ✅ ours |
+| Air-router pack-ids | `0x1D` blackbox, `0x28` presence, `0x48` device info, `0x68` serial, `0x1F`, `0x0F` | ⚠️ |
+| Reply codes (`19/31`) | `00` ok · `E8` ran/no match · `D7` busy · `E0` no handler | ✅ N3 / ⚠️ O4 |
+| SELinux flip (`za530`) | one byte at phys `0x011c5998`, kernel `5.4.123-rt59`; not persistent | ⚠️ third-party |
+| DroneID packets | `AA`/`CRYP` (SM2-wrapped AES key) + `87`/`INFP` (AES-128-CTR), shared 4-byte `hashcode` | ⚠️ mixed |
+| `CRYP` layout | `[10:74]` C1 (x‖y) · `[74:106]` C3 · `[106:122]` C2 (16-byte key) · CRC-16 last 2 | ⚠️ |
+| `INFP` layout | `[10:18]` nonce8 · `[18:20]` len LE · `[20:]` ciphertext · IV = nonce8‖0×8 | ⚠️ |
+| DroneID telemetry | lon `22`, lat `26`, alt `30`, height `32`/10, yaw `40`/100, gps ms `42`, pilot `50/54`, home `58/62`, type `66`, uuid len `67` | ⚠️ |
+| v3 DroneID raster | 2414.5/2429.5/2444.5/5756.5/5776.5/5796.5/5816.5 MHz; 640 ms; `i=(r+6)%7`; 163.84 s supercycle; 2459.5 excluded | ⚠️ public spec |
+| Gyro part (2026 O4 Pro) | ICM-40609-D (`I469D`); `INTF_CONFIG1 0x4D` reset `0x91`, proposed `0x51` | ⚠️ third-party |
+| Attitude track | `djmd`, 1 kHz unit quats `[w,x,y,z]`, each stored twice, −3 dB ≈ 143 Hz; only with RockSteady+HorizonSteady off | ⚠️ |
+| SDR 2 AOA | `18d1:4ee1` → `18d1:2d00`; control `51`/`52`/`53`; FCC `2ANDR-DST2501` | ⚠️ third-party |
+| SDR 2 gimbal DUML | `04/01` stick (centre `1024`, range `474..1574`) · `04/4C` `FE08` recenter / `FE09` flip / `0208` follow / `0108` FPV · `04/14` timed angle · `04/50` params | ⚠️ Pocket only |
+
+## 6. Key DUML `set/id` Commands
 
 | `set/id` | Target | Meaning | Status |
 |---|---|---|---|
@@ -103,7 +126,7 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 
 ---
 
-## 6. Device Paths & Hardware Files
+## 7. Device Paths & Hardware Files
 
 | Path | Purpose | Status |
 |---|---|---|

@@ -1,6 +1,6 @@
 # OpenDJI Findings Index
 
-Master index of verified research on **DJI Goggles N3 (`ZV300`)**, **DJI Goggles 3 (`ZV902`)** and **DJI Goggles 2 (`ZV900`)**.
+Master index of verified research on **DJI Goggles N3 (`ZV300`)**, **DJI Goggles 3 (`ZV902`)** and **DJI Goggles 2 (`ZV900`)** — plus the **O4 air side** (`za530`/`za5305`) and the **SDR Transmission 2** (`DST-2501`) link in [`o4/`](o4/README.md), and third-party **digital video** (HDZero, Artosyn ArtLynk, display paths) in [`digital-video/`](digital-video/README.md).
 Status badges: ✅ live-verified on hardware · ⚠️ static RE / host-verified / partial · ❌ disproven (scoped by date & method).
 
 - **Quick lookups:** [`LEXICON.md`](LEXICON.md) (addresses, registers, frames, paths) · [`FINDINGS_LOG.md`](FINDINGS_LOG.md) (chronological ledger) · [`reversing/README.md`](reversing/README.md) (function index across N3 and G3 builds)
@@ -59,6 +59,7 @@ Status badges: ✅ live-verified on hardware · ⚠️ static RE / host-verified
 |---|---|---|
 | [`mods-and-ui/mod-framework-and-bionic.md`](mods-and-ui/mod-framework-and-bionic.md) | `odji-mods` loader (`flock` crash guard, `0.02` load delta), bionic API 28 `LD_PRELOAD` deadlock rule, render health signal, `aw99703-bl` powersave | ✅ |
 | [`mods-and-ui/display-compositor-and-ui.md`](mods-and-ui/display-compositor-and-ui.md) | `libew_gls.so`, `dji_display` (51 `'D'` ioctls), `CompositorPriv`, `analog-menu` v0.3.0 + `sdr-view` + `input-guard`, `buzzer-mute`, 1080p60 OMX PC tunnel | ✅ / ⚠️ |
+| [`mods-and-ui/g2-display-and-liveview.md`](mods-and-ui/g2-display-and-liveview.md) | Goggles 2 (`ZV900`) OLED render path: display HAL, EW addon, `libOmxMdcSenderSink` liveview, guarded read-only puller `tools/g2/pull_display.sh` | ⚠️ static |
 | [`mods-and-ui/ecosystem-comparison.md`](mods-and-ui/ecosystem-comparison.md) | Open tools (E420Z, toolya, natartos, tinkerglass, OpenDJI) compared by target, license and capability | ✅ |
 | [`mods-and-ui/analog-ecosystem-and-borrowables.md`](mods-and-ui/analog-ecosystem-and-borrowables.md) | Survey of tinkerglass PR #84, `tinkerglass-upstream` and AnalG3N: architecture, licence boundary, and a ranked list of documentation/features to re-implement clean-room | ⚠️ survey |
 
@@ -73,3 +74,30 @@ Status badges: ✅ live-verified on hardware · ⚠️ static RE / host-verified
 | [`firmware/zv900-ghidra-pass.md`](firmware/zv900-ghidra-pass.md) | Full offline Ghidra 12.2 pass over ZV900: 9 host ELFs + 132 Pigeon rootfs ELFs + 6 ARM raw images (147 programs, 139,550 functions), key SDR/DUSS/AMT/boot functions, raw load addresses; DSP `X164/X450/X451` unsupported | ✅ offline |
 | [`firmware/zv300-firmware-matrix.md`](firmware/zv300-firmware-matrix.md) | ZV300 `0112`–`1300` SHA-256 catalog (`antirollback=0`), 12-dimension security audit (`otacerts` testkey, `/xbin/su`), `0900→1000` diff, downgrade routes | ✅ |
 | [`firmware/decompilation-map.md`](firmware/decompilation-map.md) | ZV300 `0900` 601-ELF inventory (`335,189` functions), subsystem map, `wlm_cfg.json` & `disp_agent` glue | ✅ |
+| [`firmware/o3-compat-on-goggles.md`](firmware/o3-compat-on-goggles.md) | Why G3 receives O3 and N3 does not: release dates, `UFIE` container delta, numeric `multi_type_compatibility` table, N3 read-only DUML probe, three-gate verdict, CRC correction | ⚠️ static + one probe |
+
+## 5. O4 Air Side
+
+Third-party and static material for the air units and the SDR 2 link. Category index:
+[`o4/README.md`](o4/README.md). Our own hardware plan stays in
+[`root-and-security/o4-airunit-attack-plan.md`](root-and-security/o4-airunit-attack-plan.md).
+
+| Document | Summary | Status |
+|---|---|---|
+| [`o4/o4-lite-root.md`](o4/o4-lite-root.md) | `za530` `dji_blackbox` `19/31` RCE at dst `0x1D`: payload, frame, reply codes, fw/root/ADB/anti-rollback matrix, ADB composition fix, `0x011c5998` SELinux byte, host tools | ⚠️ third-party live |
+| [`o4/o4-link-phy.md`](o4/o4-link-phy.md) | O4/O4+ video-link PHY: 30 kHz/1024-FFT (Air 3S) vs 15 kHz/2048-FFT (Mini 5 Pro), ZC 601/1201, roots, CP, QPSK/64QAM, MAT dataset format | ⚠️ third-party |
+| [`o4/o4-droneid.md`](o4/o4-droneid.md) | O4 DroneID `AA/CRYP` + `87/INFP`, SM2/AES-128-CTR model, packet and telemetry offsets, 8- vs 9-symbol PHY, 7-centre raster and 163.84 s supercycle, crypto status | ⚠️ mixed |
+| [`o4/o4-gyro-telemetry.md`](o4/o4-gyro-telemetry.md) | "GyroGate": ICM-40609-D / I469D, `INTF_CONFIG1 0x4D`, bench and flight signature, `djmd` 1 kHz quaternion track, six repair tools and their limits | ⚠️ third-party |
+| [`o4/sdr-transmission-2.md`](o4/sdr-transmission-2.md) | SDR Transmission 2 (`DST-2501`): AOA path, full DUML command table for gimbal/camera, stick encoding, UDP wrapper, observed limits, O4 overlap | ⚠️ third-party live |
+| [`o4/ecosystem-and-sources.md`](o4/ecosystem-and-sources.md) | Repo map for all 24 reference trees: contribution, grade, licence, coverage, safe-to-reimplement list, gaps | ⚠️ survey |
+
+## 6. Digital Video on the Goggles
+
+Third-party digital systems and the display paths that carry them. Category index:
+[`digital-video/README.md`](digital-video/README.md).
+
+| Document | Summary | Status |
+|---|---|---|
+| [`digital-video/hdzero.md`](digital-video/hdzero.md) | HDZero on Goggles 3 via the onboard Sparrow2: OFDM (1024 FFT, CP 32, 889 carriers), narrowband 17 MS/s vs wideband 27 MS/s, data-link/OSD, DCT video, M7 3:2 hook, CPU budget, alpha limits | ⚠️ host-tested |
+| [`digital-video/artosyn-artlynk.md`](digital-video/artosyn-artlynk.md) | Artosyn AR8030/AR9201/AR9311, products, open host stacks (`ar_libre`, `ar8030-transport`, `FreeArtLynk`, `kestrel-gnd`), qualified 20 MHz/MCS8 waveform, why no DJI port | ⚠️ third-party |
+| [`digital-video/display-path.md`](digital-video/display-path.md) | No HDMI in: Virtual Flight (G2/Integra), PC Display (G3/tinkerglass), Wi-Fi, USB video out, HDMI-capture chain, latency, per-goggle support | ✅ / ⚠️ |

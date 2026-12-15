@@ -1,0 +1,31 @@
+cmd_set,cmd_id,receiver,flags,payload,function,source
+0x00,0x2B,0xF0,request,"04 00",session wake,osmo4p-sdr2-rc-bridge
+0x00,0x2B,0xF0,request,"01 01",session keepalive,osmo4p-sdr2-rc-bridge
+0x07,0x45,0x07,request,"string,string",set pairing identifier and PIN,osmo4p-sdr2-rc-bridge
+0x07,0x46,0x07,response,"00",pairing approval ack,osmo4p-sdr2-rc-bridge
+0x07,0x07,0x07,request,"",get Wi-Fi SSID,osmo4p-sdr2-rc-bridge
+0x07,0x0E,0x07,request,"",get Wi-Fi password,osmo4p-sdr2-rc-bridge
+0x53,0x10,0x1C,request,"00 00 00 00",wake5310,osmo4p-sdr2-rc-bridge
+0x00,0x81,0x48,ack80,"62-byte APP block",app device info,osmo4p-sdr2-rc-bridge
+0x00,0x88,0x28,request,"17 00 46 23 7C 41 50 50 ...",app presence,osmo4p-sdr2-rc-bridge
+0x03,0xDA,0x03,request,"05 FF FF FF FF",gimbal init,osmo4p-sdr2-rc-bridge
+0x09,0xA8,0x08,request,"00 04 02 ...",live-view enable,osmo4p-sdr2-rc-bridge
+0x04,0x01,0x04,notify,"tilt u16, pan u16, 00 00, ...",gimbal stick,osmo4p-sdr2-rc-bridge
+0x04,0x14,0x04,notify,"yaw i16, pitch i16, 04, time",timed move by angle,osmo4p-sdr2-rc-bridge
+0x04,0x4C,0x04,request,"FE 08",recenter,osmo4p-sdr2-rc-bridge
+0x04,0x4C,0x04,request,"FE 09",flip 180,osmo4p-sdr2-rc-bridge
+0x04,0x4C,0x04,request,"02 08",Follow or Tilt-Lock family,osmo4p-sdr2-rc-bridge
+0x04,0x4C,0x04,request,"01 08",FPV,osmo4p-sdr2-rc-bridge
+0x04,0x4C,0x04,request,"00 08",direction lock,osmo4p-sdr2-rc-bridge
+0x04,0x50,0x04,request,"00 04 01 lock",set tilt lock,osmo4p-sdr2-rc-bridge
+0x04,0x50,0x04,request,"00 05 01 speed",set gimbal speed,osmo4p-sdr2-rc-bridge
+0x04,0x50,0x04,request,"01 04 05",get tilt lock and speed,osmo4p-sdr2-rc-bridge
+0x02,0xB8,0x01,request,"01 (0x47+speed) in 00",zoom rate,osmo4p-sdr2-rc-bridge
+0x02,0xB8,0x01,request,"FF 00 00 00",zoom stop,osmo4p-sdr2-rc-bridge
+0x02,0xB8,0x01,request,"0A 4E lens u16",zoom to lens position,osmo4p-sdr2-rc-bridge
+0x02,0x02,0x01,request,"00 or 01",record stop or start,osmo4p-sdr2-rc-bridge
+0x02,0xA6,0x01,request,"id + 4x float32",ActiveTrack start,osmo4p-sdr2-rc-bridge
+0x02,0xA6,0x01,request,"21 x 00",ActiveTrack stop,osmo4p-sdr2-rc-bridge
+0x02,0xA5,0x01,request,"00",ActiveTrack state query,osmo4p-sdr2-rc-bridge
+0x02,0x80,0x01,notify,"31+ bytes",record and track state,osmo4p-sdr2-rc-bridge
+0x02,0x89,0x01,notify,"23+ bytes",gimbal telemetry,osmo4p-sdr2-rc-bridge

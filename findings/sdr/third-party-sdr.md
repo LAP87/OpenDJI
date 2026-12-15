@@ -44,3 +44,12 @@ background.
 ## HDZero / Artosyn ArtLynk
 
 Separate track: [digital video reception](../digital-video/README.md).
+
+- **HDZero** — Divimath DM5680; open VTX/goggle firmware. A Goggles 3 alpha mod receives
+  540p60 narrowband on the onboard Sparrow2 (`bw=5`, 20 MHz) with an M7 3:2 decimator hook:
+  [`hdzero.md`](../digital-video/hdzero.md).
+- **Artosyn ArtLynk** — AR8030 / AR9201 / AR9311; open host stack `ar_libre`, transport
+  `ar8030-transport`, firmware reimplementation `FreeArtLynk`. No DJI-goggle receiver:
+  [`artosyn-artlynk.md`](../digital-video/artosyn-artlynk.md).
+- **Display-only** — Virtual Flight (G2/Integra), PC Display (G3/tinkerglass), HDMI capture:
+  [`display-path.md`](../digital-video/display-path.md).

@@ -1,0 +1,38 @@
+schedule,generation,centre_mhz,band,note,grade,source
+v3,O4,2414.5,2.4G,index 6 in the published order,public_spec,EdwardBlair RF_PHY via luyii-code-1
+v3,O4,2429.5,2.4G,index 0,public_spec,EdwardBlair RF_PHY via luyii-code-1
+v3,O4,2444.5,2.4G,index 1,public_spec,EdwardBlair RF_PHY via luyii-code-1
+v3,O4,5756.5,5.8G,index 2,public_spec,EdwardBlair RF_PHY via luyii-code-1
+v3,O4,5776.5,5.8G,index 3,public_spec,EdwardBlair RF_PHY via luyii-code-1
+v3,O4,5796.5,5.8G,index 4,public_spec,EdwardBlair RF_PHY via luyii-code-1
+v3,O4,5816.5,5.8G,index 5,public_spec,EdwardBlair RF_PHY via luyii-code-1
+v3,O4,2459.5,2.4G,excluded for v3,public_spec,EdwardBlair follow-up
+baseline,legacy,2444.5,2.4G,scanner default,code_default,luyii-code-1
+baseline,legacy,2429.5,2.4G,scanner default,code_default,luyii-code-1
+baseline,legacy,2414.5,2.4G,scanner default,code_default,luyii-code-1
+baseline,legacy,2459.5,2.4G,scanner default,code_default,luyii-code-1
+baseline,legacy,2399.5,2.4G,scanner default,code_default,luyii-code-1
+baseline,legacy,5756.5,5.8G,scanner default,code_default,luyii-code-1
+baseline,legacy,5776.5,5.8G,scanner default,code_default,luyii-code-1
+baseline,legacy,5796.5,5.8G,scanner default,code_default,luyii-code-1
+baseline,legacy,5816.5,5.8G,reported extension,code_default,luyii-code-1
+issue2,legacy,2414.5,2.4G,20 MHz spacing,third_party,luyii-code-1 issue 2
+issue2,legacy,2429.5,2.4G,20 MHz spacing,third_party,luyii-code-1 issue 2
+issue2,legacy,2444.5,2.4G,20 MHz spacing,third_party,luyii-code-1 issue 2
+issue2,legacy,2459.5,2.4G,20 MHz spacing,third_party,luyii-code-1 issue 2
+issue2,legacy,5756.5,5.8G,20 MHz spacing,third_party,luyii-code-1 issue 2
+issue2,legacy,5776.5,5.8G,20 MHz spacing,third_party,luyii-code-1 issue 2
+issue2,legacy,5796.5,5.8G,20 MHz spacing,third_party,luyii-code-1 issue 2
+issue2,legacy,5816.5,5.8G,20 MHz spacing,third_party,luyii-code-1 issue 2
+paper2022,legacy,2399.5,2.4G,historical table,historical,luyii-code-1 paper2022 preset
+paper2022,legacy,2414.5,2.4G,historical table,historical,luyii-code-1 paper2022 preset
+paper2022,legacy,2429.5,2.4G,historical table,historical,luyii-code-1 paper2022 preset
+paper2022,legacy,2444.5,2.4G,historical table,historical,luyii-code-1 paper2022 preset
+paper2022,legacy,2459.5,2.4G,historical table,historical,luyii-code-1 paper2022 preset
+paper2022,legacy,5741.5,5.8G,historical table,historical,luyii-code-1 paper2022 preset
+paper2022,legacy,5756.5,5.8G,historical table,historical,luyii-code-1 paper2022 preset
+paper2022,legacy,5771.5,5.8G,historical table,historical,luyii-code-1 paper2022 preset
+paper2022,legacy,5786.5,5.8G,historical table,historical,luyii-code-1 paper2022 preset
+paper2022,legacy,5801.5,5.8G,historical table,historical,luyii-code-1 paper2022 preset
+paper2022,legacy,5816.5,5.8G,historical table,historical,luyii-code-1 paper2022 preset
+paper2022,legacy,5831.5,5.8G,historical table,historical,luyii-code-1 paper2022 preset

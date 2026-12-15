@@ -2,6 +2,76 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **Repo-wide link repair: every Markdown link now resolves.** Restored the missing
+  `findings/mods-and-ui/g2-display-and-liveview.md` (375 lines) and the four tool trees the
+  docs point at — `tools/g2/` (`README.md`, `pull_display.sh`), `tools/ghidra/`
+  (`README.md`, `ExportSummary.java`, `DecompSelected.java`), `tools/media/`
+  (`compare_media_settings.py`) and `tools/safe-restore/` (`media_roundtrip.py`,
+  `test_backup_integrity.py`) — from the `pre-pr69-local-g2` stash
+  (`1ee3d5e`). The restored files match the SHA-256 values already recorded in
+  `docs/flow-index.html`. Fixed two wrong relative paths:
+  [`findings/mods-and-ui/ecosystem-comparison.md`](findings/mods-and-ui/ecosystem-comparison.md)
+  (`analog-receive-cycle.md` → `../sdr/`) and
+  [`findings/sdr/poc-backlog.md`](findings/sdr/poc-backlog.md)
+  (`fm_cvbs_demod.c` → `../../sdr/`). The G2 display document is now indexed from
+  [`findings/README.md`](findings/README.md) §3. The only remaining non-resolving
+  reference is `bundle.js` in `tools/opendji-web/index.html`, which is correct: `build.sh`
+  copies `index.html` next to `dist/bundle.js`.
+
+- **New `findings/digital-video/` section: third-party digital systems on DJI goggles.**
+  Added [`findings/digital-video/README.md`](findings/digital-video/README.md) with the
+  three-layer model (RF → demod → display) and three documents:
+  [`hdzero.md`](findings/digital-video/hdzero.md) (HDZero OFDM 1024-FFT/CP-32/889 carriers,
+  17 vs 27 MS/s, data-link OSD, DCT video, the Goggles 3 Sparrow2 `bw=5` receiver mod with
+  its M7 3:2 hook and CPU budget, alpha limits),
+  [`artosyn-artlynk.md`](findings/digital-video/artosyn-artlynk.md) (AR8030/AR9201/AR9311
+  products, `ar_libre` / `ar8030-transport` / `FreeArtLynk` / `kestrel-gnd`, qualified
+  20 MHz MCS8 waveform, why there is no DJI port) and
+  [`display-path.md`](findings/digital-video/display-path.md) (Virtual Flight, PC Display,
+  Wi-Fi, USB video out, HDMI capture, latency, per-goggle support). Indexed from
+  [`findings/README.md`](findings/README.md) §6 and [`findings/LEXICON.md`](findings/LEXICON.md) §1;
+  two reference trees added (`0x796935/tinkerglass-mod-hdzero`, `JnKTechstuff/BandOS`).
+  The existing `findings/sdr/third-party-sdr.md` link now resolves.
+
+- **New `findings/firmware/o3-compat-on-goggles.md`: why G3 receives O3 and N3 does not.**
+  Release dates (G3 `01.00.0200`, 2024-07-24), the `IM*H` container delta (`enc_key` empty
+  vs `UFIE`, scramble, `auth_alg`), the numeric `multi_type_compatibility` table in
+  `/system/etc/dji.json` with `wm1695`/`wa020` and the `dji_sdrs_agent` switch functions,
+  the N3 read-only DUML probe (one-way `0x82` broadcast, no write path), and the three-gate
+  verdict. Corrects the earlier "no plaintext compatibility table" claim: the table is
+  numeric and version-dependent, not absent.
+
+- **CRC correction for the O4 root source.** [`findings/o4/o4-lite-root.md`](findings/o4/o4-lite-root.md)
+  now states DJI's CRC-8 as reflected `0x8C`/init `0x77` and warns that the published tree's
+  `0x31`/`0xEE` table computes `0xA6` over `55 0d 04` where a real DJI header carries
+  `0x33`. Same correction applied to the N3 probe frame in the O3 document.
+
+- **Fixed the dangling `findings/sdr/esp32-c5-test-vtx.md` link.** Reconstructed
+  [`findings/sdr/esp32-c5-test-vtx.md`](findings/sdr/esp32-c5-test-vtx.md) from the retained
+  `tools/esp-c5-vtx/__pycache__` docstring and the live notes: `rfprobe` paint method
+  (row order, MSB-left), the full host-script CLI, the `5865 MHz` / `-42 dBm` run and the
+  `5806 MHz` wideband negative, plus the rebuild caveat.
+
+- **New `findings/o4/` category: air-side root, link, DroneID and SDR Transmission 2.**
+  Added [`findings/o4/`](findings/o4/README.md) with six documents and five machine-readable
+  tables: [`o4-lite-root.md`](findings/o4/o4-lite-root.md) (`za530` `19/31` RCE at dst
+  `0x1D`, reply codes, fw/ADB/anti-rollback matrix, ADB composition fix, `0x011c5998`
+  SELinux byte), [`o4-link-phy.md`](findings/o4/o4-link-phy.md) (O4 30 kHz/1024-FFT vs
+  O4+ 15 kHz/2048-FFT, ZC 601/1201, CP, QPSK/64QAM), [`o4-droneid.md`](findings/o4/o4-droneid.md)
+  (`AA/CRYP` + `87/INFP`, SM2/AES-128-CTR, packet and telemetry offsets, 8- vs 9-symbol
+  PHY, 7-centre raster and 163.84 s supercycle), [`o4-gyro-telemetry.md`](findings/o4/o4-gyro-telemetry.md)
+  (ICM-40609-D `INTF_CONFIG1 0x4D`, false-rotation signature, `djmd` 1 kHz quaternion
+  track, repair tools), [`sdr-transmission-2.md`](findings/o4/sdr-transmission-2.md)
+  (`DST-2501`, AOA path, full DUML command table, stick encoding, UDP wrapper) and
+  [`ecosystem-and-sources.md`](findings/o4/ecosystem-and-sources.md) (24-tree map, licence
+  and borrow boundary). Data: `o4-phy.csv`, `o4-droneid-raster.csv`,
+  `o4-droneid-telemetry.csv`, `sdr2-duml-commands.csv`, `gyrogate-icm40609d.csv`.
+  Indexed from [`findings/README.md`](findings/README.md) §5 and [`findings/LEXICON.md`](findings/LEXICON.md) §5;
+  24 reference trees added to the local `references/repos/` mirror. All new material is
+  third-party or static and carries explicit evidence grades — none of it has been run on
+  our bench, and our own plan remains
+  [`findings/root-and-security/o4-airunit-attack-plan.md`](findings/root-and-security/o4-airunit-attack-plan.md).
+
 - **`tools/duml`: discovery no longer assumes `lsusb` or a fixed product id.**
   `exp_blackbox_rce.py` gated every run on `lsusb -d 2ca3:0020`, which does not
   exist on Windows, so the tool reported "no DJI DUML device on USB bus" on a

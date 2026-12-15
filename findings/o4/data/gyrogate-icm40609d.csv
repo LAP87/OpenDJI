@@ -1,0 +1,30 @@
+item,value,unit,note,source
+gyro_part,ICM-40609-D,part,marked I469D,vadimbryl/o4fix
+gyro_part_previous,MP66,part,2025 O4 Pro production,vadimbryl/o4fix
+intf_config1_addr,0x4D,register,INTF_CONFIG1,vadimbryl/o4fix
+intf_config1_reset,0x91,value,bits 7:6 = 10,vadimbryl/o4fix
+intf_config1_required_bits,01,bits,"must be set to 01 for normal device operation",vadimbryl/o4fix
+intf_config1_proposed,0x51,value,(v & 0x3F) | 0x40,vadimbryl/o4fix
+false_step_size,11.84,deg,bench static test,vadimbryl/o4fix
+false_step_duration,0.22,s,bench static test,vadimbryl/o4fix
+false_impulse_peak,450,deg_per_s,bench static test,vadimbryl/o4fix
+real_motion_during_step,0.084,deg,measured from video,vadimbryl/o4fix
+trigger_motor_freq,580-610,Hz,fastest motor at event,vadimbryl/o4fix
+recovery_tau,12.1-12.8,s,attitude fusion pull-back,vadimbryl/o4fix
+axis_purity,0.99,ratio,flight data,vadimbryl/o4fix
+false_per_frame_p99,1.75,deg,flight vs blackbox,vadimbryl/o4fix
+false_per_frame_max,4.93,deg,flight vs blackbox,vadimbryl/o4fix
+camera_rate_above_10hz,5-14,deg_per_s,flight,vadimbryl/o4fix
+fc_rate_above_10hz,0.3-1.7,deg_per_s,flight,vadimbryl/o4fix
+coherence_above_10hz,0.01-0.04,ratio,flight,vadimbryl/o4fix
+false_rate_below_2g,0.02,per_s,load dependence,vadimbryl/o4fix
+false_rate_2_3g,0.9,per_s,load dependence,vadimbryl/o4fix
+false_rate_3_4g,3.6,per_s,load dependence,vadimbryl/o4fix
+false_rate_4_5g,11.8,per_s,load dependence,vadimbryl/o4fix
+djmd_sample_rate,1000,Hz,unique quaternions per second,vadimbryl/o4fix
+djmd_duplication,2,x,each value written twice,vadimbryl/o4fix
+djmd_components,"w,x,y,z",order,unit quaternion,vadimbryl/o4fix
+djmd_lpf_3db,143,Hz,steep filter,vadimbryl/o4fix
+djmd_lpf_53db,185,Hz,steep filter,vadimbryl/o4fix
+djmd_requires,RS+HS off,bool,no 1 kHz track otherwise,vadimbryl/o4fix
+o4_pro_focal_px,1457.07,px,at 3840 px width,vadimbryl/o4fix
