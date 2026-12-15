@@ -136,3 +136,34 @@ Use these for per-chain signal characterisation (all four chains are live on the
   accepting the ~8 ms / 1.95 MiB length cap.
 - Lower decimation (`bw=3`, 7.68 M) halves the DFE rate so the host drain keeps up
   better, at the cost of half the I/Q bandwidth.
+
+---
+
+## Offline decode results (2026-12-15, VTX off)
+
+Decoder: `sdr/analog_offline.c` (host build:
+`gcc -O2 analog_offline.c fm_cvbs_demod.c analog_routes.c -lm`). It takes the same
+route names as the live stack (`host16` / `host8` / `ap8`) and writes a 640×240 PPM.
+
+| capture | route / args | lock | verdict |
+|---|---|---|---|
+| `cap_vtx_5658_iq16.bin` | `host16 … 15360000 0` | **13 fields, 9 vsync**, color=0 | **best decode** — readable DJI OSD ("…BATT FULL", channel digits) over video, banded by ring-skip |
+| same, rate 7.68 M | `host16 … 7680000 0` | 28 fields, 14 vsync, color=0 | more field locks but **more striped / less legible** than 15.36 M |
+| `cap_dual.bin` | `host16 … 15360000 1` | 1 field, color=**1** | color locks (green/red fringe) but ~8 ms ≪ 1 field → no full frame |
+| `cap_ant08.bin` | `host16 … 15360000 0` | 1 field, color=**1** | color fringe at bottom, too short for a frame |
+| `cap_quad.bin` lane 0 | extract `[I0,Q0]` → `host8 … 7680000` | 2 fields, color=0 | decodes; confirms all 4 chains usable after lane extraction |
+
+**Conclusions**
+
+- The offline decode pipeline is **proven on every capture format** (host16 int16,
+  host8 int8, and IQ8X4-after-extraction). The long single-chain capture is the only
+  one long enough to lock a real frame; the one-shots (~8 ms) are under one 16.7 ms NTSC
+  field, so they lock colour/hsync but never a full frame.
+- **Field count is not a quality metric here** — the 7.68 M run locks more fields but
+  decodes worse than 15.36 M. Judge by legibility, not the `fields=` counter.
+- `color=0` on the long capture = colour burst not locked (grayscale OSD); expected for
+  a decimated, carrier-offset capture. `ODJI_DISC=1` (D32-R2 discriminator) did not
+  change the lock counts.
+- The long capture's **carrier offset** (mean dphi ≈ −0.22…−0.29 rad/sample ≈ −0.6 MHz at
+  15.36 M) is the main demod-quality limiter; centring the tune / VTX would likely lift
+  `color` to 1 and clean the banding.
