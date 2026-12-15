@@ -33,6 +33,7 @@
 
 **Untested (scoped):**
 - Visual on-device presentation of `mod_sdr_view.so` + `mod_analog_menu.so` inside `dji_glasses` running in the `dji_services` SELinux domain.
+- **Retune fence** (host-tested 2026-12-15; on-device run pending): a channel change while a frame is retained holds the last picture with a `RETUNING` HUD until the new channel locks or the fence expires (`set-fence`, default `4000 ms`; `0` disables). The hold-the-previous-channel-until-lock behaviour this closes was observed on our own G3 running a proprietary analog receiver plugin, where the old picture stays on screen during retune instead of the scanner; the fence implementation, timeout and HUD are original. Decision helpers in [`sdr/video_state.h`](../../sdr/video_state.h), covered by `test_video_state.c`; daemon wiring in [`sdr/s2_sdr_daemon.c`](../../sdr/s2_sdr_daemon.c) (`video_fence_arm`, fence step in the analog loop).
 
 ---
 
