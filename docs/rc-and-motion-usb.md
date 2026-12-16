@@ -19,7 +19,7 @@ $PY tools/controllers/rc_usb_probe.py raw 30 --out motion3.bin
 |---|---|---|---|
 | RC 2 (`rc331`, QCS5430) | `2ca3:1021` | IF0 vendor bulk (subclass `0x43`), IF1 MTP, IF2 ADB stays offline | DUML: heartbeats `00/81`, `00/82`; `00/00`, `00/01`, `00/09`, `00/42` answer `0x01` |
 | RM-series smart controller | `2ca3:1023` | vendor bulk, EP `0x02`/`0x83` | DUML carrying stick positions |
-| RC Motion 3 | not documented publicly | unknown until enumerated | unknown — use `raw` |
+| RC Motion 3 | `2ca3:1021` | IF0 vendor bulk `0x43/0x01`, EP `0x01`/`0x81` maxpkt 64; IF1 has **no endpoints** | DUML from module `0x06` (`rc3221`): heartbeats `00/81`+`00/82` (64 B, name string), status `06/1e` (6 B, `280a00006401`), stick poll `06/f5` (see below) |
 | Goggles (stock) | `2ca3:0020` | RNDIS + mass storage + DUML + ACM when rooted | DUML to `0x1C`/`0xBC` |
 
 `duml` sends from `0x0A` (PC) to `0x0D` (RC). A single `0x01` byte back is the
@@ -28,8 +28,47 @@ what `dji-rc-joystick` exploits to read sticks without root.
 
 ## Motion 3
 
-Nothing public documents its USB behaviour, so the useful first step is
-comparison rather than decoding:
+Live-probed 2026-12-16 over USB (plugged, powered on, no aircraft linked).
+It speaks plain DUML on IF0 from sender module `0x06` to the PC (`0x0A`), no
+handshake needed — `get-version` (`00/01`, cmd_type `0x40`) answers
+immediately with the module name `rc3221`.
+
+Always-on traffic (unprompted, ~1 Hz each):
+
+- `00/81` and `00/82` heartbeats, 64 B payloads containing `rc3221`.
+- `06/1e` status, 6 B: `28 0a 00 00 64 01` (last byte flips 00/01 across
+  power cycles; constant while awake).
+
+Answered polls (cmd_type `0x40`, cmd_set `0x06`), all read-only:
+
+| cmd_id | rate | payload | notes |
+|---|---|---|---|
+| `0xf5` | ~35 Hz | 7 B: status byte (`0x00`) + three uint16 LE | idle ≈ 1674 / 1666 / 1692, ±4 noise; see open question below |
+| `0x40` | ~30 Hz | 5 B: `00 01 xx 29 00` | byte 2 creeps `0x29`→`0x2e` over minutes — temperature or charge state |
+| `0x05` (to `0x06`) | — | — | silent; `0x0d/0x05`, `0x03/0x05`, `0x00/0x05` also silent |
+
+Open questions (measured, unresolved):
+
+- In one scripted session, `f5` channel 0 dipped to 462 while the notes said
+  "joystick left", and to 1547–1477 during "forward"/"back"; a controlled
+  repeat with slow full deflections of the thumbstick produced **zero**
+  movement on all three channels. Either the first session recorded a
+  different input (the throttle lever?), the operator's timing was off, or
+  channel 0 is not the thumbstick. Needs a rerun with one control at a time
+  and a live min/max display.
+- Trigger, shutter, FN button and the dial produced **no** frame-type change
+  and no new payload bytes in any capture. Possibly they only report while
+  linked to an aircraft, or they arrive as events on a poll we have not
+  found. Do not brute-force write commands to find out — polls only.
+- Device tilt (±45° on all axes) does not affect any `f5` value, so these
+  are not IMU-derived.
+
+Tooling: the scratchpad `motion_poll.py` (frame builder with the
+`o-gs/dji-firmware-tools` CRC tables — **transcribing that 256-entry CRC16
+table by hand is a trap, verify against the original**), plus
+`motion_map.py` / `motion_tilt.py` / `motion_joy.py` phased test drivers.
+
+### First capture protocol (kept for comparison work)
 
 1. `raw 30 --out motion3_idle.bin` with the controller untouched.
 2. `raw 30 --out motion3_move.bin` while moving it.
