@@ -22,15 +22,43 @@ roughly every 16.68 s is expected. Measure panel timing before assigning blame.
 | [O3 study](https://github.com/Rhys-liuliu/dji-n3-o3-research/tree/6c966df1329a140b8d7e9c469b643e916a1a6180) · [compatibility notes](https://github.com/Rhys-liuliu/dji-goggles-o3-compat/tree/919496a6a9e6c329fb80993ab1bb3b47ab7bcf79) | Protocol and release comparisons, no demonstrated N3–O3 link. | Keep stock link capabilities separate from simultaneously sampled analog lanes. |
 | [openfpvcast](https://github.com/1Basco/openfpvcast) · [N3Live](https://github.com/brendan779/N3Live) · [DSP notes](https://github.com/pierluigizagaria/sparrow2-dsp-notes) | Phone casting, experimental USB documentation and G3 build 38460 research respectively. | None demonstrates N3 analog display cadence. |
 
+### Evidence update, 16 December
+
+[OpenN3Display §11](https://github.com/nitinbngowda/OpenN3Display/blob/85a09248/docs/ANALOG_RESEARCH.md)
+reports 60.0 fps in an earlier full-colour bench. Section 12 describes a
+rebuilt userspace baseline. These are different builds and neither report
+tracks unique fields through the panel. Section 33.6 reports host recovery
+from false lock after sample gaps. The DC tracker in §33.7 still needs
+the listed device checks.
+
+[TamairNV](https://github.com/TamairNV/analog-n3/tree/9c30240c) now reports
+CP processing at 15.36 MS/s on DUAL 2+3. Record time spent in single-lane
+fallback. A hardware encoder's output rate is independent of panel cadence.
+The [DVR plan](analog-dvr-design.md) remains a design for OpenDJI.
+
+The [G3 receive cycle](analog-receive-cycle.md) is roughly 507 ms in
+the documented modes. Check for periodic gaps separately on the N3.
+[TinkerGlass panel pacing](https://github.com/tinkerglass-org/tinkerglass-mod-analog/pull/9)
+is also G3 evidence. Measure N3 panel drift before choosing a remedy.
+
 ## Antenna experiment
 
 [Local measurements](antenna-paths-and-combos.md) found RXDFE2 and RXDFE3
-active on N3 0900. Physical orientation and polarization remain unverified.
-The [AP8 matrix](analog-matrix-n3-ap8.csv) has cvbs=0 throughout, including
-the diversity row with hsync=100. It cannot rank picture quality.
+active on N3 0900. The FCC antenna sheet for ZV300 (exhibit 7755384)
+lists four linear antennas, conflicting with OpenN3Display's earlier
+LHCP description. Check polarization and orientation in the experiment.
+Lane order at the connector remains unresolved. The observed pair
+correlation of 0.685 alone cannot determine combining gain without
+channel and noise estimates.
 
-Rebuilt the [host test](clip-diversity.md) and compared stdout from
-`--diversity` byte for byte with the [16 reference rows](clip-diversity.csv).
+All 53 recorded N3 rows report `cvbs=0` across [AP8](analog-matrix-n3-ap8.csv),
+[standard](analog-matrix-n3.csv) and [full](analog-matrix-n3-full.csv)
+matrices. Even the AP8 diversity row with `hsync=100` gives no picture ranking.
+
+The [host test](clip-diversity.md) has [16 historical reference rows](clip-diversity.csv).
+The affected-row count is threshold-sensitive. A GCC 14.2 rerun reported
+155 instead of 156 on one row in the [review](https://github.com/LAP87/OpenDJI/pull/72#issuecomment-7762078397).
+The reference records the following result.
 During a synthetic +30 dB, 10 ms NTSC overload on one lane, switching
 reduced affected rows from 156 to 0 and raised PSNR from 21.69 to 25.08 dB.
 Clean input stayed at 25.08 dB. This isolates clipping, with a usable backup.
@@ -39,7 +67,7 @@ It says little about correlated fades, multipath or weak-signal noise.
 [diversity_active()](../../sdr/s2_sdr_daemon.c) requires HOST_I16 or
 HOST_I16_RAW and MIMO or DIV. It defaults off. At 15.36 MS/s two complex
 int16 lanes cost 122.88 MB/s before overhead versus a [25.60 MB/s N3
-benchmark](m7-usb-throughput.md). One signed phase byte per sample costs
+bare transport benchmark](rxdfe-and-iq-streaming.md). One signed phase byte per sample costs
 15.36 MB/s. Average bandwidth alone cannot guarantee gapless capture.
 
 1. Record paired short IQ windows across yaw angles, weak signal, reflections
@@ -79,8 +107,8 @@ benchmark](m7-usb-throughput.md). One signed phase byte per sample costs
 ## Search coverage
 
 [Inventory](n3-search-2026-12-14.csv) records 75 GitHub repository hits
-deduplicated across seven name/description/README queries and 31 direct
-OpenDJI forks pushed since December 8 UTC (five distinct fork README hashes).
+deduplicated across seven name/description/README queries and 31 entries in the
+OpenDJI fork inventory, including renamed repositories, pushed since December 8 UTC (five distinct fork README hashes).
 Queries used "goggles n3", "goggles-n3", "ZV300" DJI, "sparrow2" DJI,
 "DJI N3" goggles, "e3t_zv300" and "N3" "analog" "DJI" goggles.
 Screened README text and followed selected documents and source. Includes
