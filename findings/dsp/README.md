@@ -93,7 +93,7 @@ shows code/constants across the whole `0x3BC40` payload, see
 
 ## Reference tree and licence
 
-Local mirror: [`references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm`](../../references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm).
+Local mirror (ignored, not tracked): `references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm`.
 The tree is **AGPL-3.0**. OpenDJI is MIT; do not copy the reference Python into this tree.
 The facts, encodings and tables in this category are documentation extracted independently;
 the reference tree remains the runnable assembler/disassembler/simulator.
