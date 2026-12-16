@@ -201,7 +201,7 @@ unrd key value     # set value to key        (same as -s)
 ```
 - All writes go through `/dev/unrd` ioctls (alloc handle `0xc0087584`, release `0xc0087585`, flush/commit `0xc0087586`, set `0x40287581`, get `0x80287581`; payload = `[u32 handle][type u8=1][flags u8][klen u16][vlen u32][key 32B][value]`, matching the UNR0 item layout — `UE:2223472-2224600`, verified in `__unrd_set_string_with_flag @ 0x21ee70`); the `-p` path is passed to the driver in `unrd_alloc_handle`, so the same CLI services `env`, `cali_raw1/2`, `factory_raw` (used by `SCR/cali_alps_*.sh`, `SCR/cali_diopter.sh`).
 - Practical repair: `unrd -s boot.mode none`, `unrd -s force_ota no`, `unrd -s crash_counter 0`, `unrd -s wipe_counter 0`, `unrd -s bootrom_change_num 0`, `unrd -d slot_switched`, `unrd -s boot_partition1.slot 1`, `unrd -s boot_partition2.slot 2`, `unrd -s slot_1.status_bootable 1`, `unrd -s slot_1.status_successful 1`, `unrd -s slot_1.status_active 0`, … (mirror of the active-slot state), `unrd -s slot_2.status_active 1`, then plain `unrd` to eyeball all 30 items; each write ends with `unrd_flush` (generation bump, alternating copy — behavior of the driver ⚠️).
-- Deterministic offline fallback (no driver trust): rebuild both UNR0 copies by hand from the documented format (`findings/root-and-security/bootchain-ab-and-recovery.md` §2; header CRC with `head_crc` zeroed, `head_size=36`, items CRC over `data_len`) and `dd` copy A to offset 0 and copy B to 0x800000 of `/dev/block/by-name/env` (gen N / N−1). The format is fully specified by `read_context` + the live dumps, so this is verifiable offline before writing.
+- Deterministic offline fallback (no driver trust): rebuild both UNR0 copies by hand from the documented format (`lk-boot-and-slot-fallback.md` §8.2; header CRC with `head_crc` zeroed, `head_size=36`, items CRC over `data_len`) and `dd` copy A to offset 0 and copy B to 0x800000 of `/dev/block/by-name/env` (gen N / N−1). The format is fully specified by `read_context` + the live dumps, so this is verifiable offline before writing.
 
 ---
 
@@ -263,7 +263,7 @@ Verification without booting: `getCsdBootPartition @ 0x21e280` shows the canonic
 
 ## 7. Rescue procedures (per failure mode)
 
-Conventions: `mmc_utils` = `/system/xbin/mmc_utils`; `unrd` = `/system/bin/unrd`; the live dumps are in `artifacts/blockpart-2026-12-05/` and the golden images in `artifacts/fw-1000/ota/` (`bootarea.img` = the fw-1000 AP bootloader+M7 package). Every write below mutates the device — run against a backup first (`tools/safe-restore/safe_restore.py`, 9-gate flow, `findings/root-and-security/bootchain-ab-and-recovery.md` §4).
+Conventions: `mmc_utils` = `/system/xbin/mmc_utils`; `unrd` = `/system/bin/unrd`; the live dumps are in `artifacts/blockpart-2026-12-05/` and the golden images in `artifacts/fw-1000/ota/` (`bootarea.img` = the fw-1000 AP bootloader+M7 package). Every write below mutates the device — run against a backup first (`tools/safe-restore/safe_restore.py`, 9-gate flow, `findings/root-and-security/lk-boot-and-slot-fallback.md` §4).
 
 ### 7.1 "Stuck on a bad slot" (system partition of the active slot is broken, LK still boots)
 
@@ -295,12 +295,12 @@ Conventions: `mmc_utils` = `/system/xbin/mmc_utils`; `unrd` = `/system/bin/unrd`
 2. **Action (cheap → deterministic):**
    a. `unrd` (plain) — if it still lists items, only *some* state is broken: rewrite the slot keys per 7.1 and the counters per §4.3.
    b. `unrd -r` (clear erasable) / `unrd -c` (clear all) then re-set the minimum working set: `boot.mode=none`, `force_ota=no`, `crash_counter=0`, `wipe_counter=0`, `bootrom_change_num=0`, `boot_partition1.slot=1`, `boot_partition2.slot=2`, `slot_<N>.status_active=1`, `slot_<N>.status_bootable=1`, `slot_<N>.status_successful=1` for the slot you want, `status_active=0` for the other. ⚠️ Whether the kernel driver accepts writes into a both-copies-bad store is unverified — if `unrd -s` fails, use (c).
-   c. **Byte-level rebuild:** compose a fresh UNR0 image offline (format in `bootchain-ab-and-recovery.md` §2 + the item header as verified in `__unrd_set_string_with_flag`: `[type=1][flags=1][klen][vlen][key 32B][value]`, CRC32 header with `head_crc` zeroed, items CRC32), write copy A (gen N) at offset 0 and copy B (gen N−1) at 0x800000 with `dd` to `/dev/block/by-name/env`, `sync`.
+   c. **Byte-level rebuild:** compose a fresh UNR0 image offline (`lk-boot-and-slot-fallback.md` §8.2 + the item header as verified in `__unrd_set_string_with_flag`: `[type=1][flags=1][klen][vlen][key 32B][value]`, CRC32 header with `head_crc` zeroed, items CRC32), write copy A (gen N) at offset 0 and copy B (gen N−1) at 0x800000 with `dd` to `/dev/block/by-name/env`, `sync`.
 3. **Verification:** plain `unrd` lists the expected 30-key shape (§2.1); `getCurrentBootPartition` equivalent: `cat /proc/cmdline` (slot_suffix) vs `mmc_utils extcsd read /dev/block/mmcblk0 | grep -i part_config` — with the bind keys present these must agree; boot and confirm `unrd > /dev/kmsg` in dmesg.
 
 ### 7.4 "LK A dead" (one hw boot partition corrupted, e.g. a failed bootarea write)
 
-1. **Precondition:** the OTHER boot partition is intact and `EXT_CSD[179]` still selects the dead one (the device powers into a hang). If the intact LK is the active one, nothing to do. If a root session is still reachable (Linux can boot from the good LK — e.g. after a fallback), repair in-session; otherwise hardware flashing is required (⚠️ no AP BootROM USB recovery exists — the Sparrow2 BootROM `2ca3:0040` rescues only the radio die, `bootchain-ab-and-recovery.md` §1).
+1. **Precondition:** the OTHER boot partition is intact and `EXT_CSD[179]` still selects the dead one (the device powers into a hang). If the intact LK is the active one, nothing to do. If a root session is still reachable (Linux can boot from the good LK — e.g. after a fallback), repair in-session; otherwise hardware flashing is required (⚠️ no AP BootROM USB recovery exists — the Sparrow2 BootROM `2ca3:0040` rescues only the radio die, `lk-boot-and-slot-fallback.md` §1).
 2. **Action (from the session booted via the good LK):**
    ```sh
    echo 0 > /sys/block/mmcblk0boot0/force_ro ; echo 0 > /sys/block/mmcblk0boot1/force_ro
@@ -333,3 +333,56 @@ Conventions: `mmc_utils` = `/system/xbin/mmc_utils`; `unrd` = `/system/bin/unrd`
 4. **Kernel `/dev/unrd` driver both-bad behavior** (does a fresh store start at gen 0 copy A; are defaults synthesized for `boot.mode`): inside the encrypted `normal.img` kernel; testable per §7.3b.
 5. **`recovery` PL*I region vs GPT**: the bootloader's map reserves 64 MiB named `recovery` at 64–128 MiB and `recovery.fstab` references `by-name/recovery`, but the live GPT (p1–p24) has no such partition — establish whether that region is covered by `scp/scp_2`/`tos/tos_2` (legacy eagle naming) with a live `sgdisk -p` dump.
 6. **The live unit's history** (was fw-1000 ever activated on slot_1/boot0, or only staged?): would be settled by the `lk_log_*` items of the pre-dump boots (lost — reaped by `save_lk_log.sh` into `/blackbox/system/lk_log_*.log`, which were not archived).
+
+---
+
+## 8. Bootchain overview — partition map, `UNR0` header layout, slot write chain & safe recovery
+
+**Confirmed (static `dji_update_engine` RE + live read-only dumps on N3 `fw 0900`):**
+The goggles have **no recovery partition**. Redundancy consists of A/B GPT slots (`normal`, `system`, `vendor`, `scp`, `tos` + `*_2`), dual hardware eMMC boot partitions (`mmcblk0boot0`/`boot1`, 4 MiB each outside GPT containing LK + TOS), and a dual-copy `UNR0` key-value `env` partition (`16 MiB` at `mmcblk0p2`).
+
+---
+
+### 1. Partition Map & Brick Vectors
+
+- **GPT (`mmcblk0p1..p24`):** `gpt`, `env`, `panic`, `factory`, `cali`, `meta_raw`, `scp`/`scp_2`, `tos`/`tos_2`, `normal`/`normal_2`, `system`/`system_2`, `vendor`/`vendor_2`, `factory_raw`, `cali_raw1`, `cali_raw2`, `cache`, `blackbox`, `userdata`, `upgrade`, `media`.
+- **Outside GPT:** `mmcblk0boot0`, `mmcblk0boot1` (4 MiB each; bit-exact match to `bootarea.img` from OTA packages), and `mmcblk0rpmb` (write-once hardware — **never touch**).
+- **Highest brick risks:** Corrupting both `boot0` and `boot1` (no AP BootROM recovery exists; Sparrow2 BootROM `2ca3:0040` rescues **only** the radio die), or corrupting `env`.
+
+---
+
+### 2. `UNR0` Key-Value Format (`env`, `factory_raw`, `cali_raw1`)
+
+Verified live against both dual copies (`@0x0` Copy A, `@0x800000` Copy B on `env`):
+
+| Offset | Size | Field | Notes |
+|---|---:|---|---|
+| `0x00` | 4 | `magic` | `"UNR0"` |
+| `0x04` | 2 | `magic2` | `0x5aa5` |
+| `0x06` | 2 | `pad` | `0x0000` |
+| `0x08` | 4 | `reserved` | `0` |
+| `0x0c` | 4 | `head_size` | `0x24` (36 bytes) |
+| `0x10` | 4 | `head_crc` | `crc32(head[0x00:0x24])` with `0x10..0x13` zeroed (ISO-HDLC) |
+| `0x14` | 4 | `generation` | Write commit ordinal (`B = A - 1`; bumps even on no-op writes; highest wins) |
+| `0x18` | 4 | `item_count` | Number of appended KV items |
+| `0x1c` | 4 | `data_len` | Total byte length of items |
+| `0x20` | 4 | `items_crc` | `crc32(items[0x24 : 0x24 + data_len])` (little-endian `u32`, unauthenticated) |
+
+Each KV item at `0x24+`: `[type u8][flags u8][klen u16][vlen u32]` + 32-byte key area (`+0x08`) + value (`+0x28`), padded to 4-byte alignment (`0x28 + align4(vlen)`).
+
+---
+
+### 3. A/B Slot Read & Write Chain (`dji_update_engine`)
+
+1. **Read order (`getCurrentBootPartition @ 0x21e340`):**
+   `/proc/cmdline` (`slot_suffix`) is read **first** as default → `env` (`boot_partition1/2.slot`) acts as override/mapping → `EXT_CSD` (`mmc_utils_read_boot_en`) is read **only** if both `env` items are absent.
+2. **Write path (`setActiveBootSlot @ 0x21e920` + `setEnBootPartition @ 0x21e640`):**
+   Updates `slot_<N>.status_active`, `slot_<N>.status_bootable`, `slot_<N>.status_successful` via `unrd_set_string` + `unrd_flush` **AND** writes eMMC `EXT_CSD[179]` via `ioctl(fd, 0xc048b300, ...)` (`MMC_IOC_CMD`) on the main block node (with `/sys/block/mmcblk0boot{0,1}/force_ro` toggles).
+3. **Readback note:** `dji_update_engine`'s MD5 readback check logs `"check fail!"` on mismatch but still prints `"update ok"` — never interrupt a live flash.
+
+---
+
+### 4. Safe Backup, Restore & Die Rescue
+
+- [`tools/safe-restore/safe_restore.py`](../../tools/safe-restore/safe_restore.py) implements double-verified SHA-256 partition backups and a **9-gate** restore flow (`--write`, SHA-256/size/SKU checks, active-slot guard, `--allow-bootloader`, `--allow-env`, hard `rpmb` block, rw-mount check, and mandatory post-write readback).
+- [`tools/safe-restore/rescue_die.py`](../../tools/safe-restore/rescue_die.py) automates the volatile BootROM → LK rescue verification for a looping or unresponsive Sparrow2 die.

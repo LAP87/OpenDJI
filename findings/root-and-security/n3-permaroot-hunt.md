@@ -130,7 +130,7 @@ subfolder image) — i.e. this SWARM upgrade family is the mechanism behind the
   image tables, not host strings — the radio-die image selection is not an AP root-exec
   sink on the evidence available.
 - No init service on N3 execs anything from `/data`, `/blackbox`, `/cache` or `/sdcard`
-  (§4 of `bootchain-ab-and-recovery.md` remains the only mount surface).
+  (§8.4 of `lk-boot-and-slot-fallback.md` remains the only mount surface).
 
 ## 7. Live host-transport result (2026-12-12, N3 fw 0900)
 
