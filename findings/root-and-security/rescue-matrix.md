@@ -12,6 +12,10 @@ and [`tools/safe-restore/safe_restore.py`](../../tools/safe-restore/safe_restore
 (`backup --all` / `verify --complete` / `restore` / `rehearse` / `selftest`).
 
 **Iron rules (from the findings):**
+- **Never trust `ps`/`/proc` enumeration for the dji services** — `/proc` is mounted
+  `hidepid=2,gid=3009` and SELinux hides dji-domain processes even from `u:r:su:s0`
+  (live 2026-12-16: services RUNNING while `ps -A` showed none; `init.svc.*` props and
+  `/blackbox/system/system.log` router errors are the reliable signals).
 - `/dev/block/mmcblk0rpmb` is write-once — never written by any tool here.
 - `/system` is dm-verity `restart_on_corruption` — never written.
 - `boot0`/`boot1` + `env` are the brick vectors — only
@@ -97,6 +101,7 @@ it has the `acm,adb` trigger (that is toolya's path) and the branch matters ther
 | 10 | No USB at all, unit powered | nothing on the bus | hardware-level: teardown/UART; capture boot reason; post-mortem later: `panic` (p3) holds kexec crash-kernel dumps (`Image_k2` via `dji_crashdump.sh`) readable from the next live session | highest severity |
 | 11 | Interrupted OTA | verified power-cut matrix (`update-engine-repair.md` §6): target slot is marked unbootable **before** any write, EXT_CSD/env flip only after updater success → the active slot survives a cut at every stage | (A) cut during transfer → reboot normally, restart the upgrade; (B) cut mid-flash → boots the OLD slot, upcenter retries/aborts per `fail_repeat`; (C) env flipped, EXT_CSD not → hardware still boots the old partition, UE resyncs ("repeat ota upgrade detected"); (D) cut during `bootarea update` → old LK still selected, re-run completes the other partition; (E) leftover `boot.mode=recovery` → **recovery-loop risk**, clear with `unrd -s boot.mode none` | never interrupt a live flash — the MD5 readback prints "update ok" even on mismatch; retry bookkeeping = `crash_counter` (LK threshold ⚠️ unreadable) |
 | 12 | Post-exploit cleanup | adb root | delete `/blackbox/system/md_upgrade.zip`, `/data/upgrade/temp.zip`, `/data/upgrade/upgrade.sh`; `perma_off` if the hooks should stay silent | reverse of the n3-permaroot-hunt vector |
+| 13 | **Post-SDR parked**: `dji_glasses` (host `0x1c00`) killed by an analog/SDR session, its `analog_view`/`rk_analogd` still owning the display; everything else up but **invisible in `ps`** | system.log floods `Connection refused, direct_host_addr = /duss/mb/0x1c00` (from `0x1c01`, `0x1c06`, `0x0e03`, `0x0e00`); `init.svc.*` props still say running | ✅ live-verified 2026-12-16: `kill -9` the `analog_view`/`rk_analogd` leftovers (SIGTERM is trapped; re-grep PIDs first, they rotate) → `setprop ctl.restart dji_glasses` → flood stops within seconds, glasses logs `DUSS70` imu/nfz startup lines → `detect` returns HEALTHY-ROOT (`sys.usb.state=rndis,mass_storage,bulk,acm,adb`, DUML alive) → `rearm --yes` | ADB/DUML never actually died in the observed incident; no power-cycle needed. `ctl.restart`/`ctl.start` on dji services LOOK like no-ops from su:s0 (the same visibility wall) — verify via `/blackbox/system/system.log`, not ps |
 
 ## 3. Post-recovery verification
 
@@ -122,3 +127,20 @@ verifies the readback; no brick vector touched).
   self-host (`0x1c01`); `duss_event_shell msg_send` cannot route to it (`-1007`/`e0`) and a
   raw DUML set answers `e0`. Needs `duss_event_send_self` or a loopback route. The
   `sys_perf` hooks remain the working perma-root.
+- **NEW perma-root + rescue vector, fully mapped 2026-12-16:**
+  [`n3-upgrade-test-trigger.md`](n3-upgrade-test-trigger.md) — stock boot chain
+  `start_dji_system → product_config.sh:239 → start_upgrade_test.sh -r → upgrade_test
+  load_cmd` executes `/cache/upgrade_test/UP_INFO_BLK_UP_TEST_SAVED_CMD` via `system()` as
+  uid 0 at ~9 s uptime (live kmsg evidence; loader confirmed consuming the block).
+  Belt-and-braces to the `sys_perf` hooks (lives on `/cache`, survives the compressor,
+  dies on OTA). Arming NOT yet executed — bench plan in §5 there (full backup + G-gates
+  first). Also a rescue vector: a planted payload runs at boot with no host attached.
+  Community uses the identical mechanism as its whole G3 root layer
+  (`community-methods-comparison.md` §3.3).
+- Community-reported (⚠️ not yet live-verified by us): `runcon u:r:dji_services:s0
+  setprop sys.powerctl reboot` reboots from the session-root context on G3 — would replace
+  the physical power-cycle coda of every recovery procedure; test on the bench N3.
+- Evaluate the display-unit slot strategy (ggurov/dji-goggles3-display-unit): engineering
+  image pinned as slot 1 fallback, retail in slot 2, manual inactive-slot flash — maps onto
+  our A/B + `slot switch` tooling as an extra standing fallback for rw experiments
+  (`community-methods-comparison.md` §6).
