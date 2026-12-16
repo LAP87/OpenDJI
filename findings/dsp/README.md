@@ -106,3 +106,21 @@ python cevasm.py examples/10_sum.s -o /tmp/sum.bin
 python cevadis.py /tmp/sum.bin
 python tests/test_sdk.py
 ```
+
+
+## Full index summaries (from findings/README.md)
+
+The DSP in the S2 radio chip (`dsp`/`BLLK`): CEVA-X family VLIW core, version register
+`0x4500131F`, scalar + two vector units, CPM DMA and GIC-400 interrupts. Category index:
+[`dsp/README.md`](README.md). Reference tree: `E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm`
+(AGPL; facts extracted, no code copied).
+
+| Document | Summary | Status |
+|---|---|---|
+| [`dsp/core.md`](core.md) | Program/data memories, program DMA (`0x08/0x0C/0x10`), data DMA (`0x1C/0x20/0x24`, 2.3/3.3 GB/s), core registers, power/IO traps, GIC-400 interrupts/vector table | ⚠️ device |
+| [`dsp/isa.md`](isa.md) | Execution model (16-bit cells, line reversal/lmap, packets, units, registers), full instruction reference with encodings, system fixed encodings, unknown areas | ⚠️ device + encoding |
+| [`dsp/pitfalls.md`](pitfalls.md) | Store saturation (`modg 0x1B`), hidden `SQ` predicates, no-interlock latency table, `SQ.bkrep` rules, packet/fetch-line traps, power/IO, speed | ⚠️ device |
+| [`dsp/vector.md`](vector.md) | Two 64-byte vector units, setup prologue, loads/stores, vector ALU, `vmpy`/`vmpyxp` complex multiply, `vps0` shift table, vector latencies | ⚠️ device |
+| [`dsp/tooling.md`](tooling.md) | Assembler syntax, line/pack layouts, CLI, encoder coverage, Python API, simulator semantics/limits | ⚠️ third-party |
+| [`dsp/examples.md`](examples.md) | All 35 device-verified example programs and their headline results | ⚠️ device |
+| [`dsp/n3-live-verification.md`](n3-live-verification.md) | Our live N3 `0900` `dsp.img` pull (SHA-256, container, plaintext `plain_cksum`), N3↔G3 first `0x300` bytes identical, disassembly coverage, what was not executed | ✅ live read-only |

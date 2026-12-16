@@ -66,3 +66,19 @@ images, and real session keys or flight tracks. See [`../../CONTRIBUTING.md`](..
 | **public spec** | Published protocol description with reference code or test vectors |
 | **public claim** | Stated publicly, implementation or key material not released |
 | **open** | Unresolved in public sources |
+
+
+## Full index summaries (from findings/README.md)
+
+Third-party and static material for the air units and the SDR 2 link. Category index:
+[`o4/README.md`](README.md). Our own hardware plan stays in
+[`root-and-security/o4-airunit-attack-plan.md`](../root-and-security/o4-airunit-attack-plan.md).
+
+| Document | Summary | Status |
+|---|---|---|
+| [`o4/o4-lite-root.md`](o4-lite-root.md) | `za530` `dji_blackbox` `19/31` RCE at dst `0x1D`: payload, frame, reply codes, fw/root/ADB/anti-rollback matrix, ADB composition fix, `0x011c5998` SELinux byte, host tools | ⚠️ third-party live |
+| [`o4/o4-link-phy.md`](o4-link-phy.md) | O4/O4+ video-link PHY: 30 kHz/1024-FFT (Air 3S) vs 15 kHz/2048-FFT (Mini 5 Pro), ZC 601/1201, roots, CP, QPSK/64QAM, MAT dataset format | ⚠️ third-party |
+| [`o4/o4-droneid.md`](o4-droneid.md) | O4 DroneID `AA/CRYP` + `87/INFP`, SM2/AES-128-CTR model, packet and telemetry offsets, 8- vs 9-symbol PHY, 7-centre raster and 163.84 s supercycle, crypto status | ⚠️ mixed |
+| [`o4/o4-gyro-telemetry.md`](o4-gyro-telemetry.md) | "GyroGate": ICM-40609-D / I469D, `INTF_CONFIG1 0x4D`, bench and flight signature, `djmd` 1 kHz quaternion track, six repair tools and their limits | ⚠️ third-party |
+| [`o4/sdr-transmission-2.md`](sdr-transmission-2.md) | SDR Transmission 2 (`DST-2501`): AOA path, full DUML command table for gimbal/camera, stick encoding, UDP wrapper, observed limits, O4 overlap | ⚠️ third-party live |
+| [`o4/ecosystem-and-sources.md`](ecosystem-and-sources.md) | Repo map for all 24 reference trees: contribution, grade, licence, coverage, safe-to-reimplement list, gaps | ⚠️ survey |

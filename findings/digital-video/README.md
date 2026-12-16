@@ -102,3 +102,15 @@ use a different radio path.
 | `Ammaar-Alam/goggles-bridge`, `xzandor/G2SimLink`, `jakub-nev/dji-goggles2-usb-stream`, `Lrnoxium/ray-goggles-stream` | Virtual Flight display path for G2/Integra | GPL / mixed |
 | `tinkerglass-org/eyepiece-pc`, `tinkerglass-org/tinkerglass` | G3 PC Display + head tracking | see repos |
 | `wllm-rbnt/third-eye`, `YLabs-FPV/YStreamer`, `Nilssonfpv/QuestVisor`, `AlBozi/goggles-live` | Goggles as a video source | mixed |
+
+
+## Full index summaries (from findings/README.md)
+
+Third-party digital systems and the display paths that carry them. Category index:
+[`digital-video/README.md`](README.md).
+
+| Document | Summary | Status |
+|---|---|---|
+| [`digital-video/hdzero.md`](hdzero.md) | HDZero on Goggles 3 via the onboard Sparrow2: OFDM (1024 FFT, CP 32, 889 carriers), narrowband 17 MS/s vs wideband 27 MS/s, data-link/OSD, DCT video, M7 3:2 hook, CPU budget, alpha limits | ⚠️ host-tested |
+| [`digital-video/artosyn-artlynk.md`](artosyn-artlynk.md) | Artosyn AR8030/AR9201/AR9311, products, open host stacks (`ar_libre`, `ar8030-transport`, `FreeArtLynk`, `kestrel-gnd`), qualified 20 MHz/MCS8 waveform, why no DJI port | ⚠️ third-party |
+| [`digital-video/display-path.md`](display-path.md) | No HDMI in: Virtual Flight (G2/Integra), PC Display (G3/tinkerglass), Wi-Fi, USB video out, HDMI-capture chain, latency, per-goggle support | ✅ / ⚠️ |
