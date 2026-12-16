@@ -92,6 +92,8 @@ as well as the loader's scan directory. `analog-menu` creates/removes
 `/data/local/tmp/odji/overlay-on` with its panel, which is the switch
 `input-guard` uses to mute the stock EW input path.
 
+Host tooling: [`host/README-manager.md`](host/README-manager.md) (one control plane for list/enable/install/start), [`host/termux-field.md`](host/termux-field.md) (field package from a phone), [`host/ELF-VALIDATION.md`](host/ELF-VALIDATION.md) (offline ELF validation before install).
+
 ## Per-Mod Enable Markers & Runtime Flags
 
 - If `/data/local/tmp/odji/enabled/` exists, the loader only loads mods with a

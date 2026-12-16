@@ -399,7 +399,7 @@ gated on firmware detection**, exactly as they do (their shipped flags are `bw=4
 - **Their frame/pacing machinery for the panel** (`pace.h`, 2-242): that is a
   display-sync problem we solve differently and it is out of scope for the radio path.
 - **Their gain-register writes**: already covered on our side
-  (`findings/sdr/fast-gain-in-radio.md`, PR #125).
+  (`findings/sdr/analog-receive-cycle.md`, PR #125).
 
 ---
 
@@ -447,7 +447,7 @@ gated on firmware detection**, exactly as they do (their shipped flags are `bw=4
   sample" wording is superseded by the code on this branch, #113 and #125 confirm the
   four-receiver and per-frame gain designs.
 - OpenDJI, this worktree: `sdr/s2_ap_hook.c`, `sdr/s2_sdr_daemon.c`, `sdr/analog_routes.c`,
-  `findings/sdr/{rxdfe-and-iq-streaming.md,antenna-paths-and-combos.md,fast-gain-in-radio.md}`.
+  `findings/sdr/{rxdfe-and-iq-streaming.md,antenna-paths-and-combos.md,analog-receive-cycle.md}`.
 
 Licence note: `mods/analog/hook/hook.c` and `mods/analog/view/iq_pack.h` are MIT with an
 OpenDJI attribution; `mods/analog/view/antenna.h`, `radio.c`, `offset.c`, `pace.h` are

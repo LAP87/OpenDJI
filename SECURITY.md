@@ -13,7 +13,7 @@ OpenDJI operates strictly on **personally owned hardware** for interoperability,
 3. **Never write `/system`.** `/system` is protected by `dm-verity` (`restart_on_corruption`), and there is no public AP recovery path if a boot-critical partition is corrupted.
 4. **Never touch `mmcblk0rpmb` or OTP/efuses.** `safe_restore.py` unconditionally refuses `rpmb` (Gate G8).
 5. **Never leave `/vendor` mounted `rw` over a reboot.** When deploying `/vendor/*.so` mods via [`tools/root/vendor_push.py`](tools/root/vendor_push.py), always verify MD5 and remount `ro` immediately.
-6. **External analog routes rejected.** All analog SDR reception runs internally on the goggles' own Sparrow2 die + E3T SoC (see [`findings/sdr/rejected-external-routes.md`](findings/sdr/rejected-external-routes.md)).
+6. **External analog routes rejected.** All analog SDR reception runs internally on the goggles' own Sparrow2 die + E3T SoC (see [`findings/sdr/third-party-sdr.md`](findings/sdr/third-party-sdr.md)).
 
 ---
 

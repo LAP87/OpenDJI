@@ -33,3 +33,23 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 - [`tools/rescue/README.md`](rescue/README.md) — usage, safety gates, asset provenance.
 - `tools/rescue/n3_rescue.py` — state classification (`detect`), pre-flight `backup` (wraps `safe_restore`), `rearm` (boot-hook re-arming from root adb), `verify`, `slot show`, `matrix` — companion to `findings/root-and-security/rescue-matrix.md`.
 - `tools/rescue/assets/boot-adb.sh`, `assets/usb_adb.sh` — v2 persistence scripts (restored from the archived `artifacts/permaroot/` after the repo cleanup).
+
+### `tools/pigeon/` — G2 Pigeon container tools
+- [`tools/pigeon/README.md`](pigeon/README.md) — `IM*H` reader, repacker and analog patch for the Goggles 2 (`ZV900`) Pigeon die.
+
+### `tools/controllers/` — RC / Motion USB findings
+- `tools/controllers/rc_usb_probe.py` — enumerate and probe DJI controllers (RC 2, RC-N, RC Motion 3) over USB/DUML.
+- `tools/controllers/rc_watch.sh` — watch the G3 on-disk logs for RC/Motion events.
+- `tools/controllers/flock_redirect.c` — `LD_PRELOAD` stub that redirects `/tmp` lock paths for `duss_shell` on the G3.
+
+### `tools/field/` — field controller (Orange Pi 5 host)
+- [`tools/field/README.md`](field/README.md) — `odji_field.py` controller for a portable Linux host.
+
+### `tools/opendji-web/` — browser field client
+- [`tools/opendji-web/README.md`](opendji-web/README.md) — static WebUSB + in-page ADB client for phones and desktop Chrome/Edge.
+
+### Top-level helpers
+- `tools/gate_stats.py` — summarise a `gate-scan.txt` receive-cycle log.
+- `tools/keep_awake.sh` — hold `typec otg_state` so `dji_sys` never suspends USB/ADB.
+- `tools/odji-mobile.sh` — OpenDJI client for a portable Linux host.
+
