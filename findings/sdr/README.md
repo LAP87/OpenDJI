@@ -33,3 +33,11 @@ Category index for findings under `findings/sdr/`. Status badges follow [`findin
 | Document | Summary | Status |
 |---|---|---|
 | [`elrs-tx-research.md`](elrs-tx-research.md) | ELRS transmit research report (moved from `docs/`). | see document |
+
+## Additional documents
+
+| Document | Summary | Status |
+|---|---|---|
+| [`custom-sdr-firmware-options.md`](custom-sdr-firmware-options.md) | Custom SDR firmware options. | see document |
+| [`fast-gain-in-radio.md`](fast-gain-in-radio.md) | Fast gain in the radio. | see document |
+| [`tinkerglass-4ant-20mhz.md`](tinkerglass-4ant-20mhz.md) | Four-antenna 20 MHz analog notes. | see document |

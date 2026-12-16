@@ -7,8 +7,6 @@ Status badges: ✅ live-verified on hardware · ⚠️ static RE / host-verified
 
 ---
 
----
-
 ## Categories
 
 | Category | Entry |
@@ -21,4 +19,4 @@ Status badges: ✅ live-verified on hardware · ⚠️ static RE / host-verified
 | O4 Air Side | [`o4/README.md`](o4/README.md) |
 | Digital Video on the Goggles | [`digital-video/README.md`](digital-video/README.md) |
 | Sparrow2 CEVA-X DSP | [`dsp/README.md`](dsp/README.md) |
-| Reversing function index | [`reversing/FUNCTION_INDEX.md`](reversing/FUNCTION_INDEX.md) |
+| Reversing | [`reversing/README.md`](reversing/README.md) |

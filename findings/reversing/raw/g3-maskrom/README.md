@@ -2,7 +2,7 @@
 
 Source material behind [`../sparrow2-maskrom-and-bootrom.md`](../../../sdr/sparrow2-maskrom-and-bootrom.md).
 
-- `FINDINGS.md` — the analysis write-up as produced
+- [`FINDINGS.md`](FINDINGS.md) — the analysis write-up as produced
 - `findings.txt` — every string/literal reference with the surrounding decompiled C
 - `callees.txt` — decompiled key/AES/efuse callees
 - `functions.csv` — function list with addresses and sizes

@@ -12,10 +12,10 @@ future socket stream).
 
 | App | What it does |
 |---|---|
-| [`ant-heatmap/`](ant-heatmap/) | Live per-chain RSSI, pair coherence and best-path view for N3/G3 |
-| [`ant-compass/`](ant-compass/) | Coarse RF direction finder from two-chain phase |
-| [`rf-motion/`](rf-motion/) | Passive motion score from signal/H-sync/scan changes |
-| [`blackbox-viewer/`](blackbox-viewer/) | Host-side ring of raw I/Q snapshots |
+| [`ant-heatmap/`](ant-heatmap/README.md) | Live per-chain RSSI, pair coherence and best-path view for N3/G3 |
+| [`ant-compass/`](ant-compass/README.md) | Coarse RF direction finder from two-chain phase |
+| [`rf-motion/`](rf-motion/README.md) | Passive motion score from signal/H-sync/scan changes |
+| [`blackbox-viewer/`](blackbox-viewer/README.md) | Host-side ring of raw I/Q snapshots |
 
 Shared helpers live in [`odji_app_common.py`](odji_app_common.py) (adb transport,
 status/survey parsing, raw I/Q lane/pair statistics).

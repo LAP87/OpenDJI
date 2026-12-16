@@ -141,3 +141,31 @@ Or use the one-command internal SDR + UI launcher:
 
 Kill switch: `adb shell 'touch /data/local/tmp/odji/DISABLED'` + restart UI, or
 power-cycle the goggles. See [`../SECURITY.md`](../SECURITY.md) for safety rules.
+
+
+## Mod pages
+
+- [`analog-menu`](mods/analog-menu/README.md)
+- [`background`](mods/background/README.md)
+- [`buzzer-mute`](mods/buzzer-mute/README.md)
+- [`capture`](mods/capture/README.md)
+- [`clip-poll`](mods/clip-poll/README.md)
+- [`compositor-hook`](mods/compositor-hook/README.md)
+- [`display-hook`](mods/display-hook/README.md)
+- [`g2-video0`](mods/g2-video0/README.md)
+- [`hdvt-channel`](mods/hdvt-channel/README.md)
+- [`input-guard`](mods/input-guard/README.md)
+- [`menu-inject`](mods/menu-inject/README.md)
+- [`overlay-panel`](mods/overlay-panel/README.md)
+- [`pc-display`](mods/pc-display/README.md)
+- [`sdr-view`](mods/sdr-view/README.md)
+- [`sounds`](mods/sounds/README.md)
+- [`wms-bitrate`](mods/wms-bitrate/README.md)
+- [`wms-probe`](mods/wms-probe/README.md)
+
+## Host pages
+
+- [`README-manager.md`](host/README-manager.md)
+- [`dji_sys-inject.md`](host/dji_sys-inject.md)
+- [`ELF-VALIDATION.md`](host/ELF-VALIDATION.md)
+- [`termux-field.md`](host/termux-field.md)

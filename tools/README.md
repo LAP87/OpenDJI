@@ -31,3 +31,9 @@ Lean host-side utilities required for **ADB root**, **read-only status/recon**, 
 - [`tools/rescue/README.md`](rescue/README.md) — usage, safety gates, asset provenance.
 - `tools/rescue/n3_rescue.py` — state classification (`detect`), pre-flight `backup` (wraps `safe_restore`), `rearm` (boot-hook re-arming from root adb), `verify`, `slot show`, `matrix` — companion to `findings/root-and-security/rescue-matrix.md`.
 - `tools/rescue/assets/boot-adb.sh`, `assets/usb_adb.sh` — v2 persistence scripts (restored from the archived `artifacts/permaroot/` after the repo cleanup).
+
+### `tools/field/`
+- [`tools/field/README.md`](field/README.md) — field controller.
+
+### `tools/opendji-web/`
+- [`tools/opendji-web/README.md`](opendji-web/README.md) — field client (WebUSB + in-page ADB).

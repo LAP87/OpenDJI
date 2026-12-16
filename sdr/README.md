@@ -276,3 +276,10 @@ ODJI_ROUTE=host8 ODJI_ANT=auto ./sdr/odji_analog_start.sh
 # 4. Restore 100% stock Sparrow2 (or simply power-cycle the goggles)
 ./sdr/odji_analog_start.sh --stop
 ```
+
+## Related notes
+
+- [`m7usb/README.md`](m7usb/README.md) — faster data path out of the Sparrow2 AP.
+- [`../findings/sdr/custom-sdr-firmware-options.md`](../findings/sdr/custom-sdr-firmware-options.md)
+- [`../findings/sdr/fast-gain-in-radio.md`](../findings/sdr/fast-gain-in-radio.md)
+- [`../findings/sdr/tinkerglass-4ant-20mhz.md`](../findings/sdr/tinkerglass-4ant-20mhz.md)
