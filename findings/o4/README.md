@@ -9,7 +9,7 @@ Status key: ✅ live-verified by us · ⚠️ third-party / static / partial · 
 > **Scope boundary.** This category holds *air-side* material. The goggles' own Sparrow2
 > radio, analog reception and UI work stay in [`../sdr/`](../sdr/sparrow2-architecture.md) and
 > [`../mods-and-ui/`](../mods-and-ui/mod-framework-and-bionic.md). Our own O4 hardware plan — the one written
-> against the units on our bench — is [`../root-and-security/o4-airunit-attack-plan.md`](../root-and-security/o4-airunit-attack-plan.md);
+> against the units on our bench — is [`../root-and-security/o4-airunit-attack-plan.md`](o4-airunit-attack-plan.md);
 > this category does not replace it.
 
 ---
@@ -72,7 +72,7 @@ images, and real session keys or flight tracks. See [`../../CONTRIBUTING.md`](..
 
 Third-party and static material for the air units and the SDR 2 link. Category index:
 [`o4/README.md`](README.md). Our own hardware plan stays in
-[`root-and-security/o4-airunit-attack-plan.md`](../root-and-security/o4-airunit-attack-plan.md).
+[`o4/o4-airunit-attack-plan.md`](o4-airunit-attack-plan.md).
 
 | Document | Summary | Status |
 |---|---|---|
@@ -82,3 +82,10 @@ Third-party and static material for the air units and the SDR 2 link. Category i
 | [`o4/o4-gyro-telemetry.md`](o4-gyro-telemetry.md) | "GyroGate": ICM-40609-D / I469D, `INTF_CONFIG1 0x4D`, bench and flight signature, `djmd` 1 kHz quaternion track, six repair tools and their limits | ⚠️ third-party |
 | [`o4/sdr-transmission-2.md`](sdr-transmission-2.md) | SDR Transmission 2 (`DST-2501`): AOA path, full DUML command table for gimbal/camera, stick encoding, UDP wrapper, observed limits, O4 overlap | ⚠️ third-party live |
 | [`o4/ecosystem-and-sources.md`](ecosystem-and-sources.md) | Repo map for all 24 reference trees: contribution, grade, licence, coverage, safe-to-reimplement list, gaps | ⚠️ survey |
+
+
+## Additional reports
+
+| Document | Summary | Status |
+|---|---|---|
+| [`o4/o4-airunit-attack-plan.md`](o4-airunit-attack-plan.md) | Air-side plan for O4 Air Unit / Pro (`za530`/`za5305`): same `dji_blackbox` `19/31` RCE at dst `0x1D`, identical USB DUML pipe (`2ca3:0020` MI4 `0x04/0x85`), goggles-route fallback (`ve_air 0x82/0x86`, `s_to_p_air 0xf2`), `UFIE`/PRAK limits, first-session steps and payload list | ⚠️ plan |

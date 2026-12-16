@@ -173,7 +173,7 @@ Each is a project on its own; together they are not a weekend patch.
 
 ## 10. Cross-references
 
-- [`../root-and-security/o4-airunit-attack-plan.md`](../root-and-security/o4-airunit-attack-plan.md) — air-side root plan.
+- [`../root-and-security/o4-airunit-attack-plan.md`](../o4/o4-airunit-attack-plan.md) — air-side root plan.
 - [`../o4/o4-lite-root.md`](../o4/o4-lite-root.md) — the `19/31` handler and its firmware matrix.
 - [`zv300-firmware-matrix.md`](zv300-firmware-matrix.md) — N3 release catalogue.
 - [`../protocol/duml-and-duss.md`](../protocol/duml-and-duss.md) — DUML framing and CRCs.

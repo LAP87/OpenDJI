@@ -7,7 +7,7 @@ Source: `He-no3opbc9l/dji-o4-root` (2026-12-03). Third-party live result; the ha
 payload layout and reply codes are byte-consistent with our own N3 measurements in
 [`../root-and-security/n3-root-and-persistence.md`](../root-and-security/n3-root-and-persistence.md).
 Nothing here has been run on our bench yet — our own plan is
-[`../root-and-security/o4-airunit-attack-plan.md`](../root-and-security/o4-airunit-attack-plan.md).
+[`../root-and-security/o4-airunit-attack-plan.md`](o4-airunit-attack-plan.md).
 
 ---
 
