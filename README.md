@@ -68,6 +68,7 @@ dji_glasses (libodji_loader.so → /data/local/tmp/odji/mods/)
 | [`mods/`](mods/README.md) | MIT `LD_PRELOAD` mod loader, crash guard, UI/SDR companion mods (`g2-video0`, `analog-menu`, `sdr-view`, `display-hook`, `menu-inject`, `input-guard`), and host tools |
 | [`tools/`](tools/README.md) | [G2 Pigeon tools](tools/pigeon/README.md), host toolbox for DUML protocol (`tools/duml/`), N3/G3 ADB root & die status (`tools/root/`), and multi-gated partition backup/recovery (`tools/safe-restore/`) |
 | [`findings/`](findings/README.md) | Synthesized, verified technical findings on Pigeon and Sparrow2 SDR, root/SELinux/bootchain, mods/display, DUML/DUSS, and firmware matrices |
+| [`archive/`](archive/README.md) | Superseded observations and links to the corrected results |
 
 ---
 
