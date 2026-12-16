@@ -48,7 +48,7 @@ python3 -IB tools/safe-restore/safe_restore.py selftest
 
 All 16 integrity tests and the existing offline self-test passed on Linux with Python 3.14.10. Tests cover partial and empty runs, an interrupted copy, failed snapshot reads, stale local reuse, legacy manifests, corruption, missing images, selected coverage and ordinary file replacement.
 
-[media_roundtrip.py](../tools/safe-restore/media_roundtrip.py) accepts one existing writable directory. Its CLI runs the immediate test in a disposable subdirectory. It does not mount, format or discover devices. The bench harness supplied the optional remount callback separately. A failed remount can leave the temporary test directory in place to avoid removing files on an unconfirmed medium.
+`media_roundtrip.py` accepts one existing writable directory. Its CLI runs the immediate test in a disposable subdirectory. It does not mount, format or discover devices. The bench harness supplied the optional remount callback separately. A failed remount can leave the temporary test directory in place to avoid removing files on an unconfirmed medium.
 
 ## Record for future runs
 

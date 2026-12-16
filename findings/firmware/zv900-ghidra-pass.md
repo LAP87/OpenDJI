@@ -85,7 +85,7 @@ Outputs (local, not committed):
 /tmp/opencode/zv900/ghidra_out/<program>.decomp.c      # selected decompiled functions
 ```
 
-The reusable post-script is in [`tools/ghidra/ExportSummary.java`](../../tools/ghidra/ExportSummary.java).
+The reusable post-script is in `tools/ghidra/ExportSummary.java`.
 The three input lists (`ghidra_host.list`, `ghidra_pigeon_key.list`,
 `ghidra_pigeon_rest.list`) and the raw commands are in the bench scratch area;
 the general form is:

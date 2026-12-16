@@ -157,7 +157,7 @@ different key family). `01.13.0000` is `PRAK`/`UFIE` as well.
 `zv90x_gui_disp.json`, `recorder_cfg.json`) **cannot be extracted from the
 public packages**. The only sources are (a) the unit itself, or (b) a future
 UFIE key leak. The guarded read-only puller for the display set is
-[`tools/g2/pull_display.sh`](../../tools/g2/pull_display.sh); it refuses to run
+`tools/g2/pull_display.sh`; it refuses to run
 while the Pigeon die is under manual control (`dji.sdrs_agent_service=0`, or
 BootROM `2ca3:0040` / LK `18d1:d00d` present).
 

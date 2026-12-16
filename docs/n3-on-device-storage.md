@@ -162,7 +162,7 @@ The archived Goggles 3 ZV902 1400 configuration agrees on storage and naming,
 but enables 3D recording and disables the stream sink. This is an archive
 comparison only. No live G3 was tested.
 
-Run the [offline comparator](../tools/media/compare_media_settings.py) on
+Run the offline comparator (`tools/media/compare_media_settings.py`, not in this tree) on
 directories that already contain the five JSON files. The first is the
 baseline. Each changed file lists differing JSON fields. An empty field
 list for a changed file indicates byte differences with equal parsed values.

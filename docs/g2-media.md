@@ -68,7 +68,7 @@ parsed differences. Units for reserved and pool size remain unspecified.
 | media_file2_setting.json | Same SHA-256 | Same SHA-256 |
 | dji_media_service.json | 10 modules, no mdc_server entry, remote playback false | 11 modules, mdc_server marked non-loadable, remote playback true |
 
-The [offline comparison tool](../tools/media/compare_media_settings.py)
+The offline comparison tool
 reports all changed JSON paths, including differences in mode configuration.
 The snapshot records the paths without distributing device configuration files.
 

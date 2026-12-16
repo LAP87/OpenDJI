@@ -24,7 +24,7 @@ Frequency, standard and received strength were not measured.
 | Picture & Tuning | Full `rows=240` fields, `color=1` NTSC lock verified on G2 OLEDs; `CMD_SET_NF` (`DACR`+`VBAR`-safe) updates all 89 `RTOS` + 43 `X164` DDR slots with `faults=0`, while live R5 (`5804` vs `5826 MHz`) testing showed CEVA `X164` caches its channel in private TCM after boot, so channel changes use `pigeon_patch_analog.py --freq <MHz>` + ~30 s LK reload |
 | One-command launcher | [`sdr/g2_analog_start.sh`](../sdr/g2_analog_start.sh) (`--start`, `--status`, `--stop`/`--restore`) |
 
-Still open: runtime CEVA `X164` frequency-change path without LK reload, and the stock `libOmxMdcSenderSink` liveview injection path ([`findings/mods-and-ui/g2-display-and-liveview.md`](../findings/mods-and-ui/g2-display-and-liveview.md)).
+Still open: runtime CEVA `X164` frequency-change path without LK reload, and the stock `libOmxMdcSenderSink` liveview injection path ([`findings/mods-and-ui/display-compositor-and-ui.md`](../findings/mods-and-ui/display-compositor-and-ui.md)).
 
 DJI's [Goggles 2 FAQ](https://www.dji.com/support/product/goggles-2) lists no
 stock analog video input. This describes the product's supported functions.
