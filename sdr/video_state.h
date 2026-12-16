@@ -51,4 +51,11 @@ static inline int odji_fence_hud_due(int fence, unsigned long long now,
     return (fence && (now - last) >= period_us) ? 1 : 0;
 }
 
+/* Shared-memory AP8 already published inside consume_ap8. Keep the
+ * outer-loop spectrum refresh until video locks. */
+static inline int odji_video_render_loop(int use_video, int field_new, int per_field)
+{
+    return !(per_field && use_video) && odji_video_render_now(use_video, field_new);
+}
+
 #endif /* ODJI_VIDEO_STATE_H */

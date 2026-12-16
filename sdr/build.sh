@@ -109,6 +109,16 @@ if command -v clang >/dev/null 2>&1; then
         # to analog.status; it costs two clock_gettime calls per analog iteration.
         PROFILE_FLAG=""
         [ -n "${ODJI_PROFILE:-}" ] && PROFILE_FLAG="-DODJI_PROFILE"
+        # Opt-in AArch64 experiments. Affinity is restricted to offline replay.
+        case "${ODJI_CVBS_MODE:-scalar}" in
+            scalar) ;;
+            profile) PROFILE_FLAG+=" -DODJI_CVBS_PROFILE" ;;
+            neon) PROFILE_FLAG+=" -DODJI_CVBS_NEON" ;;
+            parallel|pinned)
+                PROFILE_FLAG+=" -DODJI_CVBS_NEON -DODJI_CVBS_WORKER"
+                if [[ $ODJI_CVBS_MODE == pinned ]]; then PROFILE_FLAG+=" -DODJI_CVBS_PIN"; fi ;;
+            *) echo "Invalid ODJI_CVBS_MODE" >&2; exit 2 ;;
+        esac
         # -mtune=cortex-a55 schedules for the E3T A55 while keeping the A53 ISA.
         clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $PROFILE_FLAG $MATH_FLAG $LTO_FLAG $PGO_FLAG -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static $AARCH64_LD -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c rx_diversity.c
         echo "Built s2_sdr_daemon ($(stat -c%s s2_sdr_daemon) bytes)"
@@ -123,6 +133,7 @@ fi
 if [ -f fm_cvbs_demod.c ] && [ -f test_fm_cvbs.c ] && command -v gcc >/dev/null 2>&1; then
     gcc -O3 $MATH_FLAG -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c rx_diversity.c test_fm_cvbs.c -lm -o "$BUILD_TMP"/test_fm_cvbs_build
     "$BUILD_TMP"/test_fm_cvbs_build
+    "$BUILD_TMP"/test_fm_cvbs_build --n3-sync
     "$BUILD_TMP"/test_fm_cvbs_build --transients
     "$BUILD_TMP"/test_fm_cvbs_build --diversity
     rm -f "$BUILD_TMP"/test_fm_cvbs_build
