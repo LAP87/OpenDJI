@@ -12,6 +12,9 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 | A continuous NTSC fixture produced 59 publications. Declaring unknown DMA gaps on identical bytes reduced this to 56. No duplicated field IDs in 18 emulated ARM runs. | ⚠️ Offline | [N3-01F/G](sdr/n3-bench.md) |
 | The earlier N3 RAM replay averaged 59.943 fields/s but missed 212 of 1,799 deadlines. Four simultaneous analog inputs remain unconfirmed. | ⚠️ Device replay and stored windows | [Cadence](sdr/n3-analog-cadence.md), [antenna evidence](sdr/antenna-paths-and-combos.md) |
 | The G3 scheduling experiment improved several counters without a visible picture gain. | ⚠️ External G3 test | [Receive cycle](sdr/analog-receive-cycle.md) |
+| RC Motion 3 (`2ca3:1021`) speaks plain DUML on IF0 (`0x01`/`0x81`, maxpkt 64; IF1 has no endpoints) from module `0x06` (`rc3221`): unprompted heartbeats `00/81`+`00/82` and status `06/1e`; polls `06/f5` (~35 Hz, status byte + three uint16 LE, idle ≈1674/1666/1692 ±4) and `06/40` (byte 2 creeping 0x29→0x2e, temperature or charge candidate) answer without handshake or root. | ✅ live (2026-12-16, unlinked) | [rc-and-motion-usb](../docs/rc-and-motion-usb.md) |
+| Motion 3 controls are not yet mapped. Thumbstick deflections, dial, trigger, shutter and FN produced no wire changes in controlled runs; one earlier run recorded an `f5` channel-0 dip to 462 during a left-deflection window that did not reproduce under a scripted repeat. Device tilt does not affect `f5`, so the values are not IMU-derived. Button events may require an aircraft link. | ❌ open | [rc-and-motion-usb](../docs/rc-and-motion-usb.md) |
+| Hand-copying the 256-entry DUML CRC16 table from terminal scrollback introduced silent errors in a frame builder; verify CRC tables programmatically against the `o-gs/dji-firmware-tools` source. | ✅ lesson | [rc-and-motion-usb](../docs/rc-and-motion-usb.md) |
 
 ## 2026-12-15
 
