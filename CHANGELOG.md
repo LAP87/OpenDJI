@@ -2,6 +2,44 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **Retune fence for sticky analog video.** A channel change (`set-mode analog`
+  frequency, `center` fine-tune) while a video frame is retained no longer
+  flashes the spectrum/meters canvas: the last picture stays on screen with a
+  `RETUNING` HUD (target frequency + elapsed time, repainted every 250 ms)
+  until the new channel locks, then video resumes on the first new field.  If
+  the new channel does not lock within the fence timeout, the fence expires,
+  sticky video drops and one meters repaint clears the frozen frame.  Search,
+  digital switch and route/standard/bandwidth/window changes still reset to the
+  meters canvas.  The timeout is `set-fence <ms>` in `analog.cmd` (default
+  `4000`, clamp `60000`, `0` restores the previous flash-to-meters behaviour);
+  live state is published as `fence=` / `fence_ms=` in `analog.status`.  The
+  decision helpers (`odji_fence_arm/_step/_hud_due`) are pure and live in
+  `video_state.h`; `test_video_state.c` covers arm/resolve/expire and HUD
+  pacing (`video_state host test: ALL PASS`).  The daemon cross-compiles clean
+  (`-Wall -Wextra`, aarch64 E3T target).
+
+- **`tools/duml`: discovery no longer assumes `lsusb` or a fixed product id.**
+  `exp_blackbox_rce.py` gated every run on `lsusb -d 2ca3:0020`, which does not
+  exist on Windows, so the tool reported "no DJI DUML device on USB bus" on a
+  device the browser could see. Discovery now enumerates through pyusb (the
+  same path that later opens the pipe) and prints every DJI device it can see
+  when nothing matches, with the WinUSB/Zadig hint. `UsbTransport.find()` also
+  selects on the MI4 interface (`0x04`/`0x85`) instead of `idProduct 0x0020`,
+  because the goggles change PID with the USB mode — our own G3 enumerates as
+  `2ca3:0021` in video mode. A failed `find()` is now a one-line error instead
+  of a traceback. Tests: `tests/test_probe_usb.py` (5 cases, injected fake
+  `usb.core`, no hardware).
+
+- **Goggles 2 (`ZV900` / Pigeon) fullscreen `GRAP0` display fix + RTA7 `sh=8` / `--7m68` / `--lock-all-tables`.**
+  Added mutex-serialized `odji_display_hook_repush_with_pre` and
+  `odji_display_hook_set_hold_ui` in `display_hook.c` plus opt-in `g2-fullscreen`
+  3x `pre_push` scaling in `sdr_view.c` (eliminates alternating stock-UI flash on
+  Goggles 2; verified live with `setsid` launch). Upgraded `pigeon_rta7_hook.c`
+  with shift tier `8`, `mb[11]=pk`/`mb[12]=zw` diagnostics, and `CMD_STREAM_7M68`
+  (`--7m68` in `pigeon_sdr_daemon.c`/`pigeon_iq_tx.c`), and added opt-in
+  `--lock-all-tables` (`0x0E8DDC..0x0E8DF4` 5.8 GHz search table) to
+  `tools/pigeon/pigeon_patch_analog.py` and `sdr/g2_analog_start.sh`.
+
 - **Goggles 2 (`ZV900` / Pigeon) internal 5.8 GHz analog RX + Route C `VIDEO0` pipeline.**
   Added [`tools/pigeon/`](tools/pigeon/README.md) (`pigeon_unpack.py`,
   `pigeon_repack.py`, `pigeon_patch_analog.py`), Pigeon volatile bringup &

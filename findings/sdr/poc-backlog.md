@@ -28,7 +28,7 @@ tooling or open the tracks it implies.
 | 1.3 | **AGC / gain-state ride** | kill the dead phase of the ~507 ms cycle without touching the scheduler | freeze or rewrite the gain-state byte (`0x0a→0x2b→0xec`, table `0x71216180`, 88×0x38, gain byte `+0x27`) during the strong phase; measure with `gate-scan` | ☐ |
 | 1.4 | **L1C2 scheduler rewrite (volatile)** | shorten the ~507–519 ms receive cycle at the source | patch the L1C2 scheduler in RAM via the proven LK staging path; target <100 ms cycle; verify with `gate-scan` (511/519 ms baselines recorded) | ☐ |
 | 1.5 | **Non-USB datapath census** | establish what physical paths exist die → E3T besides USB | full `/proc/device-tree` enumeration on G3, pin/GPIO inventory while `dji_sdrs_agent` holds the interfaces (also yields the FEM/PA GPIO map, see 2.2) | ✅ census live: 16 I2C / 8 SPI / 4 UART (3 enabled), **CSI-in disabled** — no enabled non-USB die↔SoC path; on-die demod must still emit over USB bulk (see `sparrow2-g3-live-surface-scan.md` §3) |
-| 1.6 | **Display injection via the stock pipeline** | remove the 921 KB `sdr-canvas.bin` file round-trip before realtime lands (it caps at ~55 MB/s / 60 fields/s and burns CPU) | shm-canvas landed: `canvas_shm.h` seqlock (fence-correct, freestanding) + daemon `--canvas-shm` (mmap publish, `.bin` fallback) + mod mmap-first reader; race-proven on real SMP (2 processes, 500 snaps, 0 torn). On-device run pending (radio window); direct-render into the mmap and hardware scaling are the follow-ups | 🔄 |
+| 1.6 | **Display injection via the stock pipeline** | remove the 921 KB `sdr-canvas.bin` file round-trip before realtime lands (it caps at ~55 MB/s / 60 fields/s and burns CPU) | shm-canvas landed: `canvas_shm.h` seqlock (fence-correct, freestanding) + daemon `--canvas-shm` (mmap publish, `.bin` fallback) + mod mmap-first reader; race-proven on real SMP (2 processes, 500 snaps, 0 torn). **Daemon side live-verified on G3 (2026-12-15, fw 01.00.1600, VTX 5658 MHz): `.shm` created lazily on first publish (921664 B), header magic `OSDR` + 640×360 + live telemetry valid, seqlock advances (seq 92→608 over ~3 s), and the `.bin` fallback stays stale (mtime frozen) while shm is live.** **Mod side live-verified same day:** NDK r27c build via the `opendji-mods-builder` docker image; loader loads all 8 mods; `mod_sdr_view` logs `canvas: shared-memory mmap ok` and blits the shm frame 2×-scaled centered into the two `1920×1080×4` dmabuf surfaces — visually confirmed on-device (canvas HUD + band structure match the pulled `.shm` PNG). Direct-render into the mmap and hardware scaling are the follow-ups | ✅ |
 
 ## 2. Transmit path
 
@@ -44,6 +44,12 @@ tooling or open the tracks it implies.
 | # | POC | Goal | Approach | State |
 |---|---|---|---|---|
 | 3.1 | **ZV900 (Goggles 2) recon** | extend the stack to the third goggle | public root-ADB exists for fw `V01.05` (GxVRX browser tool); port the DUML client + LK methodology, dump the radio die, identify the Sparrow2 generation | 🔄 static recon done: SSID-injection vector + command table mapped (`zv900-goggles2-recon.md`); hardware pending |
+
+## 4. Record decoded video
+
+| # | POC | Goal | Approach | State |
+|---|---|---|---|---|
+| 4.1 | **DVR — record the decoded picture** | review a session without the radio: record what the user saw, not raw I/Q | design landed ([`analog-dvr-design.md`](analog-dvr-design.md)): field-boundary tap from the demod framebuffer (ring + drop policy), sanitized AUs, hardware H.264 via the firmware's `codec_h264e_e3t.ko` (bring-up via the existing `e3t_h264_testenc`), Annex-B on device + host-side MP4 mux, SAR-aware; pure helpers (`dvr_ring/_au/_mux`) host-test first | ☐ design landed, implementation pending |
 
 ---
 
