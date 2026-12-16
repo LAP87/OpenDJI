@@ -969,8 +969,162 @@ static int run_n3_pairs(int quad)
     return failures != 0;
 }
 
+#ifdef ODJI_FM_CVBS_TEST
+/* N3-01F/G. Input here is signed AP8 phase, never a radio command.
+ * Keep fixture generation independent of the legacy test RNG sequence. */
+static int run_n3_sync(void)
+{
+    enum { FS = 15360000, W = CVBS_OUT_W };
+    static fm_cvbs_demod_t d, clean;
+    static uint32_t pattern[288 * W];
+    int failures = 0;
+#define REQUIRE(expr) do { if (!(expr)) { \
+    fprintf(stderr, "FAIL N3 sync line %d: %s\n", __LINE__, #expr); failures++; \
+} } while (0)
+
+    /* Two different kinds of black: a decoded black scene and a blanked
+     * line. Neither is a hole. 40 interior rows can be rebuilt, 41 hold. */
+    fm_cvbs_init(&d, FS, 0);
+    memset(d.row_written, 1, 240);
+    memset(d.row_written, 0, 5);
+    memset(d.row_written + 12, 0, 40);
+    memset(d.row_written + 60, 0, 41);
+    d.row_blank[110] = 1;
+    for (int x = 0; x < W; x++) {
+        d.fb[11*W+x] = 0xffff0000;
+        d.fb[52*W+x] = 0xff0000ff;
+        d.fb[110*W+x] = d.fb[111*W+x] = 0xff000000;
+        d.fb[80*W+x] = 0xff338811;
+    }
+    fm_cvbs_finish_test(&d);
+    REQUIRE(d.rows_interp == 40 && d.rows_held == 46 && d.rows_blank == 1);
+    REQUIRE(d.rows_last_field == 153 && d.height_last == 240);
+    REQUIRE(!d.row_prev[25] && !d.row_prev[80] && !d.row_prev[110] && d.row_prev[111]);
+    REQUIRE(d.black_rows == 2 && d.black_bands == 1);
+    REQUIRE(d.fb[25*W] != 0 && d.fb[80*W] == 0xff338811);
+    fm_cvbs_finish_test(&d);
+    REQUIRE(d.rows_held == 240 && !d.rows_last_field && !d.rows_interp && !d.rows_blank);
+
+    /* A collapsed global envelope and a dark notch at the VBI probe.
+     * With only the collapsed span, this mid-grey step clips to white. */
+    fm_cvbs_init(&d, FS, 0);
+    d.cur_line = d.first_active;
+    d.hsync_locked = 1;
+    d.sync_level = -1;
+    d.white_level = -0.5f;
+    d.line_len = 976;
+    for (int i = 0; i < d.line_len; i++)
+        d.line_buf[i] = i < 72 ? -1.0f : i < 145 ? -0.428f : 0.286f;
+    for (int i = 495; i < 516; i++) d.line_buf[i] = -0.83f;
+    fm_cvbs_decode_line_test(&d);
+    int grey = d.fb[100] & 255;
+    REQUIRE(grey >= 115 && grey <= 140 && !d.vbi_blanked);
+    for (int i = 495; i < 516; i++) d.line_buf[i] = -1.0f;
+    fm_cvbs_decode_line_test(&d);
+    REQUIRE(d.vbi_blanked == 1 && d.row_blank[0]);
+
+    make_ref_image(pattern);
+    memcpy(pattern + 240*W, pattern, 48*W*sizeof(*pattern));
+    for (int pal = 0; pal <= 1; ++pal) {
+        const char *name = pal ? "PAL" : "NTSC";
+        const uint32_t period = pal ? 307200 : 256256;
+        const double line = pal ? 983.04 : 976.213333;
+        const int h = pal ? 288 : 240;
+        uint32_t n;
+        int16_t *iq = synthesize_fm_iq_std(pattern, FS, 8, 30, 180000, 4000000,
+                                           1, 1, 1, pal, &n);
+        if (!iq) return 1;
+        int8_t *ph = iq_to_fm_s8(iq, n);
+        free(iq);
+        if (!ph || n < 7*period) return 1;
+        const uint32_t cut = 2*period + (uint32_t)(97.4*line);
+        const uint32_t stop = 5*period + 600;
+        fm_cvbs_init(&clean, FS, 1);
+        fm_cvbs_push_phase_i8(&clean, ph, stop, 1);
+        REQUIRE(clean.frames_completed == 5 && clean.vsync_count == 6);
+        REQUIRE(clean.hsync_locked && clean.color_locked && clean.out_h == h);
+
+        /* Gaps start mid-line and include a whole missing V interval.
+         * Stop on the same source field and compare actual luma pixels. */
+        const uint32_t gaps[] = {1, 211, 490, 978, 4096, 16384, 39000,
+                                 61440, 180000, period+1234};
+        double worst = 100;
+        for (int known = 0; known <= 1; ++known) {
+            for (unsigned i = 0; i < sizeof(gaps)/sizeof(*gaps); ++i) {
+                uint32_t resume = cut + gaps[i];
+                fm_cvbs_init(&d, FS, 1);
+                fm_cvbs_push_phase_i8(&d, ph, cut, 1);
+                if (known) fm_cvbs_set_gap(&d, gaps[i]);
+                fm_cvbs_push_phase_i8(&d, ph+resume, stop-resume, known ? 2 : 3);
+                double psnr = compute_luma_psnr_h(clean.fb, d.fb, h);
+                if (psnr < worst) worst = psnr;
+                if (psnr < 30 || !d.color_locked || !d.hsync_locked ||
+                    d.out_h != h || d.rows_last_field < h-4 ||
+                    d.rows_last_field + d.rows_blank + d.rows_interp + d.rows_held != h) {
+                    fprintf(stderr, "FAIL %s known=%d gap=%u psnr=%.2f rows=%u H=%d C=%d\n",
+                            name, known, gaps[i], psnr, d.rows_last_field, d.hsync_locked, d.color_locked);
+                    failures++;
+                }
+            }
+        }
+
+        /* Remove only the burst from two fields. A colour fade must
+         * leave line timing intact and must not poison the next burst. */
+        int8_t *bad = malloc(n);
+        if (!bad) return 1;
+        memcpy(bad, ph, n);
+        for (int field = 2; field < 4; ++field)
+            for (int y = 6; y < (pal ? 312 : 262); ++y)
+                memset(bad + field*period + (uint32_t)(y*line) + 77, -25, 50);
+        fm_cvbs_init(&d, FS, 1);
+        fm_cvbs_push_phase_i8(&d, bad, cut, 1);
+        REQUIRE(!d.color_locked && d.hsync_locked);
+        fm_cvbs_push_phase_i8(&d, bad+cut, stop-cut, 2);
+        REQUIRE(d.color_locked && d.vsync_count == clean.vsync_count);
+        REQUIRE(compute_luma_psnr_h(clean.fb, d.fb, h) > 30);
+
+        /* Insert a short false H edge and a broad false V pulse after the
+         * ordinary 180-line cooldown. Neither may shift the next field. */
+        memcpy(bad, ph, n);
+        memset(bad + 2*period + (uint32_t)(90.4*line), -70, 72);
+        memset(bad + 2*period + (uint32_t)(220.4*line), -70, 350);
+        fm_cvbs_init(&d, FS, 1);
+        fm_cvbs_push_phase_i8(&d, bad, 3*period-10, 1);
+        REQUIRE(d.frames_completed == 2 && d.vsync_count == 3 && d.rejected_vsync > 0);
+        fm_cvbs_push_phase_i8(&d, bad+3*period-10, stop-(3*period-10), 2);
+        REQUIRE(d.vsync_count == clean.vsync_count && d.frames_completed == clean.frames_completed);
+        REQUIRE(d.last_vsync_pos == clean.last_vsync_pos && d.color_locked);
+        REQUIRE(d.hsync_count == clean.hsync_count);
+        REQUIRE(compute_luma_psnr_h(clean.fb, d.fb, h) > 30);
+
+        /* A flat input outlasting one flywheel wrap cannot generate pictures.
+         * Check both loss and the return of colour after signal recovery. */
+        memset(bad + cut, 40, 2*period);
+        fm_cvbs_init(&d, FS, 1);
+        fm_cvbs_push_phase_i8(&d, bad, cut, 1);
+        REQUIRE(d.color_locked);
+        uint32_t before = d.frames_completed;
+        fm_cvbs_push_phase_i8(&d, bad+cut, 2*period, 2);
+        REQUIRE(!d.hsync_locked && !d.color_locked && d.reacquired_levels && d.free_wraps);
+        REQUIRE(d.frames_completed == before);
+        fm_cvbs_push_phase_i8(&d, ph+cut+2*period, 7*period+600-cut-2*period, 3);
+        REQUIRE(d.color_locked && d.hsync_locked && d.out_h == h);
+        REQUIRE(d.rows_last_field >= h-4 && d.last_vsync_pos >= 7*period);
+        printf("N3 %s: 20 gaps, worst recovered PSNR %.2f dB, recovered rows %u/%d\n",
+               name, worst, d.rows_last_field, h);
+        free(bad);
+        free(ph);
+    }
+#undef REQUIRE
+    return failures != 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef ODJI_FM_CVBS_TEST
+    if (argc == 2 && !strcmp(argv[1], "--n3-sync")) return run_n3_sync();
+#endif
     if (argc == 2 && !strcmp(argv[1], "--n3-pairs")) return run_n3_pairs(0);
     if (argc == 2 && !strcmp(argv[1], "--n3-quad")) return run_n3_pairs(1);
     if (argc == 2 && !strcmp(argv[1], "--transients")) return run_transients();

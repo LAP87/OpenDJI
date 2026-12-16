@@ -6,7 +6,7 @@ ran on a host. No live RF, panel or glass-to-glass result is claimed.
 
 ## N3-01 · one second through the actual E3T decoder
 
-The existing AP8 daemon consumes 1,572,864 signed phase samples per command
+At the original baseline the AP8 daemon consumed 1,572,864 signed phase samples per command
 at 15.36 MS/s, or 102.4 ms of nominal input. It renders once after the
 command. Even a perfect real-time producer would therefore deliver at most
 9.77 canvas updates/s on that path. The default HOST16 route is a separate
@@ -53,9 +53,10 @@ Regenerate on the same host for strict comparison.
 
 ### Counters to compare during a future live run
 
-- `analog.status` reports cumulative progressive `ap8_commands`, `ap8_published`
+- `analog.status` reports cumulative shared-memory `ap8_commands`, `ap8_published`
   and `ap8_max_gap_us`. Existing `frames` counts loop activity. `fields`
-  resets with the decoder and includes free-running completions.
+  resets with the decoder. Since N3-01G, free-running wraps are counted
+  separately in `free_wraps` and do not increment `fields`.
 - Canvas reserved words 1–3 carry the decoder field ID, low monotonic
   microseconds at render entry, and decoder epoch. Epoch zero disables
   tracking. Both header and pixels are now inside the seqlock.
@@ -93,6 +94,7 @@ Regenerate on the same host for strict comparison.
 
 ## N3-02 · [36 matched synthetic trials](n3-pairs.csv)
 
+Regenerated on 16 December with N3-01G and GCC 16.2.1 at `-O3`.
 Run `/tmp/n3-cvbs --n3-pairs`. Each method sees identical synchronous
 12-bit IQ within each case. Four NTSC fields, fixed seed, nominal amplitude
 750, independent component noise σ=150. The second branch has 1.65 radians
@@ -103,8 +105,8 @@ These short deterministic tests are sensitive to line placement.
 
 | Luma PSNR (dB) | Balanced | Fade 2 | Clip 2 | Delayed 3 |
 |---|---:|---:|---:|---:|
-| Power selection | 23.27 | 23.65 | 12.33 | 23.27 |
-| Quadrant rotation | 23.68 | 22.76 | 22.11 | 5.56 |
+| Power selection | 23.27 | 23.65 | 12.88 | 23.27 |
+| Quadrant rotation | 23.68 | 22.76 | 22.11 | 7.12 |
 | Differential sum | 23.94 | 23.30 | 21.51 | 22.68 |
 | Guarded differential | 23.94 | 23.65 | 23.65 | 22.96 |
 | Four simulated branches, known gains | 24.36 | 24.28 | 23.27 | 22.61 |
@@ -228,7 +230,7 @@ For a new capture, retain rate, lane layout, simultaneous counters, sample
 gaps and a selective attenuation test per antenna. Compare the best single,
 the pair and all four on the same captured samples.
 
-### Integration priorities on 16 December
+### Integration priorities before N3-01F/G on 16 December
 
 1. Reconcile [#83](https://github.com/LAP87/OpenDJI/pull/83) with
    [#73](https://github.com/LAP87/OpenDJI/pull/73) offline. There is a
@@ -248,3 +250,92 @@ the pair and all four on the same captured samples.
    canvases, consumer duplicates, missed IDs and observed panel changes
    separately. Target one unique update per NTSC field (60000/1001 Hz)
    with zero misses. A DVR frame count cannot establish this.
+
+## N3-01F/G · offline integration, 16 December 2026
+
+Combined [#73](https://github.com/LAP87/OpenDJI/pull/73) at `cc32856`,
+the local SIMD work at `27cfbd9` and selected decoder and publication
+changes from [#83](https://github.com/LAP87/OpenDJI/pull/83) at `fbbe67ea`.
+This is a selective port. It excludes the G3 cache, radio and transport
+experiments. An independent merge of #83 would still need reconciliation
+in the daemon and decoder. No goggles were used for this stage.
+
+### F · shared-memory publication
+
+Both the progressive reader and the buffered AP8 shared-memory path use
+`consume_ap8`. The latter walks the received buffer in 16 KiB steps.
+Only that function publishes completed video fields on those paths.
+The outer loop can still draw meters before lock. File-backed output
+keeps the previous rate limit. A buffered command can publish several
+fields in a burst. Publication does not guarantee that the viewer saw
+each field.
+
+The AP8 time estimator in [#83's daemon](https://github.com/LAP87/OpenDJI/blob/fbbe67ea/sdr/s2_sdr_daemon.c)
+multiplies elapsed microseconds by samples per second and divides by
+1,000. That overstates elapsed samples by 1,000×. Even a corrected time
+conversion would include local processing delays. Within a command the
+decoder treats the slices as contiguous. Each new command declares an
+unknown discontinuity. Known missing sample counts can be supplied with
+`fm_cvbs_set_gap`. Silent producer skips remain undetectable from byte
+counts.
+
+| Synthetic input | 16 KiB | Buffered, continuous | Buffered, unknown gap per command |
+|---|---:|---:|---:|
+| NTSC, 60 vertical edges | 59 | 59 | 56 |
+| NTSC, 8 dB, 10 edges | 9 | 9 | 9 |
+| PAL, 10 edges | 9 | 9 | 9 |
+
+The table shows published fields. All 18 AArch64 QEMU runs passed.
+For each input and mode the scalar and parallel canvas hashes matched.
+The first two columns also matched across read sizes. Every publish
+advanced the shared sequence by two with the expected epoch and field
+ID. PAL had colour lock on eight of nine publications during automatic
+standard acquisition. In the last column no samples were physically
+removed. The same bytes were marked discontinuous every 1,572,864
+samples. Three NTSC fields failed to qualify after a restart. This is
+a real limitation of the current placement policy, even with zero ID
+errors. Obtain sample continuity evidence before trying to recover those
+fields. A synthetic timed QEMU run also produced 1,799 ordered records
+with 240 decoded rows each. Emulator timing is irrelevant to N3 speed.
+
+### G · sync recovery and row accounting
+
+- The decoder uses measured line timing for gaps and small horizontal
+  origin corrections once 4,096 credible line intervals are available.
+  Unknown gaps discard coverage and chroma history. A partial interval
+  cannot change the auto-detected standard.
+- An early broad pulse is rejected. A sustained low level cannot retrigger
+  vertical sync merely because the cooldown expired. After 32 missed
+  horizontal edges following a completed field, restart level estimation.
+- A smoothed sync pulse height protects against dark-scene gain collapse.
+  Applying a clamp to individual lines reduced the 10 dB test from 21.91
+  to 21.76 dB. The smoothed version restored 21.91 dB. The 25 dB colour
+  and PAL tests measured 25.01 and 24.04 dB respectively.
+- Interpolate up to 40 missing rows between picture rows. Limit one-sided
+  repairs to four. `rows_decoded`, `rows_interpolated`, `rows_held` and
+  `rows_blank` partition `field_height`. Held rows include initial pixels
+  without an earlier picture. Exact-black pixel rows are a separate
+  diagnostic. A decoded row is not proof of uninterrupted radio input.
+- The paced logger adds interpolated, held and blank counts. The summary
+  validates their total and still accepts legacy records. Earlier device
+  timings and hashes above describe the previous build.
+
+The host suite injects ten gap lengths both with and without a sample count
+for each standard. All 40 recovered by the fixed comparison point at the
+sixth vertical edge. Minimum recovered luma PSNR against the uninterrupted
+decode was 65.41 dB NTSC and 68.00 dB PAL. These are recovery comparisons,
+not source-image PSNR or worst-case recovery times. Extra cases cover
+false H/V pulses, burst loss and return, flat input across a free-running
+wrap, dark picture vs blanking, clipping and the 40/41-row repair boundary.
+
+### Reproduce without a device
+
+From `sdr/`, using GCC, Clang, LLD and qemu-aarch64 on the host:
+
+```sh
+gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c rx_diversity.c test_fm_cvbs.c -lm -o /tmp/n3-cvbs
+/tmp/n3-cvbs --n3-sync
+/tmp/n3-cvbs --timing
+bash test_n3_ap8.sh
+python3 test_n3_replay_summary.py
+```

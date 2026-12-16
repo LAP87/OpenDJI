@@ -9,6 +9,10 @@ int main(void)
 {
     /* Before the first lock: meters canvas, render every tick. */
     CHECK(odji_video_use_video(0, 0) == 0, "pre-lock is meters");
+    CHECK(!odji_video_render_loop(1, 1, 1), "no second AP8 publish");
+    CHECK(!odji_video_render_loop(1, 0, 1), "no duplicate during hold");
+    CHECK(odji_video_render_loop(0, 0, 1), "meters before AP8 lock");
+    CHECK(odji_video_render_loop(1, 1, 0), "buffered file route publishes");
     CHECK(odji_video_render_now(0, 0) == 1, "meters render every tick");
     CHECK(odji_video_render_now(0, 1) == 1, "meters render on field too");
 

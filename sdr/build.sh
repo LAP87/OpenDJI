@@ -133,6 +133,7 @@ fi
 if [ -f fm_cvbs_demod.c ] && [ -f test_fm_cvbs.c ] && command -v gcc >/dev/null 2>&1; then
     gcc -O3 $MATH_FLAG -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c rx_diversity.c test_fm_cvbs.c -lm -o "$BUILD_TMP"/test_fm_cvbs_build
     "$BUILD_TMP"/test_fm_cvbs_build
+    "$BUILD_TMP"/test_fm_cvbs_build --n3-sync
     "$BUILD_TMP"/test_fm_cvbs_build --transients
     "$BUILD_TMP"/test_fm_cvbs_build --diversity
     rm -f "$BUILD_TMP"/test_fm_cvbs_build

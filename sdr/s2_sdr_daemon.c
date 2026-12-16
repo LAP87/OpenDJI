@@ -1053,7 +1053,7 @@ static u32 g_search_hold = 0u, g_gain_db = 0u, g_slow_dc = 0u;
 /* ---- Write atomic /data/local/tmp/odji/analog.status ---- */
 static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_s)
 {
-    char buf[2048], *p = buf;
+    char buf[3072], *p = buf;
     s32 tc = read_soc_temp_c();
     p = buf_str(p, "link=");      p = buf_u64(p, (u64)(link ? 1 : 0)); p = buf_str(p, "\n");
     p = buf_str(p, "armed=0\n");
@@ -1135,6 +1135,16 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "nom_line="); p = buf_u64(p, (u64)(g_demod.nom_line_samples + 0.5f)); p = buf_str(p, "\n");
     /* Measured mean line length * 100 (PAL 98304, NTSC 97621 @ 15.36 MSPS). */
     p = buf_str(p, "line_avg="); p = buf_u64(p, g_demod.line_avg_x100); p = buf_str(p, "\n");
+    p = buf_str(p, "field_height="); p = buf_u64(p, g_demod.height_last); p = buf_str(p, "\n");
+    p = buf_str(p, "rows_decoded="); p = buf_u64(p, g_demod.rows_last_field); p = buf_str(p, "\n");
+    p = buf_str(p, "rows_interpolated="); p = buf_u64(p, g_demod.rows_interp); p = buf_str(p, "\n");
+    p = buf_str(p, "rows_held="); p = buf_u64(p, g_demod.rows_held); p = buf_str(p, "\n");
+    p = buf_str(p, "rows_blank="); p = buf_u64(p, g_demod.rows_blank); p = buf_str(p, "\n");
+    p = buf_str(p, "black_rows="); p = buf_u64(p, g_demod.black_rows); p = buf_str(p, "\n");
+    p = buf_str(p, "black_bands="); p = buf_u64(p, g_demod.black_bands); p = buf_str(p, "\n");
+    p = buf_str(p, "sync_restarts="); p = buf_u64(p, g_demod.reacquired_levels); p = buf_str(p, "\n");
+    p = buf_str(p, "rejected_vsync="); p = buf_u64(p, g_demod.rejected_vsync); p = buf_str(p, "\n");
+    p = buf_str(p, "free_wraps="); p = buf_u64(p, g_demod.free_wraps); p = buf_str(p, "\n");
     p = buf_str(p, "ap8_commands="); p = buf_u64(p, ap8_commands); p = buf_str(p, "\n");
     p = buf_str(p, "ap8_published="); p = buf_u64(p, ap8_published); p = buf_str(p, "\n");
     p = buf_str(p, "ap8_max_gap_us="); p = buf_u64(p, ap8_max_gap_us); p = buf_str(p, "\n");
@@ -1642,11 +1652,6 @@ static s32 process_i8_frame(const u8 *raw, u32 nbytes, u32 *out_hsync, int *out_
 /* AP8 route: phase-difference bytes from CMD_IQ_DEMOD_S8, baseband on the E3T. */
 static s32 process_phase_frame(const u8 *raw, u32 nbytes, u32 *out_hsync, int *out_cvbs_ok)
 {
-    if (nbytes < 512u) {
-        if (out_hsync) *out_hsync = 0u;
-        if (out_cvbs_ok) *out_cvbs_ok = 0;
-        return -110;
-    }
     const s8 *ph = (const s8 *)raw;
     u32 n = nbytes > 8192u ? 8192u : nbytes;
     u64 e = 0;
@@ -1670,29 +1675,60 @@ static s32 process_phase_frame(const u8 *raw, u32 nbytes, u32 *out_hsync, int *o
 /* Each AP8 command restarts DMA. Process small reads within that command
  * immediately instead of collapsing ~102 ms of video into a single canvas. */
 #define AP8_SLICE 16384u
-static s32 ap8_slice(u32 n, u32 freq, u32 band, u32 ch, u32 *hsync, int *live)
+/* Both shared-memory routes enter here. Split buffered commands too:
+ * a full command can contain six fields. A 16 KiB slice is shorter than
+ * a field at either input rate. Never infer a gap from CPU or read time.
+ * The file-backed route retains its original once-per-command limit. */
+typedef struct {
+    u64 hash;
+    u32 colors, errors;
+} ap8_check;
+
+static s32 consume_ap8(const u8 *src, u32 bytes, u32 freq, u32 band, u32 ch,
+                       u32 *hsync, int *live, ap8_check *check)
 {
-    const u32 before = g_demod.frames_completed;
-    const u32 epoch = field_epoch;
-    s32 db = process_phase_frame(g_iq_buf, n, hsync, live);
-    if (g_demod.frames_completed != (epoch == field_epoch ? before : 0u)) {
+    s32 db = -110;
+    while (bytes) {
+        u32 n = bytes < AP8_SLICE ? bytes : AP8_SLICE;
+        const u32 before = g_demod.frames_completed;
+        const u32 epoch = field_epoch;
+        db = process_phase_frame(src, n, hsync, live);
+        src += n;
+        bytes -= n;
+        if (g_demod.frames_completed == (epoch == field_epoch ? before : 0u)) continue;
         g_video_live = *live;
         if (*live) g_video_sticky = 1;
-        if (g_video_sticky) {
-            u64 start = now_us();
-            render_canvas(1u, freq, BAND_NAMES[band], ch, db, (u32)g_ant_mode,
-                          *hsync, ap8_published + 1u, 1);
-            if (g_canvas_shm_mode) {
-                u64 now = now_us();
-                ap8_render_us += now - start;
-                if (ap8_last_us && now - ap8_last_us > ap8_max_gap_us)
-                    ap8_max_gap_us = (u32)(now - ap8_last_us);
-                ap8_last_us = now;
-                ap8_published++;
-            }
+        if (!g_video_sticky) continue;
+
+        u64 start = now_us();
+        render_canvas(1u, freq, BAND_NAMES[band], ch, db, (u32)g_ant_mode,
+                      *hsync, ap8_published + 1u, 1);
+        u64 now = now_us();
+        g_canvas_last_us = now;
+        ap8_render_us += now - start;
+        if (ap8_last_us && now - ap8_last_us > ap8_max_gap_us)
+            ap8_max_gap_us = (u32)(now - ap8_last_us);
+        ap8_last_us = now;
+        ap8_published++;
+        if (check) {
+            /* Offline only. Check actual seqlock writes and every ID, not
+             * just the final counter. The RAM canvas starts at seq zero. */
+            if (g_canvas_shm->hdr.seq != 2u*ap8_published ||
+                g_canvas_shm->hdr.reserved[1] != ap8_published ||
+                g_canvas_shm->hdr.reserved[3] != field_epoch)
+                check->errors++;
+            check->colors += !!g_demod.color_locked;
+            for (u32 j = 0; j < ODJI_CANVAS_PIXELS; ++j)
+                check->hash = (check->hash ^ g_canvas_shm->pixels[j]) * 1099511628211ULL;
         }
     }
     return db;
+}
+
+static void begin_ap8_window(void)
+{
+    ++ap8_commands;
+    ++g_demod_seq; /* DMA restarted, gap length unknown */
 }
 
 static int receive_ap8(int fd, u32 bytes, u32 flags, struct odji_rsp *rsp,
@@ -1704,8 +1740,7 @@ static int receive_ap8(int fd, u32 bytes, u32 flags, struct odji_rsp *rsp,
     if (bulk_xfer(fd, EP_OUT, &req, sizeof(req), 2000) != (s64)sizeof(req) ||
         bulk_read_exact(fd, (u8 *)rsp, sizeof(*rsp), 4000) ||
         rsp->magic != ODJI_MAGIC || rsp->cmd != req.cmd || rsp->len != bytes) return -1;
-    ap8_commands++;
-    ++g_demod_seq; /* unknown inter-command gap, never claim continuity */
+    begin_ap8_window();
     for (u32 left = bytes; left;) {
         u32 n = left < AP8_SLICE ? left : AP8_SLICE;
 #ifdef ODJI_PROFILE
@@ -1717,7 +1752,7 @@ static int receive_ap8(int fd, u32 bytes, u32 flags, struct odji_rsp *rsp,
 #ifdef ODJI_PROFILE
         g_prof_usb_us += now_us() - start;
 #endif
-        *db = ap8_slice(n, freq, band, ch, hsync, live);
+        *db = consume_ap8(g_iq_buf, n, freq, band, ch, hsync, live, 0);
         left -= n;
     }
     return 0;
@@ -1728,7 +1763,8 @@ static int receive_ap8(int fd, u32 bytes, u32 flags, struct odji_rsp *rsp,
 #endif
 
 /* Unpaced stdin replay, no radio, files or display. Measure processing only. */
-static int bench_ap8(int color, int verify)
+enum replay_input { SLICES, BUFFERED, DMA_WINDOWS };
+static int bench_ap8(int color, int verify, enum replay_input input)
 {
 #ifdef ODJI_CVBS_WORKER
     if (!cvbs_start_worker()) { err_str("pixel worker unavailable\n"); return 2; }
@@ -1742,32 +1778,30 @@ static int bench_ap8(int color, int verify)
     int live = 0;
     u64 us = 0, bytes = 0, last = 0;
     u32 count = 0, time_us[512], colors = 0;
-    u64 hash = 14695981039346656037ULL;
+    ap8_check check = {14695981039346656037ULL, 0, 0};
+    const u32 block = input == SLICES ? AP8_SLICE : 0x00180000u;
     for (;;) {
         u32 n = 0;
-        while (n < AP8_SLICE) {
-            s64 r = sys_read(0, g_iq_buf+n, AP8_SLICE-n);
+        while (n < block) {
+            s64 r = sys_read(0, g_iq_buf+n, block-n);
             if (r < 0) return 2;
             if (!r) break;
             n += (u32)r;
         }
         if (!n) break;
+        if (input == DMA_WINDOWS) begin_ap8_window();
         u32 prev = ap8_published;
         u64 t = now_us();
-        ap8_slice(n, 5806, 4, 5, &h, &live);
+        consume_ap8(g_iq_buf, n, 5806, 4, 5, &h, &live, verify ? &check : 0);
         us += now_us() - t;
         bytes += n;
-        if (prev != ap8_published) {
+        if (!verify && prev != ap8_published) {
             colors += !!g_demod.color_locked;
             if (count < 512) time_us[count++] = (u32)(us - last);
             last = us;
-            /* Validation is a separate pass: no hashing in timed runs. */
-            if (verify) {
-                for (u32 j = 0; j < ODJI_CANVAS_PIXELS; ++j)
-                    hash = (hash ^ ram.pixels[j]) * 1099511628211ULL;
-            }
         }
     }
+    if (verify) colors = check.colors;
     char line[512], *p = buf_str(line, "samples=");
     p = buf_u64(p, bytes);
     p = buf_str(p, " fields="); p = buf_u64(p, g_demod.frames_completed);
@@ -1778,7 +1812,10 @@ static int bench_ap8(int color, int verify)
     p = buf_str(p, " render_us="); p = buf_u64(p, ap8_render_us);
     p = buf_str(p, " processing_us="); p = buf_u64(p, us);
     p = buf_str(p, " colors="); p = buf_u64(p, colors);
-    if (verify) { p = buf_str(p, " hash="); p = buf_u64(p, hash); }
+    if (verify) {
+        p = buf_str(p, " id_errors="); p = buf_u64(p, check.errors);
+        p = buf_str(p, " hash="); p = buf_u64(p, check.hash);
+    }
 #ifdef ODJI_CVBS_PROFILE
     p = buf_str(p, " lines="); p = buf_u64(p, cvbs_lines);
     p = buf_str(p, " fast="); p = buf_u64(p, cvbs_fast);
@@ -1796,7 +1833,7 @@ static int bench_ap8(int color, int verify)
     }
     p = buf_str(p, "\n"); *p = 0;
     out_str(line);
-    return ap8_published && ap8_published == g_demod.frames_completed ? 0 : 1;
+    return !check.errors && ap8_published && ap8_published == g_demod.frames_completed ? 0 : 1;
 }
 
 /* One second of interlaced NTSC in anonymous RAM, replayed for 30.03 s.
@@ -1806,7 +1843,7 @@ static int paced_ap8(void)
 {
     enum { SIZE = 15375360, LOOPS = 30, MAX_FIELDS = 2000 };
     static odji_canvas_shm_t ram;
-    static struct { u32 edge, done, id, color, rows; } trace[MAX_FIELDS];
+    static struct { u32 edge, done, id, color, rows, interp, held, blank; } trace[MAX_FIELDS];
     s64 addr = sc6(SYS_mmap, 0, SIZE, PROT_READ|PROT_WRITE, 0x22, (u64)-1, 0);
     if (addr < 0) return 2;
     u8 *src = (u8 *)addr;
@@ -1838,24 +1875,30 @@ static int paced_ap8(void)
             for (u32 i = 0; i < n; ++i) g_iq_buf[i] = src[pos+i];
             pos += n;
             u32 prev = ap8_published;
-            ap8_slice(n, 5806, 4, 5, &h, &live);
+            consume_ap8(g_iq_buf, n, 5806, 4, 5, &h, &live, 0);
             if (prev != ap8_published) {
                 if (records == MAX_FIELDS) return 2;
                 trace[records].done = (u32)(now_us()-t0);
                 trace[records].edge = (u32)(g_demod.last_vsync_pos*100/1536);
                 trace[records].id = ram.hdr.reserved[1];
                 trace[records].color = g_demod.color_locked;
-                trace[records++].rows = g_demod.rows_last_field;
+                trace[records].rows = g_demod.rows_last_field;
+                trace[records].interp = g_demod.rows_interp;
+                trace[records].held = g_demod.rows_held;
+                trace[records++].blank = g_demod.rows_blank;
             }
         }
     }
-    out_str("field,edge_us,ready_us,color,rows\n");
+    out_str("field,edge_us,ready_us,color,rows,interpolated,held,blank\n");
     for (u32 i = 0; i < records; ++i) {
         char buf[128], *p = buf_u64(buf, trace[i].id);
         *p++ = ','; p = buf_u64(p, trace[i].edge);
         *p++ = ','; p = buf_u64(p, trace[i].done);
         *p++ = ','; p = buf_u64(p, trace[i].color);
         *p++ = ','; p = buf_u64(p, trace[i].rows);
+        *p++ = ','; p = buf_u64(p, trace[i].interp);
+        *p++ = ','; p = buf_u64(p, trace[i].held);
+        *p++ = ','; p = buf_u64(p, trace[i].blank);
         *p++ = '\n'; *p = 0;
         out_str(buf);
     }
@@ -2203,11 +2246,13 @@ static void load_saved_scan_results(void)
 int c_main(int argc, char **argv)
 {
     for (int i = 1; i < argc; ++i) {
+        if (streq(argv[i], "--verify-ap8-buffered")) return argc == 2 ? bench_ap8(1, 1, BUFFERED) : 2;
+        if (streq(argv[i], "--verify-ap8-windows")) return argc == 2 ? bench_ap8(1, 1, DMA_WINDOWS) : 2;
         if (streq(argv[i], "--pace-ap8")) return argc == 2 ? paced_ap8() : 2;
         if (streq(argv[i], "--bench-ap8") || streq(argv[i], "--bench-ap8-luma") ||
             streq(argv[i], "--verify-ap8"))
             return argc == 2 ? bench_ap8(!streq(argv[i], "--bench-ap8-luma"),
-                                         streq(argv[i], "--verify-ap8")) : 2;
+                                         streq(argv[i], "--verify-ap8"), SLICES) : 2;
     }
     int progressive = 0;
     int mode_scan_once = 0;
@@ -2272,7 +2317,7 @@ int c_main(int argc, char **argv)
         } else if (streq(argv[i], "--help") || streq(argv[i], "-h")) {
             out_str("Usage: s2_sdr_daemon [--daemon | --scan-once [common|all] | --analog <MHz> [--frames N] [--ppm file]]\n"
                     "       [--route host16|host8|ap8|raw] [--ant auto|ant2|ant3|rx0|rx1|mimo|div] [--target n3|g3]\n"
-                    "       [--std auto|ntsc|pal] [--decim 0|1] [--diversity 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>] [--canvas-shm] [--progressive-ap8]\n       --bench-ap8 | --bench-ap8-luma | --verify-ap8 | --pace-ap8 < phase.s8 (offline only)\n");
+                    "       [--std auto|ntsc|pal] [--decim 0|1] [--diversity 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>] [--canvas-shm] [--progressive-ap8]\n       --bench-ap8 | --bench-ap8-luma | --verify-ap8 | --verify-ap8-buffered | --verify-ap8-windows | --pace-ap8 < phase.s8 (offline only)\n");
             return 0;
         }
     }
@@ -2768,6 +2813,7 @@ int c_main(int argc, char **argv)
         if (cur_mode == 1) {
             int ok = 0, cvbs_ok = 0;
             const int stream = progressive && !g_target_g3 && g_route == ODJI_ROUTE_AP_S8;
+            const int per_field = stream || (g_route == ODJI_ROUTE_AP_S8 && g_canvas_shm_mode);
             const u32 fields_before = g_demod.frames_completed;
             static u32 stall_tick;
 #ifdef ODJI_PROFILE
@@ -2835,7 +2881,13 @@ int c_main(int argc, char **argv)
                                      &cur_dbm, &hsync, &cvbs_ok) == 0;
                 } else if (s2_cmd(fd, CMD_IQ_DEMOD_S8, dem_bytes, g_ant_mask, g_bw_code, flags,
                            &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) == 0) {
-                    cur_dbm = process_phase_frame(g_iq_buf, rsp.len, &hsync, &cvbs_ok);
+                    if (per_field) {
+                        begin_ap8_window();
+                        cur_dbm = consume_ap8(g_iq_buf, rsp.len, cur_freq, cur_band, cur_ch,
+                                              &hsync, &cvbs_ok, 0);
+                    } else {
+                        cur_dbm = process_phase_frame(g_iq_buf, rsp.len, &hsync, &cvbs_ok);
+                    }
                     ok = 1;
                 }
             } else { /* ODJI_ROUTE_RAW: capture only, no live demod */
@@ -2869,7 +2921,7 @@ int c_main(int argc, char **argv)
                     int field_new = (g_demod.frames_completed != fields_before);
                     u64 tnow = now_us();
                     int canvas_due = (tnow - g_canvas_last_us) >= CANVAS_MIN_INTERVAL_US;
-                    if (!(stream && use_video) && odji_video_render_now(use_video, field_new) && canvas_due) {
+                    if (odji_video_render_loop(use_video, field_new, per_field) && canvas_due) {
                         g_canvas_last_us = tnow;
                         render_canvas(1u, cur_freq, BAND_NAMES[cur_band], cur_ch, cur_dbm,
                                       (u32)g_ant_mode, hsync, frames, use_video);
