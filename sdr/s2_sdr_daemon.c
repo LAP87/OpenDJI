@@ -731,6 +731,11 @@ static u32             g_survey_n = 0u;
 static u32             g_survey_best_mask = 0u;
 static u32             g_survey_best_rms = 0u;
 static u32             g_demod_rate = 15360000u;
+#if ODJI_M7_DCACHE
+static u32             g_m7c_flag = 0x02000000u;
+#else
+static u32             g_m7c_flag = 0;
+#endif
 static u32             g_demod_seq = 0u;   /* continuous-intake sequence */
 static u32             g_phase_decim = 0u; /* AP8: keep every 2nd phase byte */
 static u32             g_bw_code = 4u;     /* analog DFE bandwidth: 3=7.68, 4=15.36, 5=30.72 MSPS */
@@ -752,10 +757,14 @@ static int diversity_active(void);
 
 /* (Re)initialise the demod at a route's sample rate while preserving the
  * user's standard choice: fm_cvbs_init() resets force_std to AUTO. */
+static u64 host16_previous_us;
+static u32 host16_previous_samples;
 static u32 field_epoch, ap8_published, ap8_commands, ap8_max_gap_us;
 static u64 ap8_last_us, ap8_render_us;
 static void demod_init(u32 rate)
 {
+    host16_previous_us = 0;
+    host16_previous_samples = 0;
     field_epoch = (u32)now_us() | 1u;
     ap8_last_us = 0;
     fm_cvbs_init(&g_demod, rate, 1);
@@ -1791,6 +1800,20 @@ static void begin_ap8_window(void)
     ++g_demod_seq; /* DMA restarted, gap length unknown */
 }
 
+/* A cache refusal carries no samples. Retry once with the stock request. */
+static int read_ap8_window(int fd, u32 bytes, u32 flags, struct odji_rsp *rsp)
+{
+    u32 cache = g_target_g3 ? g_m7c_flag : 0;
+    int rc = s2_cmd(fd, CMD_IQ_DEMOD_S8, bytes, g_ant_mask, g_bw_code, flags | cache,
+                    rsp, g_iq_buf, sizeof(g_iq_buf), 4000);
+    if (!rc && cache && rsp->status == 0xe0000005u) {
+        g_m7c_flag = 0;
+        rc = s2_cmd(fd, CMD_IQ_DEMOD_S8, bytes, g_ant_mask, g_bw_code, flags,
+                    rsp, g_iq_buf, sizeof(g_iq_buf), 4000);
+    }
+    return !rc && rsp->len == bytes ? 0 : -1;
+}
+
 static int receive_ap8(int fd, u32 bytes, u32 flags, struct odji_rsp *rsp,
                        u32 freq, u32 band, u32 ch, s32 *db, u32 *hsync, int *live)
 {
@@ -2069,8 +2092,18 @@ static s32 process_iq_frame(const u8 *raw, u32 nbytes, int pair_capture, int for
             }
         }
         u32 h_before = g_demod.hsync_count;
-        fm_cvbs_reset_line(&g_demod);
-        fm_cvbs_process_i16(&g_demod, g_demod_iq, npairs);
+        /* #77: estimate the interval only for successive one-shot HOST16
+         * captures. Unknown, overlapping and long gaps break continuity.
+         * AP8 uses the explicit DMA window boundary instead. */
+        u64 stamp = now_us();
+        u32 missing = odji_host16_gap(host16_previous_us, stamp, host16_previous_samples);
+        if (g_route == ODJI_ROUTE_HOST_I16 && missing)
+            fm_cvbs_set_gap(&g_demod, missing);
+        else
+            ++g_demod_seq;
+        host16_previous_us = g_route == ODJI_ROUTE_HOST_I16 ? stamp : 0;
+        host16_previous_samples = npairs;
+        fm_cvbs_push_i16(&g_demod, g_demod_iq, npairs, ++g_demod_seq);
         u32 h_gain = g_demod.hsync_count - h_before;
         if (h_gain >= 20u || (g_demod.hsync_locked && g_demod.hsync_count >= 50u)) {
             cvbs_ok = 1;
@@ -2942,8 +2975,7 @@ int c_main(int argc, char **argv)
                 if (stream) {
                     ok = receive_ap8(fd, dem_bytes, flags, &rsp, cur_freq, cur_band, cur_ch,
                                      &cur_dbm, &hsync, &cvbs_ok) == 0;
-                } else if (s2_cmd(fd, CMD_IQ_DEMOD_S8, dem_bytes, g_ant_mask, g_bw_code, flags,
-                           &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) == 0) {
+                } else if (read_ap8_window(fd, dem_bytes, flags, &rsp) == 0) {
                     if (per_field) {
                         begin_ap8_window();
                         cur_dbm = consume_ap8(g_iq_buf, rsp.len, cur_freq, cur_band, cur_ch,

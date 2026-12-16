@@ -7,6 +7,10 @@ static int fails;
 
 int main(void)
 {
+    CHECK(odji_host16_gap(1000, 18000, 245760) == 15360, "one millisecond gap");
+    CHECK(!odji_host16_gap(0, 18000, 245760), "first capture");
+    CHECK(!odji_host16_gap(1000, 15000, 245760), "overlap");
+    CHECK(!odji_host16_gap(1000, 300000, 245760), "long interruption");
     /* Before the first lock: meters canvas, render every tick. */
     CHECK(odji_video_use_video(0, 0) == 0, "pre-lock is meters");
     CHECK(!odji_video_render_loop(1, 1, 1), "no second AP8 publish");
