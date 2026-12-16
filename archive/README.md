@@ -12,3 +12,4 @@ Rules:
 | Path | Reason |
 |---|---|
 | [`changelog/2026-12.md`](changelog/2026-12.md) | Historical changelog detail moved out of active `CHANGELOG.md` (2026-12-16) |
+| [`findings/mobile-otg-aoa.md`](findings/mobile-otg-aoa.md) | Superseded by `findings/protocol/otg-host-and-field-control.md` (2026-12-16) |

@@ -1,3 +1,5 @@
+> Superseded by [findings/protocol/otg-host-and-field-control.md](../../findings/protocol/otg-host-and-field-control.md) (2026-12-16).
+
 # Mobile OTG — Orange Pi 5 as the OpenDJI field host (2026-12-09)
 
 Question: what can a portable Linux box do for OpenDJI "on the go"? Scope
