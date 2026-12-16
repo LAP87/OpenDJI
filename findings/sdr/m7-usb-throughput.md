@@ -1,9 +1,12 @@
-# M7 → USB throughput: why the Sparrow2 link stops at 25 MB/s, and what to try
+# Sparrow2 capture throughput and measured transport limits
 
-**Status:** ⚠️ static RE + host-side model + prototype code. **Nothing here has been
-measured on hardware yet** — the goggles are disconnected and being swapped.
-Every number is either tagged `[measured]` (with the document it came from) or
-`[estimate]` (with its basis).
+**16 December update.** Sections 10–13 cover the later G3 measurements.
+The original 25 MB/s model below describes a single-transfer baseline.
+The reported peak of 58.66 MB/s on the wider live route still falls
+short of 61.44 MB/s. Validate each route separately on N3.
+The 16-byte run statistics in §13 require a matched bench build.
+Normal builds send and read only the advertised raw payload.
+See [N3 field accounting](n3-bench.md) for decoder-side limits.
 
 **Scope:** the AP Cortex-M7 (`SDRAP`, zv300/zv902) and its `usb0bulk10` bulk
 pipe (`2ca3:1020`, iface 10, EP `0x0b` OUT / `0x8b` IN), which is the only

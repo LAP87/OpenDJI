@@ -99,6 +99,20 @@ again.  The decision is isolated in `video_state.h` and covered by
 relaxes its per-loop sleep from 30 ms to 5 ms while video is held, and the
 canvas floor is 16 ms, to keep the field rate up.
 
+### Integrated AP8 video and bench options
+
+In shared-memory mode both buffered and progressive AP8 use the same
+field publisher. Run `bash sdr/test_n3_ap8.sh` from the repository root
+for offline AArch64 comparisons. [N3 bench notes](../findings/sdr/n3-bench.md)
+cover the replay modes, telemetry and source discontinuities.
+
+`ODJI_M7_DCACHE=1` is an optional cache experiment. The G3 daemon can
+retry uncached on refusal. The measured G3 1600 window is eligible,
+while G3 1400 remains excluded. `ODJI_RAW_STATS_TAIL=1` is for paired
+raw benchmark builds only. The bench capture includes four extra 32-bit
+words. Never mix that build with a normal raw consumer. Both options
+are off by default.
+
 ### Retune fence
 
 A channel change while a frame is retained no longer flashes the

@@ -1,6 +1,13 @@
 # Analog intake, SNR sweep and progressive chroma
 
-**Scope:** the host-side analog intake contract, the first published
+**Integration note, 16 December.** Sections 17–18 record experiments on
+the contributor's G3 branch. The integrated [N3 decoder](n3-bench.md)
+uses 16 KiB slices, explicit AP8 restarts and one shared-memory publish
+site. Only HOST16 snapshots use the time-based gap estimate, bounded to
+250 ms. The current luma reference spans several lines. Cache experiments
+are disabled by default and G3 1400 remains excluded.
+
+**Original scope:** the host-side analog intake contract, the first published
 SNR-degradation curve for the FM-CVBS decoder, and the progressive chroma stage
 that replaces the old all-or-nothing colour gate. All numbers are host-measured
 with the synthetic FM-IQ generator in `sdr/test_fm_cvbs.c`; no hardware is needed
@@ -727,7 +734,7 @@ Three changes stacked on §17.2, all live-verified on Goggles 3 (`e3t_zv902`, fw
 `01.00.1600` / build `38460`), NTSC VTX at `5658 MHz` (raceband R1), `set-gain
 20`, route `ap8` (continuous 1.5 MB window, ~102 ms of phase), shm canvas.
 
-**Per-field canvas publish (`6a264d4`).** The ap8 loop used to publish the shm
+**Per-field canvas publish in the G3 experiment (`6a264d4`).** The ap8 loop used to publish the shm
 canvas once per `DEMOD_S8` command, i.e. ~1.6/s regardless of how many fields the
 command completed. `draw_video_frame()` is now factored out of `render_canvas()`
 and `publish_video_field()` publishes each completed field inside
@@ -784,7 +791,7 @@ Klingon Bird-of-Prey model in front of the camera acted as the test chart: its
 hull plating resolves fine, so RF/demod bandwidth is not the bottleneck; the loss
 is placement (tearing), level (blow-out) and chroma (fragmented).
 
-Two changes (`d0bec4d`, branch `sdr-ap8-clarity`):
+The following describes the historical experiment at `d0bec4d`. The current AP8 code omits the wall-clock estimator because its units were inconsistent and processing stalls can look like missing samples.
 
 1. **ap8 gap carry.** Each `CMD_IQ_DEMOD_S8` restarts DMA, so the phase stream has
    a wall-clock gap between windows that the demod read as contiguous and

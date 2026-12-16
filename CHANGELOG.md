@@ -2,6 +2,13 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **Analog field timing and recovery.** AP8 shared memory publishes once
+  per accepted field. The viewer records field IDs and repush results.
+  Separate counters track decoded, interpolated, held and blanked rows.
+  The [N3 bench](findings/sdr/n3-bench.md) includes opt-in NEON and
+  parallel replay, PAL/NTSC gap tests and synthetic antenna comparisons.
+  Older device replay missed deadlines despite a 59.943 fields/s average.
+  The G3 transport experiments are documented separately.
 - **Retune fence for sticky analog video.** A channel change (`set-mode analog`
   frequency, `center` fine-tune) while a video frame is retained no longer
   flashes the spectrum/meters canvas: the last picture stays on screen with a
@@ -42,7 +49,7 @@
   same path that later opens the pipe) and prints every DJI device it can see
   when nothing matches, with the WinUSB/Zadig hint. `UsbTransport.find()` also
   selects on the MI4 interface (`0x04`/`0x85`) instead of `idProduct 0x0020`,
-  because the goggles change PID with the USB mode — our own G3 enumerates as
+  because the goggles change PID with the USB mode — the G2 was observed as
   `2ca3:0021` in video mode. A failed `find()` is now a one-line error instead
   of a traceback. Tests: `tests/test_probe_usb.py` (5 cases, injected fake
   `usb.core`, no hardware).

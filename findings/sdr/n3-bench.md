@@ -256,9 +256,11 @@ the pair and all four on the same captured samples.
 Combined [#73](https://github.com/LAP87/OpenDJI/pull/73) at `cc32856`,
 the local SIMD work at `27cfbd9` and selected decoder and publication
 changes from [#83](https://github.com/LAP87/OpenDJI/pull/83) at `fbbe67ea`.
-This is a selective port. It excludes the G3 cache, radio and transport
-experiments. An independent merge of #83 would still need reconciliation
-in the daemon and decoder. No goggles were used for this stage.
+The final integration also includes the G3 transport measurements, the
+HOST16 estimator from #77 and the channel-change behavior from #74.
+The retune overlay holds the previous frame until lock or timeout.
+The G2 fullscreen path reuses its own display callback for timing and
+pushes only once. No goggles were used for this stage.
 
 ### F · shared-memory publication
 
@@ -285,7 +287,7 @@ counts.
 | NTSC, 8 dB, 10 edges | 9 | 9 | 9 |
 | PAL, 10 edges | 9 | 9 | 9 |
 
-The table shows published fields. All 18 AArch64 QEMU runs passed.
+The table shows published fields. All 18 AArch64 QEMU runs passed after integration.
 For each input and mode the scalar and parallel canvas hashes matched.
 The first two columns also matched across read sizes. Every publish
 advanced the shared sequence by two with the expected epoch and field

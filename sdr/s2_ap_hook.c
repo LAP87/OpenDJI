@@ -1053,7 +1053,7 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
     uint32_t stalls = 0u;
 #if ODJI_RAW_STATS_TAIL
     /* Local to this run. Only matched bench builds send a stats trailer. */
-    uint32_t stats[4] = {0};
+    uint32_t wait_ticks = 0, slices = 0, skips = 0;
     uint32_t ts0 = XTASK_GET_TICK();
     uint32_t tprev = ts0;
 #endif
@@ -1065,7 +1065,7 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
         uint32_t wr = REG32(base + 0x5cu);
         if (wr < ring_base || wr >= ring_base + ring_len) {
 #if ODJI_RAW_STATS_TAIL
-            stats[1] += t - tprev;
+            wait_ticks += t - tprev;
             tprev = t;
 #endif
             VTASK_DELAY(1);
@@ -1076,7 +1076,7 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
         uint32_t avail = (wr_off >= rd_off) ? (wr_off - rd_off) : (ring_len - rd_off + wr_off);
         if (avail > (ring_len * 3u) / 4u) {
 #if ODJI_RAW_STATS_TAIL
-            stats[3]++;
+            skips++;
 #endif
             rd_off = ((wr_off + ring_len - (ring_len / 4u)) % ring_len) & ~63u;
             avail  = ring_len / 4u;
@@ -1085,7 +1085,7 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
         uint32_t need = rem < ODJI_USB_XFER_CHUNK ? rem : ODJI_USB_XFER_CHUNK;
         if (avail < need) {
 #if ODJI_RAW_STATS_TAIL
-            stats[1] += t - tprev;
+            wait_ticks += t - tprev;
             tprev = t;
 #endif
             if (avail < 16384u) VTASK_DELAY(1);
@@ -1094,7 +1094,7 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
         }
         stalls = 0u;
 #if ODJI_RAW_STATS_TAIL
-        stats[2]++;
+        slices++;
 #endif
 
         /* Cap contiguous DMA slice at end of ring so zero-copy pointer never wraps */
@@ -1113,7 +1113,7 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
 #endif
     }
 #if ODJI_RAW_STATS_TAIL
-    stats[0] = XTASK_GET_TICK() - ts0;
+    uint32_t stats[4] = { XTASK_GET_TICK() - ts0, wait_ticks, slices, skips };
     if (out_sent == total_out_bytes)
         (void)usb_send_all(dev, (const uint8_t *)stats, sizeof(stats));
 #endif
