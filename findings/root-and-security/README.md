@@ -17,3 +17,9 @@ Category index for findings under `findings/root-and-security/`. Status badges f
 | [`root-and-security/selinux-and-injection.md`](selinux-and-injection.md) | `su:s0` vs `dji_services` vs `init` boundaries, two-domain `/vendor` push, `unrd_flush` / `allowx` gating, `dcs_server` live behavior, reflective ELF64 loader | ✅ / ⚠️ |
 | [`root-and-security/bootchain-ab-and-recovery.md`](bootchain-ab-and-recovery.md) | GPT & `mmcblk0boot0/1`, `UNR0` dual-copy KV spec, `dji_update_engine` `unrd` + `MMC_IOC_CMD` slot flip, 9-gate `safe_restore` & BootROM rescue | ✅ / ⚠️ |
 | [`root-and-security/crypto-and-containers.md`](crypto-and-containers.md) | `IM*H` v2, `UFIE` encryption in `1100+`, `TBIE/TKIE` Sparrow2 containers, `flight_record` v14 XOR decode, `dji_ftpd` & keychain | ⚠️ |
+
+## Additional reports
+
+| Document | Summary | Status |
+|---|---|---|
+| [`n3-recovery-evidence.md`](n3-recovery-evidence.md) | Goggles N3 recovery evidence and removable storage (moved from `docs/`). | see document |

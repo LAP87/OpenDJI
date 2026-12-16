@@ -9,3 +9,9 @@ Category index for findings under `findings/mods-and-ui/`. Status badges follow 
 | [`mods-and-ui/g2-display-and-liveview.md`](g2-display-and-liveview.md) | Goggles 2 (`ZV900`) OLED render path: display HAL, EW addon, `libOmxMdcSenderSink` liveview, guarded read-only puller `tools/g2/pull_display.sh` | ⚠️ static |
 | [`mods-and-ui/ecosystem-comparison.md`](ecosystem-comparison.md) | Open tools (E420Z, toolya, natartos, tinkerglass, OpenDJI) compared by target, license and capability | ✅ |
 | [`mods-and-ui/analog-ecosystem-and-borrowables.md`](analog-ecosystem-and-borrowables.md) | Survey of tinkerglass PR #84, `tinkerglass-upstream` and AnalG3N: architecture, licence boundary, and a ranked list of documentation/features to re-implement clean-room | ⚠️ survey |
+
+## Additional reports
+
+| Document | Summary | Status |
+|---|---|---|
+| [`g2-media.md`](g2-media.md) | Goggles 2 media evidence (moved from `docs/`). | see document |
