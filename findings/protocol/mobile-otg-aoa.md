@@ -130,3 +130,5 @@ Verified so far: build, TLS serving (200 on all interfaces), bundle
 integrity (ADB packet constants present). NOT yet verified: the real
 auth handshake against live goggles (no unit on the bus at build time)
 — first phone session should confirm step 2-3 above.
+
+See also the [USB hosting and field controller report](otg-host-and-field-control.md).

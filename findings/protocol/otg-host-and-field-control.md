@@ -114,3 +114,5 @@ ssh root@<host> python3 /opt/odji-field/tools/field/odji_field.py install-servic
 
 The controller was verified on the Orange Pi: `detect` and `serve` work without the
 goggles; `up` stops at `ensure_adb` until the N3 enumerates.
+
+See also the [mobile host notes](mobile-otg-aoa.md).
