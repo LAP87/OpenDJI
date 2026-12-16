@@ -8,6 +8,16 @@ See [`../findings/sdr/sparrow2-architecture.md`](../findings/sdr/sparrow2-archit
 
 ---
 
+## Receive-only operation
+
+- **Receive-only RF operation.** No transmit, jamming, or spoofing paths are implemented or permitted:
+   - `sdr/s2_ap_hook.c` hard-blocks writes to `TXDFE` (`0x52080000..0x5209ffff`) and `CP/TX-release` (`0x50013150..0x5001315f`).
+   - `CMD_TUNE_5G` restricts tuning strictly to valid 5 GHz receive bands.
+
+The [receiver design history](../findings/sdr/rejected-external-routes.md)
+records the alternatives considered for the original Sparrow2 setup.
+See the [G2 bench report](../docs/g2-analog.md) for Pigeon.
+
 ## Components
 
 | File | Target | Role |

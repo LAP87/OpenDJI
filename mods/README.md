@@ -129,6 +129,11 @@ make test-host
 
 ## Install & Recovery
 
+See [hardware precautions and backups](../tools/safe-restore/README.md#hardware-precautions)
+before changing `/vendor`.
+
+- **Never leave `/vendor` mounted `rw` over a reboot.** When deploying `/vendor/*.so` mods via [`tools/root/vendor_push.py`](../tools/root/vendor_push.py), always verify MD5 and remount `ro` immediately.
+
 ```sh
 python3 mods/host/install_mods.py --probe
 python3 mods/host/install_mods.py --dev-root /data/local/tmp/odji --yes --i-own-this-device
@@ -142,4 +147,6 @@ Or use the one-command internal SDR + UI launcher:
 ```
 
 Kill switch: `adb shell 'touch /data/local/tmp/odji/DISABLED'` + restart UI, or
-power-cycle the goggles. See [`../SECURITY.md`](../SECURITY.md) for safety rules.
+power-cycle the goggles.
+
+- **UI mod kill switch:** `adb shell 'touch /data/local/tmp/odji/DISABLED'` disables `libodji_loader.so`, and the built-in `flock` crash guard auto-disables mods after 5 unclean starts within 120 s.

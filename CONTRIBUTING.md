@@ -20,6 +20,15 @@ OpenDJI is MIT-licensed and owner-controlled. Small, focused pull requests are w
 If a contribution mixes original work with material of that kind, the whole pull request
 is closed rather than partially merged — we cannot verify the boundary of a fragment.
 
+## Before publishing logs or changes
+
+Review staged files, screenshots and logs for personal or device data.
+Keep these items out of commits and public reports.
+
+- Device serial numbers, ADB IDs, personal MACs, private LAN IPs, or personal paths/usernames.
+- Raw DJI flight logs (`flight_record/`, `*.DAT`, `DJIFlightRecord*`).
+- Extracted DJI vendor binaries (`*.img`, `bootarea*`, firmware archives).
+
 ## How to submit
 
 1. Fork, branch from the current `main`, and keep the change scoped to one concern.

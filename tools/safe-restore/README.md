@@ -15,6 +15,26 @@ UNR0-KV 16 MiB), and the `system`/`vendor` A/B slots (see
 > v2.0 uses `bs=1048576`, a separate `sync`, and the `dji_services` transport
 > below (su cannot open block devices under enforcing).
 
+## Hardware precautions
+
+Older tool notes refer to these precautions as `SECURITY.md`.
+
+OpenDJI operates strictly on **personally owned hardware** for interoperability, diagnostics, and repair.
+
+- **Own hardware only.** Never run root, DUML, or flashing tools against equipment you do not own.
+- **Always back up first:** Run `python3 tools/safe-restore/safe_restore.py backup --out ~/goggles-backup` before experimenting with partitions or `/vendor`.
+- **Never write `/system`.** `/system` is protected by `dm-verity` (`restart_on_corruption`), and there is no public AP recovery path if a boot-critical partition is corrupted.
+- **Never touch `mmcblk0rpmb` or OTP/efuses.** `safe_restore.py` unconditionally refuses `rpmb` (Gate G8).
+
+### Boot partitions
+
+The goggles have **no Android recovery partition**. Highest-risk partitions are `mmcblk0boot0`/`boot1` (LK + TOS, 4 MiB outside GPT) and `env` (`UNR0` A/B slot state).
+
+- **Multi-gated restore:** [`tools/safe-restore/safe_restore.py`](safe_restore.py) enforces 9 gates (including active-slot protection, bootloader/env explicit flags, and mandatory read-back SHA-256 verification).
+
+For changes to `/vendor`, see [module installation and recovery](../../mods/README.md#install--recovery).
+For radio-specific precautions, see [receive-only operation](../../sdr/README.md#receive-only-operation).
+
 ## Usage (host PC, root ADB connected)
 
 ```bash
@@ -106,7 +126,7 @@ permissive window), which is not implemented here yet.
 | G3 | Image size equals live partition size |
 | G4 | Partition exists on the device with matching size (SKU/model guard) |
 | G5 | **Target is NOT the active running slot** (cmdline `slot_suffix`); `--allow-active-slot` overrides (brick risk) |
-| G6 | `boot0`/`boot1` (LK+TOS) require `--allow-bootloader` (see [SECURITY.md](../../SECURITY.md)) |
+| G6 | `boot0`/`boot1` (LK+TOS) require `--allow-bootloader` (see [boot partitions](#boot-partitions)) |
 | G7 | `env` (A/B slot state) requires `--allow-env` (corrupt `env` causes wrong slot/brick) |
 | G8 | `rpmb` is always refused |
 | G9 | Target must not be mounted `rw` |
@@ -126,6 +146,10 @@ always restore it to `1`, even on failure.
 | **AP in bootloop after `system`/`vendor` write** | Switch to inactive slot: `EXT_CSD[179]` via `MMC_IOC_CMD` on main eMMC node + `env` slots (`env` write is SELinux domain-gated) | ⚠️ mechanism verified statically/live, not exercised as live rescue |
 | **`boot0` OR `boot1` corrupt** | Restore from backup requires G6; if **both** `boot0` and `boot1` die, no recovery exists (BootROM rescue applies only to the Sparrow2 die, not the AP) | ⚠️ write path proven on `panic`; boot0/boot1 restore untested by design |
 | **`env` corrupt** | UNR0-KV stores dual copies at `@0x0` and `@0x800000` (one copy may survive); otherwise G7 restore | ⚠️ partial |
+
+### Sparrow2 radio recovery
+
+- **Sparrow2 die rescue:** Because the Sparrow2 AP hook (`sdr/s2_ap_hook.bin`) and Band 4 expansion live purely in volatile RAM, a power-cycle or `./sdr/odji_analog_start.sh --stop` restores 100% stock `2ca3:1020`. If the die fails to boot, [`tools/safe-restore/rescue_die.py`](rescue_die.py) verifies the BootROM (`gpio0` → `2ca3:0040`) → `brload` → LK (`18d1:d00d`) rescue path.
 
 ## What Is NOT Covered
 

@@ -1,5 +1,9 @@
 # Evaluated & Rejected External Analog Routes (Historical Record)
 
+For the later G2 receiver, see the [Pigeon bench report](../../docs/g2-analog.md).
+The [archived scope statement](../../archive/README.md#original-receiver-scope)
+records the earlier Sparrow2-only description.
+
 Early in the investigation (2026-11-30 to 2026-12-03), before the Sparrow2 BootROM/LK console and internal `RXDFE2/3` I/Q stream were unlocked, several external hardware and proprietary software paths were researched. All five routes below were **explicitly rejected** as project direction on 2026-12-06 in favor of a 100% internal, open-source Sparrow2 SDR implementation.
 
 | ID | Rejected Route | Why Evaluated / Why Rejected |
