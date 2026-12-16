@@ -458,6 +458,24 @@ static __attribute__((noinline)) void interpolate_missing(fm_cvbs_demod_t *d)
 }
 
 /* Render one completed scanline from d->line_buf[0 .. d->line_len-1] into d->fb */
+#ifdef ODJI_CVBS_NEON
+#include "cvbs_neon.h"
+#else
+#define drain_batches() ((void)0)
+#endif
+
+#ifdef ODJI_CVBS_PROFILE
+#include "cvbs_profile.h"
+uint64_t cvbs_line_ticks, cvbs_pixel_ticks, cvbs_lines, cvbs_fast, cvbs_full_color;
+#define PROFILE_ROW(d) do { \
+    uint64_t start_tick = cvbs_ticks(); \
+    decode_scanline(d); \
+    cvbs_line_ticks += cvbs_ticks() - start_tick; \
+} while (0)
+#else
+#define PROFILE_ROW(d) decode_scanline(d)
+#endif
+
 static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
 {
     const int is_pal = (d->detected_std == CVBS_STD_PAL);
@@ -689,6 +707,23 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
      * reduced-bandwidth stage is active (or about to become active). */
     const int store_hist = (stage > 0 || d->chroma_stage > 0);
 
+#ifdef ODJI_CVBS_PROFILE
+    uint64_t pixels_start = cvbs_ticks();
+    cvbs_lines++;
+    cvbs_fast += fast;
+    cvbs_full_color += fast && use_chroma && !store_hist;
+#endif
+#ifdef ODJI_CVBS_NEON
+    if (batching && fast && use_chroma && !store_hist && !d->line_unplaced &&
+        d->px_min_len <= CVBS_BATCH_MAX) {
+        queue_row(d, dst, blank_avg, inv_video_span, burst_cos, burst_sin,
+                  chroma_gain, is_pal && d->pal_odd);
+        d->chroma_hist = 0;
+        d->chroma_stage = chroma_stage_for(d->est_snr_db, d->chroma_stage);
+        d->row_written[y] = 1;
+        return;
+    }
+#endif
     /* Luma-only path: no chroma IIR and no vertical history, so the per-pixel
      * work is independent and the compiler can vectorise it.  Used whenever
      * colour is off or the progressive stage has reached mono. */
@@ -728,6 +763,9 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
                 row[x] = 0xff000000u | (g8 << 16) | (g8 << 8) | g8;
             }
         }
+#ifdef ODJI_CVBS_PROFILE
+        cvbs_pixel_ticks += cvbs_ticks() - pixels_start;
+#endif
         d->chroma_hist = 0;
         d->chroma_stage = chroma_stage_for(d->est_snr_db, d->chroma_stage);
         if (!d->line_unplaced) d->row_written[y] = 1;
@@ -818,6 +856,9 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
             row[x] = 0xff000000u | (g8 << 16) | (g8 << 8) | g8;
         }
     }
+#ifdef ODJI_CVBS_PROFILE
+    cvbs_pixel_ticks += cvbs_ticks() - pixels_start;
+#endif
     if (use_chroma && stage < 3 && store_hist) {
         d->chroma_hist_idx = (slot + 1) & 3;
         d->chroma_hist = 1;
@@ -928,7 +969,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
                     d->cur_line = (int)(at / d->nom_line_samples + 0.5f);
                     d->skip_line = 0;
                 } else if (d->hsync_locked) {
-                    decode_scanline(d);
+                    PROFILE_ROW(d);
                 }
 
                 /* Preserve the exact leading sync samples already in line_buf */
@@ -963,6 +1004,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
         }
         /* Broad V-sync pulse detection (>= 13.5 us continuous sync) */
         if (d->sync_run >= vsync_s && d->vsync_cooldown == 0) {
+            drain_batches();
             d->vsync_count++;
             if (d->last_vsync_pos != 0u && d->sample_pos > d->last_vsync_pos) {
                 uint64_t gap = d->sample_pos - d->last_vsync_pos;
@@ -1043,7 +1085,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
     /* Flywheel free-run if an H-sync pulse was lost in heavy FPV noise */
     d->line_pos += 1.0f;
     if (d->line_pos >= d->line_limit) {
-        decode_scanline(d);
+        PROFILE_ROW(d);
         d->line_len = 0;
         d->line_pos -= d->nom_line_samples;
         d->cur_line++;
@@ -1059,6 +1101,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
          * so the V-sync still sees the real count and auto-detect can tell them apart;
          * the old 263 reset fired before a PAL field could ever reach 285. */
         if (d->cur_line >= 350) {
+            drain_batches();
             if (d->line_unplaced) place_staged(d);
             interpolate_missing(d);
             for (int i = 0; i < CVBS_OUT_H_MAX; i++) d->row_prev[i] = d->row_written[i];
@@ -1126,10 +1169,47 @@ int fm_cvbs_process_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t c
     const float sign = d->invert_fm ? -1.0f : 1.0f;
     const float scale = PI_F / 127.0f;
 
+#ifdef ODJI_CVBS_NEON
+    batching = 1;
+#endif
     for (uint32_t n = 0; n < count; n++) {
+#ifdef ODJI_CVBS_NEON
+        /* Between two envelope refreshes the threshold is constant. Speculate
+         * only over the seven following samples. If even one crosses sync,
+         * retry in the ordinary state machine without committing any state. */
+        if ((d->env_tick & 7u) == 1u && count-n >= 7 && d->sync_int == 0 &&
+            d->line_len <= 2041 && d->line_pos+7 < d->line_limit) {
+            float y = d->lpf_y, s = d->sync_lpf, low = d->sync_thr_cur;
+            float values[7];
+            int safe = 1;
+#pragma clang loop unroll(full)
+            for (int j = 0; j < 7; ++j) {
+                float z = sign * (float)phase[n+j] * scale;
+                y += d->lpf_alpha * (z-y);
+                s += d->sync_lpf_alpha * (z-s);
+                values[j] = y;
+                safe &= s >= low;
+            }
+            if (safe) {
+                for (int j = 0; j < 7; ++j) d->line_buf[d->line_len+j] = values[j];
+                d->lpf_y = y;
+                d->sync_lpf = s;
+                d->line_len += 7;
+                d->line_pos += 7;
+                d->sample_pos += 7;
+                d->env_tick += 7;
+                n += 6;
+                continue;
+            }
+        }
+#endif
         float df = sign * (float)phase[n] * scale;
         fields += process_baseband_sample(d, df);
     }
+#ifdef ODJI_CVBS_NEON
+    drain_batches();
+    batching = 0;
+#endif
     return fields;
 }
 

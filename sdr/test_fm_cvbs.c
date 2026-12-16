@@ -816,15 +816,47 @@ static int run_diversity(void)
     return failures != 0;
 }
 
+/* Host model only. Rank by the number of coherent neighbours,
+ * then power. A loud delayed reflection must not win on power alone. */
+static unsigned quad_mask(const int16_t (*x)[4][2], uint32_t start, uint32_t end,
+                          const double power[4], const unsigned clips[4])
+{
+    unsigned best = 0, count = 0;
+    double strongest = 0;
+    for (int k = 0; k < 4; ++k) {
+        if (clips[k] || power[k] == 0) continue;
+        unsigned mask = 1u << k, votes = 1;
+        for (int l = 0; l < 4; ++l) {
+            if (l == k || clips[l] || power[l] < power[k]*0.5 || power[l] > power[k]*2) continue;
+            double dot = 0, cross = 0;
+            for (uint32_t i = start; i < end; i++) {
+                dot += x[i][k][0]*x[i][l][0] + x[i][k][1]*x[i][l][1];
+                cross += x[i][k][0]*x[i][l][1] - x[i][k][1]*x[i][l][0];
+            }
+            double rho2 = (dot*dot + cross*cross)/(power[k]*power[l]);
+            if (rho2 >= 0.64 && rho2 < 0.999999) {
+                mask |= 1u << l;
+                votes++;
+            }
+        }
+        if (votes > count || (votes == count && power[k] > strongest)) {
+            count = votes;
+            strongest = power[k];
+            best = mask;
+        }
+    }
+    return best;
+}
+
 /* Compare identical, synchronous lanes. The oracle uses the known channel
  * and equal noise variance. It is an upper reference, never a live mode. */
-static int run_n3_pairs(void)
+static int run_n3_pairs(int quad)
 {
     enum { FS = 15360000, BLOCK = 3840, LANES = 4 };
-    enum { ANT2, ANT3, AUTO, SIGN, QUADRANT, DIFFERENTIAL, GUARDED, MRC2, MRC4 };
+    enum { ANT2, ANT3, AUTO, SIGN, QUADRANT, DIFFERENTIAL, GUARDED, MRC2, MRC4, QUAD };
     const char *names[] = {"ant2","ant3","auto_power","sign","quadrant",
-                           "diff2","guarded","oracle2","oracle4"};
-    const char *cases[] = {"balanced","fade2","clip2","delayed3"};
+                           "diff2","guarded","oracle2","oracle4","guard4"};
+    const char *cases[] = {"balanced","fade2","clip2","delayed3","two_silent"};
     static uint32_t ref[640*240];
     static fm_cvbs_demod_t d;
     uint32_t n;
@@ -835,7 +867,7 @@ static int run_n3_pairs(void)
     if (!src || !x || !phase) { free(src); free(x); free(phase); return 1; }
     puts("scenario,method,fields,hsync,vsync,color,psnr_db,chroma_mae");
     int failures = 0;
-    for (int test = 0; test < 4; ++test) {
+    for (int test = 0; test < (quad ? 5 : 4); ++test) {
         const double theta[] = {0, 1.65, -1.2, 2.4};
         double a[LANES], b[LANES];
         for (int k = 0; k < LANES; ++k) {
@@ -851,26 +883,37 @@ static int run_n3_pairs(void)
                 double scale = test == 2 && !k && i > n*3/4 ? 25 : 1;
                 x[i][k][0] = adc12(scale*(a[k]*u - b[k]*v + 150*rand_gauss()));
                 x[i][k][1] = adc12(scale*(b[k]*u + a[k]*v + 150*rand_gauss()));
+                if (quad) {
+                    for (int q = 0; q < 2; ++q)
+                        x[i][k][q] = test == 4 && k >= 2 ? 0 : x[i][k][q] / 16;
+                }
             }
         }
-        for (int mode = ANT2; mode <= MRC4; ++mode) {
+        for (int mode = quad ? DIFFERENTIAL : ANT2; mode <= (quad ? QUAD : MRC4); ++mode) {
+            if (quad && (mode == MRC2 || mode == MRC4)) continue;
             phase[0] = 0;
             int pick = 0;
             for (uint32_t start = 0; start < n; start += BLOCK) {
                 uint32_t end = start+BLOCK < n ? start+BLOCK : n;
-                double re = 0, im = 0, power[2] = {0};
-                unsigned clips[2] = {0};
+                double re = 0, im = 0, power[4] = {0};
+                unsigned clips[4] = {0};
                 for (uint32_t i = start; i < end; i++) {
-                    for (int k = 0; k < 2; ++k) {
+                    for (int k = 0; k < 4; ++k) {
                         double u = x[i][k][0], v = x[i][k][1];
                         power[k] += u*u + v*v;
-                        clips[k] += fabs(u) >= 2047 || fabs(v) >= 2047;
+                        clips[k] += fabs(u) >= (quad ? 127 : 2047) || fabs(v) >= (quad ? 127 : 2047);
                     }
                     re += x[i][0][0]*x[i][1][0] + x[i][0][1]*x[i][1][1];
                     im += x[i][0][1]*x[i][1][0] - x[i][0][0]*x[i][1][1];
                 }
                 if (power[1-pick] > 1.25*power[pick]) pick = 1-pick;
                 int use = mode;
+                unsigned mask = 3;
+                if (mode == QUAD) {
+                    use = DIFFERENTIAL;
+                    mask = quad_mask(x, start, end, power, clips);
+                    if (test == 4 && mask != 3) failures++;
+                }
                 if (mode == AUTO) use = pick;
                 if (mode == GUARDED) {
                     use = DIFFERENTIAL;
@@ -888,7 +931,8 @@ static int run_n3_pairs(void)
                         double u = 0, v = 0;
                         if (use == DIFFERENTIAL) {
                             if (j != i) continue;
-                            for (int k = 0; k < 2; ++k) {
+                            for (int k = 0; k < 4; ++k) {
+                                if (!(mask & (1u << k))) continue;
                                 dot += x[i-1][k][0]*x[i][k][0] + x[i-1][k][1]*x[i][k][1];
                                 cross += x[i-1][k][0]*x[i][k][1] - x[i-1][k][1]*x[i][k][0];
                             }
@@ -907,7 +951,7 @@ static int run_n3_pairs(void)
                         if (j < i) { prev_i = u; prev_q = v; }
                         else { dot = prev_i*u + prev_q*v; cross = prev_i*v - prev_q*u; }
                     }
-                    phase[i] = (int8_t)lrint(atan2(cross, dot)*254/TWO_PI);
+                    phase[i] = mask ? (int8_t)lrint(atan2(cross, dot)*254/TWO_PI) : 0;
                 }
             }
             fm_cvbs_init(&d, FS, 1);
@@ -917,7 +961,7 @@ static int run_n3_pairs(void)
             printf("%s,%s,%u,%u,%u,%d,%.2f,%.4f\n", cases[test], names[mode],
                    d.frames_completed, d.hsync_count, d.vsync_count, d.color_locked,
                    psnr, compute_chroma_mae(ref, d.fb));
-            if ((mode == GUARDED || (test == 0 && mode >= MRC2)) && (!d.color_locked || d.frames_completed < 2 || !isfinite(psnr) || psnr < 18))
+            if ((mode == QUAD || mode == GUARDED || (test == 0 && mode >= MRC2)) && (!d.color_locked || d.frames_completed < 2 || !isfinite(psnr) || psnr < 18))
                 failures++;
         }
     }
@@ -927,7 +971,8 @@ static int run_n3_pairs(void)
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && !strcmp(argv[1], "--n3-pairs")) return run_n3_pairs();
+    if (argc == 2 && !strcmp(argv[1], "--n3-pairs")) return run_n3_pairs(0);
+    if (argc == 2 && !strcmp(argv[1], "--n3-quad")) return run_n3_pairs(1);
     if (argc == 2 && !strcmp(argv[1], "--transients")) return run_transients();
     if (argc == 2 && !strcmp(argv[1], "--timing")) return run_timing();
     if (argc == 2 && !strcmp(argv[1], "--diversity")) return run_diversity();
@@ -942,10 +987,15 @@ int main(int argc, char **argv)
     double mae_norm = 0.0;   /* progressive-baseline chroma error, set by TEST1 */
     make_ref_image(ref_img);
 
-    if (argc == 2 && !strcmp(argv[1], "--ap8-fixture")) {
+    if (argc == 2 && (!strcmp(argv[1], "--ap8-fixture") ||
+                      !strcmp(argv[1], "--ap8-pal") || !strcmp(argv[1], "--ap8-noisy"))) {
+        int pal = !strcmp(argv[1], "--ap8-pal"), noisy = !strcmp(argv[1], "--ap8-noisy");
+        static uint32_t pattern[640 * 288];
+        for (int y = 0; y < 288; ++y)
+            memcpy(pattern+y*640, ref_img+(y%240)*640, 640*sizeof(uint32_t));
         uint32_t n;
-        int16_t *iq = synthesize_ntsc_fm_iq_opt(ref_img, 15360000u, 60, 25.0f,
-                                                180000, 4000000, 1, 1, 1, &n);
+        int16_t *iq = synthesize_fm_iq_std(pattern, 15360000u, pal || noisy ? 10 : 60,
+                                          noisy ? 8 : 25, 180000, 4000000, 1, 1, 1, pal, &n);
         if (!iq) return 1;
         int8_t *phase = iq_to_fm_s8(iq, n);
         int failed = !phase || fwrite(phase, 1, n, stdout) != n;

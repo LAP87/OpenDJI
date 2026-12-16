@@ -25,6 +25,10 @@
 extern "C" {
 #endif
 
+#ifdef ODJI_CVBS_WORKER
+int cvbs_start_worker(void);
+#endif
+
 #define CVBS_OUT_W      640
 #define CVBS_OUT_H_MAX  288   /* 240 active lines NTSC, 288 active lines PAL (single field) */
 

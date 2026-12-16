@@ -147,3 +147,104 @@ and names. No fresh capture metadata was recorded in this run.
   Measure coherence, delay and independent response before enabling fusion.
   A signal correlation alone cannot predict combining gain without the
   noise covariance and channel estimates.
+
+## N3-01D/E · 16 December follow-up
+
+### Replaying on the N3
+
+Input is synthetic signed phase, 15.36 MS/s. On the N3 build 29024 the
+profiled scalar run nearest the median spent 1006 ms decoding rows, of
+which 970 ms went to pixels. Canvas rendering cost another 98 ms. The
+remaining 918 ms include continuous filtering, sync and slice overhead.
+The following are exploratory medians over three unpaced replays of 1001 ms
+of colour NTSC on 14 December. No file read time is charged.
+
+| Stage | Processing ms |
+|---|---:|
+| Scalar with profile counters | 2022 |
+| Four-row NEON only, intermediate build | 1329 |
+| NEON plus seven-sample sync fast path | 1045 |
+| Same plus one worker | 927 |
+| Worker on CPU 1, producer on CPU 0 | 916 |
+
+Each vector lane advances an independent line's chroma filter. Short,
+unplaced, monochrome and history-dependent lines stay scalar. The producer
+drains the two slots on vertical sync, free-running wrap and at the end of
+each input slice. This implementation assumes one decoder per process.
+The parallel build uses a dedicated pixel worker with a spin then futex
+wait. CPU affinity is an offline experiment. Scalar remains the default.
+
+[Timed runs](n3-replay.csv) use 30.03 seconds of input from anonymous RAM.
+The trace is buffered in memory and written on the goggles after decoding.
+ADB stages the input before the test and retrieves the log afterwards.
+The first V-sync sets the origin. Rate spans the first and last published
+fields. A late field reached the RAM canvas over 16,683 µs after the sample
+time of its detected V-sync. Percentiles use nearest rank.
+
+- `paced` is unpinned. `solo` uses CPUs 0/1 and 16 KiB slices. The latter
+  averaged 59.943 fields/s but missed 212 of 1799 deadlines. The median
+  lag was 3.17 ms and the slowest field lagged 107.60 ms.
+- `flow` carried queued rows across slices. It increased the tail and was
+  dropped. Two earlier overlapping exploratory runs were also excluded.
+- `final` on 16 December used the pinned build while another bench session
+  had access to the goggles. It reached 26.586 fields/s. Exclude it from
+  comparisons. Neither contention nor CPU clocks were measured in that run.
+
+All four traces have continuous IDs, colour lock and 240 reported rows per
+field. These counts describe the synthetic replay. They say nothing about
+fresh RF samples, panel scanout or end-to-end delay. The three AArch64 QEMU
+comparisons between scalar and parallel matched the rolling canvas hashes
+for NTSC (13499229167714597943), noisy NTSC (3658749133588042493) and PAL
+(17673552623786277211). The N3 also matched the first hash. The hash includes
+the HUD and covers only visible canvas pixels. Real scenes remain untested.
+
+From `sdr/`, build the fixture with the host command above. With exclusive
+use of the test device, select its current transport ID from `adb devices -l`.
+Modes are `scalar`, `profile`, `neon`, `parallel` and `pinned`. The launcher
+accepts extra executables for the short comparisons. Only the first gets
+the paced run. Use the complete NTSC fixture for that run.
+
+```sh
+ODJI_CVBS_MODE=pinned bash build.sh
+ODJI_ADB_TRANSPORT="$transport_id" ./n3_replay.sh /tmp/ntsc.s8 run.log ./s2_sdr_daemon
+python3 n3_replay_summary.py run.log
+/tmp/n3-cvbs --n3-quad
+```
+
+### N3-02 · simulated four-way combining
+
+[Five matched cases](n3-quad.csv) compare two inputs with four using
+signal-derived decisions. Compared with the guarded pair, the four-way
+model improved luma PSNR by 0.38 dB balanced, 0.63 dB with fade or clipping
+and 1.29 dB with a delayed branch. Chroma error rose slightly in the last
+three cases. Two silent inputs produced zero gain. Trials contain only
+three completed fields each.
+
+In three more stored IQ8×4 windows (b1–b3, 49,152 records total), the first
+two lanes were zero. The first 20,480 records of mode A and B were identical
+and included a sentinel. Exclude them. The 53 rows in the three existing
+N3 analog matrices all report cvbs=0. No live four-way ranking follows.
+For a new capture, retain rate, lane layout, simultaneous counters, sample
+gaps and a selective attenuation test per antenna. Compare the best single,
+the pair and all four on the same captured samples.
+
+### Integration priorities on 16 December
+
+1. Reconcile [#83](https://github.com/LAP87/OpenDJI/pull/83) with
+   [#73](https://github.com/LAP87/OpenDJI/pull/73) offline. There is a
+   merge conflict in s2_sdr_daemon.c. Keep one publish per field ID and
+   count received, interpolated and repeated rows separately. Preserve
+   colour and measure recovery after deliberate gaps in both standards.
+   [OpenN3Display §33.6](https://github.com/nitinbngowda/OpenN3Display/blob/85a09248/docs/ANALOG_RESEARCH.md)
+   reports a false horizontal lock after gaps in host replay.
+2. On the next exclusive N3 bench, measure source sample counters and
+   sustained phase throughput before timing the display. The [G3 AP8
+   measurements](https://github.com/LAP87/OpenDJI/blob/fbbe67ea/findings/sdr/analog-intake-chroma-snr.md)
+   of roughly 4.4 MB/s fall short of 15.36 MB/s. Test this separately on N3.
+   [TamairNV](https://github.com/TamairNV/analog-n3/tree/9c30240c)
+   reports co-processor DUAL 2+3 at 15.36 MS/s. Check whether dual stays
+   active throughout each trial because the daemon can fall back to single.
+3. Repeat with a moving source for five minutes. Log source gaps, late
+   canvases, consumer duplicates, missed IDs and observed panel changes
+   separately. Target one unique update per NTSC field (60000/1001 Hz)
+   with zero misses. A DVR frame count cannot establish this.

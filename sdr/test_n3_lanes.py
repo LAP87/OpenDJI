@@ -19,6 +19,19 @@ class TestLanes(unittest.TestCase):
         self.assertFalse(report["four_varying_lanes_candidate"])
         self.assertEqual(report["possible_iq16_ranges"], [[4096, 5120]])
 
+    def test_false_quad(self):
+        rng = np.random.default_rng(7)
+        dual = rng.integers(-2048, 2048, (1024, 2, 2), dtype="<i2")
+        report = audit(dual.tobytes(), "iq8x4")
+        self.assertEqual(report["possible_iq16_ranges"], [[0, 1024]])
+        self.assertFalse(report["four_varying_lanes_candidate"])
+        raw = bytes.fromhex("efbeaddebebafeca") + rng.bytes(8192)
+        self.assertFalse(audit(raw, "iq8x4")["four_varying_lanes_candidate"])
+        x = rng.integers(-80, 80, (2048, 4, 2), dtype=np.int8)
+        x[:1024, :2] = 0
+        x[1024:, 2:] = 0
+        self.assertFalse(audit(x.tobytes(), "iq8x4")["four_varying_lanes_candidate"])
+
     def test_duplicate_and_invalid(self):
         data = np.tile(np.arange(1024, dtype=np.int8)[:, None], (1, 8))
         self.assertFalse(audit(data.tobytes(), "iq8x4")["four_varying_lanes_candidate"])

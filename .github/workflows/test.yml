@@ -28,6 +28,7 @@ jobs:
           /tmp/t_cvbs --transients
           /tmp/t_cvbs --diversity
           /tmp/t_cvbs --n3-pairs
+          /tmp/t_cvbs --n3-quad
           bash ../mods/mods/sdr-view/test_host.sh
           gcc -O2 -Wall test_canvas_shm_race.c -o /tmp/t_canvas && /tmp/t_canvas
       - name: N3 DMA layout checks

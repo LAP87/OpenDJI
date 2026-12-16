@@ -21,18 +21,26 @@ def audit(data, layout):
     # A stretch of sign-like Q bytes across all four candidates is consistent
     # with a 16-bit layout. Neither a layout change nor RF activity is proven.
     suspicious = []
+    # Exclude embedded IPC/test headers and 12-bit samples stored in i16.
+    result["sentinel_header"] = data.startswith(bytes.fromhex("efbeaddebebafeca"))
+    simultaneous = 0
     if quad:
         for i in range(0, len(x), 1024):
             chunk = raw[i:i+1024]
             if len(chunk) < 256:
                 continue
-            if (np.max(np.abs(chunk[:, :, 1].astype(int))) <= 1 and
-                    np.all(chunk[:, :, 0].std(axis=0) > 3)):
+            high = chunk[:, :, 1]
+            sign_extended = np.array_equal(high, chunk[:, :, 0] >> 7)
+            if sign_extended or (high.min() >= -8 and high.max() <= 7 and
+                                 np.all(chunk[:, :, 0].std(axis=0) > 3)):
                 if suspicious and suspicious[-1][1] == i:
                     suspicious[-1][1] += len(chunk)
                 else:
                     suspicious.append([i, i+len(chunk)])
+            elif np.all(chunk.std(axis=0) > 0):
+                simultaneous += 1
         result["possible_iq16_ranges"] = suspicious
+        result["varying_quad_windows"] = simultaneous
     x -= x.mean(axis=0)
     pairs = {}
     for i in range(x.shape[1]):
@@ -42,7 +50,7 @@ def audit(data, layout):
             pairs[f"{i},{j}"] = round(float(abs(np.vdot(a, b)) / den), 5) if den else None
     result["abs_complex_corr"] = pairs
     result["four_varying_lanes_candidate"] = bool(
-        quad and not suspicious and np.all(x.std(axis=0) > 0) and
+        quad and simultaneous and not suspicious and not result["sentinel_header"] and
         all(value is not None and value < 1 for value in pairs.values()))
     return result
 
