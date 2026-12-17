@@ -143,6 +143,16 @@ Frequency, standard and received strength were not measured.
   `ui_held=1`, 6/6 dmabuf captures over ~10 s show both surfaces staying on
   the analog canvas (no stock wallpaper / "Connection failed" dialog
   re-appearing), `dji_glasses` stays alive (`frames` 123+ and growing).
+- **Display fix verified live:** after the EW-render park, `frames` grew
+  steadily (177 -> 367 over 60 s, `health=1`, `dji_glasses` stayed alive),
+  `fps=4-6 locked=1`, and consecutive dmabuf captures (~1.3 s apart) differ
+  (md5 `fdc39c5d` -> `7fcde1de`, mean pixel diff 36.3) — the canvas is what is
+  pushed and it keeps updating; remaining tearing is the analog signal itself.
+- **Gain via CP's own AMT mode-3 command:** re-tested `0x0608` mode 3 (−34)
+  via `pigeon_amt_rx` with the stream stopped: reply ok (`cp_state` changed),
+  `alive` at +2 s, then the CP reset again (device re-enumerated, `devnum`
+  jumped to 37, `alive: False`). The CP-native manual-gain path is therefore
+  flaky as well, not only the hook-side direct write.
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
