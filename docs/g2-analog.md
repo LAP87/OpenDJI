@@ -188,6 +188,16 @@ Frequency, standard and received strength were not measured.
   `SET_ANALOG_MODE` sender reference is runtime-populated or fixed-base — the
   caller and thus the `arg+0x14` payload layout remain unresolved. Live
   `0xFEEDFACE` test still pending a charged battery.
+- **Runtime read of `dji_hdvt_gnd` (Pigeon root):** `setenforce 0` on Pigeon
+  makes `/proc/232/mem` readable. Runtime layout: text at `0x7f580000`, data
+  at `0x7f5d6000` (file offset `0x55000`). The sparse ops table resolves to a
+  dense 12-byte-entry table at `0x7f5d9000` with `{fn_ptr, ctx/lib_ptr, flag}`:
+  entry 27 (`0x7f5d9144`) = `0x7f590d09` (`SET_ANALOG_MODE` sender
+  `0x10d09`), entry 29 (`0x7f5d915c`) = `0x7f591811` (`SET_SDR_SILENT`
+  `0x11811`). The `SET_ANALOG_MODE` function forwards its caller's message
+  payload verbatim (`u16 len` at `arg+0x10`, bytes at `arg+0x14`) to
+  `hdvt_send_cmd_to_cp(set=1, id=0x2e)` — the payload layout is owned by the
+  DUSS sender (numeric id, no matching string in E3T `/system`).
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
