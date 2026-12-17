@@ -27,30 +27,31 @@ All tasks P0–P9 in [`zv300-decompilation-workplan.md`](zv300-decompilation-wor
 were executed. Final report: [`zv300-decompilation-closeout.md`](zv300-decompilation-closeout.md).
 Merged index tag (new file, baseline untouched):
 [`findings/reversing/index/zv300-0900-plus.csv.gz`](../reversing/index/zv300-0900-plus.csv.gz)
-— **646 programs, 506,506 function rows, 15 documented empty-hash failures**.
+— **646 programs, 506,506 function rows, 506,505 non-empty hashes, 1 documented empty-hash row** (a non-code `.rodata` false positive in `usr/bin/busybox`). Post-closeout deep dives: [`zv300-post-closeout-deep-dives.md`](zv300-post-closeout-deep-dives.md).
 
 | Gap | Closeout outcome |
 |---|---|
-| 11 canonical failed functions (+ fw-1000 extra) | 2 recovered with bodies (`libew_gls.so` `DuMenuItemsItemCollection_MenuItemDataByEnum`, `media-launch-1.0` `_GLOBAL__sub_I_MediaParseLaunch.cpp`); 9 remain as documented disassembly fallbacks (`out/p1/failed_functions.md`, `out/p1/disasm/`); fw-1000 `libapp_util.so` extra documented separately. |
-| 16 legacy-only ELF:er | All 16 Ghidra-indexed (18,081 rows; final re-export leaves 1 documented empty hash: busybox; iotop recovered). Legacy address coverage complete (`out/p1/qa_p1.txt`). |
-| Nested ramdisk x86-64 busybox / scripts | 580/580 entries classified; x86-64 `usr/bin/busybox` indexed (2,929 rows, 1 documented empty hash); ARM32 busybox duplicate matches `root/xbin/busybox`. |
+| 11 canonical failed functions (+ fw-1000 extra) | All 11 canonical P1 failures recovered: 2 in the initial retry (`libew_gls.so` `DuMenuItemsItemCollection_MenuItemDataByEnum`, `media-launch-1.0` `_GLOBAL__sub_I_MediaParseLaunch.cpp`) plus 9 in the residual pass (`out/p_residual_failures_report.md`); the fw-1000 `libapp_util.so` extra was also recovered separately. |
+| 16 legacy-only ELF:er | All 16 Ghidra-indexed (18,081 rows, 0 empty hashes): `iotop` recovered in the 64-hex re-export and legacy `busybox` `FUN_001292ec` recovered in the residual pass. Legacy address coverage complete (`out/p1/qa_p1.txt`). |
+| Nested ramdisk x86-64 busybox / scripts | 580/580 entries classified; x86-64 `usr/bin/busybox` indexed (2,929 rows; 0 code failures). Its one empty row `0x004d2065` is a false positive in `.rodata` at ASCII `"root login%s"`, not code. ARM32 busybox duplicate matches `root/xbin/busybox`. |
 | `Image_k2` crash kernel + ramdisk | Raw ARM64 indexed at `0xffffffc010080000`: 17,232 rows, 0 empty hashes; ramdisk 580/580 (`out/p2_report.md`). |
-| AP production kernel/rootfs | Live read-only dump of production kernel indexed: 32,146 rows, 1 documented failure; rootfs `/init` (4,171 rows / 0 empty) and `/sbin/init_part` (1,226 / 0 empty) recovered and indexed (`out/p3_report.md`). |
+| AP production kernel/rootfs | Live read-only dump of production kernel indexed: 32,146 rows, 0 empty hashes (failure recovered in residual pass); rootfs `/init` (4,171 rows / 0 empty) and `/sbin/init_part` (1,226 / 0 empty) recovered and indexed (`out/p3_report.md`). |
 | AP `boot0/1`, `normal`, `tos`, AP `scp` encrypted | **External key/hardware blocker**: inner-layer encrypted (BLLK/BLFA/M7FW, KERN/KN/LRFS/DTB, TZOS/LATF, BLM0); no plaintext route found; hashes and attempted paths recorded in `out/p3_report.md`. |
-| `gnssmodem.bin`, `wcnmodem.bin` | Indexed (626 rows / 1 documented failure; 3,823 rows / 1 documented failure) in `out/p4_report.md`. |
-| `ss_dsp0/1.fw`, `djita.ta`, `teeta.ta` | **External key blocker**: N3-generation TBIE key required; 7/7 tested keys failed `plain_cksum` (`out/p4/blockers.tsv`). |
+| `gnssmodem.bin`, `wcnmodem.bin` | Indexed (626 rows and 3,823 rows, 0 empty hashes after residual recovery) in `out/p4_report.md` and `out/p_residual_failures_report.md`. |
+| `ss_dsp0/1.fw`, `djita.ta`, `teeta.ta` | **External key/hardware blocker**: N3-generation TBIE key required; 624 candidate tests (156 keys × 4 targets) failed `plain_cksum`; no keyrepo image exists; live fw_util TA verified only signed-only `.fw.sig` containers and returned `0xffff000a`/zeroed output for encrypted targets (`out/p4/blockers.tsv`, `out/tbie_keysearch_report.md`, `out/live_tbie_report.md`). |
 | 30 encrypted Sparrow2 variant containers | All 7 N3 variants recovered as volatile-LK plaintext (48 chunks, 48/48 verified sizes/hashes, `out/p5_report.md`); no flash/NVM/OTP writes; radio restored to stock `2ca3:1020`. |
-| Sparrow2 N3 AP/CP/CP2/L1C/L1C2/SCP/LK | 42 ARM images indexed (35 unique payloads + 7 alias copies + N3 LK), 41,556 unique-payload rows, 1 documented empty hash; N3 LK independently indexed at `0x61100000` (415 rows) (`out/p5_report.md`, `out/p5_qa.json`). |
+| Sparrow2 N3 AP/CP/CP2/L1C/L1C2/SCP/LK | 42 ARM images indexed (35 unique payloads + 7 alias copies + N3 LK), 41,556 unique-payload rows, 0 empty hashes (wa530 CP2 recovered in residual pass); N3 LK independently indexed at `0x61100000` (415 rows). `plain_cksum` verified for 22/35 containers (29/48 chunks); 13/35 containers (19/48 chunks: all SCP 7/7 + CP2 in 6 multi-chunk CP) are post-staging RAM images with demonstrated runtime modifications (`out/p5_report.md`, `out/p5_qa.json`, `out/p5_checksum_deep_report.md`). |
 | Sparrow2 BootROM/mask-ROM | **External hardware blocker** (SWD/JTAG needed): `2ca3:0040` download-only, read commands unresponsive; not claimed as covered (`out/p5_report.md` P5d, `findings/sdr/sparrow2-maskrom-and-bootrom.md`). |
-| CEVA-X N3 + variant DSPs | All 7 variants decoded/classified with E420Z SDK: 1,037,600 cells, 940,025 decoded, 492,546 recognized, 447,479 unknown (354,271 code / 93,208 data); QA pass generic + 31/33 key checks with 2 shared decoder-desync checks; TRACE32 blocked by login/licence (`out/p6_report.md`, `out/p6_variants_qa.json`). |
+| CEVA-X N3 + variant DSPs | All 7 variants re-analyzed as typed 32-byte record containers: 592,688 true type-1 code cells, 495,052 entries, 142,441 recognized entries (240,077 cells), 352,611 unknown `.cells` (59.50 %); external code record at `0x73340000` (`0x520`) found, vector checks 0 failures, type-2 data has 0 code signatures; extended decoder recovers +296 entries (142,737 recognized / 352,019 unknown cells); TRACE32 blocked (`out/p6_deep_report.md`, `out/p6_retry/`). Raw P6 totals are superseded. |
 | SDRH / non-ELF / data | Manifest 1,444 rows + 10 live rootfs rows = 1,454; 1,612/1,612 paths covered, 603 unique ELF, 840 non-ELF, 36 SDRH files / 134 sections parsed (`out/p0_report.md`, `out/p7_report.md`). |
 | Frida / dynamic | Explicitly out of scope for static closure; zero N3 Frida traces/scripts (`out/p8_report.md`). |
 | Docs/index/QA | New tag + QA logs (`out/p9_report.md`, `out/p9_summary.json`, `out/p9_allowed_failures.tsv`); docs updated; no vendor binaries/keys/decrypted firmware in git. |
 
 **Hash-format note:** canonical AP baseline rows were rehashed from `decomp.c` to the
 same 64-hex SHA-256 normalized-body convention used by the new Ghidra exports; the
-P1 legacy/nested projects were also re-exported with that convention. The 15 empty-hash
-rows in the merged tag are all listed in `out/p9_allowed_failures.tsv` with fallback notes.
+P1 legacy/nested projects were also re-exported with that convention. The 1 empty-hash
+row in the merged tag is the non-code `.rodata` false positive in `usr/bin/busybox`,
+listed in `out/p9_allowed_failures.tsv` with its evidence note.
 
 ---
 

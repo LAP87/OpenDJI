@@ -169,29 +169,38 @@ See [`n3-live-verification.md`](n3-live-verification.md) for how much of the liv
 this decoder resolves today (it deliberately prints `.cells` for unknown encodings and
 data-table regions).
 
-## 8. N3 CEVA-X DSP coverage and tooling status (2026-12-17)
+## 8. N3 CEVA-X DSP coverage and tooling status (2026-12-17, corrected)
 
 All seven N3 Sparrow2 radio DSP images (`root`, `wa020`, `wa520`, `wa521`, `wa530`,
 `za530_lite`, `za530_pro`) were extracted to plaintext with volatile live LK staging
 (and the archived live `za530_lite` dump), verified against their container
-`plain_cksum` and BLLK chunk size, and fully classified with the E420Z SDK
-disassembler/decoder (base 0 confirmed from the reset/vector stubs in every variant):
+`plain_cksum` and BLLK chunk size, and analyzed with the E420Z SDK. The post-closeout
+deep dive corrected the container model: each `dsp_BLLK` plaintext is a **typed record
+container** (32-byte headers `{type,size,load_addr,zeros}`; type 1 = code, type 2 = data,
+type 0 = terminator), not flat program memory. Earlier raw-container totals (1,037,600
+cells / 447,479 unknown) are superseded because they included record headers and type-2
+data cells.
 
-| Area | Result |
-|---|---|
-| Total cells (7 variants) | 1,037,600 |
-| Decoded entries | 940,025 |
-| Recognized entries | 492,546 (code + known data) |
-| Unknown `.cells` | 447,479: 354,271 (79.17 %) in code lines, 93,208 (20.83 %) in data/padding |
-| NOP / raw zero | 37,403 / 358,525 |
-| Calls / branches+loops / returns | 13,495 / 12,104 / 2,207 |
-| Per-variant QA | all pass generic QA/mask checks and 31/33 key checks; the two shared failures are linear-decoder desync landing checks (`0x64A4`/`0x68CA`), not stub or target errors |
+| Area | Corrected result (true type-1 code payloads) |
+|---|---:|
+| Code cells (7 variants) | 592,688 |
+| Decoded code entries | 495,052 |
+| Recognized entries / cells | 142,441 / 240,077 |
+| Unknown `.cells` entries/cells | 352,611 (59.50 % of code cells) |
+| NOP / raw zero cells | 37,403 / 21,440 |
+| External code record | identical type-1 record at `0x73340000`, size `0x520` (656 cells; 282 recognized / 169 unknown per variant) |
+| Extended decoder | +296 entries / -592 unknown cells (91 generalized `SC.out{dw,cpm}`, 205 exact-fixed parallel-bit variants) -> 142,737 recognized entries / 352,019 unknown cells |
+| Type-2 data | 0 strong code signatures; 2 chance control decodes in repeated data tables |
+| Vector/key checks | 0 failures (true vector stubs at PMEM `0x0..0x2C0`; earlier `0x64A4`/`0x68CA` failures were raw-offset artifacts) |
+| Boundary consistency | 13 mid-entry target refs out of 3,709 control targets; 182 out-of-image refs flagged unresolved |
 
-Variant artifacts: `listings/cevax/<variant>/` (listing, stats, line mask, calls,
-functions, callgraph, CFG, key entries, unknown cells), aggregate
-`out/p6_variants_summary.tsv` / `out/p6_variants_qa.json`, report `out/p6_report.md`.
+Variant artifacts: corrected listings `listings/cevax_retry/<variant>/dsp_bllk_main_base0.lst`,
+`dsp_bllk_ext_base0x73340000.lst` (+ `_extended.lst`), aggregate
+`out/p6_retry/p6_retry_summary.tsv` / `out/p6_retry/p6_retry_qa.json`, report
+`out/p6_deep_report.md`; original raw-container artifacts remain in
+`listings/cevax/<variant>/` and `out/p6_report.md` for provenance.
 Notable relations: `za530_pro` differs from `za530_lite` by 1 byte at `0x2DD9C`;
-`wa520` vs `wa521` differs by 1 byte at `0x2C17C`.
+`wa520` vs `wa521` by 1 byte at `0x2C17C`.
 
 Tooling conclusion: the E420Z SDK (`references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm`)
 is the primary free path; `python3 tests/test_sdk.py` passes (`simulated 10 examples /
