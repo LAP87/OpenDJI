@@ -127,16 +127,21 @@ Frequency, standard and received strength were not measured.
   `fb_mem_alloc_with_info` and pushes with `odji_display_hook_push_direct` to
   `odji_display_hook_get_plane()` = plane 5, `own=1`, `rc=0`, 124–174 frames) —
   it removes the shared-buffer fight, but the `dji_glasses` process exits
-  ~40–50 s later with `DjiGuiMwHandleMsg error!`. The default `pre_push` +
-  `repush` path stays alive (385+ frames / 60 s), so the own-frame path stays
-  off until the app-exit issue is understood.
+  ~40–50 s later with `DjiGuiMwHandleMsg error!`. Follow-ups: single-buffer
+  reuse (no flip) still exits at ~99–107 frames; on-demand `fb_mem_init` (alloc
+  fails without it) still exits; GRAP1 (plane 6) acquire returns rc=-1001
+  (plane 255), so no free upper plane. The default `pre_push` + `repush` path
+  stays alive (385+ frames / 60 s), so the own-frame path stays off (flag
+  removed on device) until the app-exit issue is understood.
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
   (`pigeon_amt_rx pin ffde` = −34). With the pin active SEARCH `pk` settled to
   a steady ~100–240 (no 2–11 / 4095 swings) for several seconds, but the CP
-  reset shortly after (unpin returned `PIN ok=0`, then USB gone) — the write to
-  the RX context is not safe yet; hook default remains pin-off.
+  reset shortly after (unpin returned `PIN ok=0`, then USB gone). A single-write
+  mode (`pin ffde once`, mb[4]=2) crashed the CP immediately (`PIN ok=0`, USB
+  gone) — writing the RX context gain fields from the hook is not safe; hook
+  default remains pin-off.
 - **CP MMU (short-descriptor, `TTBCR=0x20` → N=0, `TTBR0=0x113b8000`):**
   `CMD_MMU_INFO` (cmd 7 in the RTA7 hook, `pigeon_amt_rx mmu <va>`) reads the
   L1 descriptor. Mailbox `0x0F800000` section is `TEX=110, C=0, B=0` (Normal

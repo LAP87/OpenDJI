@@ -252,6 +252,16 @@ DEFINE_COPY_IQ8_7M_SHIFT(8)
 static u32 g_pin_gain_on = 0U;
 static u32 g_pin_gain_val = 0U;
 
+static u32 pin_gain_apply(u32 val) {
+    u32 f = 0U;
+    u32 ctx = safe_read32_asm(0x101D6A74U, &f);
+    if (ctx == 0U || (f & 0x80000000U)) return 0U;
+    u32 base = ctx + 0x20F1CU;
+    safe_write16_asm(base + 0x10U, val, &f);
+    safe_write16_asm(base + 0x12U, val, &f);
+    return f ? 0U : 1U;
+}
+
 static u32 pick_iq_shift_tier(const volatile u32 *s, u32 *peak_out) {
     u32 peak = 0U;
     for (u32 i = 0U; i < 16U; i++) {
@@ -456,8 +466,14 @@ void rta7_hook_body(void) {
         mb[2] = 0U;
     } else if (cmd == CMD_PIN_GAIN) {
         g_pin_gain_val = mb[3] & 0xFFFFU;
-        g_pin_gain_on = mb[4] ? 1U : 0U;
-        mb[13] = g_pin_gain_on;
+        u32 mode = mb[4];
+        if (mode == 2U) {
+            g_pin_gain_on = 0U;
+            mb[13] = pin_gain_apply(g_pin_gain_val);
+        } else {
+            g_pin_gain_on = mode ? 1U : 0U;
+            mb[13] = g_pin_gain_on;
+        }
         mb[14] = g_pin_gain_val;
         mb[2] = 0U;
     } else if (cmd == CMD_SET_NF) {
@@ -485,13 +501,7 @@ void rta7_hook_body(void) {
     }
 
     if (g_pin_gain_on) {
-        u32 f = 0U;
-        u32 ctx = safe_read32_asm(0x101d6a74U, &f);
-        if (ctx != 0U && !(f & 0x80000000U)) {
-            u32 base = ctx + 0x20F1CU;
-            safe_write16_asm(base + 0x10U, g_pin_gain_val, &f);
-            safe_write16_asm(base + 0x12U, g_pin_gain_val, &f);
-        }
+        pin_gain_apply(g_pin_gain_val);
     }
 
     dcache_clean_inv_line(MB_BASE);

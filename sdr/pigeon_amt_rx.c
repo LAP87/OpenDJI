@@ -492,7 +492,9 @@ int c_main(int argc, char **argv) {
             out_str("bad gain_hex\n");
             return 1;
         }
-        return pin_gain(g, 1U);
+        u32 mode = 1U;
+        if (argc >= 4 && xstreq(argv[3], "once")) mode = 2U;
+        return pin_gain(g, mode);
     }
     if (argc >= 2 && xstreq(argv[1], "unpin")) {
         return pin_gain(0U, 0U);

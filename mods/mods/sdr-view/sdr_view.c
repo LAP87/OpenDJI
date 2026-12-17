@@ -227,6 +227,9 @@ static struct { uint8_t raw[0x100]; } g_own_fb[2];
 static uint32_t *g_own_va[2];
 static int g_own_flip;
 static int g_own_ready;
+static int g_own_plane = -1;
+typedef int (*sv_aquire_plane_fn)(void *inst, int type, int *plane_id);
+typedef void *(*sv_dh_get_handle_fn)(void);
 
 /* Opt-in own-frame push (flag /data/local/tmp/odji/g2-ownframe): allocates two
  * private 1920x1080 ARGB frames and pushes them directly to the stock plane so
@@ -251,12 +254,21 @@ static int sv_own_alloc(void)
         sv_log("own alloc: fb_mem_alloc_with_info missing");
         return -1;
     }
-    if (p_init) p_init();
     uint32_t fmt = p_fmt ? p_fmt("DUSS_PIXFMT_ARGB8_I32") : 20014u;
     if (fmt == 0u) fmt = 20014u;
     memset(g_own_fb, 0, sizeof g_own_fb);
+    /* Do not call fb_mem_init() unconditionally: the stock UI already
+     * initialised fb_ion at startup and re-initing it made dji_glasses exit
+     * ~40-50 s later ("DjiGuiMwHandleMsg error!").  Only init on demand. */
     g_own_va[0] = (uint32_t *)p_alloc(0, SV_FRAME_W, SV_FRAME_H, fmt, 1, 1, 0u, &g_own_fb[0]);
     g_own_va[1] = (uint32_t *)p_alloc(0, SV_FRAME_W, SV_FRAME_H, fmt, 1, 1, 0u, &g_own_fb[1]);
+    if ((!g_own_va[0] || !g_own_va[1]) && p_init) {
+        sv_log("own alloc retry after fb_mem_init");
+        p_init();
+        memset(g_own_fb, 0, sizeof g_own_fb);
+        g_own_va[0] = (uint32_t *)p_alloc(0, SV_FRAME_W, SV_FRAME_H, fmt, 1, 1, 0u, &g_own_fb[0]);
+        g_own_va[1] = (uint32_t *)p_alloc(0, SV_FRAME_W, SV_FRAME_H, fmt, 1, 1, 0u, &g_own_fb[1]);
+    }
     if (!g_own_va[0] || !g_own_va[1]) {
         sv_log("own alloc failed va0=%p va1=%p", (void *)g_own_va[0], (void *)g_own_va[1]);
         return -1;
@@ -264,6 +276,20 @@ static int sv_own_alloc(void)
     g_own_ready = 1;
     sv_log("own frame alloc ok fmt=%u va0=%p va1=%p", fmt,
            (void *)g_own_va[0], (void *)g_own_va[1]);
+    /* Prefer a free top plane (GRAP1 = 6) so the stock EW UI keeps owning
+     * GRAP0 (5): pushing foreign frames onto GRAP0 made dji_glasses exit after
+     * ~100-170 pushes (DjiGuiMwHandleMsg error). */
+    void *lib_hal = dlopen("libduml_hal.so", RTLD_LAZY | RTLD_GLOBAL);
+    sv_aquire_plane_fn p_aq = (sv_aquire_plane_fn)dlsym(RTLD_DEFAULT, "duss_hal_display_aquire_plane");
+    if (!p_aq && lib_hal) p_aq = (sv_aquire_plane_fn)dlsym(lib_hal, "duss_hal_display_aquire_plane");
+    sv_dh_get_handle_fn p_gh = (sv_dh_get_handle_fn)dlsym(RTLD_DEFAULT, "odji_display_hook_get_handle");
+    void *inst = p_gh ? p_gh() : NULL;
+    if (p_aq && inst) {
+        int pl = 6;
+        int arc = p_aq(inst, 6, &pl);
+        sv_log("aquire GRAP1 rc=%d plane=%d", arc, pl);
+        if (arc == 0 && pl == 6) g_own_plane = 6;
+    }
     return 0;
 }
 
@@ -483,20 +509,21 @@ static void *sv_worker_main(void *arg)
                     pthread_mutex_unlock(&g_px_mtx);
                     int rc = -1;
                     int plane = g_get_plane ? g_get_plane() : -1;
-                    if (plane >= 0 && g_push_direct && sv_own_ok() && sv_own_alloc() == 0) {
-                        uint32_t *dst = g_own_va[g_own_flip];
+                    int own_used = 0;
+                    if (plane >= 0 && g_push_direct && sv_own_ok() && sv_own_alloc() == 0 && g_own_plane >= 0) {
+                        uint32_t *dst = g_own_va[0];
                         sv_scale_3x_argb(dst, g_latest_px);
-                        rc = g_push_direct(plane, &g_own_fb[g_own_flip]);
-                        if (rc == 0) g_own_flip ^= 1;
+                        rc = g_push_direct(g_own_plane, &g_own_fb[0]);
+                        own_used = (rc == 0);
                     }
                     if (rc != 0) {
                         /* fallback: scale into the stock dmabufs + repush */
                         rc = g_repush_with_pre();
                     }
                     if (rc == 0 && !held && g_set_hold_ui) {
-                        g_set_hold_ui(1);
-                        held = 1;
-                        sv_log("g2_full ui_held=1 own=%d plane=%d", g_own_ready, plane);
+                        g_set_hold_ui(own_used ? 0 : 1);
+                        if (!own_used) { held = 1; }
+                        sv_log("g2_full ui_held=%d own=%d plane=%d", own_used ? 0 : 1, g_own_ready, own_used ? g_own_plane : plane);
                     }
                 } else {
                     for (int i = 0; i < g_nsurf; i++) {
