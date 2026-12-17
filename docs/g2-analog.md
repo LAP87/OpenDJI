@@ -212,7 +212,7 @@ Frequency, standard and received strength were not measured.
   `0x1080efa4`. That region is outside `cp_RTOS.bin` (loaded at `0x10020000`,
   3.6 MB) and a `cap 0x1080EE00` dump shows mostly zeros with a descriptor-like
   `{0, 0x1080efa4, 0x0004006f, 0x0004001b}` at `0x1080efa4` — the SDR command
-  sub-dispatch (set/id) handler for `0x2e` was not located.
+  sub-dispatch was later located at `0x101a0978` (see below).
 - **CP msg-descriptor region (cap dump `0x10800000`):** the handler-table
   entries at `0x1080xxxx` are 16-byte descriptors `{0, self_ptr, u32 a, u32 b}`,
   e.g. `0x108007c4` → `{0, self, 0x00040001, 0x00040001}` (a.lo = index 1),
@@ -228,8 +228,8 @@ Frequency, standard and received strength were not measured.
   `+0x1c=ctx` (`0x110563b8` for HLC), `+0x24=u32` (0x2e for HLC, 0xe7 for
   Diag_recv), `+0x28=name ptr`, `+0x38=inline name` (`"HLC"`, `"Sys_monitor"`,
   `"Diag_recv"`). `0x101949a0` dispatches on `[msg+0x10]` with a jump table
-  for ids `0x502..0x533` (not the `0xFEEDFACE` set/id — the SDR sub-id map is
-  still elsewhere).
+  for ids `0x502..0x533`; id `0x2005` is decoded arithmetically and routed to
+  `0x1019507c` → SDR sub-dispatcher `0x101a0978` (see below).
 - **hdvt uses `/dev/dmi_msg_remote_cmd`, not `amt_cmd`:** runtime fd inspection
   on Pigeon (SELinux permissive in the volatile boot) shows `dji_hdvt_gnd`
   (pid 229) holds `/dev/dmi_msg_remote_cmd` (fd 33) plus `/dev/dmi_data_hs`,
