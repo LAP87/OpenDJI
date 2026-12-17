@@ -1,7 +1,17 @@
 # OpenDJI agent guide
 
-Check the current branch and working tree before editing. Preserve concurrent
-work and coordinate before switching branches or rebasing a shared checkout.
+## Branches and worktrees
+
+- Give each active development thread its own branch and Git worktree.
+  Name branches by task and topic. Use `feat/`, `fix/`, `research/`, `docs/`,
+  `perf/`, `test/`, `cleanup/`, `backup/` or `integration/`. Omit agent names.
+- Check `git worktree list` and `git branch --all` before creating a checkout.
+  Use `git worktree add -b <branch> <path> <base>` with the agreed base.
+  Reuse your assigned worktree. Preserve concurrent changes and never force
+  a branch into another checkout.
+- Verify the repository root, branch and `git status` before editing. Work
+  only in your assigned checkout. Coordinate shared files and hardware
+  access separately.
 
 ## 1. Scope
 
