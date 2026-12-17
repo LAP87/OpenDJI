@@ -6,7 +6,7 @@ reachable without it?
 
 **Status:** analysis. Every hardware fact below is from our own RE
 (`sparrow2-architecture.md`, `sparrow2-container-encryption.md`,
-`sparrow2-maskrom-analysis/`, `analog-receive-cycle.md`, `analog-cpu-re.md`) plus the
+`../reversing/raw/g3-maskrom/`, `analog-receive-cycle.md`, `analog-cpu-re.md`) plus the
 measurements in `analog-intake-chroma-snr.md` §11–§16. Nothing here has been run as a
 persistent image.
 

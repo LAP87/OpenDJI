@@ -9,7 +9,7 @@
 | Can the saved N3 kit be read? | Yes. Two host checks matched all 26 file sizes and SHA-256 values, 7,826,550,784 bytes in total. | Both checks used the same saved set and manifest. They do not prove source authenticity, current device state or successful boot. |
 | Has a partition write been read back on the bench? | Earlier project record `33d27a2` reports a rehearsal and two inactive images verified on N3 0900. | No internal storage writes were performed in the current review. |
 | Has an N3 with a failed application-processor boot returned to normal operation after recovery? | No complete case was identified in the project records reviewed. | A successful radio-subsystem recovery, successful hash comparison or recovered USB connection alone cannot establish this. |
-| Has privileged ADB returned after a physical power cycle? | Previous [case 2](../findings/root-and-security/rescue-matrix.md) reports a successful N3 bench observation. The earlier N3 notes identify build 29024 for firmware 01.00.0900. | No new boot or privilege changes in this review. Consecutive-cycle reliability, independent devices and later firmware remain unverified. |
+| Has privileged ADB returned after a physical power cycle? | Previous [case 2](rescue-matrix.md) reports a successful N3 bench observation. The earlier N3 notes identify build 29024 for firmware 01.00.0900. | No new boot or privilege changes in this review. Consecutive-cycle reliability, independent devices and later firmware remain unverified. |
 | Can a desktop write ordinary files to the card through the N3? | Yes, on one USB-exported exFAT volume. JSON and a data file survived unmount and remount. | This addresses host file I/O. It does not show whether an on-device app can open the same files or whether custom firmware is supported. |
 
 ## Saved kit
@@ -22,7 +22,7 @@ The kit was created with tool 2.0 on a ZV300, build 29024. The checks were an in
 | Recovery | 21 | All non-data targets |
 | All | 26 | Recovery set plus five single-read data snapshots in this kit |
 
-A live data snapshot may span multiple moments. Matching its saved hash does not establish a consistent filesystem state. A legacy manifest cannot establish whether a previous refresh was interrupted. The [backup guide](../tools/safe-restore/README.md) defines status and coverage for new runs.
+A live data snapshot may span multiple moments. Matching its saved hash does not establish a consistent filesystem state. A legacy manifest cannot establish whether a previous refresh was interrupted. The [backup guide](../../tools/safe-restore/README.md) defines status and coverage for new runs.
 
 ## Media experiment
 

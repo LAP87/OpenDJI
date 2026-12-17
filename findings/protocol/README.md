@@ -1,6 +1,6 @@
 # Protocols and USB
 
-[All findings](../README.md) · [Controller USB notes](../../docs/rc-and-motion-usb.md)
+[All findings](../README.md) · [Controller USB notes](../../docs/guides/rc-and-motion-usb.md)
 
 ## DUML and DUSS
 

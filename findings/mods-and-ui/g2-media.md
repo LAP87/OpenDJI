@@ -56,7 +56,7 @@ This differs from an omitted property, whose value remains unknown.
 
 ## Comparison with N3
 
-Compared with the [N3 build 29024 reference](n3-on-device-storage.md), one
+Compared with the [N3 build 29024 reference](../firmware/n3-on-device-storage.md), one
 of the five files is byte-identical. The other four have the following
 parsed differences. Units for reserved and pool size remain unspecified.
 

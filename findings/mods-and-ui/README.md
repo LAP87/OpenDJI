@@ -16,3 +16,5 @@ lifecycle, use the framework report.
 - [Analog video and the UI bridge](../sdr/analog-fm-cvbs-and-ui.md)
 - [Display and CPU observations](../firmware/analog-cpu-re.md)
 - [Comparison notes](ecosystem-comparison.md) and [analog design survey](analog-ecosystem-and-borrowables.md)
+
+[Media and playback](g2-media.md) includes the G2 recording evidence.

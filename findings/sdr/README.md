@@ -1,6 +1,6 @@
 # Receiver research
 
-[All findings](../README.md) · [Receiver software](../../sdr/README.md) · [G2 bench guide](../../docs/g2-analog.md)
+[All findings](../README.md) · [Receiver software](../../sdr/README.md) · [G2 bench guide](../../docs/guides/g2-analog.md)
 
 Start with [Pigeon](pigeon-zv900-architecture.md) for Goggles 2 or
 [Sparrow2](sparrow2-architecture.md) for N3 and Goggles 3.
@@ -89,10 +89,12 @@ Start with [M7 throughput](m7-usb-throughput.md), then compare the host and devi
 | [`sdr/sparrow2-g3-1600-variants-and-selinux.md`](sparrow2-g3-1600-variants-and-selinux.md) | G3 `01.00.16.00` (`38460`) `za530_pro`/`wm1695` MD5s, verified `wm1695` AP+L1C symbols & Band 4 live tests, stock `plat_sepolicy.cil`/`vendor_sepolicy.cil` path matrix (`su:s0` vs `adbd` vs `dji_services`) | ✅ |
 | [`sdr/sparrow2-maskrom-and-bootrom.md`](sparrow2-maskrom-and-bootrom.md) | Mask-ROM reachability on `zv902`/`zv300`: `keymgr_get_rom*` proven to be efuse/OTP (`0x48043004/08/18`) + hardware AES, `0x00200000`/`0x08000000` shown to be a bitmask-table artifact, BootROM `2ca3:0040` download-only, live hard-fault matrix, AP DRAM (`00000000-3b9fffff`, 954 MiB) readable via `/dev/mem` | ✅ static + live |
 
-The [original analysis bundle](sparrow2-maskrom-analysis/README.md) accompanies the mask-ROM report.
+The [original analysis bundle](../reversing/raw/g3-maskrom/README.md) accompanies the mask-ROM report.
 
 
 ## Related investigations
 
 - [Earlier receiver choices](rejected-external-routes.md) and [transmit research](tx-path.md)
 - [Sparrow2 and Pigeon comparison](sparrow2-dsp-vs-pigeon-ceva.md) and [later DSP verification](../dsp/n3-live-verification.md)
+
+[ELRS research](elrs-tx-research.md) records the separate transmitter investigation.

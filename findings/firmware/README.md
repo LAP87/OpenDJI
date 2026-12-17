@@ -6,9 +6,9 @@
 
 | Goggles | Start here | Related evidence |
 |---|---|---|
-| G2 | [ZV900 matrix](zv900-firmware-matrix.md) | [Media and playback](../../docs/g2-media.md) |
-| G3 | [Build requirements](../../docs/g3-build-support-requirements.md) | [Build variants](../sdr/sparrow2-g3-1600-variants-and-selinux.md) |
-| N3 | [ZV300 matrix](zv300-firmware-matrix.md) | [Storage and recording](../../docs/n3-on-device-storage.md) · [Recovery evidence](../../docs/n3-recovery-evidence.md) |
+| G2 | [ZV900 matrix](zv900-firmware-matrix.md) | [Media and playback](../mods-and-ui/g2-media.md) |
+| G3 | [Build requirements](g3-build-support-requirements.md) | [Build variants](../sdr/sparrow2-g3-1600-variants-and-selinux.md) |
+| N3 | [ZV300 matrix](zv300-firmware-matrix.md) | [Storage and recording](n3-on-device-storage.md) · [Recovery evidence](../root-and-security/n3-recovery-evidence.md) |
 
 ## Catalog and analysis notes
 

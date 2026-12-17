@@ -1,7 +1,7 @@
 # ODJI applications
 
 User-facing applications that consume the **ODJI sensor API** described in
-[`../docs/odji-sensor-api.md`](../docs/odji-sensor-api.md).
+[`../docs/reference/odji-sensor-api.md`](../docs/reference/odji-sensor-api.md).
 
 The rule is simple: applications never open `usb0bulk10`, touch the Sparrow2
 hook, or drive RXDFE/DMA directly.  The daemon owns the hardware and publishes

@@ -16,7 +16,7 @@ What it does, in increasing depth:
 
 Needs pyusb:  python3 -m venv ~/venvs/dji-rc && ~/venvs/dji-rc/bin/pip install pyusb
 
-Notes from public reverse-engineering (see docs/rc-and-motion-usb.md):
+Notes from public reverse-engineering (see docs/guides/rc-and-motion-usb.md):
   * RC 2 (rc331, QCS5430) enumerates as 2ca3:1021 with IF0 vendor bulk
     (subclass 0x43) carrying DUML, IF1 MTP, IF2 ADB that stays offline.
   * RM-series smart controllers enumerate as 2ca3:1023 and also carry DUML on

@@ -51,7 +51,7 @@ create a directory in place of a missing volume.
 
 The archive declares `dji_glasses`, `dji_media_server`, `dji_media_player`
 and `vold` in their corresponding `etc/init/*.rc` files. The UI and media
-server are also linked by the project's [background playback observations](../findings/firmware/analog-cpu-re.md#L186-L192).
+server are also linked by the project's [background playback observations](analog-cpu-re.md#L186-L192).
 The player and volume manager declarations alone establish no active call chain.
 
 All 11 entries in `dji_media_service.json` lines 3–38 are accounted for below.
@@ -77,8 +77,8 @@ The configuration does not identify a supported third-party recording API.
 
 ### OpenDJI commands, storage and acknowledgements
 
-Reviewed [analog_menu.c](../mods/mods/analog-menu/analog_menu.c) and
-[s2_sdr_daemon.c](../sdr/s2_sdr_daemon.c) against base `cf924f2`. OpenDJI uses
+Reviewed [analog_menu.c](../../mods/mods/analog-menu/analog_menu.c) and
+[s2_sdr_daemon.c](../../sdr/s2_sdr_daemon.c) against base `cf924f2`. OpenDJI uses
 `/data/local/tmp/odji` by default. These are OpenDJI file contracts. They
 are distinct from DJI's media configuration.
 
@@ -172,4 +172,4 @@ python3 -IB tools/media/compare_media_settings.py /path/to/0900/etc /path/to/100
 sh mods/mods/analog-menu/test_host.sh
 ```
 
-See also [recovery and backup evidence](n3-recovery-evidence.md).
+See also [recovery and backup evidence](../root-and-security/n3-recovery-evidence.md).

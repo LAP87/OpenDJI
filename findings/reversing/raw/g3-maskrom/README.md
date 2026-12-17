@@ -1,6 +1,6 @@
 # Sparrow2 mask-ROM analysis — raw Ghidra output
 
-Source material behind [`../sparrow2-maskrom-and-bootrom.md`](../sparrow2-maskrom-and-bootrom.md).
+Source material behind [Sparrow2 report](../../../sdr/sparrow2-maskrom-and-bootrom.md).
 
 - [`FINDINGS.md`](FINDINGS.md) — the analysis write-up as produced
 - `findings.txt` — every string/literal reference with the surrounding decompiled C

@@ -1,6 +1,6 @@
 # Boot and recovery research
 
-[All findings](../README.md) · [N3 recovery evidence](../../docs/n3-recovery-evidence.md) · [Recovery tools](../../tools/safe-restore/README.md)
+[All findings](../README.md) · [N3 recovery evidence](n3-recovery-evidence.md) · [Recovery tools](../../tools/safe-restore/README.md)
 
 ## Recovery and startup
 
@@ -38,3 +38,5 @@ For Goggles 2, see the [ZV900 observations](zv900-goggles2-recon.md).
 |---|---|---|
 | [`root-and-security/n3-next-rw-goals.md`](n3-next-rw-goals.md) | Next RW goals (plan): OTA survival (`sys_perf` byte-identical 0900/1000, `/data`+`/blackbox` survive, `19/31` closes) and `/vendor`/UI mods (no N3 vendor persistence; `mod_sounds` first test, `display-hook` hazard) | ⚠️ plan |
 | [`root-and-security/o4-airunit-attack-plan.md`](o4-airunit-attack-plan.md) | Air-side plan for O4 Air Unit / Pro (`za530`/`za5305`): same `dji_blackbox` `19/31` RCE at dst `0x1D`, identical USB DUML pipe (`2ca3:0020` MI4 `0x04/0x85`), goggles-route fallback (`ve_air 0x82/0x86`, `s_to_p_air 0xf2`), `UFIE`/PRAK limits, first-session steps and payload list | ⚠️ plan |
+
+[N3 removable storage observations](n3-recovery-evidence.md) cover the recovery media.
