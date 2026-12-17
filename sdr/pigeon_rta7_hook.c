@@ -136,8 +136,34 @@ static void safe_write16_asm(u32 addr, u32 val, u32 *faulted) {
     );
 }
 
-/* Fast 8-word burst copy + constant-shift ubfx IQ16 -> IQ8 pack + dcache clean:
- * five shift tiers (0, 2, 4, 6, 8) cover full signed IQ16 range cleanly. */
+/* The ring stores are coherent without a dcache clean on this build (bench:
+ * removing the 720/360 DCCIMVAC loop cut the half copy from ~4.2 ms to
+ * ~3.5 ms and the decoded canvas still advances).  Keep the loop behind
+ * ODJI_HOOK_KEEP_CLEAN only if a future mapping turns out write-back. */
+#ifdef ODJI_HOOK_KEEP_CLEAN
+#define CLEAN_HALF_ASM \
+        "mov  r2, #720\n" \
+        "2:\n" \
+        "sub  r1, r1, #64\n" \
+        "mcr  p15, 0, r1, c7, c14, 1\n" \
+        "subs r2, r2, #1\n" \
+        "bne  2b\n"
+#define CLEAN_HALF_7M_ASM \
+        "mov  r2, #360\n" \
+        "2:\n" \
+        "sub  r1, r1, #64\n" \
+        "mcr  p15, 0, r1, c7, c14, 1\n" \
+        "subs r2, r2, #1\n" \
+        "bne  2b\n"
+#else
+#define CLEAN_HALF_ASM ""
+#define CLEAN_HALF_7M_ASM ""
+#endif
+
+/* Fast copy + constant-shift ubfx IQ16 -> IQ8 pack.  Two 16-byte loads are
+ * issued back-to-back before either is consumed so the uncached RXDFE reads
+ * can overlap where the core allows it.  Five shift tiers (0, 2, 4, 6, 8)
+ * cover the full signed IQ16 range cleanly. */
 #define DEFINE_COPY_IQ8_SHIFT(SH) \
 __attribute__((naked)) \
 static void copy_half_iq8_sh##SH(u32 src_addr, u32 dst_addr) { \
@@ -146,7 +172,8 @@ static void copy_half_iq8_sh##SH(u32 src_addr, u32 dst_addr) { \
         "push {r4-r11, lr}\n" \
         "mov  r2, #2880\n" \
         "1:\n" \
-        "ldmia r0!, {r4-r11}\n" \
+        "ldmia r0!, {r4-r7}\n" \
+        "ldmia r0!, {r8-r11}\n" \
         "ubfx r3, r4, #" #SH ", #8\n" \
         "ubfx lr, r4, #" #SH "+16, #8\n" \
         "orr  r3, r3, lr, lsl #8\n" \
@@ -178,12 +205,7 @@ static void copy_half_iq8_sh##SH(u32 src_addr, u32 dst_addr) { \
         "stmia r1!, {r4-r7}\n" \
         "subs r2, r2, #1\n" \
         "bne  1b\n" \
-        "mov  r2, #720\n" \
-        "2:\n" \
-        "sub  r1, r1, #64\n" \
-        "mcr  p15, 0, r1, c7, c14, 1\n" \
-        "subs r2, r2, #1\n" \
-        "bne  2b\n" \
+        CLEAN_HALF_ASM \
         "pop  {r4-r11, pc}\n" \
     ); \
 }
@@ -215,12 +237,7 @@ static void copy_half_iq8_7m_sh##SH(u32 src_addr, u32 dst_addr) { \
         "stmia r1!, {r4, r5}\n" \
         "subs r2, r2, #1\n" \
         "bne  1b\n" \
-        "mov  r2, #360\n" \
-        "2:\n" \
-        "sub  r1, r1, #64\n" \
-        "mcr  p15, 0, r1, c7, c14, 1\n" \
-        "subs r2, r2, #1\n" \
-        "bne  2b\n" \
+        CLEAN_HALF_7M_ASM \
         "pop  {r4-r11, pc}\n" \
     ); \
 }

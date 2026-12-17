@@ -43,6 +43,7 @@ typedef int            i32;
 #define SYS_poll        168
 #define SYS_mmap2       192
 #define SYS_exit_group  248
+#define SYS_clock_gettime 263
 
 #define O_RDWR      2
 #define O_CREAT     0100
@@ -369,7 +370,66 @@ static int cap_rxdfe(u32 src_addr, const char *out_path) {
     return 0;
 }
 
+/* Send CMD_STREAM against an arbitrary source and report the hook counters.
+ * With a static source the hook burns its 600000-spin wait four times, which
+ * calibrates the wait-loop iteration cost; with the live RXDFE source it
+ * reports the real copy+wait mix. */
+static int bench_stream(u32 src_addr, u32 n_halves) {
+    i32 fd = sc3(SYS_open, (i32)"/dev/mem", O_RDWR | O_SYNC, 0);
+    if (fd < 0) { out_str("open /dev/mem failed\n"); return -1; }
+    i32 map = sc6(SYS_mmap2, 0, (i32)CAP_MAP_SIZE, PROT_READ | PROT_WRITE,
+                  MAP_SHARED, fd, (i32)(MB_PHYS >> 12));
+    sc3(SYS_close, fd, 0, 0);
+    if (map < 0 && map > -4096) { out_str("mmap2 failed\n"); return -2; }
+    volatile u32 *mb = (volatile u32 *)(u32)map;
+    if (mb[1] != 0x50494732U) {
+        out_str("RTA7 hook magic missing\n");
+        sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
+        return -3;
+    }
+
+    struct timespec t0, t1;
+    sc3(SYS_clock_gettime, 1, (i32)&t0, 0);
+    mb[3] = src_addr & ~3U;
+    mb[4] = n_halves;
+    mb[2] = 4U; /* CMD_STREAM */
+    int ok = 0;
+    for (int i = 0; i < 60000; i++) {
+        struct timespec ts = {0, 500000}; /* 0.5 ms */
+        sc3(SYS_nanosleep, (i32)&ts, 0, 0);
+        if (mb[2] == 0U) { ok = 1; break; }
+    }
+    sc3(SYS_clock_gettime, 1, (i32)&t1, 0);
+    i32 ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+    out_str("BENCH ms="); out_dec(ms);
+    out_str(" done="); out_dec(ok);
+    out_str(" seq="); out_dec((i32)mb[5]);
+    out_str(" wait="); out_dec((i32)mb[6]);
+    out_str(" timeouts="); out_dec((i32)mb[7]);
+    out_str(" zw="); out_dec((i32)mb[12]);
+    out_str(" pk="); out_dec((i32)mb[11]);
+    out_str(" sh="); out_dec((i32)mb[10]);
+    out_str("\n");
+    if (!ok) mb[2] = 0U;
+    sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
+    return 0;
+}
+
 int c_main(int argc, char **argv) {
+    if (argc >= 2 && xstreq(argv[1], "bench")) {
+        u32 src = 0xFAD40000U;
+        u32 n = 8U;
+        if (argc >= 3 && parse_hex(argv[2], &src) != 0) {
+            out_str("bad src_hex\n");
+            return 1;
+        }
+        if (argc >= 4 && parse_int(argv[3], (i32 *)&n) != 0) {
+            out_str("bad n\n");
+            return 1;
+        }
+        return bench_stream(src, n);
+    }
+
     if (argc >= 2 && xstreq(argv[1], "cap")) {
         u32 src = 0xFAD40000U;
         const char *opath = 0;

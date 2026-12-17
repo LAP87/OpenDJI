@@ -53,6 +53,19 @@ Frequency, standard and received strength were not measured.
   (`rows=240`), while in AMT it only reaches `rows≈157` (below the daemon's
   `rows>=180` publish gate, so `fps=0`). Next step is either a faster hook copy
   or checking whether the RXDFE cadence is flow-controlled.
+- **Copy vs cadence (measured):** `pigeon_amt_rx bench <src> <n>` sends
+  `CMD_STREAM` and prints the hook's `wait`/`seq` counters. Against a static
+  source the hook burns its 600000-spin timeout: 1.8 M iterations in 1424 ms →
+  ~0.79 µs per poll iteration. Combined with the live `wait/seq≈2000` that
+  splits the 4.2 ms half cycle into **~1.57 ms polling wait + ~2.63 ms copy**
+  (the RXDFE fills a 1.5 ms half and holds while the hook copies it, so the
+  sample stream is contiguous but runs at ~36 % of real time).
+  Removing the 720-line `DCCIMVAC` clean loop cut the cycle to ~3.5 ms
+  (~6.6 MS/s) and the canvas still advances (ring stores are coherent without
+  it). A two-`ldmia` pipelined copy is built (`pigeon_rta7_hook.bin` 3428 B)
+  but its hardware measurement was cut short when the goggles dropped off USB.
+  Note: the 600000-spin timeout (~0.5 s/half, four times) can itself trip the
+  CP watchdog; shortening it is advisable.
 - **Display:** the `dji_glasses` restart in `g2_analog_start.sh` can lose the
   race against init's stock service (`init.svc.dji_glasses` must be `stopped`
   before the manual `LD_PRELOAD` launch, otherwise it exits `rc=1` with an
