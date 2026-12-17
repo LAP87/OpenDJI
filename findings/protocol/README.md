@@ -4,7 +4,7 @@
 
 ## DUML and DUSS
 
-For Goggles 3, see the [USB observations](g3-usb-duml-and-duss-shell.md)
+For Goggles 3, see the [USB observations](g3-mb-route-map.md#g3-usb-observations)
 and [message route map](g3-mb-route-map.md).
 
 | Document | Summary | Status |
@@ -14,7 +14,7 @@ and [message route map](g3-mb-route-map.md).
 
 ## Field hosts
 
-The [mobile host notes](../mobile-otg-aoa.md) cover the portable setup.
+The [mobile host notes](otg-host-and-field-control.md#mobile-field-hosts) cover the portable setup.
 The [field controller](../../tools/field/README.md) has its own usage guide.
 
 | Document | Summary | Status |

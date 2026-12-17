@@ -598,7 +598,7 @@ also does not help.
 ## 17. Gap-tolerant flywheel: first attempt, offline (2026-12-11)
 
 The [first attempt](../../archive/findings/test20-2026-12-11.md) indexed
-interleaved IQ incorrectly. Use [Corrected TEST20](dump-engine-decimation.md#corrected-test20)
+interleaved IQ incorrectly. Use [Corrected TEST20](rx-timing.md#corrected-test20)
 for the revised method and result. The subsequent G3 trials follow below.
 
 ### 17.1 No-skip intake enabled on `host16`, live-verified on G3 (2026-12-15)

@@ -27,7 +27,7 @@ Simultaneous reception on four independent N3 inputs remains unverified.
 
 ## Capture and timing
 
-For gaps between captures, start with the [corrected offline test](dump-engine-decimation.md#corrected-test20).
+For gaps between captures, start with the [corrected offline test](rx-timing.md#corrected-test20).
 Compare the [timing replay](rx-timing.md) with the [field alignment design](field-aligned-capture.md).
 The [transient tests](rx-transients.md) cover synchronization within a damaged picture.
 
@@ -39,7 +39,7 @@ The [transient tests](rx-transients.md) cover synchronization within a damaged p
 
 ## Antennas and gain
 
-Read the [gain measurements](fast-gain-in-radio.md) alongside the receive cycle.
+Read the [gain measurements](analog-receive-cycle.md#radio-gain-measurements) alongside the receive cycle.
 For clipped samples, see [antenna diversity](clip-diversity.md).
 
 | Document | Summary | Status |
@@ -69,7 +69,7 @@ Start with [M7 throughput](m7-usb-throughput.md), then compare the host and devi
 
 ## Radio architecture and telemetry
 
-[Radio service](sdrs-agent-surface.md) · [Research backlog](poc-backlog.md) · [Prior receiver designs](third-party-sdr.md)
+[Radio service](radio-control-and-telemetry.md#radio-service-observations) · [Research backlog](poc-backlog.md) · [Prior receiver designs](third-party-sdr.md)
 
 | Document | Summary | Status |
 |---|---|---|
@@ -94,7 +94,7 @@ The [original analysis bundle](../reversing/raw/g3-maskrom/README.md) accompanie
 
 ## Related investigations
 
-- [Earlier receiver choices](rejected-external-routes.md) and [transmit research](tx-path.md)
+- [Earlier receiver choices](third-party-sdr.md#earlier-receiver-choices) and [transmit research](tx-path.md)
 - [Sparrow2 and Pigeon comparison](sparrow2-dsp-vs-pigeon-ceva.md) and [later DSP verification](../dsp/n3-live-verification.md)
 
 [ELRS research](elrs-tx-research.md) records the separate transmitter investigation.
