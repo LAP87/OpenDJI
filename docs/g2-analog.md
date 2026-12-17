@@ -31,7 +31,7 @@ Frequency, standard and received strength were not measured.
 - **RTA7 `sh=8` + `7.68 MS/s` decimation + `0x0E8DDC` root cause:**
   Live `mb[11]=peak` / `mb[12]=zero_wait` telemetry showed `zw=0` at `15.36 MS/s`, `pk` swinging `2 → 581 → 29 → 182`, and `live_15m_sh8.png` alternating clean Betaflight OSD with static noise bands. Inspecting `cp.img` revealed `pigeon_patch_analog.py` pinned the 2.4 GHz search list (`0x0E8DC4..0x0E8DDA`) but missed the adjacent 12-entry **5.8 GHz search list (`0x0E8DDC..0x0E8DF4`)** and two 5.8 GHz channel tables (`0x0E8C24..0x0E8C3A`, `0x0E8CA4..0x0E8CD8`) plus trailing `cp_RTOS.bin` slots (`0x2BEDDC..0x2BEE70`). These extra slots are now exposed behind `--lock-all-tables` in `pigeon_patch_analog.py` / `g2_analog_start.sh` (and `7.68 MS/s` behind `--7m68`) for live bench verification.
 
-Still open: runtime CEVA `X164` frequency-change path without LK reload, and the stock `libOmxMdcSenderSink` liveview injection path ([`findings/mods-and-ui/g2-display-and-liveview.md`](../findings/mods-and-ui/g2-display-and-liveview.md)).
+Still open: runtime CEVA `X164` frequency-change path without LK reload, and the stock `libOmxMdcSenderSink` liveview injection path ([`findings/mods-and-ui/display-compositor-and-ui.md`](../findings/mods-and-ui/display-compositor-and-ui.md)).
 
 DJI's [Goggles 2 FAQ](https://www.dji.com/support/product/goggles-2) lists no
 stock analog video input. This describes the product's supported functions.

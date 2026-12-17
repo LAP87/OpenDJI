@@ -7,7 +7,7 @@ own measurements. Nothing here is a specification of our hardware.
 
 On 2026-12-12 a Discord conversation between Twotoz and Corradon reported the project
 as unshared ("when it's a bit better"). It is now public:
-[`raven-analog/raven`](../../references/repos/raven-analog/raven), AGPL-3.0-or-later,
+[raven-analog/raven](https://github.com/raven-analog/raven), AGPL-3.0-or-later,
 site [ravenanalog.org](https://ravenanalog.org/), a fork lineage of
 `wiekstras/DJIGoggles3Analog` with tinkerglass' analog mod. What he described, next to
 what the tree actually contains:
@@ -43,4 +43,4 @@ background.
 
 ## HDZero / Artosyn ArtLynk
 
-Separate track: [digital video reception](../digital-video/README.md).
+Separate track: digital video reception (outside this analog survey).
