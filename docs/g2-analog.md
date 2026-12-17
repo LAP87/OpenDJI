@@ -205,6 +205,14 @@ Frequency, standard and received strength were not measured.
   `dji_sys`'s `antenna_analog`-like strings are only the unrelated ADSB
   `set_antenna` path. The DUSS id/sender that invokes table entry 27 is still
   unknown, payload layout unrecovered, no live `0xFEEDFACE` sent.
+- **CP message table (runtime dump via hook `cap`):** the CP's msg router
+  `0x1018ccf0` tables (RAM `0x1104c904..`) were zero in the dump, but a dense
+  handler table at `0x10a79af4` (indexed by msg id, default stub `0x107ff740`)
+  has special entries e.g. index 111 (`0x6f`, the `0xFEEDFACE` frame msg) →
+  `0x1080efa4`. That region is outside `cp_RTOS.bin` (loaded at `0x10020000`,
+  3.6 MB) and a `cap 0x1080EE00` dump shows mostly zeros with a descriptor-like
+  `{0, 0x1080efa4, 0x0004006f, 0x0004001b}` at `0x1080efa4` — the SDR command
+  sub-dispatch (set/id) handler for `0x2e` was not located.
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
