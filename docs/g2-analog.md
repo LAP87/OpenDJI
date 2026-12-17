@@ -237,6 +237,45 @@ Frequency, standard and received strength were not measured.
   `0xFEEDFACE` frames go to `/dev/dmi_msg_amt_cmd` is wrong; the AMT "MT"
   frames use `amt_cmd`, while hdvt's `SDR_AP_CMD_*` frames belong on
   `remote_cmd` (must be written with `dji_hdvt_gnd` stopped / fd free).
+- **CP SDR sub-dispatcher found (`0x101a0978`):** tracing the HLC loop
+  `0x101949a0` shows msg id `0x2005` (set by the `0xFEEDFACE` receive loop)
+  is decoded arithmetically: `0x2005-0x533=0x1ad2`, then `-0x9ce=0x1104`,
+  matching the `0x1104` branch at `0x10194c54` → `0x1019507c`. That handler
+  loads `flags=[msg+0x20]` (frame byte5 bits2..3), `len=[msg+0x1c]`
+  (byte4 + byte5 bits0..1 = payload+id len), `set=[msg+0x24]` (byte5
+  bits6..7), `buf=[msg+0x48]` (id + payload) and calls the SDR command
+  dispatcher `0x101a0978(flags, len, set, buf)`. The dispatcher switches on
+  `buf[0]` (frame byte6, cmd id) via a 58-entry jump table at `0x101a09e4`
+  (ids `0x06..0x3f`) plus secondary tables; after a set==1 command it calls
+  `0x1019ad64(cmd_id, unsupported)` (ack, with `unsupported=1` set only on the
+  default stub). Key CP handlers:
+  - `0x19` (`SET_SDR_SILENT`) → `0x1019f82c`: payload[0]==0 calls
+    `0x1019d6d4` + 100 ms sleep + `0x1019f740`; payload[0]==1 runs
+    `0x101d6428(6)`/`0x101d8834` + 100 ms + stops/resets several subsystems.
+  - `0x2e` (`SET_ANALOG_MODE`) → `0x101a0f24`: **log-only stub** (calls
+    `0x1006d190(0x2358, 2, 0)` and returns; acked with `unsupported=0`).
+    So the hdvt `SET_ANALOG_MODE` frame (`set=1, id=0x2e`) does not change
+    any gain/mode in this Pigeon CP RTOS — its payload is ignored by the
+    handler (expected layout is still hdvt arg+0x14, u16 len at arg+0x10),
+    and `0xFEEDFACE` frames for it are low-risk for CP stability (no-op+ack).
+  - Other mapped ids: `06` debug read, `07` debug write, `0d` rt status,
+    `0e` freq energy, `10` sdr log, `12` rf cert config, `13` push FC OSD,
+    `14` GPS cfg ack, `15` GPS info, `19` silent, `1c` VT config,
+    `1e` channel test, `1f` factory, `2e` analog mode (stub), `2f` and
+    `30` (payload[0]==1 → CP msg 0x53 via `0x101de69c`), `32`, `33`/`34`
+    country code, `39`-`3b` MAC/PHY params, `3f` search req, `40` select UAV,
+    `45` watch mode, `46` signal strength, `4b`, `53` DFS CAC, `5b` MU FPV,
+    `64` peer cancel, `65` relay freq, `69` relay func, `6c`/`6d` etc.
+  - The hdvt `bl 0x226d4` (`hdvt_send_cmd_to_cp`) call-site scan yields the
+    full id map of SDR_AP_CMD senders in `dji_hdvt_gnd` (e.g. `set=1,id=0x19`
+    silent, `set=1,id=0x2e` analog mode, `set=3,id=0x0d` rt status,
+    `set=3,id=0x06/0x07` debug read/write, `set=3,id=0x3f` search req).
+  - Device was offline at the end of this session (G2 `2ca3:0021` no longer
+    enumerated on host USB; only a separate G2/N3 `2ca3:0020` present), so no
+    live `0xFEEDFACE` frame was sent; next time a test can use
+    `pigeon_dmi_cmd` against `/dev/dmi_msg_remote_cmd` with `dji_hdvt_gnd`
+    stopped (set=1,id=0x2e is a safe no-op probe; set=1,id=0x19 silent has
+    real side effects).
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
