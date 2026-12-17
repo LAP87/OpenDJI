@@ -87,6 +87,18 @@ Frequency, standard and received strength were not measured.
   (`pk≈25-60`) on others, and the CP resets intermittently within seconds of
   the entry. The RF gain/LNA is only configured when hdvt starts after the
   entry; starting hdvt later does not restore it.
+- **NEON copy & bandwidth limit:** `CPACR=0x00F00000` (cp10/cp11 full
+  access) is already enabled by the CP firmware, so the RTA7 hook now uses a
+  NEON copy (`vldmia` 64 B → `vshr.u16` → `vmovn.u16` → `vstmia` 32 B,
+  d0-d11 saved with `vpush/vpop`; verified byte-identical to the scalar
+  `ubfx` reference for all five shift tiers under `qemu-arm`). Hook binary
+  shrank to 3240 B. On hardware the AMT half copy only improved 2.63 → 2.41 ms
+  (`wait/seq≈2400` → 1.9 ms wait of the 4.3 ms cycle) and SEARCH stayed
+  3.3-3.5 ms/half. Reason: at 15.36 MS/s the RXDFE DMA writes 61 MB/s into
+  the same buffer while the hook reads ~92 KB + writes ~46 KB per half from
+  the same port (~66 MB/s observed for reads). Total demand (~150 MB/s)
+  exceeds the port, so AMT cannot be drained in real time by any copy
+  instruction; SEARCH's self-pacing is what keeps its fields contiguous.
 - **CP MMU (short-descriptor, `TTBCR=0x20` → N=0, `TTBR0=0x113b8000`):**
   `CMD_MMU_INFO` (cmd 7 in the RTA7 hook, `pigeon_amt_rx mmu <va>`) reads the
   L1 descriptor. Mailbox `0x0F800000` section is `TEX=110, C=0, B=0` (Normal

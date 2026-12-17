@@ -161,52 +161,46 @@ static void safe_write16_asm(u32 addr, u32 val, u32 *faulted) {
 #define CLEAN_HALF_7M_ASM ""
 #endif
 
-/* Fast copy + constant-shift ubfx IQ16 -> IQ8 pack.  Two 16-byte loads are
- * issued back-to-back before either is consumed so the uncached RXDFE reads
- * can overlap where the core allows it.  Five shift tiers (0, 2, 4, 6, 8)
- * cover the full signed IQ16 range cleanly. */
+/* NEON copy: vldmia 64 B (16 IQ16 samples) into q0-q3, shift each 16-bit lane
+ * right by SH (logical, same as ubfx #SH,#8), vmovn.u16 narrows to 8 bytes per
+ * q, then vstmia stores 32 B.  CPACR=0x00F00000 (cp10/cp11 full access) is
+ * already set by the CP firmware; d0-d11 are saved/restored around the loop so
+ * no CP register state is clobbered. */
+#define IQ8_NEON_SHIFT_0 ""
+#define IQ8_NEON_SHIFT_2 \
+        "vshr.u16 q0, q0, #2\n" "vshr.u16 q1, q1, #2\n" \
+        "vshr.u16 q2, q2, #2\n" "vshr.u16 q3, q3, #2\n"
+#define IQ8_NEON_SHIFT_4 \
+        "vshr.u16 q0, q0, #4\n" "vshr.u16 q1, q1, #4\n" \
+        "vshr.u16 q2, q2, #4\n" "vshr.u16 q3, q3, #4\n"
+#define IQ8_NEON_SHIFT_6 \
+        "vshr.u16 q0, q0, #6\n" "vshr.u16 q1, q1, #6\n" \
+        "vshr.u16 q2, q2, #6\n" "vshr.u16 q3, q3, #6\n"
+#define IQ8_NEON_SHIFT_8 \
+        "vshr.u16 q0, q0, #8\n" "vshr.u16 q1, q1, #8\n" \
+        "vshr.u16 q2, q2, #8\n" "vshr.u16 q3, q3, #8\n"
+
 #define DEFINE_COPY_IQ8_SHIFT(SH) \
 __attribute__((naked)) \
 static void copy_half_iq8_sh##SH(u32 src_addr, u32 dst_addr) { \
     (void)src_addr; (void)dst_addr; \
     __asm__ volatile( \
-        "push {r4-r11, lr}\n" \
-        "mov  r2, #2880\n" \
+        ".fpu neon\n" \
+        "push {lr}\n" \
+        "vpush {d0-d11}\n" \
+        "mov  r2, #1440\n" \
         "1:\n" \
-        "ldmia r0!, {r4-r11}\n" \
-        "ubfx r3, r4, #" #SH ", #8\n" \
-        "ubfx lr, r4, #" #SH "+16, #8\n" \
-        "orr  r3, r3, lr, lsl #8\n" \
-        "ubfx lr, r5, #" #SH ", #8\n" \
-        "orr  r3, r3, lr, lsl #16\n" \
-        "ubfx lr, r5, #" #SH "+16, #8\n" \
-        "orr  r4, r3, lr, lsl #24\n" \
-        "ubfx r3, r6, #" #SH ", #8\n" \
-        "ubfx lr, r6, #" #SH "+16, #8\n" \
-        "orr  r3, r3, lr, lsl #8\n" \
-        "ubfx lr, r7, #" #SH ", #8\n" \
-        "orr  r3, r3, lr, lsl #16\n" \
-        "ubfx lr, r7, #" #SH "+16, #8\n" \
-        "orr  r5, r3, lr, lsl #24\n" \
-        "ubfx r3, r8, #" #SH ", #8\n" \
-        "ubfx lr, r8, #" #SH "+16, #8\n" \
-        "orr  r3, r3, lr, lsl #8\n" \
-        "ubfx lr, r9, #" #SH ", #8\n" \
-        "orr  r3, r3, lr, lsl #16\n" \
-        "ubfx lr, r9, #" #SH "+16, #8\n" \
-        "orr  r6, r3, lr, lsl #24\n" \
-        "ubfx r3, r10, #" #SH ", #8\n" \
-        "ubfx lr, r10, #" #SH "+16, #8\n" \
-        "orr  r3, r3, lr, lsl #8\n" \
-        "ubfx lr, r11, #" #SH ", #8\n" \
-        "orr  r3, r3, lr, lsl #16\n" \
-        "ubfx lr, r11, #" #SH "+16, #8\n" \
-        "orr  r7, r3, lr, lsl #24\n" \
-        "stmia r1!, {r4-r7}\n" \
+        "vldmia r0!, {d0-d7}\n" \
+        IQ8_NEON_SHIFT_##SH \
+        "vmovn.u16 d8, q0\n" \
+        "vmovn.u16 d9, q1\n" \
+        "vmovn.u16 d10, q2\n" \
+        "vmovn.u16 d11, q3\n" \
+        "vstmia r1!, {d8-d11}\n" \
         "subs r2, r2, #1\n" \
         "bne  1b\n" \
-        CLEAN_HALF_ASM \
-        "pop  {r4-r11, pc}\n" \
+        "vpop {d0-d11}\n" \
+        "pop  {pc}\n" \
     ); \
 }
 
@@ -448,10 +442,13 @@ void rta7_hook_body(void) {
         }
         u32 f = 0U;
         u32 l1 = safe_read32_asm((table & mask) + ((va >> 20) << 2), &f);
+        u32 cpacr;
+        __asm__ volatile("mrc p15, 0, %0, c1, c0, 2" : "=r"(cpacr));
         mb[13] = ttbr0;
         mb[14] = ttbcr;
         mb[15] = l1 | (f ? 0x80000000U : 0U);
         mb[9] = ttbr1;
+        mb[12] = cpacr;
         mb[2] = 0U;
     } else if (cmd == CMD_SET_NF) {
         u32 nf = mb[3];

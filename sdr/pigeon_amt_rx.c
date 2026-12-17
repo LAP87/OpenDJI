@@ -447,6 +447,7 @@ static int mmu_info(u32 va) {
     out_str(" ttbcr=0x"); out_hex16((u16)(mb[14] >> 16)); out_hex16((u16)mb[14]);
     out_str(" ttbr1=0x"); out_hex16((u16)(mb[9] >> 16)); out_hex16((u16)mb[9]);
     out_str(" l1desc=0x"); out_hex16((u16)(mb[15] >> 16)); out_hex16((u16)mb[15]);
+    out_str(" cpacr=0x"); out_hex16((u16)(mb[12] >> 16)); out_hex16((u16)mb[12]);
     out_str("\n");
     if (!ok) mb[2] = 0U;
     sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
