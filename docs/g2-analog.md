@@ -31,6 +31,35 @@ Frequency, standard and received strength were not measured.
 - **RTA7 `sh=8` + `7.68 MS/s` decimation + `0x0E8DDC` root cause:**
   Live `mb[11]=peak` / `mb[12]=zero_wait` telemetry showed `zw=0` at `15.36 MS/s`, `pk` swinging `2 → 581 → 29 → 182`, and `live_15m_sh8.png` alternating clean Betaflight OSD with static noise bands. Inspecting `cp.img` revealed `pigeon_patch_analog.py` pinned the 2.4 GHz search list (`0x0E8DC4..0x0E8DDA`) but missed the adjacent 12-entry **5.8 GHz search list (`0x0E8DDC..0x0E8DF4`)** and two 5.8 GHz channel tables (`0x0E8C24..0x0E8C3A`, `0x0E8CA4..0x0E8CD8`) plus trailing `cp_RTOS.bin` slots (`0x2BEDDC..0x2BEE70`). These extra slots are now exposed behind `--lock-all-tables` in `pigeon_patch_analog.py` / `g2_analog_start.sh` (and `7.68 MS/s` behind `--7m68`) for live bench verification.
 
+## 2026-12-17 AMT continuous RX bench notes
+
+- **Who owns `/dev/dmi_msg_amt_cmd`:** `dji_hdvt_gnd`, not `dji_amt`. Opening the
+  AMT device while `dji_hdvt_gnd` runs returns `EBUSY` (-16). Stop it, send the
+  `0x0608` frame, and restart it (or leave it stopped); `dji_amt` must stay up
+  to service the CP "glass mode" session.
+- **Only one DMA half advances in AMT:** the second half (`+0x16800..+0x2D000`)
+  updates while the first half's tail marker stays static. The RTA7 hook now
+  follows whichever half advanced instead of a fixed ping-pong; with that fix
+  `CMD_STREAM` in AMT runs without tripping the CP watchdog (`lock=1`
+  continuously, `zw=0`).
+- **Gain:** AMT mode 2 (auto AGC) at `bw=4` saturates the ADC (`pk=4095`,
+  ~9 % clipped) → noise. Mode 3 (manual) uses the payload `i16` at `+5`:
+  `-34` gives a clean, unclipped level (`pk≈188`, `p_mean≈91`), `-40` gives
+  `mean≈40`. Mode 3 and/or `bw=3` entries reset the CP intermittently; mode 2
+  `bw=4` was stable.
+- **Throughput gap:** at `bw=4` the buffer content is 15.36 MSPS (NTSC line ≈
+  975 samples) but the hook delivers one 1.5 ms half every ~4.2 ms (~5.5 MS/s,
+  36 % duty) in both SEARCH and AMT. In SEARCH the demod still locks
+  (`rows=240`), while in AMT it only reaches `rows≈157` (below the daemon's
+  `rows>=180` publish gate, so `fps=0`). Next step is either a faster hook copy
+  or checking whether the RXDFE cadence is flow-controlled.
+- **Display:** the `dji_glasses` restart in `g2_analog_start.sh` can lose the
+  race against init's stock service (`init.svc.dji_glasses` must be `stopped`
+  before the manual `LD_PRELOAD` launch, otherwise it exits `rc=1` with an
+  empty `glasses.log`). `ui_held=1` + fullscreen canvas removes the stock UI
+  flicker; screen captures of both 1920×1080 dmabufs contain only the analog
+  canvas.
+
 Still open: runtime CEVA `X164` frequency-change path without LK reload, and the stock `libOmxMdcSenderSink` liveview injection path ([`findings/mods-and-ui/g2-display-and-liveview.md`](../findings/mods-and-ui/g2-display-and-liveview.md)).
 
 DJI's [Goggles 2 FAQ](https://www.dji.com/support/product/goggles-2) lists no
