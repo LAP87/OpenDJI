@@ -152,6 +152,37 @@ int odji_display_hook_repush_with_pre(void)
     return rc;
 }
 
+/* Embedded Wizard (libewrte_gfx_soft) calls EwBspDisplayCommitBuffer after it
+ * renders each frame into the GRAP0 dmabuf.  Even with the compositor push
+ * thread parked (g_hold_ui), the EW renderer keeps repainting the stock UI
+ * (home wallpaper + "Connection failed" dialog) into the same buffer.  Park
+ * the EW render thread here as well while hold_ui is active. */
+typedef void (*dh_ew_commit_fn)(void *);
+
+__attribute__((visibility("default")))
+void EwBspDisplayCommitBuffer(void *buf)
+{
+    static dh_ew_commit_fn real;
+    static int logged;
+    void *saved = buf;
+    if (!real) {
+        void *h = dlopen("libewplatform_unity.so", RTLD_LAZY | RTLD_NOLOAD);
+        if (h) real = (dh_ew_commit_fn)dlsym(h, "EwBspDisplayCommitBuffer");
+        if (!real) real = (dh_ew_commit_fn)dlsym(RTLD_NEXT, "EwBspDisplayCommitBuffer");
+        if (!logged) {
+            FILE *f = fopen(DH_LOG, "a");
+            if (f) { fprintf(f, "EwBspDisplayCommitBuffer real=%p\n", (void *)real); fclose(f); }
+            logged = 1;
+        }
+    }
+    if (real && (dh_ew_commit_fn)real != (dh_ew_commit_fn)EwBspDisplayCommitBuffer) real(saved);
+#ifndef ODJI_DISPLAY_HOOK_TEST
+    while (g_hold_ui && g_run) {
+        usleep(20000);
+    }
+#endif
+}
+
 /* Expose the captured display HAL instance handle and a direct plane push
  * helper so companion mods (e.g. G2 Route C VIDEO0 plane 4) can acquire and
  * drive a separate hardware plane without disturbing GRAP0 state. */

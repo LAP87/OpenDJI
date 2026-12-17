@@ -133,6 +133,16 @@ Frequency, standard and received strength were not measured.
   (plane 255), so no free upper plane. The default `pre_push` + `repush` path
   stays alive (385+ frames / 60 s), so the own-frame path stays off (flag
   removed on device) until the app-exit issue is understood.
+- **Display flicker fix (EW render park):** the EW renderer (`libewrte_gfx_soft`)
+  calls `EwBspDisplayCommitBuffer(void *fb_handle)` from `GfxEndUpdate` after
+  every paint into the GRAP0 dmabuf; the compositor push thread being parked
+  did not stop it. `mod_display_hook` now also interposes
+  `EwBspDisplayCommitBuffer` (resolves the real symbol in
+  `libewplatform_unity.so` via `dlopen(RTLD_NOLOAD)` and forwards the x0
+  handle) and parks the EW render thread while `hold_ui` is set. Verified:
+  `ui_held=1`, 6/6 dmabuf captures over ~10 s show both surfaces staying on
+  the analog canvas (no stock wallpaper / "Connection failed" dialog
+  re-appearing), `dji_glasses` stays alive (`frames` 123+ and growing).
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
