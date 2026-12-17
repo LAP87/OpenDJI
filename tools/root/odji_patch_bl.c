@@ -114,8 +114,16 @@ static u64 find_site(long pid) {
     for (int i = 0; i < 64; i++) path[i] = p[i];
     long fd = sys6(SYS_openat, AT_FDCWD, (long)path, 0, 0, 0, 0);
     if (fd < 0) { puts_("open /proc/<pid>/maps failed\n"); return 0; }
-    static char buf[65536];
-    long got = sys6(SYS_read, fd, (long)buf, sizeof(buf) - 1, 0, 0, 0);
+    /* dji_sys maps are >64 KiB; 512 KiB covers the full file. */
+    /* /proc/<pid>/maps returns one chunk per read(); loop to EOF. */
+    static char buf[524288];
+    long got = 0;
+    while (got < (long)sizeof(buf) - 1) {
+        long n = sys6(SYS_read, fd, (long)(buf + got),
+                      sizeof(buf) - 1 - got, 0, 0, 0);
+        if (n <= 0) break;
+        got += n;
+    }
     sys6(SYS_close, fd, 0, 0, 0, 0, 0);
     if (got <= 0) { puts_("read maps failed\n"); return 0; }
     buf[got] = 0;
@@ -153,21 +161,19 @@ static int wait_stop(long pid) {
 static int pt(long req, long pid, u64 addr, u64 data) {
     return (int)sys6(SYS_ptrace, req, pid, (long)addr, (long)data, 0, 0);
 }
-void _start(void) {
-    long *sp; __asm__ volatile("mov %0, sp" : "=r"(sp));
-    int argc = (int)sp[0]; char **argv = (char **)&sp[1];
+static int run(int argc, char **argv) {
     if (argc < 3) {
         puts_("usage: odji_patch_bl <pid> check|patch|patch_v2|restore\n");
-        sys6(SYS_exit, 2, 0, 0, 0, 0, 0);
+        return 2;
     }
     long pid = 0; const char *a = argv[1];
     while (*a >= '0' && *a <= '9') { pid = pid * 10 + (*a - '0'); a++; }
-    if (pid <= 0) { puts_("bad pid\n"); sys6(SYS_exit, 2, 0, 0, 0, 0, 0); }
+    if (pid <= 0) { puts_("bad pid\n"); return 2; }
     u64 site = find_site(pid);
-    if (!site) { puts_("libduml_frwk.so executable mapping not found\n"); sys6(SYS_exit, 3, 0, 0, 0, 0, 0); }
+    if (!site) { puts_("libduml_frwk.so executable mapping not found\n"); return 3; }
     puts_("site="); puthex(site); puts_("\n");
-    if (pt(PTRACE_ATTACH, pid, 0, 0) != 0) { puts_("PTRACE_ATTACH failed (SELinux/ptrace?)\n"); sys6(SYS_exit, 4, 0, 0, 0, 0, 0); }
-    if (!wait_stop(pid)) { puts_("tracee did not stop\n"); pt(PTRACE_DETACH, pid, 0, 0); sys6(SYS_exit, 5, 0, 0, 0, 0, 0); }
+    if (pt(PTRACE_ATTACH, pid, 0, 0) != 0) { puts_("PTRACE_ATTACH failed (SELinux/ptrace?)\n"); return 4; }
+    if (!wait_stop(pid)) { puts_("tracee did not stop\n"); pt(PTRACE_DETACH, pid, 0, 0); return 5; }
     u64 cur = (u64)pt(PTRACE_PEEKTEXT, pid, site, 0);
     puts_("current="); puthex(cur); puts_("\n");
     const char *mode = argv[2];
@@ -191,5 +197,15 @@ void _start(void) {
         else { puts_("wrote="); puthex(want); puts_("\n"); }
     }
     pt(PTRACE_DETACH, pid, 0, 0);
-    sys6(SYS_exit, want == 1 ? 6 : 0, 0, 0, 0, 0, 0);
+    return (want == 1) ? 6 : 0;
 }
+
+#ifndef ODJI_ANDROID
+void _start(void) {
+    long *sp; __asm__ volatile("mov %0, sp" : "=r"(sp));
+    int rc = run((int)sp[0], (char **)&sp[1]);
+    sys6(SYS_exit, rc, 0, 0, 0, 0, 0);
+}
+#else
+int main(int argc, char **argv) { return run(argc, argv); }
+#endif

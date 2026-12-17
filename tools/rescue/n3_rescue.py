@@ -81,7 +81,7 @@ def run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
     parse stdout only, and desktop-app environments pollute stderr."""
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                           env=ADB_ENV)
+                           encoding="utf-8", errors="replace", env=ADB_ENV)
         return p.returncode, p.stdout or "", p.stderr or ""
     except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
         return 124, "", f"({type(exc).__name__}: {exc})"
@@ -437,13 +437,13 @@ ENV_KEYS = [
 
 
 def unrd(op: str, timeout: int = 20) -> tuple[int, str]:
-    return adb_shell(f"unrd {op}", timeout=timeout)
+    return adb_shell(f"/sbin/unrd {op}", timeout=timeout)
 
 
 def cmd_slot_show(_args) -> int:
-    rc, out = adb_shell("which unrd")
+    rc, out = adb_shell("ls /sbin/unrd /system/bin/unrd 2>/dev/null")
     if not out.strip():
-        print("unrd not on PATH (expected /system/bin/unrd on fw 0900/1000) — "
+        print("unrd not found (expected /sbin/unrd or /system/bin/unrd on fw 0900/1000) — "
               "see findings/root-and-security/lk-boot-and-slot-fallback.md §4.3")
         return 2
     for key in ENV_KEYS:
@@ -454,7 +454,7 @@ def cmd_slot_show(_args) -> int:
         print(f"{key:26s} = {v}")
     _, out = adb_shell("cat /proc/cmdline | tr ' ' '\\n' | grep -i slot")
     print("cmdline slot:", out.strip() or "(none)")
-    rc, out = adb_shell("mmc_utils extcsd read /dev/block/mmcblk0 2>/dev/null "
+    rc, out = adb_shell("/sbin/mmc_utils extcsd read /dev/block/mmcblk0 2>/dev/null "
                         "| grep -i 'part_config\\|boot partition'")
     print("EXT_CSD:", out.strip() or "(mmc_utils unavailable)")
     return 0
@@ -494,7 +494,7 @@ def cmd_slot_switch(args) -> int:
         unrd(f"-s slot_{s}.status_active {act}")
         unrd(f"-s slot_{s}.status_bootable {act}")
         unrd(f"-s slot_{s}.status_successful {act}")
-    rc, out = adb_shell(f"mmc_utils bootpart enable {SLOT_HW[slot]} 1 /dev/block/mmcblk0")
+    rc, out = adb_shell(f"/sbin/mmc_utils bootpart enable {SLOT_HW[slot]} 1 /dev/block/mmcblk0")
     print("mmc_utils:", out.strip() or "(no output)")
     _, out = unrd("-g slot_1.status_active")
     print(f"readback slot_1.status_active={out.strip()}")

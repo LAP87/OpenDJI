@@ -151,6 +151,11 @@ subfolder image) — i.e. this SWARM upgrade family is the mechanism behind the
   `00/89` shell can drop the RNDIS/adb route and hang the USB gadget (RNDIS still pings,
   adbd and the MI4 bulk endpoint die). The route table is in-memory; a physical
   power-cycle restores it. Do not use `route_control` on a live USB session.
+- **In-process self-send attempt (2026-12-14):** `tools/root/odji_patch_bl.c` finds the
+  `msg_send` call site in `dji_sys` (`site=0x702b63650c`) but `PTRACE_ATTACH` from
+  `dji_services` is denied (Yama absent; SELinux). `process_vm_writev`/`/proc/<pid>/mem`
+  use the same check, so the in-process patch is blocked. The sink remains untriggerable
+  from our host; the `sys_perf` hooks remain the perma-root.
 
 ## 8. Open / not verified
 

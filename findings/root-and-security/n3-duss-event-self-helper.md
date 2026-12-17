@@ -1,12 +1,35 @@
 # N3 — In-process `duss_event_send_self` for the `0x54/0x30` sink (offline helper)
 
-**Status:** ⚠️ built and unit-checked offline, **not executed on hardware**.
-The `0x54/0x30` sink is registered on `dji_sys` (`sys_platform_e1e_wm280_post_init`
-`0x116480`: `mov w1,#0x54`, `mov w2,#0x30`) but the event is **self-host**
-`0x1c01`, which is not in the MB route table. `duss_event_shell msg_send` calls
-`duss_event_send` (async router) and returns `-1007` for self; `target_machine=0x0`
-returns `e0`; raw DUML `0x54/0x30` returns `e0`. See
-[`n3-permaroot-hunt.md`](n3-permaroot-hunt.md) §7.
+**Status:** ⚠️ built offline; **live attempt 2026-12-14 hit a SELinux ptrace
+wall** (see below). The `0x54/0x30` sink is registered on `dji_sys`
+(`sys_platform_e1e_wm280_post_init` `0x116480`: `mov w1,#0x54`, `mov w2,#0x30`)
+but the event is **self-host** `0x1c01`, which is not in the MB route table.
+`duss_event_shell msg_send` calls `duss_event_send` (async router) and returns
+`-1007` for self; `target_machine=0x0` returns `e0`; raw DUML `0x54/0x30`
+returns `e0`. See [`n3-permaroot-hunt.md`](n3-permaroot-hunt.md) §7.
+
+## Live result (2026-12-14)
+
+- The freestanding static build **segfaults at `_start` on the device** (it runs
+  under `qemu-aarch64`). The Android/NDK PIE build works:
+  `aarch64-linux-android28-clang -O2 -DODJI_ANDROID -fPIE -pie`.
+- `dji_services` cannot execute from `/data/local/tmp` or `/blackbox`
+  (`shell_data_file`/`blackbox` exec denied), but **`/vendor/odji_patch_bl`
+  executes** (`vendor_file:execute`), pushed with `tools/root/vendor_push.py`.
+- `check` finds the right site: `site=0x702b63650c` from the `dji_sys` mapping
+  `702b84a000-702b9f8000 r-xp 000be000 /system/lib64/libduml_frwk.so`.
+  `/proc/sys/kernel/yama/ptrace_scope` does not exist, so the failure is not Yama.
+- **`PTRACE_ATTACH` is denied by SELinux** from `dji_services` to `dji_sys`
+  (same root, sibling service). `process_vm_writev`/`/proc/<pid>/mem` use the
+  same check. The in-process patch is therefore blocked from the only domain
+  that can see the service PID.
+- Consequence: the `0x54/0x30` sink remains untriggerable from our host with
+  this method; the `sys_perf` hooks remain the working perma-root. A future
+  attempt needs a service-born process with ptrace permission (e.g. the sink
+  script itself) or a policy change (not possible on dm-verity `/system`).
+- Cleanup: helper removed from `/vendor`, `/blackbox/system`, and
+  `/data/local/tmp`; `/vendor` is back to `ro`. The helper source stays as an
+  offline artifact.
 
 ## What the helper does
 
