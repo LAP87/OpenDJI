@@ -57,6 +57,10 @@ For clipped samples, see [antenna diversity](clip-diversity.md).
 | [`sdr/analog-intake-chroma-snr.md`](analog-intake-chroma-snr.md) | Intake contract (`fm_cvbs_push_*`, gap semantics), real `est_snr_db`, published 30..0 dB degradation curve ([CSV](fm-cvbs-snr-sweep.csv)), progressive chroma (full/2-line/4-line/mono) | ✅ host |
 | [`firmware/analog-cpu-re.md`](../firmware/analog-cpu-re.md) | Analog CPU RE: stock CPU pinning (`dji_glasses` CPU3, `dji_media_server` CPU1+2), `sys_perf_monitor`, event-driven EW/compositor, hardware DVR, `dji.media_server` stop, ACPU 1.2 GHz hint, M7 P1/P2/P4, c2d limits | ⚠️ static |
 
+The [G3 measurement at 5865 MHz](analog-intake-chroma-snr.md#12-pal-live-on-g3-timing-path-verified-but-the-source-is-not-a-vtx-2026-12-10)
+locked onto the ESP32-C5 noise pattern without recovering a picture.
+Check image structure as well as timing when evaluating a new decoder.
+
 ## USB throughput
 
 Start with [M7 throughput](m7-usb-throughput.md), then compare the host and device queues.

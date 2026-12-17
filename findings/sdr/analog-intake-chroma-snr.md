@@ -341,8 +341,7 @@ mean absolute luma difference between consecutive fields is 34–48 levels, and
 the average shows no stable structure. `snr_db=0` agrees. Tuning to an empty
 frequency (5800 MHz) drops the lock as it should (`hsync` 100 → 11,
 `cvbs` 1 → 0, `signal_db` −68), so the detector is reacting to the signal at
-5865 — that signal is the ESP32-C5 `rfprobe` wideband noise source from
-`esp32-c5-test-vtx.md`, not a CVBS transmitter. The PAL flywheel locks onto the
+5865 — that signal is the ESP32-C5 `rfprobe` wideband noise source. The PAL flywheel locks onto the
 line-rate periodicity in that noise and renders it.
 
 Two consequences:
@@ -372,7 +371,7 @@ Two bench findings came out of the same run.
 
 ### 13.1 Co-channel test transmitter
 
-The ESP32-C5 `rfprobe` (§`esp32-c5-test-vtx.md`) was still powered and painting
+The ESP32-C5 `rfprobe` (§12) was still powered and painting
 on 5865 MHz. With it on, the PAL picture carried a stable diagonal
 checkerboard; unplugging it removed that pattern and left only ordinary snow.
 Any future OTA measurement must have the C5 unplugged, or run on another

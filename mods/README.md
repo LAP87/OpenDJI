@@ -57,7 +57,7 @@ mods/host/*.py                                /data/local/tmp/odji/ (or /vendor/
 
 ## Mod catalog
 
-Every mod below has its own `README.md` with build, install and runtime flags.
+The table links to modules with individual guides.
 
 | Mod | What it does |
 |---|---|
@@ -78,7 +78,17 @@ Every mod below has its own `README.md` with build, install and runtime flags.
 | [`hdvt-channel`](mods/hdvt-channel/README.md) | Observe/seed the HdvtManager channel list |
 | [`wms-bitrate`](mods/wms-bitrate/README.md) | Air-link port/bitrate control (WMS) |
 | [`wms-probe`](mods/wms-probe/README.md) | Read-only dump of the WMS software link table |
-Host tooling: [`host/README-manager.md`](host/README-manager.md) (one control plane for list/enable/install/start), [`host/termux-field.md`](host/termux-field.md) (field package from a phone), [`host/ELF-VALIDATION.md`](host/ELF-VALIDATION.md) (offline ELF validation before install).
+
+### Module directories without individual guides
+
+These entries describe repository coverage. Their inclusion does not establish
+device compatibility or test status.
+
+[`duml-probe`](mods/duml-probe/) · [`duss-probe`](mods/duss-probe/) · [`ftp-creds-watch`](mods/ftp-creds-watch/) · [`memfd-probe`](mods/memfd-probe/) · [`mount-test`](mods/mount-test/) · [`resource-redirect`](mods/resource-redirect/) · [`sdr-status`](mods/sdr-status/) · [`usb-adb-toggle`](mods/usb-adb-toggle/) · [`vendor-test`](mods/vendor-test/)
+
+### Host tools
+
+[`host/README-manager.md`](host/README-manager.md) (one control plane for list/enable/install/start), [`host/termux-field.md`](host/termux-field.md) (field package from a phone), [`host/ELF-VALIDATION.md`](host/ELF-VALIDATION.md) (offline ELF validation before install).
 
 ## Layout
 

@@ -54,3 +54,25 @@ Before opening a pull request, make sure it contains no:
 - raw DJI flight logs (`flight_record/`, `*.DAT`, `DJIFlightRecord*`);
 - extracted DJI vendor binaries (`*.img`, `bootarea*`, firmware archives).
 
+
+## Documentation checks
+
+Start with the [guides](docs/README.md) for user instructions or the
+[research index](findings/README.md) for evidence and status labels.
+Add new findings to their topic index. Link superseded work through the
+[archive register](archive/README.md). Keep moved pages discoverable using a
+short pointer following the [mobile host example](findings/mobile-otg-aoa.md).
+
+Stage new files so the offline check can see them, then run
+`python3 .github/scripts/check_docs.py` from the repository root.
+It checks relative Markdown links and headings, catalog coverage, reachability,
+known retired paths and consistency of the historical flow snapshot.
+It does not contact devices or check external websites.
+
+For documentation-only branches, run
+`python3 .github/scripts/check_docs.py --docs-only-base origin/main`
+after committing. CI applies this additional comparison to pull requests
+from `docs/*`, `codex/unified-cleanup` and those labelled `documentation-only`.
+The guard allows Markdown, the documentation checker and workflow, the
+`docs/reference/` ignore exception, specific byte-identical evidence moves and Python edits with unchanged syntax trees
+after removing module docstrings.
