@@ -39,11 +39,25 @@ For future profiles, limit the format to versioned, non-executable settings. An 
 
 ## Historical host checks
 
-The original run used local helpers including `test_backup_integrity.py`
-and `media_roundtrip.py`. They are absent from this checkout. The following
+The original run used local helpers including `tools/safe-restore/test_backup_integrity.py`
+and `tools/safe-restore/media_roundtrip.py`. They are absent from this checkout. The following
 observations document that session only.
 
 All 16 integrity tests and the existing offline self-test passed on Linux with Python 3.14.10. Tests cover partial and empty runs, an interrupted copy, failed snapshot reads, stale local reuse, legacy manifests, corruption, missing images, selected coverage and ordinary file replacement.
+
+The flow index at `c27c543` recorded the following test identifiers in
+`test_backup_integrity.py`. The line numbers refer to the original local
+copy. The test names document intended checks, not independently reproduced results.
+
+| Original line | Test |
+|---|---|
+| 52 | `test_partial_selection_is_incomplete` |
+| 74 | `test_explicit_empty_selection_is_invalid` |
+| 82 | `test_lost_source_during_comparison` |
+| 88 | `test_local_and_source_divergence_are_distinct` |
+
+The original index also cited `roundtrip(parent: Path, reopen=None) -> dict`
+at line 16 of `media_roundtrip.py`.
 
 `media_roundtrip.py` accepts one existing writable directory. Its CLI runs the immediate test in a disposable subdirectory. It does not mount, format or discover devices. The bench harness supplied the optional remount callback separately. A failed remount can leave the temporary test directory in place to avoid removing files on an unconfirmed medium.
 

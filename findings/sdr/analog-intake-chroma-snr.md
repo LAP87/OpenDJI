@@ -341,8 +341,16 @@ mean absolute luma difference between consecutive fields is 34–48 levels, and
 the average shows no stable structure. `snr_db=0` agrees. Tuning to an empty
 frequency (5800 MHz) drops the lock as it should (`hsync` 100 → 11,
 `cvbs` 1 → 0, `signal_db` −68), so the detector is reacting to the signal at
-5865 — that signal is the ESP32-C5 `rfprobe` wideband noise source. The PAL flywheel locks onto the
-line-rate periodicity in that noise and renders it.
+5865 MHz. The ESP32-C5 `rfprobe` produced wideband noise with line-rate
+periodicity. The PAL flywheel locked to that pattern without recovering
+a CVBS picture.
+
+**Historical source identification.** The [earlier findings catalog](https://github.com/LAP87/OpenDJI/blob/c27c5437934d34f22fd5c3caf79d50cf0c5248a7/findings/README.md)
+records a separate G3 observation at `5865 MHz` and `-42 dBm` using a XIAO
+ESP32-C5 with `esp-sdr-zephyr` and `rfprobe`. It identifies the app image
+offset as `0x2000` and the test pattern as `probe tx paint`. The catalog's
+`esp32-c5-test-vtx.md` and `tools/esp-c5-vtx/` were absent from the cited
+tree. The reported level belongs to that observation only.
 
 Two consequences:
 

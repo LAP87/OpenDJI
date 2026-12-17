@@ -148,7 +148,7 @@ Live gain & DC sweep on held `za530_pro` (`38460`, `5806 MHz`, release + `250 ms
 - `G = 0x2c` + slow DC (`0x00000100` on all 8 words): `0x52041018` median `20,883`, `scan rms2` median `90.96` (`10/10`).
 - Note: on `wm1695` (`38460`), `0x71277468..958` and `0x7120ebd4..c98` read `0` / unrelated data (`0x712775a4` = `0x00000001 0x4805900c`), so both search-hold and gain commands verify the stock words before writing.
 
-(Background note from MacieG's tinkerglass analog mod PR #84 / `mods/analog/view/gain.h`: a gain change briefly drops `6–30 ms` of picture on reopen, so closed-loop gain control in that mod gates updates with a `150 ms` damage window and `1.5×` upward hysteresis.)
+(Source note from Tinkerglass analog mod PR #84 / `mods/analog/view/gain.h`: a gain change briefly drops `6–30 ms` of picture on reopen, so closed-loop gain control in that mod gates updates with a `150 ms` damage window and `1.5×` upward hysteresis.)
 
 ## 4. Antenna behaviour during the dead phase & under search-hold
 

@@ -22,14 +22,14 @@ while a bench transmission is live.
 
 **Status:** ☐ not started · 🔄 in progress · ✅ done (linked) · ⛔ blocked.
 
-**Context that shapes the list:** an independent project (Twotoz, `C5VRX` / `GxVRX` on
-GitHub) is reported to run FM demod **inside the Sparrow2 die**, no raw I/Q over USB,
-with full 2×2 antenna usage and strongest-input roaming. That matches our own numbers:
-`CMD_IQ_STREAM_RAW` tops out at ~25.5 MB/s while 2×2 at 15.36 MSPS needs 61.4 MB/s, and
+**Why test on-die demodulation?** An earlier, unverified design report
+described FM demodulation on Sparrow2 with 2×2 reception, strongest-input
+roaming and no raw I/Q transfer over USB. OpenDJI measurements establish
+the bandwidth constraint independently. `CMD_IQ_STREAM_RAW` tops out at ~25.5 MB/s while 2×2 at 15.36 MSPS needs 61.4 MB/s, and
 the firmware-driven ~507–519 ms receive cycle (live-reproduced, see
 [FINDINGS_LOG](../FINDINGS_LOG.md) 12-08) rotates gain across chains with ~0.33 duty in
-the strong phase. The backlog items below either reproduce that architecture with our own
-tooling or open the tracks it implies.
+the strong phase. The tests below evaluate whether moving work onto the die
+can reduce the transfer load.
 
 ---
 

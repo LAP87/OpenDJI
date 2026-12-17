@@ -126,6 +126,28 @@ cannot brick the boot medium by filling it. See
 [`earlynerd/second-sight`](https://github.com/earlynerd/second-sight) for a G3
 implementation of that approach.
 
+## Historical picture-slot implementation
+
+The earlier `n3-on-device-storage.md` in the [documentation at c27c543](https://github.com/LAP87/OpenDJI/tree/c27c5437934d34f22fd5c3caf79d50cf0c5248a7/docs)
+cited `cf924f2` as its review base. It described a separate menu variant.
+The current tree lacks `am_picture_action` and the associated slot tests.
+Keep the following results scoped to that report.
+
+- `am_input` called `am_picture_action` for three versioned files,
+  `picture-1.conf` through `picture-3.conf`. Loading a valid slot changed
+  six picture fields. A failed load preserved the previous in-memory values.
+  The implementation left the DJI settings store untouched.
+- The host tests covered all slots, fresh config reads, unrelated settings,
+  invalid input and failed replacement. The menu synced the staged file
+  before renaming it. Directory durability after power loss and permissions
+  on a physical N3 remained untested.
+- The report identified no consumer for record or gallery requests in the
+  daemon parser (lines 2219–2547) or elsewhere in the checked source.
+  Its status writer (lines 1047–1148) omitted `recording`. Missing or
+  invalid reports displayed UNKNOWN in statistics and TOGGLE on the menu
+  row. A stale valid report could retain the last state. Those line ranges
+  and labels refer to the earlier review only.
+
 ## Verification levels
 
 - **ADB file service** used an isolated directory under the OpenDJI data
@@ -145,7 +167,8 @@ For a controlled reference, use a short stationary stock recording without
 a USB data connection. Check playback on the goggles after stopping, then
 identify the new file by before/after comparison. Record the model, build,
 recording option, medium, file size, codec, duration and playback result.
-For the menu, save a distinct picture slot, close and reopen, reload, then
+For a menu build with local preset support, save a distinct picture slot,
+close and reopen, reload, then
 verify that only its six fields changed. Keep power-cycle retention as a
 separate result.
 
@@ -161,8 +184,14 @@ The archived Goggles 3 ZV902 1400 configuration agrees on storage and naming,
 but enables 3D recording and disables the stream sink. This is an archive
 comparison only. No live G3 was tested.
 
-The historical comparison used a separate local comparator. To reproduce
-the method, compare SHA-256 digests of the five files per build first, then
+The historical comparison used `tools/media/compare_media_settings.py`,
+a local comparator absent from this checkout. The flow index at `c27c543`
+identified the following functions in that local copy.
+
+- `describe(cfg)` (line 55) produced the card and G3 summaries.
+- `compare(folders)` (line 85) compared firmware configurations.
+
+To reproduce the method, compare SHA-256 digests of the five files per build first, then
 compare parsed JSON for each mismatched file. Whitespace or key order can
 change the digest without changing a value.
 

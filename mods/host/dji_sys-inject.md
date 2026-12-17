@@ -4,6 +4,10 @@
 > invalidates the original manual relaunch method. The socket counts and
 > process observations remain valid. The DUSS capture proposal below was
 > never verified in the intended service domain.
+>
+> This English summary preserves the observations and corrections. The
+> original dated record is in Git at `c27c543`, under this same path.
+> It includes superseded command transcripts and untested proposals.
 
 ## N3 incident on 2026-12-06
 
