@@ -230,6 +230,13 @@ Frequency, standard and received strength were not measured.
   `"Diag_recv"`). `0x101949a0` dispatches on `[msg+0x10]` with a jump table
   for ids `0x502..0x533` (not the `0xFEEDFACE` set/id — the SDR sub-id map is
   still elsewhere).
+- **hdvt uses `/dev/dmi_msg_remote_cmd`, not `amt_cmd`:** runtime fd inspection
+  on Pigeon (SELinux permissive in the volatile boot) shows `dji_hdvt_gnd`
+  (pid 229) holds `/dev/dmi_msg_remote_cmd` (fd 33) plus `/dev/dmi_data_hs`,
+  `/dev/dmi_data_video`, `/dev/dmi_data_video2`. The earlier assumption that
+  `0xFEEDFACE` frames go to `/dev/dmi_msg_amt_cmd` is wrong; the AMT "MT"
+  frames use `amt_cmd`, while hdvt's `SDR_AP_CMD_*` frames belong on
+  `remote_cmd` (must be written with `dji_hdvt_gnd` stopped / fd free).
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
