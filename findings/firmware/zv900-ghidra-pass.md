@@ -146,7 +146,7 @@ Largest trees: `libLLVM.so` 23,882 functions, `libduml_fastrtps.so` 7,450,
 
 Published as
 [`findings/reversing/index/zv900-0105.csv.gz`](../reversing/index/zv900-0105.csv.gz)
-with the coverage table in [`findings/reversing/README.md`](../reversing/README.md).
+with the coverage table in [`findings/reversing/FUNCTION_INDEX.md`](../reversing/FUNCTION_INDEX.md).
 
 **Scope warning:** this index covers **one release tree**, the build on the
 bench unit (V01.05 / 10.00.70.96). It is not a per-release matrix: the public
