@@ -18,6 +18,8 @@ jobs:
           persist-credentials: false
       - name: Check navigation, evidence and snapshot consistency
         run: python3 .github/scripts/check_docs.py
+      - name: Verify the GitHub Pages export
+        run: python3 .github/scripts/flow_index.py --pages "$RUNNER_TEMP/opendji-site"
       - name: Check documentation-only changes
         if: >-
           github.event_name == 'pull_request' &&

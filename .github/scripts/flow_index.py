@@ -86,15 +86,46 @@ def check():
         yield f"Flow index: {exc}"
 
 
+def build_pages(out):
+    """Export the reviewed offline viewer with source links pinned to HEAD."""
+    subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], check=True)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    repo = "https://github.com/LAP87/OpenDJI"
+    html = VIEW.read_text()
+    replacements = {
+        "if(location.pathname.endsWith('/docs/flow-index.html')){": "{",
+        "a.href='../'+s.file+'#L'+s.line": (
+            f"a.href='{repo}/blob/{revision}/'+s.file.split('/').map(encodeURIComponent).join('/')"
+            "+(s.file.endsWith('.md')?'?plain=1':'')+'#L'+s.line"
+        ),
+        '<div class="brand">': f'<a class="brand" style="color:inherit;text-decoration:none" '
+                              f'href="{repo}/tree/{revision}" aria-label="OpenDJI på GitHub">',
+        'Flödesindex</small></div>': 'Flödesindex</small></a>',
+    }
+    for old, new in replacements.items():
+        if html.count(old) != 1:
+            raise ValueError(f"Review Pages template marker {old}")
+        html = html.replace(old, new)
+    out.mkdir(parents=True, exist_ok=False)
+    (out / "index.html").write_text(html)
+    (out / INDEX.name).write_bytes(INDEX.read_bytes())
+    (out / ".nojekyll").touch()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="refresh reviewed sources and HTML")
-    if parser.parse_args().write:
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--write", action="store_true", help="refresh reviewed sources and HTML")
+    mode.add_argument("--pages", type=Path, help="export a new GitHub Pages directory")
+    args = parser.parse_args()
+    if args.write:
         for path, content in render().items():
             path.write_text(content)
     errors = list(check())
     if errors:
         raise SystemExit("\n".join(errors))
     data = json.loads(INDEX.read_text())
+    if args.pages:
+        build_pages(args.pages)
     print(data["snapshot"], data["flows"], "flows,", len(data["records"]), "records,",
           len(data["source_hashes"]), "source files")

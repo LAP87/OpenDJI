@@ -2,6 +2,13 @@
 
 **Open-source research, on-device UI mods and internal 5.8 GHz SDR for DJI Goggles 2 (G2), Goggles 3 (G3) and Goggles N3.**
 
+**[Explore the interactive flow index →](https://lap87.github.io/OpenDJI/)** · [Offline version and data](docs/README.md#flow-index)
+
+Follow a menu action to its source code, filter by headset or find gaps in the evidence.
+The interface and summaries are in Swedish. Try [G2 analog video](https://lap87.github.io/OpenDJI/#g2-analog),
+[O3 compatibility](https://lap87.github.io/OpenDJI/#o3-support) or
+[AP8 field updates](https://lap87.github.io/OpenDJI/#status-ap8_published).
+
 | Model | Device | Radio | Start here |
 |---|---|---|---|
 | DJI Goggles 2 (G2) | `ZV900` | Pigeon | [Analog video](docs/guides/g2-analog.md) · [Media playback](findings/mods-and-ui/g2-media.md) · [Firmware matrix](findings/firmware/zv900-firmware-matrix.md) |
