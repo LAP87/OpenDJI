@@ -172,6 +172,14 @@ Frequency, standard and received strength were not measured.
   (no direct `bl` targets, literal-pool or relocation references found), so
   the payload bytes are still unknown and no `0xFEEDFACE` frame has been sent
   live (avoiding another CP reset on the low bench battery).
+- **SET_ANALOG_MODE caller search (dji_hdvt_gnd):** no ARM or Thumb-2 `BL/BLX`
+  targets `0x10d08/0x10d09`; no literal-pool word, no `R_ARM_RELATIVE`, no
+  `movw/movt` pair references it. The only occurrence is the pointer word
+  `0x10d09` at `.data 0x58144` inside a sparse ops-like struct with
+  `0x11811` (`SET_SDR_SILENT`) at `0x5815c` and `0x11109`/`0x91c5` at
+  `0x580d8/0x580e4`; the runtime caller remains unresolved. `.ARM.exidx`
+  gives 410 function starts (`0x10d08`, `0x10d98` included) if a full
+  mixed-mode callgraph pass is needed.
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
