@@ -153,6 +153,15 @@ Frequency, standard and received strength were not measured.
   `alive` at +2 s, then the CP reset again (device re-enumerated, `devnum`
   jumped to 37, `alive: False`). The CP-native manual-gain path is therefore
   flaky as well, not only the hook-side direct write.
+- **hdvt `SDR_AP_CMD` frame path (offline):** CP receive loop at `0x1007c778`
+  checks magic `0xFEEDFACE` at frame[0], `data_size <= 1599`, takes
+  `cmd_set` from word2 bits[15:14], `cmd_id` from byte[6], and copies the
+  payload into the message at `+72` (`0x1018ccf0(..., 0x6f)`).
+  `dji_hdvt_gnd` `SDR_AP_CMD_SET_ANALOG_MODE` call site (`0x10d08`):
+  `hdvt_send_cmd_to_cp(fd=[ctx+0xc4], set=1, id=0x2e, payload=arg+0x14,
+  u16=[arg+0x10])` — the payload bytes come from a runtime struct that has
+  not been recovered, so no blind `0xFEEDFACE` frame was sent (low battery on
+  the bench unit; a wrong frame already reset the CP once).
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
