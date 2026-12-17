@@ -198,6 +198,13 @@ Frequency, standard and received strength were not measured.
   payload verbatim (`u16 len` at `arg+0x10`, bytes at `arg+0x14`) to
   `hdvt_send_cmd_to_cp(set=1, id=0x2e)` — the payload layout is owned by the
   DUSS sender (numeric id, no matching string in E3T `/system`).
+- **DUSS sender search (runtime+offline):** scanning the runtime text
+  (`0x7f580000..0x7f5d5000`) and `.data` for addresses into the ops table
+  region (`0x7f5d8000..0x7f5d9200`) yields 0 references; `.data` has no
+  pointers to rodata strings beyond `/dev/ion` (no name-descriptor table).
+  `dji_sys`'s `antenna_analog`-like strings are only the unrelated ADSB
+  `set_antenna` path. The DUSS id/sender that invokes table entry 27 is still
+  unknown, payload layout unrecovered, no live `0xFEEDFACE` sent.
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
