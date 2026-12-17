@@ -180,6 +180,14 @@ Frequency, standard and received strength were not measured.
   `0x580d8/0x580e4`; the runtime caller remains unresolved. `.ARM.exidx`
   gives 410 function starts (`0x10d08`, `0x10d98` included) if a full
   mixed-mode callgraph pass is needed.
+- **Full exidx pass (`dji_hdvt_gnd`):** all 410 `.ARM.exidx` functions decode
+  as Thumb; the pass collected 5,825 PC-relative/literal references, only two
+  into `.data` (`0x56948`, `0x5617e`) and none in `0x58000..0x58250`.
+  `.rel.dyn` has 312 `R_ARM_RELATIVE` entries but `0x58144` (`0x10d09`) is
+  not among them (nor any addend pointing at the ops region), so the
+  `SET_ANALOG_MODE` sender reference is runtime-populated or fixed-base — the
+  caller and thus the `arg+0x14` payload layout remain unresolved. Live
+  `0xFEEDFACE` test still pending a charged battery.
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
