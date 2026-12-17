@@ -118,8 +118,43 @@ def python_body(data):
     return ast.dump(tree)
 
 
+# Exact Git blob pairs for the one-time English text migration. The USB
+# probe also has a reviewed, intermediate module docstring on the hybrid.
+ENGLISH_TEXT_MIGRATION = {
+    "sdr/rc_link_analyze.py": (
+        {"6e278c049df649f5fd9085485b543225a18fdc2b"},
+        "a6757a3fae4054bf17ced39d45793d381c031bcb",
+    ),
+    "sdr/rc_link_capture.py": (
+        {"c0ed2cba15584f5d88e76b99f01f45fe54a7c8c1"},
+        "033262d20399b330450525f21eb73e580a6a9c81",
+    ),
+    "tools/controllers/flock_redirect.c": (
+        {"78244aa8ca22174d29bfadb033fca15415429870"},
+        "02b5b4f799d8fd553301398f4f927adad42f07f4",
+    ),
+    "tools/controllers/rc_usb_probe.py": (
+        {"1dd0cb2b291651ef1bf84d7e608074f1d3d0141b",
+         "a94e5469b0dcb4e504242ee1d850e138aaa72dfe"},
+        "818f520dec4eac72a2c467367ad9c6679c909ad1",
+    ),
+    "tools/controllers/rc_watch.sh": (
+        {"32fa60ba994315c176ff535430de9a334ff65228"},
+        "299aa35dc5508e29328f8b33969c821b065bcdcc",
+    ),
+    "tools/rescue/assets/boot-adb.sh": (
+        {"f65693a401e6fb89a870dc9774cf9cc9abd55b6b"},
+        "963c439b0dece59f8b01b0b1c55d7ac4ce8d93fd",
+    ),
+    "tools/rescue/assets/usb_adb.sh": (
+        {"a4c10dc6298091946c869a72d89610462894f0cb"},
+        "3d7a50b3676683406bdbc1f9b867d0944c022acd",
+    ),
+}
+
+
 def docs_only(base):
-    """Reject product changes, allowing identical raw moves and Python module notes."""
+    """Reject product changes outside reviewed documentation and translation edits."""
     for line in git("diff", "--summary", base, "HEAD").decode().splitlines():
         if line.strip().startswith("mode change"):
             yield f"Unexpected file mode change: {line}"
@@ -136,6 +171,11 @@ def docs_only(base):
         if name in {".github/scripts/check_docs.py", ".github/workflows/docs.yml",
                     ".github/scripts/flow_index.py", "docs/flow-index.json", "findings/o4/data/o4-phy.csv"}:
             continue
+        if status == "M" and name in ENGLISH_TEXT_MIGRATION:
+            originals, translated = ENGLISH_TEXT_MIGRATION[name]
+            if (git("rev-parse", f"{base}:{name}").decode().strip() in originals
+                    and git("rev-parse", f"HEAD:{name}").decode().strip() == translated):
+                continue
         if status == "M" and name == "docs/flow-index.html":
             def template(rev):
                 return flow_index.BLOB.sub("", git("show", f"{rev}:{name}").decode())

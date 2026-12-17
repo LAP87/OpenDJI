@@ -78,4 +78,6 @@ from `docs/*`, `codex/unified-cleanup` and those labelled `documentation-only`.
 The guard allows Markdown, the documentation scripts and workflow, the
 `docs/reference/` ignore exception, specific byte-identical evidence moves,
 the O4 profile CSV, flow JSON, the reviewed English template migration, embedded data updates and Python edits with unchanged syntax trees
-after removing module docstrings.
+after removing module docstrings. The one-time English translations in
+`sdr/`, `tools/controllers/` and `tools/rescue/assets/` are limited to the
+exact original and translated Git blobs listed in `check_docs.py`.
