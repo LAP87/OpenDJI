@@ -22,11 +22,12 @@ Searchable index of the AArch64 user-space binaries in the ZV300 (Goggles N3), Z
 | `fw-1000` | Goggles N3 (ZV300) 01.00.1000 | 588 | 384,881 | 370,880 | [`fw-1000.csv.gz`](index/fw-1000.csv.gz) |
 | `fw-1400zv902` | Goggles 3 (ZV902) 01.00.1400 | 845 | 529,974 | 509,400 | [`fw-1400zv902.csv.gz`](index/fw-1400zv902.csv.gz) |
 | `zv300-0900` | Goggles N3 (ZV300) 01.00.0900 | 587 | 381,547 | 367,738 | [`zv300-0900.csv.gz`](index/zv300-0900.csv.gz) |
-| `zv900-0105` | Goggles 2 (ZV900) V01.05 / build 10.00.70.96 | 148 | 117,761 | 87,899 | [`zv900-0105.csv.gz`](index/zv900-0105.csv.gz) |
+| `zv900-0105` | Goggles 2 (ZV900) live unit build 10.00.81.84 (baseline) | 148 | 117,761 | 87,899 | [`zv900-0105.csv.gz`](index/zv900-0105.csv.gz) |
+| `zv900-0105-plus` | Goggles 2 (ZV900) live unit build 10.00.81.84 + gap/full-AP closure pass | 627 | 446,001 | 366,997 | [`zv900-0105-plus.csv.gz`](index/zv900-0105-plus.csv.gz) |
 
-Totalt **3,688,863 funktioner** i **5690** binärer, **80,381** av dem har identisk kropp i samtliga N3/G3-versioner.
+Totalt **4,134,864 funktioner** i **6317** binärer (inkl. båda ZV900-indexen), **80,381** av dem har identisk kropp i samtliga N3/G3-versioner.
 
-ZV900 är en enda release-tree (binärerna kommer från enheten, eftersom alla publika paket är `UFIE`-förseglade), så det finns ingen version att jämföra mot — hashen är ändå samma normalisering och kan matchas mot N3/G3-indexen där samma upstream-bibliotek förekommer (`libc`, `libduml_*`, `libcrypto`).
+ZV900 är en enda release-tree (binärerna kommer från enheten, eftersom alla publika paket är `UFIE`-förseglade), så det finns ingen version att jämföra mot — hashen är ändå samma normalisering och kan matchas mot N3/G3-indexen där samma upstream-bibliotek förekommer (`libc`, `libduml_*`, `libcrypto`). `zv900-0105-plus.csv.gz` lägger till de 12 tidigare saknade AP-ELF:arna, 11 nya display/OMX-bibliotek, 55 prioritets-ELF:ar (7 tjänster + 48 kernelmoduler), TA-ELF:en, de 6 råa ARM-bilderna (5 med funktioner; `BLFA` har 0) samt **hela AP-rootfsen `/system`+`/vendor`** (926 filer, 486 unika ELF:ar: 91 redan täckta + 395 nya indexerade i 4 batchar; 234 403 nya rader). Den har **9 kända kvarvarande tomma hashar** (dokumenterade i [`../firmware/zv900-decompilation-gaps.md`](../firmware/zv900-decompilation-gaps.md)): 2 Pigeon (`pigeon_system__bin__simpleperf32` `0x001afdb4` `DecodeIITType`; `pigeon_system__xbin__busybox` `0x001228d0` `FUN_001228d0`) och 7 AP (`busybox` `0x001292ec`; `libsqlite.so` `0x0003fccc` `sqlite3VdbeExec`; `astronotify` `0x0010d838`/`0x0011d2f8`; `libclang_rt.ubsan_standalone-aarch64-android.so` `0x0012d458`/`0x0013cf18`; `sh` `0x00111c78`). AP-partitionerna (`boot0/1`, `scp`, `tos`, `normal` ×2) är pullade read-only men `PRAK`/`TBIE`-förseglade utan publik nyckel. CEVA-X-DSP-bilderna `X164`/`X450`/`X451` ingår inte i Ghidra-indexet; deras disassembly/segmentering/CFG finns i [`../dsp/g2-ceva-x-images.md`](../dsp/g2-ceva-x-images.md).
 
 ## Binaries covered
 
