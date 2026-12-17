@@ -14,6 +14,9 @@
 |---|---|
 | [SDR and analog video](sdr/README.md) | Antennas, IQ capture, transport, diversity, CVBS, display and timing |
 | [CEVA-X DSP](dsp/README.md) | Instruction tables, vector units, tooling and [N3 image verification](dsp/n3-live-verification.md) |
+| [O4 research](o4/README.md) | Air Units, aircraft receiver profiles and recorded motion |
+| [Digital video](digital-video/README.md) | HDZero, ArtLynk and external display paths |
+| [O3 and O4 support](firmware/o3-compat-on-goggles.md) | Official compatibility across G2, G3 and N3 |
 | [Firmware](firmware/README.md) | Build matrices, media and device observations |
 | [Protocols and USB](protocol/README.md) | Controller communications and field hosts |
 | [Display and mods](mods-and-ui/README.md) | Compositor, module lifecycle and comparisons |

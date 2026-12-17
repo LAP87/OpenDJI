@@ -2,6 +2,8 @@
 
 [All findings](../README.md) · [Function index across releases](../reversing/FUNCTION_INDEX.md)
 
+[O3 and O4 compatibility](o3-compat-on-goggles.md) compares official support with firmware evidence.
+
 ## Builds by model
 
 | Goggles | Start here | Related evidence |

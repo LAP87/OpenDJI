@@ -45,7 +45,7 @@ background.
 
 ## HDZero / Artosyn ArtLynk
 
-Separate track: digital video reception (outside this analog survey).
+See also [digital video reception](../digital-video/README.md).
 
 ## Earlier receiver choices
 
