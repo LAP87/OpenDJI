@@ -213,6 +213,13 @@ Frequency, standard and received strength were not measured.
   3.6 MB) and a `cap 0x1080EE00` dump shows mostly zeros with a descriptor-like
   `{0, 0x1080efa4, 0x0004006f, 0x0004001b}` at `0x1080efa4` — the SDR command
   sub-dispatch (set/id) handler for `0x2e` was not located.
+- **CP msg-descriptor region (cap dump `0x10800000`):** the handler-table
+  entries at `0x1080xxxx` are 16-byte descriptors `{0, self_ptr, u32 a, u32 b}`,
+  e.g. `0x108007c4` → `{0, self, 0x00040001, 0x00040001}` (a.lo = index 1),
+  `0x1080efa4` → `{0, self, 0x0004006f, 0x0004001b}` (a.lo = 0x6f=111,
+  b.lo = 0x1b=27), `0x10802c14` (index 3, b.lo=0x1d), `0x108034ac` (index 4,
+  b.lo=0x1a). The region is descriptor data (mostly zeros), not code; the
+  default handler `0x107ff740` and the sub-dispatch code live elsewhere.
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
