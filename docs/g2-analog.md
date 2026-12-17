@@ -162,6 +162,16 @@ Frequency, standard and received strength were not measured.
   u16=[arg+0x10])` — the payload bytes come from a runtime struct that has
   not been recovered, so no blind `0xFEEDFACE` frame was sent (low battery on
   the bench unit; a wrong frame already reset the CP once).
+- **hdvt frame ABI (decoded):** `hdvt_send_cmd_to_cp` (`0x226d4` Thumb):
+  `r0=fd`, `r1=cmd_set`, `r2=cmd_id`, `r3=payload`, stack `[sp+0x510]=u16 len`,
+  `[sp+0x514]=log id`. It emits `CE FA ED FE`, byte4=`(len+1)&0xFF`,
+  byte5=`((len+1)>>8) | (cmd_set<<6)`, byte6=`cmd_id`, payload at byte 7.
+  The `SDR_AP_CMD_SET_ANALOG_MODE` sender (`0x10d08`) passes
+  `payload=arg+0x14`, `len=u16[arg+0x10]`, `set=1`, `id=0x2e`, log id `0x57`;
+  the `arg` struct comes from a runtime caller that has not been located yet
+  (no direct `bl` targets, literal-pool or relocation references found), so
+  the payload bytes are still unknown and no `0xFEEDFACE` frame has been sent
+  live (avoiding another CP reset on the low bench battery).
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
