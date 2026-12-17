@@ -220,6 +220,16 @@ Frequency, standard and received strength were not measured.
   b.lo = 0x1b=27), `0x10802c14` (index 3, b.lo=0x1d), `0x108034ac` (index 4,
   b.lo=0x1a). The region is descriptor data (mostly zeros), not code; the
   default handler `0x107ff740` and the sub-dispatch code live elsewhere.
+- **Descriptor layout decoded (`0x1080xxxx`):** the 16-byte prefix is part
+  of a task/subscriber descriptor: `+0x00=0`, `+0x04=self`, `+0x08=u32`
+  (hi16=4, lo16=msg id, e.g. `0x0004006f`), `+0x0c=u32` (hi16=4/1, lo16=
+  second id `0x1b`/`0x1d`/`0x1a`), `+0x18=fn` (cp_RTOS task/message loop:
+  HLC `0x101949a0`, Sys_monitor `0x10070648`, Diag_recv `0x10070930`),
+  `+0x1c=ctx` (`0x110563b8` for HLC), `+0x24=u32` (0x2e for HLC, 0xe7 for
+  Diag_recv), `+0x28=name ptr`, `+0x38=inline name` (`"HLC"`, `"Sys_monitor"`,
+  `"Diag_recv"`). `0x101949a0` dispatches on `[msg+0x10]` with a jump table
+  for ids `0x502..0x533` (not the `0xFEEDFACE` set/id — the SDR sub-id map is
+  still elsewhere).
 - **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
   context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
   `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
