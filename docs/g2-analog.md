@@ -72,6 +72,21 @@ Frequency, standard and received strength were not measured.
   lost (`rows≈157` = 240×0.65). In SEARCH the DFE paces itself against the
   hook, so the stream stays contiguous (`rows=240`). Getting a clean AMT field
   requires the copy to fit inside 1.5 ms.
+- **Publish gate override:** `analog.cmd` now accepts `rows N` (clamped 32..240,
+  default 180) so AMT partial fields can be published. With `rows 100` in AMT
+  (bw=4, manual gain −34) the daemon reaches `lock=1`, `rows≈238`, `fps=3-7`,
+  but the canvas is pure horizontal-noise weave — confirming the samples are
+  overwritten mid-copy rather than merely missing rows.
+- **`bw=3` (7.68 MS/s) in AMT is a dead end:** mode 2 auto gain yields no
+  signal at all (buffer `mean≈5`, `p99≈25`) and mode 3 (`-34`) resets the CP.
+  Single uncached word reads cost ~2 µs (`cap` on `0xFAD40000` ≈ 58-124 ms for
+  184 KB), while the 8-word `ldmia` burst manages ~0.5 µs per 32 B (~66 MB/s)
+  — bursts work, the bus is just slow.
+- **AMT entry flakiness:** the same stop-hdvt → `0x0608` → start-hdvt recipe
+  gives a strong signal (`pk≈123-315`) on some boots and a weak one
+  (`pk≈25-60`) on others, and the CP resets intermittently within seconds of
+  the entry. The RF gain/LNA is only configured when hdvt starts after the
+  entry; starting hdvt later does not restore it.
 - **CP MMU (short-descriptor, `TTBCR=0x20` → N=0, `TTBR0=0x113b8000`):**
   `CMD_MMU_INFO` (cmd 7 in the RTA7 hook, `pigeon_amt_rx mmu <va>`) reads the
   L1 descriptor. Mailbox `0x0F800000` section is `TEX=110, C=0, B=0` (Normal

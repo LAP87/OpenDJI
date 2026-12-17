@@ -317,17 +317,23 @@ static int cap_rxdfe(u32 src_addr, const char *out_path) {
     }
 
     mb[3] = src_addr & ~3U;
+    struct timespec t0, t1;
+    sc3(SYS_clock_gettime, 1, (i32)&t0, 0);
     mb[2] = 2U; /* CMD_CAP_184K */
     int ok = 0;
-    for (int i = 0; i < 100; i++) {
-        sleep_ms(10);
+    for (int i = 0; i < 1000; i++) {
+        struct timespec ts = {0, 500000};
+        sc3(SYS_nanosleep, (i32)&ts, 0, 0);
         if (mb[2] == 0U) { ok = 1; break; }
     }
+    sc3(SYS_clock_gettime, 1, (i32)&t1, 0);
+    i32 ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
     if (!ok) {
         out_str("CAP_184K timeout\n");
         sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
         return -4;
     }
+    out_str("CAP ms="); out_dec(ms); out_str(" ");
 
     const volatile i16 *iq = (const volatile i16 *)((u32)map + MB_OUT_OFF);
     i32 pk = 0;
