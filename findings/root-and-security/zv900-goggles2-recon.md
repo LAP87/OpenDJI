@@ -1,8 +1,8 @@
 # ZV900 (Goggles 2) Recon — Public Root Vector
 
-**Status: ✅ live on the bench ZV900 (2026-12-10): device identified, vector executed,
-marker planted — reboot to root ADB pending.** Static analysis came first (below), then
-the bench day confirmed it (§2b).
+**Status: ✅ ROOTED on the bench ZV900 (2026-12-16): device identified, vector executed
+(marker + reboot over DUML), ADB up as uid=0, system map recorded.** Static analysis came
+first (below), then the bench confirmed it (§2b).
 Everything below is verified against the public GxVRX source (`Twotoz/GxVRX`, MIT-free
 to *read*; their tooling is a WebUSB browser app) — mapped onto our DUML client so the
 ZV900 track can start the moment a Goggles 2 lands on the bench.
@@ -34,23 +34,44 @@ Frame format is standard DUML: sender/receiver/sequence, CRC-8 over the first 3 
 CRC-16 over the body (`duml.js`), and periodic unsolicited telemetry frames `00:81`
 and `09:43` that must be ignored while waiting for replies.
 
-## 2b. Bench result (2026-12-10, our unit)
+## 2b. Bench result (2026-12-10 → 2026-12-16, our unit)
 
 - **Identity:** DUML version sweep over `2ca3:0020` stock PC mode: `0xbc`/`0x3c` reply
   **"zv900 gl Ver.05"**, `0x1c` "WM150 GL" — this unit is **Goggles 2 (ZV900), fw Ver.05
   = V01.05 = build 10.00.70.96, the affected build**. The default SSID is
   `DJI-ZV900-0A08`.
-- **getSsid (07/07) works from our client** (`tools/duml`); reply payload is
-  `\x00\x0e` + name.
-- **Injection executed:** `tools/root/zv900_ssid_root.py` ran the full sequence
-  (read → touch marker → sync → restore → verify); the SSID restored byte-exact.
-  No flash writes.
+- **Wire framing (the bug that cost a bench day):** `getSsid` (07/07) replies
+  `[status 00][len][name]`, but `setSsid` (07/08) takes **`[len][name]` — one length
+  byte, no status byte** (GxVRX `writeSsid`: `payload[0] = name.byteLength`). Our first
+  script sent the bare name and echoed the raw get-reply back on restore; the module
+  read the first payload byte as the length, saw 39 > 32, and **silently ignored every
+  set** — ACKs kept coming, so the whole first session's "marker planted" was false
+  (verified 2026-12-16: after a real power-cycle the unit came back in *stock* mode
+  and `getSsid` still returned the original). Fixed in `tools/root/zv900_ssid_root.py`
+  (framing-proof step: write `DJI-FRMT-TEST`, read back, then plant).
+- **Root achieved (2026-12-16, live):** correct framing → `'\ntouch /data/enable_uvc\n'`
+  + `'\nsync\n'` executed (root shell at set time), SSID restored byte-exact
+  (`DJI-ZV900-0A08` verified by read-back), then `'\nreboot\n'` **rebooted the device
+  over DUML** — it dropped off USB and returned as **`2ca3:0021` (diagnostic mode)**
+  with **ADB up as `uid=0(root)`** (`context=u:r:su:s0`). The wireless module's shell
+  has reboot rights over the main SoC; no physical power-cycle is needed, which
+  GxVRX's flow does not know (their README requires one).
 - **Session-root scan negative on this build:** the Toolya-style `0x07/0x60..0x6F`
   scan (payload `[0x01]`) produced ACKs only — no disconnect, no ADB. The ZV900 path
   is the marker file + reboot, not the session command.
-- **Next:** power-cycle the goggles (physical), then ADB should enumerate rooted
-  (GxVRX's diagnostic PID `2ca3:0021`); then identity XML, partition map, radio-die
-  family dump (Sparrow2 generation or newer), and the LK methodology port.
+- **System map (via root ADB, read-only):** `e3t_zv900`, Android 9
+  (`e3t/e3t_zv900/e3t_zv900:9/PD1A.180720.031/19109:userdebug/test-keys` — userdebug
+  **test-keys**, security patch 2018-09-05), 3× Cortex-A55, Linux
+  `4.9.130-rt125` **PREEMPT_RT** (built 2025-02-26). eMMC 7.6 GB, MTK-style A/B pairs:
+  `normal/system/vendor/tos/scp` + `_2` twins, `factory/cali/blackbox`, dm-0 (verity)
+  on `/system`. Same agent architecture as our G3 work: `dji_sdrs_agent`,
+  `dji_config_store`, `dji_fcdump`, `dji_network` all running; `irq/66-video-tx`
+  thread present. **SELinux wall even for the su domain:** `getenforce`, `ls /dev`
+  and `/proc/meminfo` are denied despite uid 0 (same wall documented for G3 in
+  `ap-entry-surfaces.md`; `setenforce 0` is also blocked from this context).
+- **Next on this unit:** O4-PHY extraction from the ZV900 Pigeon/modem firmware
+  (Ghidra index already published, commit `c37ac9e`), and testing whether the
+  G2 analog pipeline (built on 10.00.81.84) runs on V01.05.
 
 ## 3. Mapping to this repository
 
