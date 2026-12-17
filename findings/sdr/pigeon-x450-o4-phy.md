@@ -58,7 +58,34 @@ selection therefore runs through indexed table loads in XC4500 code, not
 literals. Data-level mining alone will not produce the full map; a
 disassembler is the next step.
 
-## 4. Next steps
+## 4. Sparrow2 cross-validation (N3, 2026-12-17)
+
+The same mining run against the **N3's** decrypted Sparrow2 DSP
+(`dsp_bllk.bin`, 244,800 B, sha `b1b0892e…`, the archive copy verified
+live 2026-12-15) hits the **same cluster at `0x2f774`** — one class wider
+and one size finer:
+
+```
+0x2f774  FFT:  64 128 256 512 1024 2048 4096 8192   (8 entries)
+0x2f784  scale: 1  1  2  4  8  16  32  64
+0x2f794  cp_a:  3 | 5 18 36 72 144 288 576
+0x2f7a4  cp_b:  5 | 9 18 36 72 144 288 576
+0x2f7b4  cp_c:  4 | 4 20 40 80 160 320 640
+0x2f7c4  cp_d: 10 | ...
+```
+
+Identical build vocabulary on both dies: "wrong ifft size",
+"pdsch sync type error", "sync: do not support bw<=5Mhz",
+"RTK BEACON SYNC STATUS ERR!", "AlgoSyncRtkBchRsSymbDet",
+"Illegal subband bitmap config!". **The O4 modem algorithm library is one
+codebase family shared by Sparrow2 (N3) and Pigeon (G2/ZV900)**; Sparrow2's
+table extends to FFT 8192 (the 160 MHz-class entry) and keeps a 64-FFT
+finest class. The leading `3/5/4/10` words ahead of each CP ladder are
+per-class minimums/sentinels. This makes the N3 the better first target for
+live table dumps: its session-root is already proven on this bench unit
+(`19/31` blackbox path) and its DSP loads at the known `0x73200000`.
+
+## 5. Next steps
 
 1. **XC4500 ISA tooling** — a new decoder (the Sparrow2 CEVA-X decoder from
    [dsp/README](../../dsp/README.md) is a different core). XC4500 is CEVA's
@@ -78,7 +105,7 @@ disassembler is the next step.
    of the same protocol; when the talk's materials land, diff their numerology
    against `0x58030`.
 
-## 5. Methods & provenance
+## 6. Methods & provenance
 
 - Pull: `adb pull /vendor/modem_firmware/pigeon/cp.img` (rooted ADB, read-only).
 - Decrypt: `python3 tools/pigeon/pigeon_unpack.py extract cp.img --ogs-path
