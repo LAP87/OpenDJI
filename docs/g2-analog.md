@@ -61,11 +61,26 @@ Frequency, standard and received strength were not measured.
   (the RXDFE fills a 1.5 ms half and holds while the hook copies it, so the
   sample stream is contiguous but runs at ~36 % of real time).
   Removing the 720-line `DCCIMVAC` clean loop cut the cycle to ~3.5 ms
-  (~6.6 MS/s) and the canvas still advances (ring stores are coherent without
-  it). A two-`ldmia` pipelined copy is built (`pigeon_rta7_hook.bin` 3428 B)
-  but its hardware measurement was cut short when the goggles dropped off USB.
-  Note: the 600000-spin timeout (~0.5 s/half, four times) can itself trip the
-  CP watchdog; shortening it is advisable.
+  (~6.6 MS/s, `zw=0`) and the canvas still advances (ring stores are coherent
+  without it). A two-`ldmia` pipelined copy measured 3.2–3.9 s per 960 halves
+  with `zw=118` (no better; Device/ordered reads do not overlap) and was
+  reverted to the single 8-word burst. Note: the 600000-spin timeout
+  (~0.5 s/half, four times) can itself trip the CP watchdog; shortening it is
+  advisable.
+- **AMT overwrite:** in AMT the RXDFE free-runs and rewrites the single
+  1.5 ms half while the hook needs ~1.9 ms to read it, so ~35 % of samples are
+  lost (`rows≈157` = 240×0.65). In SEARCH the DFE paces itself against the
+  hook, so the stream stays contiguous (`rows=240`). Getting a clean AMT field
+  requires the copy to fit inside 1.5 ms.
+- **CP MMU (short-descriptor, `TTBCR=0x20` → N=0, `TTBR0=0x113b8000`):**
+  `CMD_MMU_INFO` (cmd 7 in the RTA7 hook, `pigeon_amt_rx mmu <va>`) reads the
+  L1 descriptor. Mailbox `0x0F800000` section is `TEX=110, C=0, B=0` (Normal
+  Non-cacheable) — that is why the ring/mailbox need no dcache clean. The
+  RXDFE buffer `0xFAD40000` L1 entry (`0x2c052105`) is a page-table
+  descriptor; its L2 table lives at PA `0x2c052000`, which is not mapped in
+  the CP VA space (`safe_read32_asm` faults) and is unreachable from the AP's
+  `/dev/mem` too. A temporary 1 MB section remap in the CP L1 table to read the
+  leaf reset the CP — do not retry without an offline page-table dump.
 - **Display:** the `dji_glasses` restart in `g2_analog_start.sh` can lose the
   race against init's stock service (`init.svc.dji_glasses` must be `stopped`
   before the manual `LD_PRELOAD` launch, otherwise it exits `rc=1` with an

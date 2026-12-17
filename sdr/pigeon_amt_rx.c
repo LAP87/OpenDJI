@@ -415,7 +415,48 @@ static int bench_stream(u32 src_addr, u32 n_halves) {
     return 0;
 }
 
+static int mmu_info(u32 va) {
+    i32 fd = sc3(SYS_open, (i32)"/dev/mem", O_RDWR | O_SYNC, 0);
+    if (fd < 0) { out_str("open /dev/mem failed\n"); return -1; }
+    i32 map = sc6(SYS_mmap2, 0, (i32)CAP_MAP_SIZE, PROT_READ | PROT_WRITE,
+                  MAP_SHARED, fd, (i32)(MB_PHYS >> 12));
+    sc3(SYS_close, fd, 0, 0);
+    if (map < 0 && map > -4096) { out_str("mmap2 failed\n"); return -2; }
+    volatile u32 *mb = (volatile u32 *)(u32)map;
+    if (mb[1] != 0x50494732U) {
+        out_str("RTA7 hook magic missing\n");
+        sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
+        return -3;
+    }
+    mb[3] = va;
+    mb[2] = 7U; /* CMD_MMU_INFO */
+    int ok = 0;
+    for (int i = 0; i < 200; i++) {
+        struct timespec ts = {0, 1000000};
+        sc3(SYS_nanosleep, (i32)&ts, 0, 0);
+        if (mb[2] == 0U) { ok = 1; break; }
+    }
+    out_str("MMU ok="); out_dec(ok);
+    out_str(" ttbr0=0x"); out_hex16((u16)(mb[13] >> 16)); out_hex16((u16)mb[13]);
+    out_str(" ttbcr=0x"); out_hex16((u16)(mb[14] >> 16)); out_hex16((u16)mb[14]);
+    out_str(" ttbr1=0x"); out_hex16((u16)(mb[9] >> 16)); out_hex16((u16)mb[9]);
+    out_str(" l1desc=0x"); out_hex16((u16)(mb[15] >> 16)); out_hex16((u16)mb[15]);
+    out_str("\n");
+    if (!ok) mb[2] = 0U;
+    sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
+    return 0;
+}
+
 int c_main(int argc, char **argv) {
+    if (argc >= 2 && xstreq(argv[1], "mmu")) {
+        u32 va = 0xFAD40000U;
+        if (argc >= 3 && parse_hex(argv[2], &va) != 0) {
+            out_str("bad va_hex\n");
+            return 1;
+        }
+        return mmu_info(va);
+    }
+
     if (argc >= 2 && xstreq(argv[1], "bench")) {
         u32 src = 0xFAD40000U;
         u32 n = 8U;

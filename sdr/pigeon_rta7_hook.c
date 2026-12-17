@@ -40,6 +40,7 @@ typedef unsigned int u32;
 #define CMD_STREAM      4U       /* bounded continuous 15.36 MSPS ring */
 #define CMD_SET_NF      5U       /* mb[3]=nf_u16 (0x08ec..0x0adf): update RTOS + X164 tables */
 #define CMD_STREAM_7M68 6U       /* bounded continuous 2x-decimated 7.68 MSPS ring */
+#define CMD_MMU_INFO    7U       /* mb[3]=va -> mb[13]=TTBR0 mb[14]=TTBCR mb[15]=L1 desc mb[9]=TTBR1 */
 #define MAX_STREAM_HALVES 300U
 #define DEF_STREAM_HALVES 200U
 #define NF_MIN_58G   0x08ECU
@@ -172,8 +173,7 @@ static void copy_half_iq8_sh##SH(u32 src_addr, u32 dst_addr) { \
         "push {r4-r11, lr}\n" \
         "mov  r2, #2880\n" \
         "1:\n" \
-        "ldmia r0!, {r4-r7}\n" \
-        "ldmia r0!, {r8-r11}\n" \
+        "ldmia r0!, {r4-r11}\n" \
         "ubfx r3, r4, #" #SH ", #8\n" \
         "ubfx lr, r4, #" #SH "+16, #8\n" \
         "orr  r3, r3, lr, lsl #8\n" \
@@ -427,6 +427,31 @@ void rta7_hook_body(void) {
         mb[6] = total_wait;
         mb[7] = timeouts;
         mb[12] = zero_wait;
+        mb[2] = 0U;
+    } else if (cmd == CMD_MMU_INFO) {
+        u32 ttbr0, ttbr1, ttbcr, mask;
+        __asm__ volatile("mrc p15, 0, %0, c2, c0, 0" : "=r"(ttbr0));
+        __asm__ volatile("mrc p15, 0, %0, c2, c0, 1" : "=r"(ttbr1));
+        __asm__ volatile("mrc p15, 0, %0, c2, c0, 2" : "=r"(ttbcr));
+        u32 n = ttbcr & 7U;
+        u32 va = mb[3];
+        u32 table = ttbr0;
+        mask = 0x3FFFU;
+        if (n != 0U) {
+            if ((va >> (32U - n)) == 0U) {
+                table = ttbr0;
+                mask = ~((1U << (14U - n)) - 1U);
+            } else {
+                table = ttbr1;
+                mask = 0x3FFFU;
+            }
+        }
+        u32 f = 0U;
+        u32 l1 = safe_read32_asm((table & mask) + ((va >> 20) << 2), &f);
+        mb[13] = ttbr0;
+        mb[14] = ttbcr;
+        mb[15] = l1 | (f ? 0x80000000U : 0U);
+        mb[9] = ttbr1;
         mb[2] = 0U;
     } else if (cmd == CMD_SET_NF) {
         u32 nf = mb[3];
