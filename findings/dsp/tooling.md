@@ -168,3 +168,34 @@ Source-stated status:
 See [`n3-live-verification.md`](n3-live-verification.md) for how much of the live N3 image
 this decoder resolves today (it deliberately prints `.cells` for unknown encodings and
 data-table regions).
+
+## 8. N3 CEVA-X DSP coverage and tooling status (2026-12-17)
+
+All seven N3 Sparrow2 radio DSP images (`root`, `wa020`, `wa520`, `wa521`, `wa530`,
+`za530_lite`, `za530_pro`) were extracted to plaintext with volatile live LK staging
+(and the archived live `za530_lite` dump), verified against their container
+`plain_cksum` and BLLK chunk size, and fully classified with the E420Z SDK
+disassembler/decoder (base 0 confirmed from the reset/vector stubs in every variant):
+
+| Area | Result |
+|---|---|
+| Total cells (7 variants) | 1,037,600 |
+| Decoded entries | 940,025 |
+| Recognized entries | 492,546 (code + known data) |
+| Unknown `.cells` | 447,479: 354,271 (79.17 %) in code lines, 93,208 (20.83 %) in data/padding |
+| NOP / raw zero | 37,403 / 358,525 |
+| Calls / branches+loops / returns | 13,495 / 12,104 / 2,207 |
+| Per-variant QA | all pass generic QA/mask checks and 31/33 key checks; the two shared failures are linear-decoder desync landing checks (`0x64A4`/`0x68CA`), not stub or target errors |
+
+Variant artifacts: `listings/cevax/<variant>/` (listing, stats, line mask, calls,
+functions, callgraph, CFG, key entries, unknown cells), aggregate
+`out/p6_variants_summary.tsv` / `out/p6_variants_qa.json`, report `out/p6_report.md`.
+Notable relations: `za530_pro` differs from `za530_lite` by 1 byte at `0x2DD9C`;
+`wa520` vs `wa521` differs by 1 byte at `0x2C17C`.
+
+Tooling conclusion: the E420Z SDK (`references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm`)
+is the primary free path; `python3 tests/test_sdk.py` passes (`simulated 10 examples /
+OK`, commit `4f6afae`). TRACE32 is not usable: the AUR package is an old orphaned manual
+download, the Lauterbach portal requires Keycloak login, and the CEVA-X Front-End is a
+separately licensed product (no local archive). Ghidra has no CEVA-X processor, so DSP
+coverage is reported as classified CEVA-X listings/CFG rather than ARM function rows.
