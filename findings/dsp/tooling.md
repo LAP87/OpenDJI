@@ -167,4 +167,19 @@ Source-stated status:
 
 See [`n3-live-verification.md`](n3-live-verification.md) for how much of the live N3 image
 this decoder resolves today (it deliberately prints `.cells` for unknown encodings and
-data-table regions).
+data-table regions). For the G2 Pigeon images (`X164`/`X450`/`X451`), see
+[`g2-ceva-x-images.md`](g2-ceva-x-images.md).
+
+## 8. TRACE32 / AUR status (2026-12-17)
+
+**No-go for this project:** TRACE32 requires a license for disassembly and
+other analysis; without a license the free software only permits browsing
+around. It therefore cannot be used as a CEVA-X decoder here.
+
+AUR context (verified): `trace32` `2020_02_000121039-1` is orphaned, flagged
+out-of-date (2023), “REQUIRES MANUAL DOWNLOAD”, expects a local
+`TRACE32_R_2020_02_000121039.tar.xz` and depends on `openmotif`,
+`libjpeg6-turbo` and `qt4`; `python-lauterbach-trace32-rcl`,
+`python-lauterbach-trace32-pystart` and `python-lauterbach` exist, and there is
+no `ceva-x`/`cevax`/`trace32-ceva` package. The external E420Z CEVA-X SDK
+remains the only working decoder for the G2 DSP images.
