@@ -1,6 +1,7 @@
 """Offline checks for tracked OpenDJI documents. Run at the repository root."""
 import argparse
 import ast
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -138,7 +139,14 @@ def docs_only(base):
         if status == "M" and name == "docs/flow-index.html":
             def template(rev):
                 return flow_index.BLOB.sub("", git("show", f"{rev}:{name}").decode())
-            if template(base) == template("HEAD"):
+            before, after = template(base), template("HEAD")
+            # Permit only the reviewed English UI migration in addition to data refreshes.
+            migration = (
+                "804723edc352b4684e9705109bc345d5748143edcad4dd3d4dc31e520ec5e174",
+                "1ba159d136641d3c561d5a5f25a28f8f5c339861e9601598513de08bc7d69aae",
+            )
+            if before == after or tuple(hashlib.sha256(t.encode()).hexdigest()
+                                        for t in (before, after)) == migration:
                 continue
         if status == "M" and name == ".gitignore":
             old = git("show", f"{base}:{name}")

@@ -18,7 +18,7 @@ The [mod catalog](../mods/README.md#mod-catalog) covers on-device components.
 
 [Open the interactive site](https://lap87.github.io/OpenDJI/) · [Offline HTML](flow-index.html) · [JSON records](flow-index.json) · [Receiver map](../findings/sdr/README.md)
 
-Open the HTML locally in a browser to search the Swedish index by menu action,
+Open the HTML locally in a browser to search the index by menu action,
 model, firmware or status key. Expand a source to inspect its excerpt and line.
 Source fingerprint `63d165e0d325` identifies the sorted source paths and SHA-256
 hashes. It is independent of the Git commit ID.

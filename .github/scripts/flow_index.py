@@ -53,7 +53,10 @@ def render():
         raise ValueError("Duplicate record IDs")
     tracked = set(subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0"))
     lines, hashes = {}, {}
+    english_levels = {"Code", "Configuration", "Host test", "Device test", "Documentation"}
     for record in records:
+        if record["level"] not in english_levels:
+            raise ValueError(f"Unknown English evidence label for {record['id']}")
         if not record["sources"] or set(record["related"]) - ids:
             raise ValueError(f"Missing evidence or unknown relation for {record['id']}")
         for source in record["sources"]:
@@ -70,6 +73,8 @@ def render():
     data["source_hashes"] = dict(sorted(hashes.items()))
     data["snapshot"] = digest(json.dumps(data["source_hashes"], sort_keys=True).encode())[:12]
     body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    if '<html lang="en">' not in VIEW.read_text():
+        raise ValueError("The public flow index must declare English as its language")
     html, count = BLOB.subn(lambda m: m[1]+body+m[2], VIEW.read_text())
     guide, labels = ID.subn(f"Source fingerprint `{data['snapshot']}`", GUIDE.read_text())
     if count != 1 or labels != 1:
@@ -99,8 +104,8 @@ def build_pages(out):
             "+(s.file.endsWith('.md')?'?plain=1':'')+'#L'+s.line"
         ),
         '<div class="brand">': f'<a class="brand" style="color:inherit;text-decoration:none" '
-                              f'href="{repo}/tree/{revision}" aria-label="OpenDJI på GitHub">',
-        'Flödesindex</small></div>': 'Flödesindex</small></a>',
+                              f'href="{repo}/tree/{revision}" aria-label="OpenDJI on GitHub">',
+        'Flow index</small></div>': 'Flow index</small></a>',
     }
     for old, new in replacements.items():
         if html.count(old) != 1:

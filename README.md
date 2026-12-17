@@ -5,7 +5,7 @@
 **[Explore the interactive flow index →](https://lap87.github.io/OpenDJI/)** · [Offline version and data](docs/README.md#flow-index)
 
 Follow a menu action to its source code, filter by headset or find gaps in the evidence.
-The interface and summaries are in Swedish. Try [G2 analog video](https://lap87.github.io/OpenDJI/#g2-analog),
+Try [G2 analog video](https://lap87.github.io/OpenDJI/#g2-analog),
 [O3 compatibility](https://lap87.github.io/OpenDJI/#o3-support) or
 [AP8 field updates](https://lap87.github.io/OpenDJI/#status-ap8_published).
 

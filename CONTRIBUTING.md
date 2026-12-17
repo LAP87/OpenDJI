@@ -1,5 +1,7 @@
 # Contributing
 
+Use English for public documentation, interface text, search terms and flow summaries. Preserve original source excerpts and technical identifiers.
+
 OpenDJI is MIT-licensed and owner-controlled. Small, focused pull requests are welcome.
 
 ## What we accept
@@ -75,5 +77,5 @@ after committing. CI applies this additional comparison to pull requests
 from `docs/*`, `codex/unified-cleanup` and those labelled `documentation-only`.
 The guard allows Markdown, the documentation scripts and workflow, the
 `docs/reference/` ignore exception, specific byte-identical evidence moves,
-the O4 profile CSV, flow JSON, embedded data updates and Python edits with unchanged syntax trees
+the O4 profile CSV, flow JSON, the reviewed English template migration, embedded data updates and Python edits with unchanged syntax trees
 after removing module docstrings.

@@ -24,9 +24,13 @@ Searchable index of the AArch64 user-space binaries in the ZV300 (Goggles N3), Z
 | `zv300-0900` | Goggles N3 (ZV300) 01.00.0900 | 587 | 381,547 | 367,738 | [`zv300-0900.csv.gz`](index/zv300-0900.csv.gz) |
 | `zv900-0105` | Goggles 2 (ZV900) V01.05 / build 10.00.70.96 | 148 | 117,761 | 87,899 | [`zv900-0105.csv.gz`](index/zv900-0105.csv.gz) |
 
-Totalt **3,688,863 funktioner** i **5690** binärer, **80,381** av dem har identisk kropp i samtliga N3/G3-versioner.
+The index covers **3,688,863 functions** in **5,690 binaries**.
+Across the N3 and G3 releases, **80,381** functions have matching normalized bodies.
 
-ZV900 är en enda release-tree (binärerna kommer från enheten, eftersom alla publika paket är `UFIE`-förseglade), så det finns ingen version att jämföra mot — hashen är ändå samma normalisering och kan matchas mot N3/G3-indexen där samma upstream-bibliotek förekommer (`libc`, `libduml_*`, `libcrypto`).
+The ZV900 binaries come from one device build. The public packages examined
+were sealed with `UFIE`. With only one ZV900 build indexed, comparisons across
+G2 releases remain open. The same normalization supports comparison with
+shared N3 and G3 libraries such as `libc`, `libduml_*` and `libcrypto`.
 
 ## Binaries covered
 
@@ -968,18 +972,18 @@ Named functions whose normalised body hash is identical in all 9 versions. Good 
 | `DeviceFlycontrolSensors_OnGetUavIMURequrieSide` | `f085014201693a34` |
 | `DeviceGeoSenseDatabase_OnGetupgradeAck` | `f6719910a0dc6afc` |
 
-… och 1,210 fler (samma urval via `hash`-kolumnen i CSV-filerna).
+The CSV files contain 1,210 more matches. Use the `hash` column to reproduce the selection.
 
 ## Searching
 
 ```sh
-# var finns adb_shell / vilka versioner har den?
+# Which releases contain adb_shell?
 zcat findings/reversing/index/*.csv.gz | grep -i 'adb_shell'
 
-# alla symboler i ett subsystem, per version
+# List subsystem symbols for a release
 zcat findings/reversing/index/fw-1400zv902.csv.gz | grep ',dji_sec,' | cut -d, -f6 | sort -u | less
 
-# hitta en funktion som finns i alla versioner (stabil hook-kandidat)
+# Count symbol and hash pairs that occur nine times
 zcat findings/reversing/index/*.csv.gz | awk -F, 'NR>1{print $5","$6}' | sort -u | cut -d, -f2 | sort | uniq -c | awk '$1==9'
 ```
 
