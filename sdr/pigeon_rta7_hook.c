@@ -41,6 +41,7 @@ typedef unsigned int u32;
 #define CMD_SET_NF      5U       /* mb[3]=nf_u16 (0x08ec..0x0adf): update RTOS + X164 tables */
 #define CMD_STREAM_7M68 6U       /* bounded continuous 2x-decimated 7.68 MSPS ring */
 #define CMD_MMU_INFO    7U       /* mb[3]=va -> mb[13]=TTBR0 mb[14]=TTBCR mb[15]=L1 desc mb[9]=TTBR1 */
+#define CMD_PIN_GAIN    8U       /* mb[3]=gain u16, mb[4]=1 on / 0 off: pin RX context gain fields */
 #define MAX_STREAM_HALVES 300U
 #define DEF_STREAM_HALVES 200U
 #define NF_MIN_58G   0x08ECU
@@ -248,6 +249,9 @@ DEFINE_COPY_IQ8_7M_SHIFT(4)
 DEFINE_COPY_IQ8_7M_SHIFT(6)
 DEFINE_COPY_IQ8_7M_SHIFT(8)
 
+static u32 g_pin_gain_on = 0U;
+static u32 g_pin_gain_val = 0U;
+
 static u32 pick_iq_shift_tier(const volatile u32 *s, u32 *peak_out) {
     u32 peak = 0U;
     for (u32 i = 0U; i < 16U; i++) {
@@ -450,6 +454,12 @@ void rta7_hook_body(void) {
         mb[9] = ttbr1;
         mb[12] = cpacr;
         mb[2] = 0U;
+    } else if (cmd == CMD_PIN_GAIN) {
+        g_pin_gain_val = mb[3] & 0xFFFFU;
+        g_pin_gain_on = mb[4] ? 1U : 0U;
+        mb[13] = g_pin_gain_on;
+        mb[14] = g_pin_gain_val;
+        mb[2] = 0U;
     } else if (cmd == CMD_SET_NF) {
         u32 nf = mb[3];
         u32 mask = mb[4];
@@ -472,6 +482,16 @@ void rta7_hook_body(void) {
             mb[5] = 0xFFFFFFFFU;
         }
         mb[2] = 0U;
+    }
+
+    if (g_pin_gain_on) {
+        u32 f = 0U;
+        u32 ctx = safe_read32_asm(0x101d6a74U, &f);
+        if (ctx != 0U && !(f & 0x80000000U)) {
+            u32 base = ctx + 0x20F1CU;
+            safe_write16_asm(base + 0x10U, g_pin_gain_val, &f);
+            safe_write16_asm(base + 0x12U, g_pin_gain_val, &f);
+        }
     }
 
     dcache_clean_inv_line(MB_BASE);

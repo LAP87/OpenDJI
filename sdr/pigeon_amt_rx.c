@@ -454,7 +454,50 @@ static int mmu_info(u32 va) {
     return 0;
 }
 
+static int pin_gain(u32 gain, u32 on) {
+    i32 fd = sc3(SYS_open, (i32)"/dev/mem", O_RDWR | O_SYNC, 0);
+    if (fd < 0) { out_str("open /dev/mem failed\n"); return -1; }
+    i32 map = sc6(SYS_mmap2, 0, (i32)CAP_MAP_SIZE, PROT_READ | PROT_WRITE,
+                  MAP_SHARED, fd, (i32)(MB_PHYS >> 12));
+    sc3(SYS_close, fd, 0, 0);
+    if (map < 0 && map > -4096) { out_str("mmap2 failed\n"); return -2; }
+    volatile u32 *mb = (volatile u32 *)(u32)map;
+    if (mb[1] != 0x50494732U) {
+        out_str("RTA7 hook magic missing\n");
+        sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
+        return -3;
+    }
+    mb[3] = gain & 0xFFFFU;
+    mb[4] = on ? 1U : 0U;
+    mb[2] = 8U; /* CMD_PIN_GAIN */
+    int ok = 0;
+    for (int i = 0; i < 200; i++) {
+        struct timespec ts = {0, 1000000};
+        sc3(SYS_nanosleep, (i32)&ts, 0, 0);
+        if (mb[2] == 0U) { ok = 1; break; }
+    }
+    out_str("PIN ok="); out_dec(ok);
+    out_str(" on="); out_dec((i32)mb[13]);
+    out_str(" gain=0x"); out_hex16((u16)mb[14]);
+    out_str("\n");
+    if (!ok) mb[2] = 0U;
+    sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
+    return 0;
+}
+
 int c_main(int argc, char **argv) {
+    if (argc >= 2 && xstreq(argv[1], "pin")) {
+        u32 g = 0xFFDEU;
+        if (argc >= 3 && parse_hex(argv[2], &g) != 0) {
+            out_str("bad gain_hex\n");
+            return 1;
+        }
+        return pin_gain(g, 1U);
+    }
+    if (argc >= 2 && xstreq(argv[1], "unpin")) {
+        return pin_gain(0U, 0U);
+    }
+
     if (argc >= 2 && xstreq(argv[1], "mmu")) {
         u32 va = 0xFAD40000U;
         if (argc >= 3 && parse_hex(argv[2], &va) != 0) {

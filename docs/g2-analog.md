@@ -117,6 +117,26 @@ Frequency, standard and received strength were not measured.
   `color=1` (`rows=159`/6.8 MB/s/fps 6), `fps 8` with `rows=240`, and a
   recognizable but banded scene in `sdr-canvas` (std≈102); the tearing tracks
   those gain swings/dropouts.
+- **Display flicker root cause (dmabuf capture):** even with `ui_held=1`
+  parking the stock `GFX-Client` push thread, the EW GUI keeps rendering the
+  home wallpaper and the "Connection failed. Try to link goggles to aircraft…"
+  dialog into the SAME 1920×1080 dmabufs the mod scales the canvas into
+  (capture frames show wallpaper/dialog bands over the analog picture). An
+  own-frame push path was added (`sv_own_ok`, gated by
+  `/data/local/tmp/odji/g2-ownframe`; allocates 2×1920×1080 ARGB8_I32 via
+  `fb_mem_alloc_with_info` and pushes with `odji_display_hook_push_direct` to
+  `odji_display_hook_get_plane()` = plane 5, `own=1`, `rc=0`, 124–174 frames) —
+  it removes the shared-buffer fight, but the `dji_glasses` process exits
+  ~40–50 s later with `DjiGuiMwHandleMsg error!`. The default `pre_push` +
+  `repush` path stays alive (385+ frames / 60 s), so the own-frame path stays
+  off until the app-exit issue is understood.
+- **Gain pin experiment:** `CMD_PIN_GAIN` (cmd 8) in the RTA7 hook writes the RX
+  context gain fields `puVar4[6]/[7]` (`ctx = *(0x101d6a74)`,
+  `ctx+0x20F1C+0x10/0x12`) to the requested u16 every 29 Hz tick
+  (`pigeon_amt_rx pin ffde` = −34). With the pin active SEARCH `pk` settled to
+  a steady ~100–240 (no 2–11 / 4095 swings) for several seconds, but the CP
+  reset shortly after (unpin returned `PIN ok=0`, then USB gone) — the write to
+  the RX context is not safe yet; hook default remains pin-off.
 - **CP MMU (short-descriptor, `TTBCR=0x20` → N=0, `TTBR0=0x113b8000`):**
   `CMD_MMU_INFO` (cmd 7 in the RTA7 hook, `pigeon_amt_rx mmu <va>`) reads the
   L1 descriptor. Mailbox `0x0F800000` section is `TEX=110, C=0, B=0` (Normal

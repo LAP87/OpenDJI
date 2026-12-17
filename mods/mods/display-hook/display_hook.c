@@ -161,6 +161,15 @@ void *odji_display_hook_get_handle(void)
     return g_have_args ? g_last_handle : NULL;
 }
 
+/* Plane id of the last stock push (e.g. GRAP0), so a companion mod can push
+ * its own allocated frame to the same plane without touching the stock buffer
+ * that the UI keeps rendering into. */
+__attribute__((visibility("default")))
+int odji_display_hook_get_plane(void)
+{
+    return g_have_args ? g_last_plane : -1;
+}
+
 __attribute__((visibility("default")))
 int odji_display_hook_push_direct(int plane_id, void *frame_buf)
 {

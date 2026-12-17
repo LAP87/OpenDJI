@@ -212,6 +212,60 @@ static int sv_addr_mapped(const void *p)
 }
 
 static int sv_file_exists(const char *p);
+static void sv_log(const char *fmt, ...);
+
+typedef int (*sv_fb_init_fn)(void);
+typedef uint32_t (*sv_fb_pixfmt_fn)(const char *name);
+typedef void *(*sv_fb_alloc_fn)(int ion, uint32_t w, uint32_t h, uint32_t fmt,
+                                int a, int b, uint32_t flags, void *frame_out);
+typedef int (*sv_dh_push_direct_fn)(int plane_id, void *frame_buf);
+typedef int (*sv_dh_get_plane_fn)(void);
+
+static sv_dh_push_direct_fn g_push_direct;
+static sv_dh_get_plane_fn g_get_plane;
+static struct { uint8_t raw[0x100]; } g_own_fb[2];
+static uint32_t *g_own_va[2];
+static int g_own_flip;
+static int g_own_ready;
+
+/* Opt-in own-frame push (flag /data/local/tmp/odji/g2-ownframe): allocates two
+ * private 1920x1080 ARGB frames and pushes them directly to the stock plane so
+ * the stock UI's continuous rendering into its own dmabufs cannot flash over
+ * the canvas. Off by default until the app-exit issue is resolved. */
+static int sv_own_ok(void)
+{
+    return sv_file_exists(SV_DIR "/g2-ownframe");
+}
+
+static int sv_own_alloc(void)
+{
+    if (g_own_ready) return 0;
+    void *lib_fb = dlopen("libduml_fb.so", RTLD_LAZY | RTLD_GLOBAL);
+    sv_fb_init_fn p_init = (sv_fb_init_fn)dlsym(RTLD_DEFAULT, "fb_mem_init");
+    if (!p_init && lib_fb) p_init = (sv_fb_init_fn)dlsym(lib_fb, "fb_mem_init");
+    sv_fb_pixfmt_fn p_fmt = (sv_fb_pixfmt_fn)dlsym(RTLD_DEFAULT, "fb_pixfmt_get_id_by_name");
+    if (!p_fmt && lib_fb) p_fmt = (sv_fb_pixfmt_fn)dlsym(lib_fb, "fb_pixfmt_get_id_by_name");
+    sv_fb_alloc_fn p_alloc = (sv_fb_alloc_fn)dlsym(RTLD_DEFAULT, "fb_mem_alloc_with_info");
+    if (!p_alloc && lib_fb) p_alloc = (sv_fb_alloc_fn)dlsym(lib_fb, "fb_mem_alloc_with_info");
+    if (!p_alloc) {
+        sv_log("own alloc: fb_mem_alloc_with_info missing");
+        return -1;
+    }
+    if (p_init) p_init();
+    uint32_t fmt = p_fmt ? p_fmt("DUSS_PIXFMT_ARGB8_I32") : 20014u;
+    if (fmt == 0u) fmt = 20014u;
+    memset(g_own_fb, 0, sizeof g_own_fb);
+    g_own_va[0] = (uint32_t *)p_alloc(0, SV_FRAME_W, SV_FRAME_H, fmt, 1, 1, 0u, &g_own_fb[0]);
+    g_own_va[1] = (uint32_t *)p_alloc(0, SV_FRAME_W, SV_FRAME_H, fmt, 1, 1, 0u, &g_own_fb[1]);
+    if (!g_own_va[0] || !g_own_va[1]) {
+        sv_log("own alloc failed va0=%p va1=%p", (void *)g_own_va[0], (void *)g_own_va[1]);
+        return -1;
+    }
+    g_own_ready = 1;
+    sv_log("own frame alloc ok fmt=%u va0=%p va1=%p", fmt,
+           (void *)g_own_va[0], (void *)g_own_va[1]);
+    return 0;
+}
 
 static void sv_g2_pre_push(void)
 {
@@ -368,6 +422,8 @@ static void *sv_worker_main(void *arg)
     g_repush_with_pre = (int (*)(void))dlsym(RTLD_DEFAULT, "odji_display_hook_repush_with_pre");
     g_set_pre_push = (void (*)(void (*)(void)))dlsym(RTLD_DEFAULT, "odji_display_hook_set_pre_push");
     g_set_hold_ui = (void (*)(int))dlsym(RTLD_DEFAULT, "odji_display_hook_set_hold_ui");
+    g_push_direct = (sv_dh_push_direct_fn)dlsym(RTLD_DEFAULT, "odji_display_hook_push_direct");
+    g_get_plane = (sv_dh_get_plane_fn)dlsym(RTLD_DEFAULT, "odji_display_hook_get_plane");
     g_g2_full = sv_file_exists(SV_G2_FULL_FLAG);
     if (g_g2_full && g_set_pre_push) {
         g_set_pre_push(sv_g2_pre_push);
@@ -425,11 +481,22 @@ static void *sv_worker_main(void *arg)
                     memcpy(g_latest_px, g_canvas.pixels, sizeof(g_latest_px));
                     g_has_frame = 1;
                     pthread_mutex_unlock(&g_px_mtx);
-                    int rc = g_repush_with_pre();
-                    if (rc == 0 && !held && g_nsurf >= 2 && g_set_hold_ui) {
+                    int rc = -1;
+                    int plane = g_get_plane ? g_get_plane() : -1;
+                    if (plane >= 0 && g_push_direct && sv_own_ok() && sv_own_alloc() == 0) {
+                        uint32_t *dst = g_own_va[g_own_flip];
+                        sv_scale_3x_argb(dst, g_latest_px);
+                        rc = g_push_direct(plane, &g_own_fb[g_own_flip]);
+                        if (rc == 0) g_own_flip ^= 1;
+                    }
+                    if (rc != 0) {
+                        /* fallback: scale into the stock dmabufs + repush */
+                        rc = g_repush_with_pre();
+                    }
+                    if (rc == 0 && !held && g_set_hold_ui) {
                         g_set_hold_ui(1);
                         held = 1;
-                        sv_log("g2_full ui_held=1");
+                        sv_log("g2_full ui_held=1 own=%d plane=%d", g_own_ready, plane);
                     }
                 } else {
                     for (int i = 0; i < g_nsurf; i++) {
