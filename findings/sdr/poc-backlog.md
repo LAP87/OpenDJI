@@ -57,7 +57,7 @@ can reduce the transfer load.
 
 | # | POC | Goal | Approach | State |
 |---|---|---|---|---|
-| 3.1 | **ZV900 (Goggles 2) recon** | extend the stack to the third goggle | public root-ADB exists for fw `V01.05` (GxVRX browser tool); port the DUML client + LK methodology, dump the radio die, identify the Sparrow2 generation | 🔄 static recon done: SSID-injection vector + command table mapped (`zv900-goggles2-recon.md`); hardware pending |
+| 3.1 | **ZV900 (Goggles 2) recon** | extend the stack to the third goggle | public root-ADB exists for fw `V01.05` (GxVRX browser tool); port the DUML client + LK methodology, dump the radio die, identify the Sparrow2 generation | ✅ **rooted live (2026-12-16)**: SSID-injection with correct `[len][name]` framing (earlier runs silently rejected — see `zv900-goggles2-recon.md` §2b), marker + DUML `reboot` → `2ca3:0021` diag mode, ADB `uid=0`; `e3t_zv900` Android 9 userdebug/test-keys, `dji_sdrs_agent` present. Next: O4-PHY from Pigeon/modem fw, analog pipeline cross-fw test |
 
 ## 4. Record decoded video
 
