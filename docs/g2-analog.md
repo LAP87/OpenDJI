@@ -99,6 +99,20 @@ Frequency, standard and received strength were not measured.
   the same port (~66 MB/s observed for reads). Total demand (~150 MB/s)
   exceeds the port, so AMT cannot be drained in real time by any copy
   instruction; SEARCH's self-pacing is what keeps its fields contiguous.
+- **X164 Band 4 descriptor is not a scan range:** tried collapsing the X164
+  Band 4 descriptor (`0x09A010`: `<HHI` min_nf, max_nf, base_khz) and its five
+  limit pairs (`0x0E8A90` / `0x0E8BB0`) to the target frequency to stop the
+  SEARCH sweep. `(min=max=nf, base=5804000)` and `(nf-2..nf+2,
+  base=5802000)` both killed reception completely (`pk≈2`), while the widened
+  `5470..5969 MHz` descriptor still tunes (occasional `pk` 3100–4095). Reverted
+  to the committed patch; the descriptor/base directly affect the X164's
+  frequency conversion.
+- **SEARCH telemetry at 0.2 s:** `pk` alternates ~4–7 (weak), ~100–150 (mid)
+  and occasionally 3000–4095 (strong), i.e. the CP keeps sweeping AGC/band even
+  with all NF tables pinned. With the NEON hook the SEARCH stream still gives
+  `rows≈159–240`, `color=1` (`rows=159`, 6.8 MB/s, fps 6) and a recognizable but
+  banded scene in `sdr-canvas` (std≈102); the tearing tracks the sweep/dropout
+  pattern.
 - **CP MMU (short-descriptor, `TTBCR=0x20` → N=0, `TTBR0=0x113b8000`):**
   `CMD_MMU_INFO` (cmd 7 in the RTA7 hook, `pigeon_amt_rx mmu <va>`) reads the
   L1 descriptor. Mailbox `0x0F800000` section is `TEX=110, C=0, B=0` (Normal
