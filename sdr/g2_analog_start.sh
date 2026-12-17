@@ -197,7 +197,19 @@ while [ "$pos" -lt "$len" ]; do
 done
 adb_sh "$STAGE_DIR/pigeon_adb $DEV 'busybox base64 -d /tmp/tx.b64 > /tmp/pigeon_iq_tx && chmod +x /tmp/pigeon_iq_tx && busybox nohup /tmp/pigeon_iq_tx $HALVES $TX_RATE_ARG >/tmp/iq_tx.log 2>&1 </dev/null &'"
 
+start_modded_glasses() {
+    # init's stock dji_glasses service can win the race if we launch before
+    # init.svc.dji_glasses has reached "stopped"; the manual LD_PRELOAD
+    # instance then exits rc=1 with an empty glasses.log and no display.
+    adb_sh "setprop dji.glasses_service 0; stop dji_glasses 2>/dev/null || true; i=0; while [ \"\$(getprop init.svc.dji_glasses)\" != stopped ] && [ \$i -lt 25 ]; do sleep 0.2; i=\$((i+1)); done; pkill -x dji_glasses 2>/dev/null || true; sleep 0.5; rm -f $ODJI_DIR/g2-video0.log $ODJI_DIR/sdr-view.log $ODJI_DIR/display-hook.state $ODJI_DIR/glasses.log $ODJI_DIR/frames; setsid env LD_PRELOAD=$ODJI_DIR/libodji_loader.so:$ODJI_DIR/mods/mod_display_hook.so ODJI_MODS_DIR=$ODJI_DIR/mods /system/bin/dji_glasses -g -f </dev/null >$ODJI_DIR/glasses.log 2>&1 &"
+}
+
 echo "[5/5] Restarting dji_glasses with volatile Route=${ROUTE}..."
-adb_sh "setprop dji.glasses_service 0; stop dji_glasses 2>/dev/null || true; pkill -x dji_glasses 2>/dev/null || true; rm -f $ODJI_DIR/g2-video0.log $ODJI_DIR/sdr-view.log $ODJI_DIR/display-hook.state $ODJI_DIR/glasses.log; sleep 0.5; setsid env LD_PRELOAD=$ODJI_DIR/libodji_loader.so:$ODJI_DIR/mods/mod_display_hook.so ODJI_MODS_DIR=$ODJI_DIR/mods /system/bin/dji_glasses -g -f </dev/null >$ODJI_DIR/glasses.log 2>&1 &"
+start_modded_glasses
 sleep 4
+if ! adb_sh "cat $ODJI_DIR/frames 2>/dev/null" | grep -q "health=1"; then
+    echo "  dji_glasses produced no frames; retrying with svc stopped..."
+    start_modded_glasses
+    sleep 4
+fi
 "$0" --status
