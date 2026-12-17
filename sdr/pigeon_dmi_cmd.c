@@ -1,29 +1,41 @@
 /*
- * pigeon_dmi_cmd.c — Freestanding ARMv7 (Pigeon Linux) tool to send a raw
+ * pigeon_dmi_cmd.c — Freestanding ARM tool (ARMv7 and AArch64) to send a raw
  * 0xFEEDFACE AP->CP frame to /dev/dmi_msg_local_cmd and dump the CP reply.
  *
- * Build:
+ * The frame is the Pigeon's/Sparrow's local AP->CP command channel:
+ *   [0xFEEDFACE][hdr u16: set<<14 | (1+plen)][cmd_id][payload...]
+ * The CP replies on the same fd; heartbeats and other traffic may interleave.
+ *
+ * Build (32-bit, Pigeon die / ARMv7):
  *   clang --target=armv7a-linux-gnueabihf -O2 -Wall \
  *     -fno-stack-protector -nostdlib -nostdinc -fno-builtin \
  *     -static -fuse-ld=lld -Wl,--build-id=none \
  *     -o pigeon_dmi_cmd pigeon_dmi_cmd.c
  *
- * Usage on Pigeon:
- *   pigeon_dmi_cmd <set> <cmd_id_hex> [payload_hex]
+ * Build (64-bit, E3T host AP / AArch64 — the N3's / G2 host's dmi):
+ *   clang --target=aarch64-linux-gnueabihf -O2 -Wall \
+ *     -fno-stack-protector -nostdlib -nostdinc -fno-builtin \
+ *     -static -fuse-ld=lld -Wl,--build-id=none \
+ *     -o dmi_cmd64 pigeon_dmi_cmd.c
+ *
+ * Usage (either arch):
+ *   dmi_cmd <set> <cmd_id_hex> [payload_hex]
  *
  * Examples:
  *   # SDR_AP_CMD_REQ_SDR_RT_STATUS (set 3, id 0x0d, empty payload)
- *   pigeon_dmi_cmd 3 0d
+ *   dmi_cmd 3 0d
  *   # SDR_AP_CMD_SDR_DEBUG_READ (set 3, id 0x06, addr=0xFFFC1000, src=0, type=4)
- *   pigeon_dmi_cmd 3 06 0010fcff0004
+ *   dmi_cmd 3 06 0010fcff0004
  */
 
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
+typedef unsigned long long u64;
 typedef int i32;
+typedef long i64;
 
-/* ARM EABI Linux syscall numbers */
+/* Linux syscall numbers (shared: arm and arm64 use the same generic set) */
 #define SYS_read        3
 #define SYS_write       4
 #define SYS_open        5
@@ -41,6 +53,19 @@ struct pollfd {
     short revents;
 };
 
+#if defined(__aarch64__)
+
+static inline i64 sc3(i64 n, i64 a0, i64 a1, i64 a2) {
+    register i64 x8 __asm__("x8") = n;
+    register i64 x0 __asm__("x0") = a0;
+    register i64 x1 __asm__("x1") = a1;
+    register i64 x2 __asm__("x2") = a2;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory");
+    return x0;
+}
+
+#else /* armv7 */
+
 static inline i32 sc3(i32 n, i32 a0, i32 a1, i32 a2) {
     register i32 r7 __asm__("r7") = n;
     register i32 r0 __asm__("r0") = a0;
@@ -50,6 +75,14 @@ static inline i32 sc3(i32 n, i32 a0, i32 a1, i32 a2) {
     return r0;
 }
 
+#define SC3_t i32
+
+#endif
+
+#ifndef SC3_t
+#define SC3_t i64
+#endif
+
 static u32 xstrlen(const char *s) {
     u32 n = 0;
     while (s[n]) n++;
@@ -57,7 +90,7 @@ static u32 xstrlen(const char *s) {
 }
 
 static void out_str(const char *s) {
-    sc3(SYS_write, 1, (i32)s, (i32)xstrlen(s));
+    sc3(SYS_write, 1, (i64)s, (i64)xstrlen(s));
 }
 
 static void out_hex_byte(u8 b) {
@@ -65,18 +98,18 @@ static void out_hex_byte(u8 b) {
     char buf[2];
     buf[0] = h[b >> 4];
     buf[1] = h[b & 0xf];
-    sc3(SYS_write, 1, (i32)buf, 2);
+    sc3(SYS_write, 1, (i64)buf, 2);
 }
 
-static void out_dec(i32 v) {
-    char buf[16];
-    int p = 15;
+static void out_dec(i64 v) {
+    char buf[24];
+    int p = 23;
     int neg = 0;
     if (v < 0) { neg = 1; v = -v; }
-    if (v == 0) { buf[p--] = '0'; }
+    if (v == 0) buf[p--] = '0';
     while (v > 0) { buf[p--] = (char)('0' + (v % 10)); v /= 10; }
     if (neg) buf[p--] = '-';
-    sc3(SYS_write, 1, (i32)(buf + p + 1), 15 - p);
+    sc3(SYS_write, 1, (i64)(buf + p + 1), 23 - p);
 }
 
 static int hex_nib(char c) {
@@ -91,7 +124,7 @@ static u8 rx_buf[4096];
 
 int c_main(int argc, char **argv) {
     if (argc < 3) {
-        out_str("usage: pigeon_dmi_cmd <set> <cmd_id_hex> [payload_hex]\n");
+        out_str("usage: dmi_cmd <set> <cmd_id_hex> [payload_hex]\n");
         return 1;
     }
 
@@ -122,7 +155,7 @@ int c_main(int argc, char **argv) {
     tx_buf[5] = (u8)(hdr >> 8);
     tx_buf[6] = cmd_id;
 
-    i32 fd = sc3(SYS_open, (i32)"/dev/dmi_msg_local_cmd", O_RDWR | O_NONBLOCK, 0);
+    i64 fd = sc3(SYS_open, (i64)"/dev/dmi_msg_local_cmd", O_RDWR | O_NONBLOCK, 0);
     if (fd < 0) {
         out_str("open /dev/dmi_msg_local_cmd failed: ");
         out_dec(fd);
@@ -132,27 +165,27 @@ int c_main(int argc, char **argv) {
 
     /* Drain any stale queued messages */
     for (int i = 0; i < 8; i++) {
-        i32 dr = sc3(SYS_read, fd, (i32)rx_buf, sizeof(rx_buf));
+        i64 dr = sc3(SYS_read, fd, (i64)rx_buf, sizeof(rx_buf));
         if (dr <= 0) break;
     }
 
-    i32 wr = sc3(SYS_write, fd, (i32)tx_buf, (i32)(7 + plen));
+    i64 wr = sc3(SYS_write, fd, (i64)tx_buf, (i64)(7 + plen));
     out_str("TX ("); out_dec(wr); out_str(" B): ");
     for (u32 i = 0; i < 7 + plen; i++) out_hex_byte(tx_buf[i]);
     out_str("\n");
 
-    /* Poll up to 1500 ms for replies (may get heartbeat + our reply) */
+    /* Poll up to ~1.8 s for replies (may get heartbeat + our reply) */
     for (int tries = 0; tries < 6; tries++) {
         struct pollfd pfd;
-        pfd.fd = fd;
+        pfd.fd = (int)fd;
         pfd.events = POLLIN;
         pfd.revents = 0;
-        i32 pr = sc3(SYS_poll, (i32)&pfd, 1, 300);
+        i64 pr = sc3(SYS_poll, (i64)&pfd, 1, 300);
         if (pr <= 0) continue;
-        i32 rd = sc3(SYS_read, fd, (i32)rx_buf, sizeof(rx_buf));
+        i64 rd = sc3(SYS_read, fd, (i64)rx_buf, sizeof(rx_buf));
         if (rd > 0) {
             out_str("RX ("); out_dec(rd); out_str(" B): ");
-            u32 show = (u32)rd > 128 ? 128 : (u32)rd;
+            u32 show = (u64)rd > 128 ? 128 : (u32)rd;
             for (u32 i = 0; i < show; i++) out_hex_byte(rx_buf[i]);
             out_str("\n");
         }
@@ -161,6 +194,20 @@ int c_main(int argc, char **argv) {
     sc3(SYS_close, fd, 0, 0);
     return 0;
 }
+
+#if defined(__aarch64__)
+
+__attribute__((naked)) void _start(void) {
+    __asm__ volatile(
+        "ldr x0, [sp]\n"        /* argc */
+        "add x1, sp, #8\n"      /* argv */
+        "bl c_main\n"
+        "mov x8, #248\n"        /* exit_group */
+        "svc #0\n"
+    );
+}
+
+#else /* armv7 */
 
 __attribute__((naked)) void _start(void) {
     __asm__ volatile(
@@ -171,3 +218,5 @@ __attribute__((naked)) void _start(void) {
         "svc #0\n"
     );
 }
+
+#endif
