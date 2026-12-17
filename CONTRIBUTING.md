@@ -1,5 +1,7 @@
 # Contributing
 
+Codex and OpenCode share the [repository agent guide](AGENTS.md).
+
 Use English for public documentation, interface text, search terms and flow summaries. Preserve original source excerpts and technical identifiers.
 
 OpenDJI is MIT-licensed and owner-controlled. Small, focused pull requests are welcome.
