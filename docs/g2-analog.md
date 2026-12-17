@@ -104,15 +104,19 @@ Frequency, standard and received strength were not measured.
   limit pairs (`0x0E8A90` / `0x0E8BB0`) to the target frequency to stop the
   SEARCH sweep. `(min=max=nf, base=5804000)` and `(nf-2..nf+2,
   base=5802000)` both killed reception completely (`pk≈2`), while the widened
-  `5470..5969 MHz` descriptor still tunes (occasional `pk` 3100–4095). Reverted
-  to the committed patch; the descriptor/base directly affect the X164's
-  frequency conversion.
-- **SEARCH telemetry at 0.2 s:** `pk` alternates ~4–7 (weak), ~100–150 (mid)
-  and occasionally 3000–4095 (strong), i.e. the CP keeps sweeping AGC/band even
-  with all NF tables pinned. With the NEON hook the SEARCH stream still gives
-  `rows≈159–240`, `color=1` (`rows=159`, 6.8 MB/s, fps 6) and a recognizable but
-  banded scene in `sdr-canvas` (std≈102); the tearing tracks the sweep/dropout
-  pattern.
+  `5470..5969 MHz` descriptor still tunes (occasional `pk` 3100–4095). With
+  `--lock-all-tables` the descriptor is now centered on the target with the
+  stock 149 MHz span (`0x09F0..0x0A84`, base 5730000 → 5730..5878 MHz,
+  center 5804.0): reception returns (`pk` 5×4095 / 11×~100–280 / 14×~2–11 in
+  30 samples at 0.2 s), so ~150 MHz is enough for the PLL/VCO and the span is
+  not what causes the alternation.
+- **SEARCH alternation is an AGC/gain hunt:** `pk` samples at 0.2 s alternate
+  between `4095` (saturated), `~100–280` (usable) and `~2–11` (almost
+  nothing) with the channel pinned — the CP sweeps gain rather than retuning
+  away every sample. With the NEON hook the SEARCH stream gives `rows≈159–240`,
+  `color=1` (`rows=159`/6.8 MB/s/fps 6), `fps 8` with `rows=240`, and a
+  recognizable but banded scene in `sdr-canvas` (std≈102); the tearing tracks
+  those gain swings/dropouts.
 - **CP MMU (short-descriptor, `TTBCR=0x20` → N=0, `TTBR0=0x113b8000`):**
   `CMD_MMU_INFO` (cmd 7 in the RTA7 hook, `pigeon_amt_rx mmu <va>`) reads the
   L1 descriptor. Mailbox `0x0F800000` section is `TEX=110, C=0, B=0` (Normal
