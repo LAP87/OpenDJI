@@ -35,12 +35,12 @@ Still open: runtime CEVA `X164` frequency-change path without LK reload, and the
 
 DJI's [Goggles 2 FAQ](https://www.dji.com/support/product/goggles-2) lists no
 stock analog video input. This describes the product's supported functions.
-It does not settle what a future receiver implementation could do. The
-existing [OpenDJI SDR stack](../../sdr/README.md) targets Sparrow2 on N3/G3.
-The G2 uses Pigeon. This review found no G2 sample producer in the
-application code inspected. Do not select an N3/G3 hardware backend for G2.
+OpenDJI uses [Pigeon](../../sdr/pigeon_sdr_daemon.c) on G2 and
+Sparrow2 on N3/G3.
 
-## Evidence by stage
+## Earlier host preview and 12 December observations
+
+The 13–14 December device results above supersede the earlier input limitation.
 
 | Stage | Observation | Boundary |
 |---|---|---|
@@ -99,8 +99,7 @@ enough horizontal syncs. Vertical position of the strip is unknown.
 
 ## Remaining hardware test
 
-The missing link is a documented, available G2 sample source. For the first
-replay, record the layout, rate, channel count, continuity and provenance.
+For reproducible G2 replay, record the layout, rate, channel count, continuity and provenance.
 A useful initial fixture would contain at least 100 ms of uninterrupted IQ
 from a known changing test pattern. Confirm the pattern changes with the
 camera, that consecutive fields remain synchronized, and that stopping the

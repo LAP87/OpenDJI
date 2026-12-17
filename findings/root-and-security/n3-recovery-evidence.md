@@ -37,14 +37,11 @@ A host remount is different from a physical unplug or power loss. The result is 
 
 For future profiles, limit the format to versioned, non-executable settings. An absent, truncated or unsupported profile should leave the last valid settings unchanged. Keep recordings separate from application data. A future test must identify the actual application and check its own permitted storage interface separately from host access.
 
-## Reproducing the host checks
+## Historical host checks
 
-From the repository root, the following commands use temporary files only.
-
-```sh
-python3 -IB tools/safe-restore/test_backup_integrity.py -v
-python3 -IB tools/safe-restore/safe_restore.py selftest
-```
+The original run used local helpers including `test_backup_integrity.py`
+and `media_roundtrip.py`. They are absent from this checkout. The following
+observations document that session only.
 
 All 16 integrity tests and the existing offline self-test passed on Linux with Python 3.14.10. Tests cover partial and empty runs, an interrupted copy, failed snapshot reads, stale local reuse, legacy manifests, corruption, missing images, selected coverage and ordinary file replacement.
 

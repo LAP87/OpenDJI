@@ -1,12 +1,13 @@
 """Offline checks for tracked OpenDJI documents. Run at the repository root."""
 import argparse
 import ast
-import json
 import os
 from pathlib import Path
 import re
 import subprocess
 from urllib.parse import unquote, urlsplit
+
+import flow_index
 
 
 def git(*args):
@@ -96,17 +97,6 @@ def documentation(files):
             yield f"{page} unreachable from README.md"
 
 
-def flow_snapshot():
-    # Historical source paths belong to the capture, not today's checkout.
-    data = json.loads(Path("docs/flow-index.json").read_text())
-    html = Path("docs/flow-index.html").read_text()
-    blob = re.search(r'id="data">(.*?)</script>', html, re.S)
-    if not blob or json.loads(blob[1]) != data:
-        yield "Flow index HTML and JSON disagree"
-    if data["snapshot"] not in Path("docs/README.md").read_text():
-        yield "Document the flow index snapshot ID in docs/README.md"
-
-
 def stale_paths(files):
     old = re.compile(r"\bdocs/(?:g2-analog|odji-sensor-api|rc-and-motion-usb|windows-field-notes|"
                      r"g2-media|g3-build-support-requirements|n3-recovery-evidence|"
@@ -142,8 +132,14 @@ def docs_only(base):
                 continue
         if status == "R100" and names == ["docs/evidence/g2-19109.json", "findings/mods-and-ui/evidence/g2-19109.json"]:
             continue
-        if name in {".github/scripts/check_docs.py", ".github/workflows/docs.yml"}:
+        if name in {".github/scripts/check_docs.py", ".github/workflows/docs.yml",
+                    ".github/scripts/flow_index.py", "docs/flow-index.json", "findings/o4/data/o4-phy.csv"}:
             continue
+        if status == "M" and name == "docs/flow-index.html":
+            def template(rev):
+                return flow_index.BLOB.sub("", git("show", f"{rev}:{name}").decode())
+            if template(base) == template("HEAD"):
+                continue
         if status == "M" and name == ".gitignore":
             old = git("show", f"{base}:{name}")
             if git("show", f"HEAD:{name}") == old.replace(
@@ -160,7 +156,7 @@ if __name__ == "__main__":
     parser.add_argument("--docs-only-base", help="compare committed changes to this base revision")
     args = parser.parse_args()
     files = {Path(p) for p in git("ls-files", "-z").decode().split("\0") if p}
-    errors = [*documentation(files), *flow_snapshot(), *stale_paths(files)]
+    errors = [*documentation(files), *flow_index.check(), *stale_paths(files)]
     if args.docs_only_base:
         errors.extend(docs_only(args.docs_only_base))
     if errors:

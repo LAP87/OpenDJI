@@ -14,9 +14,18 @@ Start with the [model selector](../README.md) or go to [research by device](../f
 Use the [sensor API](reference/odji-sensor-api.md) with the [example apps](../apps/README.md).
 The [mod catalog](../mods/README.md#mod-catalog) covers on-device components.
 
-## Historical flow index
+## Flow index
 
-[HTML view](flow-index.html) · [JSON data](flow-index.json)
+[Offline HTML](flow-index.html) · [JSON records](flow-index.json) · [Receiver map](../findings/sdr/README.md)
 
-Both files describe snapshot `3195ed568143`. Paths and source hashes belong
-to that snapshot. For current signal processing, use the [receiver map](../findings/sdr/README.md).
+Open the HTML locally in a browser to search the Swedish index by menu action,
+model, firmware or status key. Expand a source to inspect its excerpt and line.
+Source fingerprint `63d165e0d325` identifies the sorted source paths and SHA-256
+hashes. It is independent of the Git commit ID.
+
+The JSON contains the curated descriptions, relations and source excerpts.
+After reviewing changes, update affected descriptions and excerpts, then run
+`python3 .github/scripts/flow_index.py --write` from the repository root.
+This refreshes exact line matches, counts, hashes, the fingerprint and the
+embedded copy. Changed or ambiguous excerpts require manual review.
+Run without `--write` to validate without changing files.
