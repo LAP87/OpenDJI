@@ -15,6 +15,7 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ## Earlier observations
 
+- [16–18 December 2026](log/2026-12-16-to-18.md)
 - [12–15 December 2026](log/2026-12-12-to-15.md)
 - [8–11 December 2026](log/2026-12-08-to-11.md)
 - [1–7 December and earlier observations 2026](log/2026-12-01-to-07.md)

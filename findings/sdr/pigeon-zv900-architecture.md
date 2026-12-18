@@ -901,3 +901,39 @@ not part of this run.
 vector. The live USB, `dji.json`, boot log and image pull are from this unit;
 the plaintext maps are offline from the pulled images. Nothing in this document
 writes flash or transmits RF.*
+
+---
+
+## 11. Offline substructure closure notes (2026-12-17)
+
+Full evidence is in the bench gap-closure report (`zv900/gap_run/out/p5_report.md`).
+
+- **Trusted Application `vendor/ta/e91c9402-64a0-470f-88e7bf5d3c606b6a.ta`**
+  (175,328 B, `IM*H` v2 `djita`/`TZTA`, `TBIE-2020-02` decrypts, `PRAK` auth):
+  payload is a 0x134-byte `HSTO` wrapper + a valid 174,516 B ARM/Thumb ELF32
+  (`TZTA_embedded.elf`, `.ta_head` UUID, `utee_*` symbols). Mixed-mode analysis
+  (Thumb-2 `.text`; ARM SVC wrappers at `0x14a80`/`0x14ba4`) indexed 532 functions,
+  0 empty hashes. Wrapper bytes `0x14..0x133` remain semantically opaque.
+- **`bootarea.img`** (188,416 B): `0x400` head (`PRAK` key material) + `IM*H`
+  container at `0x400` (`BLLK` `0x600`/`0x259dc` @ `0xFAB80000`, `BLFA` `0x25fe0`/
+  `0x80` @ `0xFABAE000`), zero pad to `0x2c000`, **`PL*I`** block `0x2c000..0x2c320`
+  (magic `PL*I`, size `0x320`, 16×32-byte records named `bootloader`, `pli`,
+  `bd_info`, `fc_fw`, `gpt_pri`, `env`, `amt`, `cali`, `recovery`, `normal`,
+  `system`, `vendor`, `cache`, `userdata`, `blackbox`, `gpt_second`; numeric
+  fields not semantically proven), then an embedded `IM*H` `boardinfo` container
+  at `0x2d000` whose `BDIF` chunk decrypts to `require board=pigeon_zv900\n`
+  (`0x201000`), zero padding to `0x2e000`.
+- **`normal_LDTB.bin`**: FDT v17, 32,340 B, root `DJI Pigeon ZV900`/`dji,pigeon`;
+  `dtc` round-trip is byte-identical to `normal_LDTB.dts`; `trustos_rsv_region`
+  `0x1f600000+0xa00000`, `modem,top_share` `0xfffc1000+0x1000`, 20 `modem,dmi@*`
+  ICC shared-memory pairs.
+- **`SHRI`** (`cp.img` and `info.img`, 56 B identical): 7×8-byte LE records
+  `(u16 id, u16 len, u32 addr)` pointing into `0xfffc10xx..0xfffc11xx` (status fields).
+- **`cp_PHYS.bin`** (8,192 B): sparse 3×0x800 config blocks at `0x0/0x800/0x1000`,
+  no strings; format opaque beyond leading words. **`cp_RFNV.bin`** (65,536 B):
+  sparse RF NV calibration blob, entropy ~1.8, internal format opaque.
+- **Rootfs non-ELF:** 51/51 files classified (23 shell scripts, 6 init/rc, 8
+  SELinux/context/key files, 10 props/JSON/config files, 4 other data incl. TA
+  and empty `tee_helloworld`); full SHA-256 manifest in the bench run. `sepolicy`/
+  `sepolicy.dbg` identified as SELinux policy v30 (strings only; no policy parser
+  installed).

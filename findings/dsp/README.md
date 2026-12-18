@@ -24,6 +24,7 @@ Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / p
 | [`tooling.md`](tooling.md) | Source syntax, line/pack layouts, CLI, encoder coverage, Python API, simulator semantics and coverage | ⚠️ third-party |
 | [`examples.md`](examples.md) | All 35 device-verified example programs, grouped by property, with their checks | ⚠️ device |
 | [`n3-live-verification.md`](n3-live-verification.md) | Our live N3 `dsp.img` pull, container/plaintext hashes, N3↔G3 image comparison, disassembly coverage and what was not executed | ✅ live (read-only) |
+| [`g2-ceva-x-images.md`](g2-ceva-x-images.md) | G2 Pigeon `X164`/`X450`/`X451` disassembly listings, base/address decision, code/data segmentation, CFG/function candidates and unknown-encoding gaps | ⚠️ static/offline |
 
 Data tables:
 
