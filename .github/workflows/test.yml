@@ -45,6 +45,7 @@ jobs:
           python3 sdr/test_n3_lanes.py
           python3 sdr/test_n3_replay_summary.py
           python3 sdr/test_n3_observe.py
+          python3 sdr/test_n3_profile.py
       - name: field tools tests
         run: |
           python3 tools/gate_stats.py --selftest

@@ -651,6 +651,11 @@ static int canvas_shm_init(void)
 static s64 g_canvas_fd  = -1;
 static u32 g_canvas_seq = 0u;
 
+#ifdef ODJI_CVBS_PROFILE
+#include "cvbs_profile.h"
+static uint64_t blit_ticks, publish_ticks;
+#endif
+
 static int canvas_publish(void)
 {
     if (g_canvas_shm_mode) {
@@ -955,7 +960,13 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
     g_canvas.hdr.reserved[2] = (u32)now_us();
     g_canvas.hdr.reserved[3] = use_cvbs ? field_epoch : 0u;
     if (use_cvbs) {
+#ifdef ODJI_CVBS_PROFILE
+        uint64_t begin = cvbs_ticks();
+#endif
         fm_cvbs_blit_640x360(&g_demod, g_canvas.pixels, (int)CANVAS_W);
+#ifdef ODJI_CVBS_PROFILE
+        blit_ticks += cvbs_ticks() - begin;
+#endif
         px_fill(0, 0, CANVAS_W, 24, 0xd0102434);
         px_fill(0, 23, CANVAS_W, 1, 0xff2fd3c8);
         char hud[128], *p = hud;
@@ -969,8 +980,14 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
         p = buf_str(p, " V"); p = buf_u64(p, g_demod.vsync_count);
         if (!g_video_live) p = buf_str(p, " HOLD");
         px_text(8, 8, hud, 0xffe8f7ff);
+#ifdef ODJI_CVBS_PROFILE
+        begin = cvbs_ticks();
+#endif
         if (canvas_publish() != 0)
             odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
+#ifdef ODJI_CVBS_PROFILE
+        publish_ticks += cvbs_ticks() - begin;
+#endif
         return;
     }
 
@@ -1841,10 +1858,6 @@ static int receive_ap8(int fd, u32 bytes, u32 flags, struct odji_rsp *rsp,
     return 0;
 }
 
-#ifdef ODJI_CVBS_PROFILE
-#include "cvbs_profile.h"
-#endif
-
 /* Unpaced stdin replay, no radio, files or display. Measure processing only. */
 enum replay_input { SLICES, BUFFERED, DMA_WINDOWS };
 static int bench_ap8(int color, int verify, enum replay_input input)
@@ -1900,11 +1913,18 @@ static int bench_ap8(int color, int verify, enum replay_input input)
         p = buf_str(p, " hash="); p = buf_u64(p, check.hash);
     }
 #ifdef ODJI_CVBS_PROFILE
+    sys_write(1, line, p-line);
+    p = line;
     p = buf_str(p, " lines="); p = buf_u64(p, cvbs_lines);
     p = buf_str(p, " fast="); p = buf_u64(p, cvbs_fast);
     p = buf_str(p, " full_color="); p = buf_u64(p, cvbs_full_color);
     p = buf_str(p, " line_us="); p = buf_u64(p, cvbs_us(cvbs_line_ticks));
     p = buf_str(p, " pixel_us="); p = buf_u64(p, cvbs_us(cvbs_pixel_ticks));
+    p = buf_str(p, " batches="); p = buf_u64(p, cvbs_batches);
+    p = buf_str(p, " batch_us="); p = buf_u64(p, cvbs_us(cvbs_batch_ticks));
+    p = buf_str(p, " wait_us="); p = buf_u64(p, cvbs_us(cvbs_wait_ticks));
+    p = buf_str(p, " blit_us="); p = buf_u64(p, cvbs_us(blit_ticks));
+    p = buf_str(p, " publish_us="); p = buf_u64(p, cvbs_us(publish_ticks));
 #endif
     if (count) {
         p = buf_str(p, " intervals_us=");

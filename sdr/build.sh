@@ -122,7 +122,10 @@ if command -v clang >/dev/null 2>&1; then
         # Opt-in AArch64 experiments. Affinity is restricted to offline replay.
         case "${ODJI_CVBS_MODE:-scalar}" in
             scalar) ;;
-            profile) PROFILE_FLAG+=" -DODJI_CVBS_PROFILE" ;;
+            profile|profile-neon|profile-parallel)
+                PROFILE_FLAG+=" -DODJI_CVBS_PROFILE"
+                if [[ $ODJI_CVBS_MODE != profile ]]; then PROFILE_FLAG+=" -DODJI_CVBS_NEON"; fi
+                if [[ $ODJI_CVBS_MODE == profile-parallel ]]; then PROFILE_FLAG+=" -DODJI_CVBS_WORKER"; fi ;;
             neon) PROFILE_FLAG+=" -DODJI_CVBS_NEON" ;;
             parallel|pinned)
                 PROFILE_FLAG+=" -DODJI_CVBS_NEON -DODJI_CVBS_WORKER"

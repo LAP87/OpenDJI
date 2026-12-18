@@ -538,6 +538,7 @@ static void finish_rows(fm_cvbs_demod_t *d)
 
 #ifdef ODJI_CVBS_PROFILE
 #include "cvbs_profile.h"
+uint64_t cvbs_batch_ticks, cvbs_wait_ticks, cvbs_batches;
 uint64_t cvbs_line_ticks, cvbs_pixel_ticks, cvbs_lines, cvbs_fast, cvbs_full_color;
 #define PROFILE_ROW(d) do { \
     uint64_t start_tick = cvbs_ticks(); \

@@ -2,6 +2,9 @@
  * one pixel at a time. Only full-length, no-history colour rows qualify.
  * Private to the single-decoder AP8 build. */
 #include <arm_neon.h>
+#ifdef ODJI_CVBS_PROFILE
+#include "cvbs_profile.h"
+#endif
 
 enum { CVBS_BATCH_MAX = 1024 };
 typedef struct {
@@ -24,6 +27,9 @@ static inline uint32x4_t byte4(float32x4_t v)
 
 static __attribute__((noinline)) void pixel_batch(const cvbs_batch *job)
 {
+#ifdef ODJI_CVBS_PROFILE
+    uint64_t start = cvbs_ticks();
+#endif
     const fm_cvbs_demod_t *d = job->grid;
     float32x4_t s[CVBS_BATCH_MAX];
     uint32x4_t rgba[CVBS_OUT_W];
@@ -59,6 +65,10 @@ static __attribute__((noinline)) void pixel_batch(const cvbs_batch *job)
         for (unsigned k = 0; k < job->count; ++k)
             vst1q_u32(job->dst[k]+x, out.val[k]);
     }
+#ifdef ODJI_CVBS_PROFILE
+    cvbs_batch_ticks += cvbs_ticks() - start;
+    cvbs_batches++;
+#endif
 }
 
 static cvbs_batch batches[2];
@@ -136,10 +146,16 @@ int cvbs_start_worker(void)
 
 static void wait_worker(void)
 {
+#ifdef ODJI_CVBS_PROFILE
+    uint64_t begin = cvbs_ticks();
+#endif
     unsigned val;
     do {
         val = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
     } while (val == 1 || val == 2);
+#ifdef ODJI_CVBS_PROFILE
+    cvbs_wait_ticks += cvbs_ticks() - begin;
+#endif
 }
 #endif
 

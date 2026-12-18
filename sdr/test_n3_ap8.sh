@@ -50,4 +50,14 @@ for signal in fixture noisy pal; do
         if [[ -z $window_reference ]]; then window_reference=$signature; fi
         [[ $signature == "$window_reference" ]]
     done
+    if [[ $signal == fixture ]]; then
+        build_daemon profiled -DODJI_CVBS_PROFILE -DODJI_CVBS_NEON -DODJI_CVBS_WORKER
+        result=$(timeout 90 qemu-aarch64 "$tmp/profiled" --verify-ap8 < "$tmp/input")
+        echo "profiled $result"
+        sig=${result##* colors=}
+        [[ ${sig%% lines=*} == "$reference" ]]
+        for key in batches batch_us wait_us blit_us publish_us; do
+            [[ $result =~ " $key="[1-9][0-9]* ]]
+        done
+    fi
 done
