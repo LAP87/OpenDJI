@@ -68,10 +68,17 @@ the id map differs).
 
 The December 8 inventory found a single library in `/vendor/lib64/` and
 no direct vendor dependency in `dji_glasses`. The [updated evidence review](n3-root-and-persistence.md#3-vendor-so-dt_needed-carrier-survey-2026-12-08)
-records two later external reports on build 29024. Keep the original file
-inventory and local boot observations separate from those reports. Treat
-vendor integrity, recovery and uninstall behavior as independent checks.
-The radio service also changes the vendor mount during firmware selection.
+confirms the N3 loader edge: `/system/lib64/libduml_hal.so` explicitly
+`dlopen`s `/vendor/lib64/gps.default.so`. `TamairNV/analog-n3` turns the
+15-byte `DT_SONAME` slot into `DT_NEEDED` `/vendor/b.so` (MD5-gated stock
+`3d16501de7a4ed0d7232eb4611dccd03` → patched
+`18512db0aee96d3ad6d94292423e35f3`); tinkerglass PR #228 uses the same swap
+with the original backed up under `/data/tinkerglass/orig` and reports N3
+`0900`/build `29024` cold starts. That makes `/vendor/lib64/gps.default.so`
+a boot-loaded stock carrier, but modifying it still requires backup,
+MD5-verify and restore handling; a carrier that leaves stock files intact
+is preferable where possible. The radio service also changes the vendor
+mount during firmware selection.
 
 ### Best first RW test: `mod_sounds.so` (marker-gated)
 
