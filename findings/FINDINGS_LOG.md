@@ -8,6 +8,8 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 | Finding | Status | Source |
 |---|---|---|
+| The O4 air-unit root vector is validated externally on hardware: session ADB through the stock `dji_blackbox` `19/31` export on `za530` fw `01.00.0400` (build `29696`), recon-gated, with SELinux permissive unavailable and `runcon u:r:dji_services:s0` as the working domain. Boot start and USB mode switch on air-unit hardware remain unvalidated. | ⚠️ External report, validated 2026-12-15 | [O4 air-unit plan](root-and-security/o4-airunit-attack-plan.md) §8 |
+| `za530_lite`/`za530_pro` are goggles modem-profile names, not air-unit module names; the air-unit packages are `za530_0802_…`/`za5305_0802_…` and the FCC models `DF3L2904`/`DF3P2904`. | ⚠️ Source review | [O4 air-unit plan](root-and-security/o4-airunit-attack-plan.md) §1 |
 | A modified N3 receiver reported four active lanes. Per-field delivery remains unverified locally. | ⚠️ External N3 test | [Receiver comparison](sdr/third-party-sdr.md#four-chain-reception-and-field-timing) |
 | The G3 TX buffer trial improved throughput while the FM stream still skipped samples. | ⚠️ External G3 test | [Transport](sdr/usbdev-bulk-pool.md#external-g3-throughput-measurements) |
 | Two N3 boot reports limit the December 8 survey's negative conclusion. | ⚠️ External reports, build 29024 | [Evidence review](root-and-security/n3-root-and-persistence.md#3-vendor-so-dt_needed-carrier-survey-2026-12-08) |
