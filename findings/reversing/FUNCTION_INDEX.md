@@ -22,13 +22,13 @@ Searchable index of the AArch64 user-space binaries in the ZV300 (Goggles N3), Z
 | `fw-1000` | Goggles N3 (ZV300) 01.00.1000 | 588 | 384,881 | 370,880 | [`fw-1000.csv.gz`](index/fw-1000.csv.gz) |
 | `fw-1400zv902` | Goggles 3 (ZV902) 01.00.1400 | 845 | 529,974 | 509,400 | [`fw-1400zv902.csv.gz`](index/fw-1400zv902.csv.gz) |
 | `zv300-0900` | Goggles N3 (ZV300) 01.00.0900 | 587 | 381,547 | 367,738 | [`zv300-0900.csv.gz`](index/zv300-0900.csv.gz) |
-| `zv300-0900-plus` | Goggles N3 (ZV300) 01.00.0900 closeout coverage | 646 | 506,506 | 489,499 (incl. non-ELF/raw) | [`zv300-0900-plus.csv.gz`](index/zv300-0900-plus.csv.gz) |
+| `zv300-0900-plus` | Goggles N3 (ZV300) 01.00.0900 closeout coverage | 647 | 506,559 | 388,414 (incl. non-ELF/raw) | [`zv300-0900-plus.csv.gz`](index/zv300-0900-plus.csv.gz) |
 | `zv900-0105` | Goggles 2 (ZV900) V01.05 / build 10.00.70.96 | 148 | 117,761 | 87,899 | [`zv900-0105.csv.gz`](index/zv900-0105.csv.gz) |
 
 The index covers **3,688,863 functions** in **5,690 binaries**.
 Across the N3 and G3 releases, **80,381** functions have matching normalized bodies.
 
-The additive `zv300-0900-plus` tag for N3 `01.00.0900` is not double-counted in those totals. It adds 59 programs beyond the 587-binary baseline (16 legacy ELF:er, nested x86-64 busybox, `Image_k2`, production kernel, initramfs `/init` + `/sbin/init_part`, `gnssmodem`/`wcnmodem`, 35 unique Sparrow2 radio/LK programs and the `fw-1000` OTA `update-binary`). It contains 506,505 non-empty 64-hex SHA-256 body hashes and one documented non-code empty row (`.rodata` false positive in `usr/bin/busybox`); see the [N3 decompilation closeout](../firmware/zv300-decompilation-closeout.md) and [post-closeout deep dives](../firmware/zv300-post-closeout-deep-dives.md).
+The additive `zv300-0900-plus` tag for N3 `01.00.0900` is not double-counted in those totals. It adds 60 programs beyond the 587-binary baseline (16 legacy ELF:er, nested x86-64 busybox, `Image_k2`, production kernel, initramfs `/init` + `/sbin/init_part`, `gnssmodem`/`wcnmodem`, 36 unique Sparrow2 radio/LK programs and the `fw-1000` OTA `update-binary`). It contains 506,558 non-empty 64-hex SHA-256 body hashes and one documented non-code empty row (`.rodata` false positive in `usr/bin/busybox`); see the [N3 decompilation closeout](../firmware/zv300-decompilation-closeout.md) and [post-closeout deep dives](../firmware/zv300-post-closeout-deep-dives.md).
 
 The ZV900 binaries come from one device build. The public packages examined
 were sealed with `UFIE`. With only one ZV900 build indexed, comparisons across

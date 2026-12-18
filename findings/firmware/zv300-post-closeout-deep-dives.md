@@ -24,7 +24,7 @@ collapsed), saved bodies, and linear disassembly.
 | `fw-1000` extra | `libapp_util.so` `0x36f440` `_GLOBAL__sub_I_DDSTopicsData.cpp` recovered separately outside the N3 `0900` merged index |
 | Key techniques | `currentaction\|decompile\|analysis\|off` (avoiding decompiler rule-group failures), `stackvars\|off` + `GHIDRA_MAX_BADDATA=100000` for `RuleStoreVarnode` range errors, `GHIDRA_MAX_BADDATA=100000` for `wa530` bad-flow, fresh `-import -noanalysis` + targeted function creation for `omx_playertest`, `sh`, `simpleperf`, `libLLVM_android.so`, `fw-1000 libapp_util.so` |
 | QA | 14/14 staged hashes are 64 lowercase hex and match a fresh recomputation from saved bodies; keys/sizes/names match the canonical allowed rows; body/disasm paths exist |
-| Updated index | **646 programs / 506,506 rows / 506,505 non-empty hashes / 1 documented empty row** (the `.rodata` false positive, explicitly labeled `FALSE_POSITIVE_NON_CODE` in `out/p9_allowed_failures.tsv`) |
+| Updated index | **647 programs / 506,559 rows / 506,558 non-empty hashes / 1 documented empty row** (the `.rodata` false positive, explicitly labeled `FALSE_POSITIVE_NON_CODE` in `out/p9_allowed_failures.tsv`; final clean P5 merge 2026-12-18) |
 
 Evidence: `out/p_residual_failures_report.md`, `out/p_residual/qa.json`,
 `out/p_residual/staged_status.tsv`, `out/p_residual/staged_recovered_allowed.csv`,
@@ -33,11 +33,21 @@ Evidence: `out/p_residual_failures_report.md`, `out/p_residual/qa.json`,
 
 ---
 
-## 2. Sparrow2 N3 `plain_cksum` deep dive
+## 2. Sparrow2 N3 `plain_cksum` deep dive (historical; resolved 2026-12-18)
+
+> **SUPERSEDED — resolution 2026-12-18:** the 29/48-chunk mismatch below was caused
+> by CP/L1C/SCP core execution after LK decryption. Patching the LK `tbb` kickoff
+> table bytes (`0x6110bcc8` CP, `0x6110bcc9` AP, `0x6110bccf` L1C, `0x6110bcd2` SCP)
+> to `0x57` skips core kickoff while preserving `Verify success`. Clean CP2/SCP
+> captures were re-indexed and now **35/35 containers and 48/48 chunks match
+> `plain_cksum`**. See [P5 clean capture report] — evidence in
+> `out/p5_clean_capture_report.md`, `out/p5_plaintext_manifest_clean.tsv`,
+> `out/p5_checksum_clean_verify.tsv`, `out/p5_clean_reindex_report.md` and the
+> updated `out/p5_qa.json` / `out/p9_qa.json`.
 
 All 48 recovered plaintext chunks have verified sizes and SHA-256 values, but the
-container `plain_cksum` (LE 32-bit per-chunk word sum with zero padding) matches only
-**22/35 containers (29/48 chunks)**:
+container `plain_cksum` (LE 32-bit per-chunk word sum with zero padding) matched only
+**22/35 containers (29/48 chunks)** before the clean kickoff-skip capture:
 
 - Matching: all AP 7/7, all L1C 7/7 (two chunks each), all DSP 7/7, root CP 1/1.
 - Mismatching: **13/35 containers (19/48 chunks)**:
@@ -69,8 +79,10 @@ checksum-algorithm or container-layout error.
   concatenation/XOR/encrypted-sum hypotheses all failed.
 
 **Coverage wording:** 48/48 live plaintext chunks recovered with verified sizes/SHA-256;
-`plain_cksum` verified for 29/48 chunks (22/35 containers); 19/48 chunks are documented
-post-staging runtime-modified RAM images. No key/flash mutation was performed.
+after the 2026-12-18 clean kickoff-skip capture, `plain_cksum` is verified for **48/48
+chunks (35/35 containers)** and all CP2/SCP index rows are re-indexed from clean
+container payloads. The earlier runtime-modified live dumps are preserved as evidence.
+No key/flash mutation was performed.
 
 Evidence: `out/p5_checksum_deep_report.md`, `out/p5_checksum/` (`deep_checksum.py`,
 `p5_checksum_summary.tsv`, `scp_diff.tsv`, `cp2_diff.tsv`, `g3_validation_summary.txt`,
@@ -226,8 +238,9 @@ Evidence: `out/p6_deep_report.md`, `out/p6_retry/p6_retry_summary.tsv`,
    0 pass, no keyrepo image, no public newer key found; remains external
    key/hardware blocker.
 3. **Sparrow2 BootROM/mask-ROM:** hardware blocker (SWD/JTAG).
-4. **P5 checksum:** 19/48 chunks are live-modified RAM images; exact original CP2 bytes
-   for 4 variants require N3 key/reference.
+4. **P5 checksum:** resolved 2026-12-18 by clean kickoff-skip capture; all 35/35
+   containers and 48/48 chunks now match `plain_cksum` (earlier runtime-modified dumps
+   preserved as historical evidence).
 5. **CEVA-X:** 352,611 unknown `.cells` remain (missing SDK opcode/operand families);
    TRACE32/licence blocked; extended decoding only partially reduces this.
 6. **Frida/dynamic:** out of scope; no N3 Frida artifacts.

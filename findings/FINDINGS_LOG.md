@@ -4,6 +4,10 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-18
+
+- [18 December 2026](log/2026-12-18.md) — N3 Sparrow2 P5 checksum caveat resolved by clean LK kickoff-skip capture (35/35 containers, 48/48 chunks verified) and clean CP2/SCP reindex.
+
 ## 2026-12-17
 
 - [16–17 December 2026](log/2026-12-16-to-17.md) — N3 `01.00.0900` decompilation coverage closeout and post-closeout deep dives (STATIC/LIVE evidence; external blockers documented).

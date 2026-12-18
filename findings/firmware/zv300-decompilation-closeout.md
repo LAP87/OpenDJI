@@ -11,13 +11,13 @@
 | Metric | Value |
 |---|---:|
 | Programs in merged index | **646** |
-| Function rows in merged index | **506,506** |
-| Non-empty normalized body hashes | **506,505** (all 64-hex SHA-256) |
+| Function rows in merged index | **506,559** |
+| Non-empty normalized body hashes | **506,558** (all 64-hex SHA-256) |
 | Documented empty-hash rows | **1** — non-code `.rodata` false positive in `usr/bin/busybox` (`out/p9_allowed_failures.tsv`) |
 | Residual allowed failures recovered after initial closeout | **14/15** (+ `fw-1000` extra recovered separately) |
-| New programs beyond old `zv300-0900` 587-binary baseline | **59** |
+| New programs beyond old `zv300-0900` 587-binary baseline | **60** |
 | CEVA-X DSP type-1 code cells classified (7 variants) | **592,688** (1,037,600 raw container cells) |
-| Plaintext Sparrow2 radio chunks recovered/verified | **48/48** sizes/SHA-256; **29/48** `plain_cksum` verified, 19/48 documented runtime-modified RAM images |
+| Plaintext Sparrow2 radio chunks recovered/verified | **48/48** sizes/SHA-256 and **48/48** `plain_cksum` verified (35/35 containers) via clean kickoff-skip capture (2026-12-18) |
 | Non-ELF / data paths classified in manifest | **1,454 manifest rows** (1,612/1,612 paths) |
 
 The old tag `zv300-0900.csv.gz` was not modified. The new tag adds the 16 legacy-only
@@ -113,21 +113,8 @@ P7 ✅ · P8 out of scope (no Frida) · P9 ✅**.
   match container chunk sizes, SHA-256 re-verified (`out/p5_qa.json`).
   Deduplication: 41 non-DSP chunks = 34 unique payloads (7 aliases: shared `scp_BLM0`
   and `za530_pro` CP2/L1C2 equal to `za530_lite`); 7 unique DSPs.
-- **P5c:** all 42 ARM images indexed (`index/p5_radio/`; 35 unique payloads + 7 alias
-  CSV copies): **41,556 rows on unique payloads** plus **415-row N3 radio LK**
-  (`za530_lite__lk_BLLK.bin`, base `0x61100000`, independent of the old G3 surrogate).
-  The sole failure `wa530__cp_CP2.bin` `FUN_733d11f4` was recovered in the residual
-  pass (`GHIDRA_MAX_BADDATA=100000`), so the final merged index has **0 P5 empty
-  hashes**.
-- **P5 checksum caveat (deep dive):** sizes/SHA-256 verified for all 48/48 chunks, but
-  `plain_cksum` matches **22/35 containers (29/48 chunks)**. The remaining 13/35
-  containers (19/48 chunks) are all 7 SCP and CP2 of the 6 multi-chunk CP containers
-  and are post-staging RAM images with demonstrated runtime modifications (SCP small
-  word patches; CP2 tail rewrite). Exact container-equivalent data reconstructed
-  offline for all SCP and CP `wa020`/`wa530`; CP2 for the other four variants requires
-  the unavailable N3 key/reference. See `out/p5_checksum_deep_report.md`.
-  QA `out/p5_qa.json`: `csv_files=42`, `aliases_ok=true`, `radio_lk_indexed=true`,
-  `all_ok=true`.
+- **P5c:** all 42 ARM index CSVs (`index/p5_radio/`; **36 unique payloads** + 6 alias copies, including N3 LK): **41,609 rows on unique payloads** plus **415-row N3 radio LK** (`za530_lite__lk_BLLK.bin`, base `0x61100000`). Clean CP2 (`za530_lite`, `za530_pro`, `wa020`, `wa520`, `wa521`, `wa530`) and SCP (`za530_lite__scp_blm0`, `wa520__scp_BLM0`) chunks were re-indexed with Ghidra (`out/p5_clean_reindex_report.md`, `index/p5_radio_clean/`); `wa530__cp_CP2` `FUN_733d11f4` keeps the identical residual-retry body hash so the merged index has **0 P5 empty hashes**.
+- **P5 checksum resolution (2026-12-18):** the earlier 22/35-container (29/48-chunk) mismatch analysis (`out/p5_checksum_deep_report.md`) is **SUPERSEDED**. LK dispatches per-core kickoff through a `tbb` table at `0x6110bcc8..0x6110bcd2` after decrypting staged chunks; setting `0x6110bcc8` (CP), `0x6110bcc9` (AP), `0x6110bccf` (L1C), `0x6110bcd2` (SCP) to `0x57` via the LK console skips core kickoff while `Verify success` still runs. Clean captures make **35/35 containers and 48/48 chunks match `plain_cksum`** (`out/p5_clean_capture_report.md`, `out/p5_plaintext_manifest_clean.tsv`, `out/p5_checksum_clean_verify.tsv`); old runtime-modified live dumps remain preserved under `plaintext/p5/`. QA `out/p5_qa.json`: `csv_files=42`, `aliases_ok=true`, `radio_lk_indexed=true`, `all_ok=true`.
 - **P5d external hardware blocker:** BootROM `2ca3:0040` is download-only (`enuflag`
   acknowledged, read commands `R r M m X x` gave no response); mask-ROM is unreachable
   via LK/console without SWD/JTAG or an in-silicon read primitive. Evidence:
@@ -161,9 +148,9 @@ P7 ✅ · P8 out of scope (no Frida) · P9 ✅**.
 ### P9 — Merge, QA and publication
 - `scripts/p9_finalize.py` merged baseline (`index/baseline_sha256.csv`, rehashed from
   canonical `decomp.c`), P1 retry/legacy/nested, P2, P3 kernel/rootfs, P4, P5 radio,
-  residual retry (`index/p_residual_retry/`), and `fw-1000` OTA `update-binary` into
+  residual retry (`index/p_residual_retry/`), clean P5 CP2/SCP reindex (`index/p5_radio_clean/`) and `fw-1000` OTA `update-binary` into
   `index/zv300-0900-plus.csv.gz`.
-- QA: **646 programs, 506,506 rows, 506,505 non-empty 64-hex hashes, 1 empty-hash
+- QA: **647 programs, 506,559 rows, 506,558 non-empty 64-hex hashes, 1 empty-hash
   row** — the `usr/bin/busybox` `.rodata` false positive, explicitly labeled
   `FALSE_POSITIVE_NON_CODE` in `out/p9_allowed_failures.tsv`; `out/p9_summary.json`,
   `out/p9_report.md`, `out/p9_qa.json` (`qa_ok=true`).
