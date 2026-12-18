@@ -242,10 +242,14 @@ per test; a full bring-up (~45 s) restores stock.
 > site at `0x7302af1e`, the `cmp #50` site at `0x7302af24`), consistent with the
 > resolution note above (live L1C2 layout differs from the static image).
 
-The patch is applied through a new bring-up knob:
-`ODJI_L1C2_PATCH="0xaddr:0xval[,0xaddr:0xval...]"` in `s2_ap_bringup.py` writes
-bytes via `mb` at LK stage (volatile, this boot only) and prints a `dw` before /
-after readback per site. The run used a P1+P3-style variant — **both** immediates
+The current bring-up script restricts `ODJI_L1C2_PATCH` to the exact pair
+below, in the recorded order, with explicit `za530_pro`. It rejects size
+overrides and checks the G3 build fingerprint and both image identities.
+It checks both original instructions before the first trial write and verifies
+each aligned word afterwards. Failure stops the trial without rollback.
+Power cycle after a partial change. These safeguards are host-tested only.
+
+The run used a P1+P3-style variant — **both** immediates
 set to `0xff` (`0x7302af1e:0xff,0x7302af24:0xff`), verified by `r32` readback
 (`0x28ff` pattern at both sites).
 
