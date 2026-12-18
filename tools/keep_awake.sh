@@ -32,20 +32,24 @@
 # call sites are the only ones). /data persists across reboots.
 NODE=/sys/class/typec_usb_0/typec_usb/otg_state
 PIDFILE=/data/local/tmp/keep_awake.pid
-MARKER=/data/sysmode/ac103_disable_shutdown
+MARKERS="/data/sysmode/ac103_disable_shutdown /data/sysmode/disable_shutdown /data/sysmode/disable_suspend"
 
 [ -f "$NODE" ] || { echo "keep_awake: $NODE missing" >&2; exit 1; }
 BASE=$(cat "$NODE" 2>/dev/null)
 case "$BASE" in ''|*[!0-9]*) echo "keep_awake: bad base state" >&2; exit 1;; esac
 
 mkdir -p /data/sysmode 2>/dev/null
-if [ -f "$MARKER" ]; then
-    echo "keep_awake: shutdown already disabled ($MARKER exists)"
-elif touch "$MARKER" 2>/dev/null; then
-    echo "keep_awake: auto power-off disabled ($MARKER armed)"
-else
-    echo "keep_awake: WARNING could not arm $MARKER (root?); USB hold only" >&2
-fi
+# N3/G3 use ac103_disable_shutdown; ZV900 G2 dji_sys checks disable_suspend
+# (its aging_test_configure.sh also touches disable_shutdown).
+for MARKER in $MARKERS; do
+    if [ -f "$MARKER" ]; then
+        echo "keep_awake: marker already present ($MARKER)"
+    elif touch "$MARKER" 2>/dev/null; then
+        echo "keep_awake: marker armed ($MARKER)"
+    else
+        echo "keep_awake: WARNING could not arm $MARKER (root?); USB hold only" >&2
+    fi
+done
 
 echo $$ > "$PIDFILE"
 echo "keep_awake: holding otg_state=$BASE (pid $$)"
