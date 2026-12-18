@@ -2,8 +2,10 @@
 
 **Date:** 2026-12-18 · **Scope:** Goggles N3 `e3t_zv300`, fw `01.00.0900`, build `29024`;
 comparison with [`earlynerd/second-sight`](https://github.com/earlynerd/second-sight)
-(G3 `zv902`, builds 35808/38460, commit `1501b41`). Read-only analysis; no SD card,
-partition or boot configuration was changed.
+(G3 `zv902`, builds 35808/38460, commit `1501b41`). Initial assessment 2026-12-18;
+the same day's live early-hook and pre-free `.init` capture test, with stock
+restoration, is in [N3 early boot hook](n3-early-boot-hook.md). No SD card or partition
+was changed.
 
 ## What second-sight does on G3
 
@@ -32,11 +34,12 @@ internal eMMC:
 | Item | N3 result | Bearing on second-sight |
 |---|---|---|
 | `/dev/mem` | Opens; System-RAM reads return `EPERM` (`devmem limit`) from `su:s0` and `dji_services` | G3 extraction/worker path cannot be reused; no permissive toggle on N3 |
-| `/dev/fmem` | Read-only physical-memory device (`crw------- root root`, `u:object_r:device:s0`); readable from `su:s0` (SELinux policy allows `dji_domain`/`dji_services`); maps System RAM `00000000-3b9fffff` (954 MiB); writes return `EINVAL` | **Working read-only route** for the warm kernel and early capture helper |
+| `/dev/fmem` | Read-only physical-memory device (`crw------- root root`, `u:object_r:device:s0`); readable from `su:s0` and live-read from a `dji_services` `LD_PRELOAD` service (2026-12-18); maps System RAM `00000000-3b9fffff` (954 MiB); writes return `EINVAL` | **Working read-only route** for the warm kernel and early capture helper |
 | `/proc/kcore` | Absent; `/proc/iomem`, `/proc/kallsyms`, `/proc/version` denied to `su:s0` (P3 read them in `dji_services`) | Use `/dev/fmem`; profile values are not needed at runtime |
 | Production kernel | Read via `/dev/fmem` at physical `0x80000`, `image_size=0x1c75000` = 29,839,360 B; banner `Linux version 5.4.123-rt59-g9f5c230d0af7-ab29024 ... #4 SMP PREEMPT_RT Wed Mar 25 12:27:08 CST 2026` | Same kernel lineage as G3 (`g9f5c230d0af7`, `5.4.123-rt59`), new build 29024 |
 | Kernel kallsyms | Base `0xffffffc010080000`, table at image offset `0xB40A00`, 85,855 symbols; decoded System.map SHA-256 `adfbb5e1dc8c14811e173497d509df00925da861b902110762d5c82dca747fbe`; `_text` offset `0`, `_sinittext` `0xE30000`, `_einittext` `0xE66A40` (`_sinittext` length `0x36A40`) | N3 profile constants can be derived; `/proc/iomem` shows code `0x80000-0xEAFFFF`, reserved init gap `0xEB0000-0xF3FFFF` (0x90000), data `0xF40000-0x1CF4FFF` |
-| `.init` in warm dump | The warm dump is not a pre-free capture; the init pages are freed after `start_dji_system.sh` runs `cat /proc/deferred_initcalls` | A pre-free capture helper is still required (`INIT_PHYS_START=0xEB0000`, `INIT_SIZE=0x90000`) |
+| `.init` in warm dump | The warm dump is not a pre-free capture; the init pages are freed after `start_dji_system.sh` runs `cat /proc/deferred_initcalls` | Resolved live: the early `ro.boot.init_rc` hook captured 589,824 B at physical `0xEB0000..0xF3FFFF` at 0.748 s, about 1.09 s before `free_initmem()` (1.843 s); see [N3 early boot hook](n3-early-boot-hook.md) |
+| Early init hook | `/vendor/default.prop` is loaded before `LoadBootScripts()`; non-empty `ro.boot.init_rc` makes init parse only that rc. A flat `/vendor` rc importing the stock list and a `dji_services_exec` carrier ran at 0.637 s | Live-verified flat alternative to the G3 pad + `gps.default.so` proxy for capture; early SD-mount use is not yet live-tested |
 | FDT `/sys/firmware/fdt` | 165,929 B, raw SHA-256 `e5418dd2be3f920213d1381a81cb84f2ce8ec035913dbbecb5e495607bc9560a`; normalized SHA-256 `8137703042079e0bb8c2a0ca9f960a8ebe724eaa4fda33f152c837d18b1156c4`; 1,151 nodes | Storage, `/chosen`, memory, pstore/ramoops, VISUB/MCTF IDs and clock gates all satisfy `build_sd_dtb` checks; only node count (G3 pins 1,220) and profile hash differ |
 | SELinux policy | `dji_domain` has `capability sys_boot`; `su` does not. `dji_services`, `start_dji_system` and `su` can read/write `device`/`kmem_device` char files | `kexec_load`/`kexec -e` are permitted from `dji_services` by policy (not executed yet); `su` cannot reboot/kexec; no permissive toggle is needed for the syscall itself |
 | `kexec` | `/system/bin/kexec` present; `/sys/kernel/kexec_loaded=0`, `/sys/kernel/kexec_crash_loaded=1`, `kexec_load_disabled=0` | Crash-kernel loading is live; normal `kexec` remains to be bench-tested |
@@ -65,20 +68,21 @@ SELinux permissive requirement in `extract.py` is unnecessary for `/dev/fmem` re
    (`ramoops_probe+0x100`, `panic`, `vtx_core_online_get+0x18`,
    `pd_property_parse+0x68`, `optee_*`). The N3 kernel is the same base commit but
    needs re-derived offsets/patches, not a copy of the G3 constants.
-2. **Pre-free `.init` capture.** G3 loads a temporary `gps.default.so` proxy inside
-   `dji_sys` to run the capture worker before `free_initmem()`. On N3 the same timing
-   chain exists (`start_dji_system.sh` removes `/data/remote_cache`;
-   `dji_e3t_platform_config.sh` runs `cat /proc/deferred_initcalls &`), and a boot-time
-   `dji_services` hook can read `/dev/fmem`, but the worker must be flat `/vendor`
-   compatible and the `/dev/fmem` read from `dji_sys`/`dji_services` and the capture
-   window are untested. The `upgrade_test` trigger runs later than
-   `deferred_initcalls` and is not a safe capture trigger by itself.
+2. **Pre-free `.init` capture (resolved for N3).** G3 loads a temporary
+   `gps.default.so` proxy inside `dji_sys` plus a `/data/remote_cache` hardlink pad.
+   On N3 the early `ro.boot.init_rc` hook replaces both: a flat `/vendor` rc starts a
+   `dji_services_exec` carrier on `early-init`, reads `/dev/fmem` physical
+   `0xEB0000..0xF3FFFF` and writes the 576 KiB capture to RAM before `free_initmem()`
+   (0.748 s finish vs 1.843 s free, zero eMMC writes; see
+   [N3 early boot hook](n3-early-boot-hook.md)). The remaining SD-OS work is kernel/FDT
+   reconstruction, initramfs/rootfs and SD-root integration, not capture timing.
 3. **Stock auto-boot/install under N3 policy.** N3 cannot create directories in
    `/vendor` or write `/vendor/lib64/` new files, and `/vendor/lib64/gps.default.so`
    is a stock file. A port can follow `analog-n3`/tinkerglass PR #228 (flat
    `/vendor/b.so` + MD5-gated `DT_SONAME`→`DT_NEEDED` patch, backup in `/data`) or a
-   non-stock carrier such as `upgrade_test` + flat `/vendor/*.rc`; the G3 proxy path
-   is not usable as-is.
+   non-stock carrier such as `upgrade_test` + flat `/vendor/*.rc`; the early
+   `ro.boot.init_rc` hook is an even earlier flat `/vendor` entry point (live-verified
+   2026-12-18). The G3 proxy path is not usable as-is.
 4. **`stock_transition.sh` hardware checks.** It uses `/system/xbin/busybox devmem`
    (via `/dev/mem`) to read DMA/display registers before `kexec`. N3 `/dev/mem` reads
    are `EPERM`; whether `/dev/fmem` exposes the relevant MMIO registers is untested,
@@ -94,18 +98,25 @@ SELinux permissive requirement in `extract.py` is unnecessary for `/dev/fmem` re
    `dji_sec`, `dji_amt`, `init.e3t.usb`, etc.) and no `/vendor/firmware/iris` path;
    the SD OS init and fstab generation need an N3 variant and hardware validation.
 
-## Suggested next bench checks (no flash writes)
+## Bench status and next checks (no flash writes)
 
-1. Read `/dev/fmem` from a `dji_services` shell (e.g. via `19/31`) at the kernel
-   header and check whether it reaches the same System RAM as `su:s0`.
-2. Test a read-only `kexec -l` from a `dji_services` shell with a known image/DTB in
+Completed live 2026-12-18: `/dev/fmem` read from `dji_services`; early
+`ro.boot.init_rc` hook with stock-preserving imports; pre-free `.init` capture at
+0.748 s (589,824 B, zero eMMC writes); stock `default.prop`/flat-file restore and
+post-reboot stock verification; stock DUML `19/31` ADB re-entry. Details in
+[N3 early boot hook](n3-early-boot-hook.md).
+
+Remaining:
+
+1. Test a read-only `kexec -l` from a `dji_services` shell with a known image/DTB in
    RAM only after a full backup/guard review; never run `kexec -e` until the SD OS
    kernel/initramfs checks pass.
-3. Prototype the early capture helper as a flat `/vendor` binary triggered by the
-   `DT_SONAME`→`DT_NEEDED` hook, reading `/dev/fmem` physical `0xEB0000..0xF3FFFF`
-   before `free_initmem()` and writing to `/blackbox` or `/data`, then restore stock.
-4. Diff the N3 `stock_transition.sh` hardware reads against `/dev/fmem`/sysfs before
+2. Validate the N3 kernel/FDT cold-state profile; the pre-free `.init` capture now
+   supplies `init_text_sha256` and init-range witness bytes.
+3. Diff the N3 `stock_transition.sh` hardware reads against `/dev/fmem`/sysfs before
    porting the handoff.
+4. Prototype early SD mount only with the verified backup/restore path, then validate
+   stock and SD-OS DVR/media storage paths on the card.
 
 No vendor binaries, keys or decrypted firmware are included in this repository;
 the production kernel and rootfs files referenced above were kept in local scratch

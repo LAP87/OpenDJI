@@ -115,12 +115,13 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 | `/dev/ttyS1` (`921600`) | Sparrow2 LK interactive `] ` console (boot) / one-way telemetry (runtime) | ✅ |
 | `/dev/gps_dev` | GNSS device node — `dji_sys` opens it via `duss_hal_device_open` (`gnss_enable_loop`); N3 also loads `/vendor/lib64/gps.default.so` via `libduml_hal` | ⚠️ |
 | `/vendor/lib64/gps.default.so` | N3 and G3: explicit-path `dlopen` from `libduml_hal` (loader edge confirmed on N3 via `/system/lib64/libduml_hal.so`, SHA-256 `3df35f7d…`). N3: 130,936 B, stock MD5 `3d16501de7a4ed0d7232eb4611dccd03`; 15-byte `DT_SONAME`→`DT_NEEDED` `/vendor/b.so` swap, patched MD5 `18512db0aee96d3ad6d94292423e35f3`; `analog-n3`/tinkerglass PR #228 report N3 `0900`/29024 cold starts. G3: 33,680 B, `libandroid_net.so\0` 18-byte `DT_NEEDED` swap — viable, unimplemented | N3 ✅+⚠️ / G3 ✅+⚠️ |
+| `/vendor/default.prop` + N3 early init hook | Stock `default.prop` is loaded before `LoadBootScripts()`; an appended `ro.boot.init_rc=/vendor/<hook>.rc` makes init parse only the hook rc, which imports `/init.rc`, `/init.devtmpfs.rc`, `/system/etc/init` and a flat `/vendor` service rc. Live-verified pre-free `.init` capture at `0.748 s` (zero eMMC writes); stock restored and post-reboot stock verified. See [N3 early boot hook](firmware/n3-early-boot-hook.md). | N3 ✅ live (fw `0900`/29024) |
 | `/dev/input/event0..3` | N3 input map: `event0` `gpio_keys` (kbd), `event1` `ext_touch`, `event2` `ext_key` (sysrq kbd), `event3` `omc_keys` — read directly by the `dji_glasses` EW BSP | ✅ |
 | `/sys/class/gpio/gpio0` | Sparrow2 `reset_pin` (`0 → 11 ms → 1` → BootROM) | ✅ |
 | `/sys/class/backlight/aw99703-bl/brightness` | Screen backlight (`0..2047`, default `1453`) | ✅ |
 | `/vendor/modem_firmware/sparrow2/` | Encrypted Sparrow2 images (`bootarea`, `ap`, `cp`, `dsp`, `l1c`, `scp`, `pwr`, `ipc`) | ✅ |
 | `/dev/dji_display` / `/dev/unrd` | Display driver (51 `'D'` ioctls) / UNR0 driver (`10:120`, `u:object_r:device:s0`) | ✅ |
-| `/dev/fmem` | N3 read-only physical-memory device (`crw------- root root`, `device:s0`); readable from `su:s0` (policy allows `dji_domain`/`dji_services`); exposes System RAM `00000000-3b9fffff`; `/dev/mem` reads return `EPERM` (custom `devmem limit`) | N3 ✅ read-only |
+| `/dev/fmem` | N3 read-only physical-memory device (`crw------- root root`, `device:s0`); readable from `su:s0` and live from a `dji_services` `LD_PRELOAD` service; exposes System RAM `00000000-3b9fffff`; `/dev/mem` reads return `EPERM` (custom `devmem limit`) | N3 ✅ read-only |
 
 ---
 
