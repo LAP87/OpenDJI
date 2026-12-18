@@ -113,13 +113,14 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 | `/data/upgrade/temp.zip` | `dji_agent` internal-upgrade payload — extracted + `upgrade.sh` executed as root | ⚠️ static |
 | `/blackbox/system/sys_perf/{0..3}` | `sys_perf_monitor` tar hook directories | ✅ |
 | `/dev/ttyS1` (`921600`) | Sparrow2 LK interactive `] ` console (boot) / one-way telemetry (runtime) | ✅ |
-| `/dev/gps_dev` | GNSS device node — `dji_sys` opens it via `duss_hal_device_open` (`gnss_enable_loop`); the GPS access path on N3, which has no GPS HAL | ⚠️ |
-| `/vendor/lib64/gps.default.so` | N3: the December 8 static survey could not rule out indirect loading. See the [later external report](root-and-security/n3-root-and-persistence.md#3-vendor-so-dt_needed-carrier-survey-2026-12-08). G3 `fw 1400`: opened once per boot by `dji_sys` via `libduml_hal` explicit-path `dlopen`; `libandroid_net.so\0` = byte-exact `18 B` `DT_NEEDED` swap window — viable, unimplemented | N3 ⚠️ / G3 ✅+⚠️ |
+| `/dev/gps_dev` | GNSS device node — `dji_sys` opens it via `duss_hal_device_open` (`gnss_enable_loop`); N3 also loads `/vendor/lib64/gps.default.so` via `libduml_hal` | ⚠️ |
+| `/vendor/lib64/gps.default.so` | N3 and G3: explicit-path `dlopen` from `libduml_hal` (loader edge confirmed on N3 via `/system/lib64/libduml_hal.so`, SHA-256 `3df35f7d…`). N3: 130,936 B, stock MD5 `3d16501de7a4ed0d7232eb4611dccd03`; 15-byte `DT_SONAME`→`DT_NEEDED` `/vendor/b.so` swap, patched MD5 `18512db0aee96d3ad6d94292423e35f3`; `analog-n3`/tinkerglass PR #228 report N3 `0900`/29024 cold starts. G3: 33,680 B, `libandroid_net.so\0` 18-byte `DT_NEEDED` swap — viable, unimplemented | N3 ✅+⚠️ / G3 ✅+⚠️ |
 | `/dev/input/event0..3` | N3 input map: `event0` `gpio_keys` (kbd), `event1` `ext_touch`, `event2` `ext_key` (sysrq kbd), `event3` `omc_keys` — read directly by the `dji_glasses` EW BSP | ✅ |
 | `/sys/class/gpio/gpio0` | Sparrow2 `reset_pin` (`0 → 11 ms → 1` → BootROM) | ✅ |
 | `/sys/class/backlight/aw99703-bl/brightness` | Screen backlight (`0..2047`, default `1453`) | ✅ |
 | `/vendor/modem_firmware/sparrow2/` | Encrypted Sparrow2 images (`bootarea`, `ap`, `cp`, `dsp`, `l1c`, `scp`, `pwr`, `ipc`) | ✅ |
 | `/dev/dji_display` / `/dev/unrd` | Display driver (51 `'D'` ioctls) / UNR0 driver (`10:120`, `u:object_r:device:s0`) | ✅ |
+| `/dev/fmem` | N3 read-only physical-memory device (`crw------- root root`, `device:s0`); readable from `su:s0` (policy allows `dji_domain`/`dji_services`); exposes System RAM `00000000-3b9fffff`; `/dev/mem` reads return `EPERM` (custom `devmem limit`) | N3 ✅ read-only |
 
 ---
 
