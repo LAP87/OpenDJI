@@ -30,6 +30,7 @@ For Goggles 2, see the [ZV900 observations](zv900-goggles2-recon.md).
 |---|---|---|
 | [`root-and-security/selinux-and-injection.md`](selinux-and-injection.md) | `su:s0` vs `dji_services` vs `init` boundaries, two-domain `/vendor` push, `unrd_flush` / `allowx` gating, `dcs_server` live behavior, reflective ELF64 loader | ✅ / ⚠️ |
 | [`root-and-security/crypto-and-containers.md`](crypto-and-containers.md) | `IM*H` v2, `UFIE` encryption in `1100+`, `TBIE/TKIE` Sparrow2 containers, `flight_record` v14 XOR decode, `dji_ftpd` & keychain | ⚠️ |
+| [`root-and-security/n3-tee-amt-ta.md`](n3-tee-amt-ta.md) | Raw `/dev/tee0` client from adb root (`LOGIN_PUBLIC`), AMT TA command map (~30 cmds), live anti-rollback read `0xdc610000`, flyctrl-filter gate client-side only, log/ADSB key-derivation oracle, `amt_test_cmd` full 7-command CLI, `/vendor/ta` + `/factory_data` readable, tool: `tools/root/tee_probe.c` | ✅ live (N3 `fw 0900`, 2026-12-18) / ⚠️ static |
 | [`root-and-security/ap-entry-surfaces.md`](ap-entry-surfaces.md) | 30+ host-reachable surfaces (adbd dual-dead on stock N3, TCP 5555 whenever adbd runs, `wifi_factory` branch dead code, mass-storage LUN = raw userdata RW, wms factory event `setenforce 0` trap), failure-class playbook | ⚠️ static |
 
 ## Research plans

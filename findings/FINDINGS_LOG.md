@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-18
+
+| Finding | Status | Source |
+|---|---|---|
+| Raw `/dev/tee0` TEE client from adb root (`LOGIN_PUBLIC`, no auth) drives the N3 AMT trustlet `e91c9402-64a0-470f-88e7-bf5d3c606b6a`; vendor quirks solved (SHM_ALLOC returns mappable fd; TA requires `num_params=4`/`ATTR_NONE` padding). ~30 TA commands mapped (unrd RW, RPMB key inject, keyrepo, key derivation, flyctrl filter, eFuse, secure-debug/RPMB-clear message flows). Live: anti-rollback `0xdc610000` (counter 0), flyctrl-filter gate is client-side only (cmd 87 `ret=0` with `sec_debug_state=0`), log/ADSB key-derivation oracle (32-byte keys), `amt_test_cmd` full 7-command CLI, `/vendor/ta` + `/factory_data` readable (TA containers sealed under all 6 public TBIE keys; `device.p12` password-protected). Scoped negative: `/proc/cmdline` bind-mount override denied (SELinux). Tool: `tools/root/tee_probe.c`. | ✅ live (N3 `fw 0900`, 2026-12-18) + ⚠️ static | [n3-tee-amt-ta.md](root-and-security/n3-tee-amt-ta.md), [log](log/2026-12-16-to-18.md) |
+
 ## 2026-12-17
 
 | Finding | Status | Source |
@@ -21,6 +27,7 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ## Earlier observations
 
+- [16–18 December 2026](log/2026-12-16-to-18.md)
 - [12–15 December 2026](log/2026-12-12-to-15.md)
 - [8–11 December 2026](log/2026-12-08-to-11.md)
 - [1–7 December and earlier observations 2026](log/2026-12-01-to-07.md)
