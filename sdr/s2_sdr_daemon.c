@@ -2372,6 +2372,7 @@ static void load_saved_scan_results(void)
 int c_main(int argc, char **argv)
 {
     for (int i = 1; i < argc; ++i) {
+        if (streq(argv[i], "--verify-ap8-luma")) return argc == 2 ? bench_ap8(0, 1, SLICES) : 2;
         if (streq(argv[i], "--verify-ap8-buffered")) return argc == 2 ? bench_ap8(1, 1, BUFFERED) : 2;
         if (streq(argv[i], "--verify-ap8-windows")) return argc == 2 ? bench_ap8(1, 1, DMA_WINDOWS) : 2;
         if (streq(argv[i], "--pace-ap8")) return argc == 2 ? paced_ap8() : 2;
@@ -2443,7 +2444,7 @@ int c_main(int argc, char **argv)
         } else if (streq(argv[i], "--help") || streq(argv[i], "-h")) {
             out_str("Usage: s2_sdr_daemon [--daemon | --scan-once [common|all] | --analog <MHz> [--frames N] [--ppm file]]\n"
                     "       [--route host16|host8|ap8|raw] [--ant auto|ant2|ant3|rx0|rx1|mimo|div] [--target n3|g3]\n"
-                    "       [--std auto|ntsc|pal] [--decim 0|1] [--diversity 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>] [--canvas-shm] [--progressive-ap8]\n       --bench-ap8 | --bench-ap8-luma | --verify-ap8 | --verify-ap8-buffered | --verify-ap8-windows | --pace-ap8 < phase.s8 (offline only)\n");
+                    "       [--std auto|ntsc|pal] [--decim 0|1] [--diversity 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>] [--canvas-shm] [--progressive-ap8]\n       --bench-ap8 | --bench-ap8-luma | --verify-ap8 | --verify-ap8-luma | --verify-ap8-buffered | --verify-ap8-windows | --pace-ap8 < phase.s8 (offline only)\n");
             return 0;
         }
     }

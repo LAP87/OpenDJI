@@ -18,6 +18,15 @@ build_daemon parallel -DODJI_CVBS_NEON -DODJI_CVBS_WORKER
 
 for signal in fixture noisy pal; do
     "$tmp/gen" --ap8-"$signal" > "$tmp/input"
+    mono=
+    for exe in scalar parallel; do
+        result=$(timeout 90 qemu-aarch64 "$tmp/$exe" --verify-ap8-luma < "$tmp/input")
+        echo "mono $signal $exe $result"
+        [[ $result == *" color_locked=0 "* && $result == *" colors=0 id_errors=0 hash="* ]]
+        sig="${result%% render_us=*} ${result##* hash=}"
+        if [[ -z $mono ]]; then mono=$sig; fi
+        [[ $sig == "$mono" ]]
+    done
     expected=9
     if [[ $signal == fixture ]]; then expected=59; fi
     reference=
@@ -127,9 +136,9 @@ for variant in scalar neon; do
     if [[ $variant == neon ]]; then flags+=(-DODJI_CVBS_NEON); fi
     clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 \
         -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-builtin \
-        -nostdlib -static -fuse-ld=lld "${flags[@]}" test_n3_stream.c fm_cvbs_demod.c -o "$tmp/stream"
+        -nostdlib -static -fuse-ld=lld "${flags[@]}" -DODJI_FM_CVBS_TEST test_n3_stream.c fm_cvbs_demod.c -o "$tmp/stream"
     timeout 90 qemu-aarch64 "$tmp/stream" > "$tmp/$variant.state"
-    [[ $(wc -c < "$tmp/$variant.state") == 64 ]]
+    [[ $(wc -c < "$tmp/$variant.state") == 96 ]]
 done
 cmp "$tmp/scalar.state" "$tmp/neon.state"
 echo "IQ8 and phase stream state PASS"

@@ -673,3 +673,125 @@ Reanalysis of the [earlier stock trace](n3-03de/replay-1.csv) gives
 129,800 µs p99 and a 40,306 µs maximum publication gap at 59.943 fields/s.
 This illustrates why average rate alone cannot demonstrate deadline
 compliance. The new native matrix and viewer presentation remain unmeasured.
+
+## N3-06A to C · image quality and fusion budget
+
+**Offline experiment, 18 December 2026.** AArch64 replay under QEMU
+checks equivalence. The static chart and packed IQ8 trials ran on a
+Ryzen 5 5600X with GCC 16.2.1 at `-O3`. The deadline calculation uses
+the earlier ZV300 build 29024 RAM logs. No new headset measurements.
+
+### A · Mono and damaged rows
+
+The [NEON decoder](../../sdr/cvbs_neon.h) interpolates four independent
+luma columns at once. For a short row it searches the original fractional
+grid for the last usable tap. Only complete groups use vector loads.
+Once the upper clamp takes effect, mono can repeat the last pixel.
+Color reuses the valid grid prefix and still advances the chroma filter
+at every column. Rows below 64 samples retain the previous repair policy.
+
+The [stream regression](../../sdr/test_n3_stream.c) sweeps 63 samples
+through two beyond the full-row threshold for both standards with color
+enabled and disabled. The [AP8 suite](../../sdr/test_n3_ap8.sh) also
+compares complete `--verify-ap8-luma` publications. Scalar and parallel
+builds agreed for clean NTSC (59 fields), noisy NTSC (9) and PAL (9).
+Existing color, jitter, loss and recovery checks passed. Actual ARM
+speed and the cost of the new loads remain open.
+
+### B · Spatial filtering
+
+The [host experiment](../../sdr/test_n3_quality.h) compares five paths
+on the same synthetic color bars, ramp, checkerboard and OSD. For each
+standard and noise level it scores eight static fields after warm-up.
+The protected 1:2:1 filter bypasses at estimated SNR ≥20 dB and limits
+the maximum per-channel neighbor difference to 24 at 15–20 dB or 48
+below 15 dB. If either neighbor exceeds the limit, the center stays
+unchanged. No temporal blending or future field is required.
+
+| Generator input | Luma PSNR before → after, dB | Chroma error before → after | Field-to-field chroma change before → after |
+|---|---:|---:|---:|
+| NTSC 12 dB | 21.011 → 21.183 | 0.14679 → 0.14555 | 0.08748 → 0.08318 |
+| NTSC 8 dB | 17.789 → 17.997 | 0.31617 → 0.31478 | 0.17359 → 0.17028 |
+| PAL 12 dB | 21.138 → 21.267 | 0.27514 → 0.27393 | 0.13930 → 0.13691 |
+| PAL 8 dB | 18.102 → 18.297 | 0.39026 → 0.38889 | 0.21359 → 0.21081 |
+
+[Per-field scores](n3-06/quality.csv) use the existing inner-crop luma
+PSNR and mean absolute U plus V error on the color bars. Drift compares
+consecutive decoded color bars. Edge MAE measures the change in signed
+horizontal luma gradient where the decoded input gradient exceeded 48
+levels. It measures preservation of existing strong transitions, including
+noise spikes. It cannot establish fidelity to fine detail or vertical
+edges. Protected filtering had zero error there and bypassed both 25 dB
+fixtures. The adaptive one-sided gate gained more PSNR at 8 dB but
+changed these edges by 5.45 levels on NTSC and 5.04 on PAL. Keep the
+protected candidate in the host bench until motion, latency and device
+cost are measured.
+
+### C · How much room is available for four inputs?
+
+**No positive deadline margin is demonstrated by the archived runs.**
+At 15.36 MS/s one NTSC field spans 256,256 samples. The processing target
+is 16,683 µs. A packed IQ8×4 stream requires 122.88 MB/s of input reads
+before intermediate traffic, versus 15.36 MB/s for precomputed AP8 phase.
+Adding two eligible lanes to an already packed four-lane capture does
+not double its input rate. In a separate pipelined front end, each
+3,840-sample block arrives every 250 µs. The consumer must sustain that
+rate and still meet the end-to-end publication deadline.
+
+| Archived run | Median slack | p99 slack | Worst slack | Late now | Late with 500 µs extra |
+|---|---:|---:|---:|---:|---:|
+| replay-1 | +8.132 ms | −113.117 ms | −138.343 ms | 736 | 748 |
+| replay-3 | −16.918 ms | −143.139 ms | −168.568 ms | 1,142 | 1,152 |
+
+Each row covers 1,799 fields. Slack subtracts the indicated latency
+percentile from the deadline. The extra delay is a sensitivity test on
+each publication independently, with no accumulated backlog. Actual
+processing might overlap or contend for resources. The old profiled worker
+median of 1,030,206 µs per 60 source periods also exceeded the 1,001,000 µs
+input duration by about 487 µs per period. Neither result predicts the
+current decoder's timing. Viewer submission is excluded.
+
+The [packed host model](../../sdr/test_n3_fusion.h) uses identical
+IQ8×4 input for both eligibility masks. It checks power and clipping,
+evaluates each unordered correlation once (six instead of twelve for
+four eligible lanes), and sums the selected differential phase terms.
+Each trial must reproduce every phase byte from the existing reference
+before its timing is accepted. [Five timed runs](n3-06/fusion.csv)
+follow one warm-up per case. CPU time is normalized to 256,256 samples
+from the four-field synthetic fixture. The front end includes the
+reference atan2 quantizer. Total includes scalar CVBS decoding and
+excludes synthesis, validation, display and optional postprocessing.
+
+| Synthetic case | Front end 2 → 4, host ms | Total 2 → 4, host ms | Luma gain | Chroma error 2 → 4 |
+|---|---:|---:|---:|---:|
+| Balanced | 6.12 → 8.50 | 9.10 → 11.27 | +0.39 dB | 0.1414 → 0.1396 |
+| Faded primary | 6.08 → 6.22 | 8.87 → 8.68 | +0.64 dB | 0.1375 → 0.1413 |
+| Clipped primary | 6.84 → 7.69 | 10.22 → 10.78 | +0.64 dB | 0.1375 → 0.1413 |
+| Delayed lane | 6.32 → 6.98 | 9.46 → 9.69 | +0.91 dB | 0.1773 → 0.1404 |
+| Two silent | 5.80 → 5.91 | 8.28 → 8.44 | 0.00 dB | 0.1414 → 0.1414 |
+
+Treat small CPU-time differences as inconclusive. The balanced front
+end took about 39% more host CPU time in the first run. A
+[repeat](n3-06/fusion-repeat.csv) gave 6.73 → 7.94 ms (+18%) for the
+same balanced case with identical image scores. Do not subtract these host times
+from an N3 budget. The delayed case gives the clearest reason to test
+four inputs. Fading and clipping show a color trade-off. The earlier
+[archived captures](n3-03-matched.csv) had two silent lanes under the
+tested layout. Four independent live inputs on the current setup remain
+unverified. Keep the matched pair as a control and require per-lane
+evidence before enabling four-input processing.
+
+### Offline reproduction
+
+```sh
+bash sdr/test_n3_ap8.sh
+out=$(mktemp -d)
+gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST sdr/fm_cvbs_demod.c sdr/rx_diversity.c \
+    sdr/test_fm_cvbs.c -lm -o "$out/gen"
+"$out/gen" --n3-quality > "$out/quality.csv"
+"$out/gen" --n3-fusion-cost > "$out/fusion.csv"
+N3_BENCH_RESULTS="$out" python3 -B sdr/test_n3_budget.py
+python3 -B sdr/n3_budget.py quality "$out/quality.csv"
+python3 -B sdr/n3_budget.py fusion "$out/fusion.csv"
+python3 -B sdr/n3_budget.py margins findings/sdr/n3-03de/replay-*.csv
+```

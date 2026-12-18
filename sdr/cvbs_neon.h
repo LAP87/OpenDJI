@@ -26,6 +26,46 @@ static inline uint32x4_t byte4(float32x4_t v)
     return vminq_u32(vcvtq_u32_f32(v * 255.0f + 0.5f), vdupq_n_u32(255));
 }
 
+/* Adjacent tap pairs, four independent output columns. The fractional
+ * positions are the same ones used by the scalar comb filter. */
+static inline float32x4_t luma_taps(const float *line, const int *idx, const float *frac)
+{
+    float32x4_t a = vcombine_f32(vld1_f32(line+idx[0]), vld1_f32(line+idx[1]));
+    float32x4_t b = vcombine_f32(vld1_f32(line+idx[2]), vld1_f32(line+idx[3]));
+    float32x4_t lo = vuzp1q_f32(a, b), hi = vuzp2q_f32(a, b);
+    return vfmaq_f32(lo, vld1q_f32(frac), hi-lo);
+}
+
+static inline void luma_prefix(const fm_cvbs_demod_t *d, uint32_t *dst,
+                               float blank, float scale, int width)
+{
+    for (int x = 0; x < width; x += 4) {
+        float32x4_t c = luma_taps(d->line_buf, d->px_idx+x, d->px_frac+x);
+        float32x4_t a = luma_taps(d->line_buf, d->px_ip+x, d->px_fpf+x);
+        float32x4_t b = luma_taps(d->line_buf, d->px_in+x, d->px_fnf+x);
+        c = (c-blank)*scale;
+        a = (a-blank)*scale;
+        b = (b-blank)*scale;
+        uint32x4_t gray = byte4(0.5f*c + 0.25f*(a+b));
+        vst1q_u32(dst+x, vdupq_n_u32(0xff000000u) | gray*0x010101u);
+    }
+}
+
+/* Find the first column that would clamp to the last usable sample.
+ * Do not approximate the boundary by rounding the grid index. */
+static inline int grid_prefix(const fm_cvbs_demod_t *d)
+{
+    if (!d->px_lo_ok) return 0;
+    int lo = 0, hi = CVBS_OUT_W;
+    float limit = (float)(d->line_len - d->sc_margin - 2);
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        if (d->act_start + mid*d->step <= limit) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
 static inline uint32x4_t pack_color(float32x4_t y, float32x4_t u, float32x4_t v)
 {
     uint32x4_t red = byte4(vfmaq_n_f32(y, v, 1.140f));

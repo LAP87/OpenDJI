@@ -830,11 +830,21 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
         return;
     }
 #endif
+#ifdef ODJI_CVBS_NEON
+    const int prefix = fast ? CVBS_OUT_W : grid_prefix(d);
+#else
+    const int prefix = fast ? CVBS_OUT_W : 0;
+#endif
     /* Luma-only path: no chroma IIR and no vertical history, so the per-pixel
      * work is independent and the compiler can vectorise it.  Used whenever
      * colour is off or the progressive stage has reached mono. */
     if (!(use_chroma && stage < 3)) {
-        if (fast) {
+        int start = 0;
+#ifdef ODJI_CVBS_NEON
+        start = prefix & ~3;
+        luma_prefix(d, row, blank_avg, inv_video_span, start);
+#endif
+        if (fast && start == 0) {
             for (int x = 0; x < CVBS_OUT_W; x++) {
                 int idx = d->px_idx[x];  float frac = d->px_frac[x];
                 int ip  = d->px_ip[x];   float fpf  = d->px_fpf[x];
@@ -850,7 +860,7 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
                 row[x] = 0xff000000u | (g8 << 16) | (g8 << 8) | g8;
             }
         } else {
-            for (int x = 0; x < CVBS_OUT_W; x++) {
+            for (int x = start; x < CVBS_OUT_W; x++) {
                 float fpos = act_start + (float)x * step;
                 if (fpos < (float)sc_margin) fpos = (float)sc_margin;
                 if (fpos > (float)(d->line_len - sc_margin - 2))
@@ -867,6 +877,14 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
                 float y_val  = 0.5f * comp + 0.25f * (s_prev + s_next);
                 uint32_t g8 = (uint32_t)clamp_u8(y_val * 255.0f);
                 row[x] = 0xff000000u | (g8 << 16) | (g8 << 8) | g8;
+#ifdef ODJI_CVBS_NEON
+                /* Every remaining luma lookup clamps to this same position.
+                 * Color still advances the chroma IIR once per column. */
+                if (d->px_lo_ok && x >= prefix) {
+                    for (int t = x+1; t < CVBS_OUT_W; ++t) row[t] = row[x];
+                    break;
+                }
+#endif
             }
         }
 #ifdef ODJI_CVBS_PROFILE
@@ -887,7 +905,7 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
         float frac, fpf, fnf;
         float fpos = 0.0f;
 
-        if (fast) {
+        if (x < prefix) {
             idx  = d->px_idx[x];  frac = d->px_frac[x];
             ip   = d->px_ip[x];   fpf  = d->px_fpf[x];
             in_  = d->px_in[x];   fnf  = d->px_fnf[x];
@@ -917,7 +935,7 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
 
             /* Precomputed LO on a full line; a clamped line recomputes it. */
             float c_lo, s_lo;
-            if (fast) {
+            if (x < prefix) {
                 c_lo = d->lo_cos[x];
                 s_lo = d->lo_sin[x];
             } else {

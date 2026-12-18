@@ -902,9 +902,11 @@ static int compare_iq8(void)
     return 0;
 }
 
+#include "test_n3_fusion.h"
+
 /* Compare identical, synchronous lanes. The oracle uses the known channel
  * and equal noise variance. It is an upper reference, never a live mode. */
-static int run_n3_pairs(int quad)
+static int run_n3_pairs(int quad, int bench)
 {
     enum { FS = 15360000, BLOCK = 3840, LANES = 4 };
     enum { ANT2, ANT3, AUTO, SIGN, QUADRANT, DIFFERENTIAL, GUARDED, MRC2, MRC4, MATCHED_PAIR, QUAD };
@@ -919,7 +921,8 @@ static int run_n3_pairs(int quad)
     int16_t (*x)[LANES][2] = malloc(n * sizeof(*x));
     int8_t *phase = malloc(n);
     if (!src || !x || !phase) { free(src); free(x); free(phase); return 1; }
-    puts("scenario,method,fields,hsync,vsync,color,psnr_db,chroma_mae");
+    puts(bench ? "scenario,lanes,trial,front_us,decode_us,psnr_db,chroma_mae"
+               : "scenario,method,fields,hsync,vsync,color,psnr_db,chroma_mae");
     int failures = 0;
     for (int test = 0; test < (quad ? 5 : 4); ++test) {
         const double theta[] = {0, 1.65, -1.2, 2.4};
@@ -944,6 +947,7 @@ static int run_n3_pairs(int quad)
             }
         }
         for (int mode = quad ? DIFFERENTIAL : ANT2; mode <= (quad ? QUAD : MRC4); ++mode) {
+            if (bench && mode < MATCHED_PAIR) continue;
             if (quad && (mode == MRC2 || mode == MRC4)) continue;
             phase[0] = 0;
             int pick = 0;
@@ -1004,6 +1008,10 @@ static int run_n3_pairs(int quad)
                     }
                     phase[i] = mask ? (int8_t)lrint(atan2(cross, dot)*254/TWO_PI) : 0;
                 }
+            }
+            if (bench) {
+                failures += bench_fusion(cases[test], x, n, phase, mode == QUAD ? 4 : 2, ref);
+                continue;
             }
             fm_cvbs_init(&d, FS, 1);
             fm_cvbs_set_std(&d, CVBS_STD_NTSC);
@@ -1171,14 +1179,18 @@ static int run_n3_sync(void)
 }
 #endif
 
+#include "test_n3_quality.h"
+
 int main(int argc, char **argv)
 {
 #ifdef ODJI_FM_CVBS_TEST
     if (argc == 2 && !strcmp(argv[1], "--n3-sync")) return run_n3_sync();
 #endif
+    if (argc == 2 && !strcmp(argv[1], "--n3-quality")) return run_n3_quality();
     if (argc == 2 && !strcmp(argv[1], "--n3-iq8")) return compare_iq8();
-    if (argc == 2 && !strcmp(argv[1], "--n3-pairs")) return run_n3_pairs(0);
-    if (argc == 2 && !strcmp(argv[1], "--n3-quad")) return run_n3_pairs(1);
+    if (argc == 2 && !strcmp(argv[1], "--n3-pairs")) return run_n3_pairs(0, 0);
+    if (argc == 2 && !strcmp(argv[1], "--n3-quad")) return run_n3_pairs(1, 0);
+    if (argc == 2 && !strcmp(argv[1], "--n3-fusion-cost")) return run_n3_pairs(1, 1);
     if (argc == 2 && !strcmp(argv[1], "--transients")) return run_transients();
     if (argc == 2 && !strcmp(argv[1], "--timing")) return run_timing();
     if (argc == 2 && !strcmp(argv[1], "--diversity")) return run_diversity();
