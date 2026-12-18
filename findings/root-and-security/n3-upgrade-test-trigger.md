@@ -133,6 +133,10 @@ Proof-log lines (`persist_ran_boot_<N>`, `rearmed_boot_<N>`) go to
 
 ## 5. Bench-session plan (when we arm it — after full backup, behind G-gates)
 
+The arming is toolized: `tools/rescue/arm_upgrade_test.py` (dry-run default, marker
+payload only, fresh-backup gate, `--arm --yes` to transmit; stages the three files via
+the proven `dji_services` transport).
+
 1. Full `safe_restore.py backup --all` kit + `n3_rescue.py detect` baseline (done 2026-12-12,
    re-verify fresh).
 2. Stage the three files via the `dji_services` transport into `/cache/upgrade_test/`,

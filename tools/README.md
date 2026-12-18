@@ -32,6 +32,7 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 ### `tools/rescue/` — Triage & Recovery for Bricked Units
 - [`tools/rescue/README.md`](rescue/README.md) — usage, safety gates, asset provenance.
 - `tools/rescue/n3_rescue.py` — state classification (`detect`), pre-flight `backup` (wraps `safe_restore`), `rearm` (boot-hook re-arming from root adb), `verify`, `slot show`, `matrix` — companion to `findings/root-and-security/rescue-matrix.md`.
+- `tools/rescue/arm_upgrade_test.py` — arms the stock `upgrade_test` saved-command trigger with a marker-only proof payload (dry-run default, fresh-backup gate, `--arm --yes` to transmit); implements the bench plan in `findings/root-and-security/n3-upgrade-test-trigger.md` §5.
 - `tools/rescue/assets/boot-adb.sh`, `assets/usb_adb.sh` — v2 persistence scripts (restored from the archived `artifacts/permaroot/` after the repo cleanup).
 
 ### `tools/field/`
