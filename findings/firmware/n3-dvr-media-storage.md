@@ -1,9 +1,9 @@
 # N3 media, DVR and background-recording storage paths
 
 **Date:** 2026-12-18 · **Device:** Goggles N3 `e3t_zv300`, fw `01.00.0900`, build `29024`
-· **Method:** stock configuration, archived binary analysis and existing live-read
-snapshots. No live recording, device command, SD-card or partition change was made;
-behaviour marked **unverified live** still needs a hardware recording test.
+· **Method:** stock configuration, archived binary analysis, existing live-read
+snapshots, and a live synthetic-VIDEO0 NormalRecord test on 2026-12-18. Behaviour
+marked **unverified live** still needs a hardware recording test.
 
 ## Stock storage topology
 
@@ -27,7 +27,7 @@ the stock media UI hides `EXTERNAL0`, but `setCurDev` accepts any existing index
 
 | Recorder | Stock output path | Evidence / status |
 |---|---|---|
-| `NormalRecord` (user DVR) | `/mnt/media_rw/sdcard0/DCIM/###MEDIA/DJI_*.MP4` via the media-file manager DCF rule | static/decomp; requires storage status 1 or 7; no eMMC fallback when the card is absent |
+| `NormalRecord` (user DVR) | `/mnt/media_rw/sdcard0/DCIM/###MEDIA/DJI_*.MOV` via the media-file manager DCF rule | **live-verified 2026-12-18** (`100MEDIA/DJI_0001.MOV`); requires storage status 1 or 7; no eMMC fallback when the card is absent |
 | `BackgroundRecord` (30 s rolling clips) | `/mnt/media_rw/emulated/<tv_sec>.mov` renamed to `0.mov`, `1.mov`, … | static/decomp; **always selects the EMMC-typed entry**, independent of microSD insertion |
 | `RecordStreamSink` | stream sink (`OMX.dji.iv_renderer.avc.mdc_sender`), no disk writer found | static/decomp; live side effects unverified |
 
@@ -58,8 +58,48 @@ Other stock writes on the media partition:
 
 Thus stock **user DVR is intended for microSD**, but stock **background recording
 always writes the 140 MiB eMMC media partition**, even with a card inserted. This is
-the main stock media wear path. Live verification of a normal recording, a
-background clip and the actual mounted SD label is still pending.
+the main stock media wear path. Live verification of a background clip is still
+pending; NormalRecord to microSD is verified below.
+
+## Live verification: NormalRecord to microSD (2026-12-18)
+
+Test conditions: stock N3 `0900`/`29024`, microSD mounted internally at
+`/mnt/media_rw/sdcard0` (exFAT N3VIDEO card, detached from USB mass storage),
+no aircraft or RF session. A temporary synthetic VIDEO0 source
+(`n3_analog_disp --synth-test`, 63.5 fps SMPTE color bars plus moving bar) was
+active while stock `dji_glasses` was stopped; `dji_media_server` stayed up and
+its `OMXLcdcWBSource` frame counter continued at ~60 fps.
+
+Stock `/system/bin/test_record_client -m 1` was run in `dji_services` through the
+existing blackbox shell path (no `/vendor` or `/system` writes). NormalRecord
+id 0 transitioned state `1 -> 2 -> 3 -> 4 -> 1` and wrote:
+
+- `/mnt/media_rw/sdcard0/DCIM/100MEDIA/DJI_0001.MOV` (372,173 bytes; `100MEDIA`
+  and `.MOV` on this build, not `###MEDIA`/`.MP4`).
+- Video-only H.264 High 1920×1080 yuv420p, 227 frames, file `avg_frame_rate`
+  50/1, container duration 4.54 s; ffmpeg decode clean.
+- Extracted frames show the synthetic color bars and moving bar (and the
+  synthetic test caption), proving the LCDC writeback recorder path captured
+  the VIDEO0 analog display plane rather than stock UI or black frames.
+- Recorder readback reported 1920×1080, fps 3276800/65536 (50 fps), bitrate
+  30 Mbit/s, video channel 0, no audio.
+
+Write accounting:
+
+- `/sys/class/block/mmcblk0p24/stat` (eMMC media, `/mnt/media_rw/emulated`) was
+  identical before and after the test (2 write I/Os, 16 sectors); no
+  `/mnt/media_rw/emulated/DCIM` appeared.
+- `/sys/class/block/mmcblk1p3/stat` (microSD N3VIDEO) increased by 182 write
+  I/Os and 1,660 512-byte sectors during the test.
+- Stock DCF bookkeeping changed `/data/media_file2_setting.json` (`dcf.file_no`
+  1080 → 1); `/data/media_storage_usr_setting_conf.json` stayed `INTERNAL`.
+
+Cadence observation: 227 frames in ~3.68 s of recorder wall time is ~61.7 fps
+captured, muxed onto the 50 fps container grid (4.54 s). This matches the known
+LCDC writeback cadence/grid mismatch; changing it would need the fps parameter
+or the `LcdcWBSource` drop-frame path, not a change to the SD-storage proof.
+Temporary synthetic-display files and logs were removed after the test; `/vendor`
+remained read-only, `/system` untouched, and stock UI/radio restored.
 
 ## SD-card OS mapping (G3 second-sight mechanism)
 
@@ -105,9 +145,12 @@ to host storage before repartitioning.
 
 ## Bench checks still required
 
-- Stock N3: normal recording to microSD and playback; whether background clips
-  land in `/mnt/media_rw/emulated` (expected); card label `SD_Card` versus
-  `G3VIDEO` mounting and vold partition selection.
+- Stock N3: NormalRecord to microSD is live-verified with synthetic VIDEO0
+  source (host decode clean); on-device playback, real R5 5806 MHz analog
+  source content, and fps/cadence adjustment remain to test. BackgroundRecord
+  live start/landing in `/mnt/media_rw/emulated` remains unverified. Card label
+  `SD_Card` versus `N3VIDEO` mounting and vold partition selection were
+  exercised by the hybrid-card test.
 - SD OS: N3 vold mounting the media alias and storage status; permissions for
   custom DVR writers across SELinux domains; card removal/rollback; eMMC sector
   deltas before and after kexec; N3 kernel/FDT/initramfs port.
