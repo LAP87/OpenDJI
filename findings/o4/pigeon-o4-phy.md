@@ -117,3 +117,15 @@ live table dumps: its session-root is already proven on this bench unit
   FFT/CP cluster at `0x58030`.
 - Working copies in `/tmp/zv900/pigeon-cp/` (not committed; re-derivable from
   the unit with the commands above).
+
+## 7. Air-unit profile images (za530) — key status
+
+The N3 rootfs carries per-air-unit modem profiles (vendor modem_firmware/sparrow2/za530_lite and za530_pro; archive copies checked 2026-12-18).
+
+| Image | SHA-256 prefix | Status |
+|---|---|---|
+| za530_lite dsp.img | bcf07066 | Byte-identical to the N3 own live-verified dsp.img: the O4 Air Unit Lite runs the same demod binary as the N3 Sparrow2, so the numerology cluster at 0x2f774 covers both sides of the link |
+| za530_pro dsp.img | fa5afb25 | Sealed: plain_cksum mismatch under all six public TBIE keys (2018-07, 2019-11, 2020-02, 2020-04, 2021-06, 2021-08) |
+| za530_lite l1c.img (BLLK at 0x71000000, L1C2 at 0x73018000, 2 chunks) | — | Sealed under the same six keys |
+
+The L1C2 layer, which would carry the 60 and 80 MHz bw codes promised by the FCC filings and missing from the goggle L1C table, sits inside the sealed set. This locally confirms the generation split (hardware-bound key slots on O4-era modules) and leaves live dumping over root ADB as the remaining path to the air-side bw tables.
