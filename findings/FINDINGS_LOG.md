@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-19
+
+| Finding | Status | Source |
+|---|---|---|
+| Second N3 trustlet TA2 `09db16c0-873b-4fed-b87ea5d2b86293a2` (client `libfw_util_ca.so`, `LOGIN_PUBLIC`) mapped offline; cmd 2 `fw_util_verify_load2ion` contract fully decoded — fd-registered ION shm with the whole `IM*H` container (vendor ION ABI `0xc0204901`, heap mask 4), 32 B name shm from header `+0x40`, chunk fourcc from `+0xc0`; caller returns the ION buffer on `ret=0` → **sealed-container decrypt-in-place oracle candidate** (TA files, UFIE `1100+`, O4 `dsp`/`l1c`). cmd 2 is used by `libduml_frwk.so` (`duss_bb_load_encrypt_json` — DUML path), `libapuapi.so`, `dsp_dma_test` (cmd 1 via `dji_fw_load_file`). `IM*H` name/chunk-descriptor layout pinned; paramTypes `|0x8` = registered-shm rule re-decodes all AMT layouts (cmd 61 needs fourcc `CBRR` `0x52524243`). Tool `tools/root/tee_probe2.c` built, qemu dry-run-verified, live batch staged — **live invoke pending (device off/charging)**. | ⚠️ static + host dry run; ❌ live pending | [n3-tee-fw-verify-ta.md](root-and-security/n3-tee-fw-verify-ta.md), [log](log/2026-12-19.md) |
+
 ## 2026-12-18
 
 | Finding | Status | Source |
@@ -27,6 +33,7 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ## Earlier observations
 
+- [19 December 2026](log/2026-12-19.md)
 - [16–18 December 2026](log/2026-12-16-to-18.md)
 - [12–15 December 2026](log/2026-12-12-to-15.md)
 - [8–11 December 2026](log/2026-12-08-to-11.md)
