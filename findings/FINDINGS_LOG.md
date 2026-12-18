@@ -4,6 +4,10 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-17
+
+- [16–17 December 2026](log/2026-12-16-to-17.md) — N3 `01.00.0900` decompilation coverage closeout and post-closeout deep dives (STATIC/LIVE evidence; external blockers documented).
+
 ## 2026-12-16
 
 | Finding | Status | Source |
