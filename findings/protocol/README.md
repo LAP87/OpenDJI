@@ -11,6 +11,7 @@ and [message route map](g3-mb-route-map.md).
 |---|---|---|
 | [`protocol/duml-and-duss.md`](duml-and-duss.md) | DUML v1 + iAP2/CAN demux, DUSS `logiid2packid`, service & `mb_route_table` map, `duss_event_shell` (`00/89`→`00/8a`), `setup_usb.sh`, AOA `0x53` | ✅ |
 | [`protocol/duml-commands-reference.md`](duml-commands-reference.md) | 404 DUML commands extracted from DJI Fly 1.21.8 | ✅ |
+| [`protocol/motion3-usb-duml.md`](motion3-usb-duml.md) | RC Motion 3 (`2ca3:1021`): plain DUML from module `0x06` (`rc3221`) without handshake or root; answered polls `06/f5` and `06/40`; physical controls not yet mapped | LIVE (2026-12-16, unlinked) |
 
 ## Field hosts
 
