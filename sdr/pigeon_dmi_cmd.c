@@ -28,6 +28,9 @@
  *   dmi_cmd 3 06 0010fcff0004
  */
 
+#define STR2(x) #x
+#define STR(x) STR2(x)
+
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -35,13 +38,25 @@ typedef unsigned long long u64;
 typedef int i32;
 typedef long i64;
 
-/* Linux syscall numbers (shared: arm and arm64 use the same generic set) */
+/* Linux syscall numbers — ARM EABI (armv7) vs asm-generic (aarch64) */
+#if defined(__aarch64__)
+#define SYS_read        63
+#define SYS_write       64
+#define SYS_open        56   /* openat(AT_FDCWD, path, flags, mode) */
+#define SYS_close       57
+#define SYS_poll        73   /* ppoll */
+#define SYS_exit_group  94
+#define AT_FDCWD        (-100)
+#define EXIT_NR         94
+#else
 #define SYS_read        3
 #define SYS_write       4
 #define SYS_open        5
 #define SYS_close       6
 #define SYS_poll        168
 #define SYS_exit_group  248
+#define EXIT_NR         248
+#endif
 
 #define O_RDWR      2
 #define O_NONBLOCK  04000
@@ -63,6 +78,19 @@ static inline i64 sc3(i64 n, i64 a0, i64 a1, i64 a2) {
     __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2) : "memory");
     return x0;
 }
+
+#if defined(__aarch64__)
+static inline i64 sc5(i64 n, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4) {
+    register i64 x8 __asm__("x8") = n;
+    register i64 x0 __asm__("x0") = a0;
+    register i64 x1 __asm__("x1") = a1;
+    register i64 x2 __asm__("x2") = a2;
+    register i64 x3 __asm__("x3") = a3;
+    register i64 x4 __asm__("x4") = a4;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4) : "memory");
+    return x0;
+}
+#endif
 
 #else /* armv7 */
 
@@ -124,7 +152,7 @@ static u8 rx_buf[4096];
 
 int c_main(int argc, char **argv) {
     if (argc < 3) {
-        out_str("usage: dmi_cmd <set> <cmd_id_hex> [payload_hex]\n");
+        out_str("usage: dmi_cmd <set> <cmd_id_hex> [payload_hex] [device]\n");
         return 1;
     }
 
@@ -155,9 +183,15 @@ int c_main(int argc, char **argv) {
     tx_buf[5] = (u8)(hdr >> 8);
     tx_buf[6] = cmd_id;
 
-    i64 fd = sc3(SYS_open, (i64)"/dev/dmi_msg_local_cmd", O_RDWR | O_NONBLOCK, 0);
+    #if defined(__aarch64__)
+    const char *dev = argc >= 5 ? argv[4] : "/dev/dmi_msg_local_cmd";
+    i64 fd = sc3(SYS_open, (i64)AT_FDCWD, (i64)dev, O_RDWR | O_NONBLOCK);
+#else
+    const char *dev = argc >= 5 ? argv[4] : "/dev/dmi_msg_local_cmd";
+    i64 fd = sc3(SYS_open, (i64)dev, O_RDWR | O_NONBLOCK, 0);
+#endif
     if (fd < 0) {
-        out_str("open /dev/dmi_msg_local_cmd failed: ");
+        out_str("open "); out_str(dev); out_str(" failed: ");
         out_dec(fd);
         out_str("\n");
         return 2;
@@ -180,7 +214,11 @@ int c_main(int argc, char **argv) {
         pfd.fd = (int)fd;
         pfd.events = POLLIN;
         pfd.revents = 0;
+        #if defined(__aarch64__)
+        i64 pr = sc5(SYS_poll, (i64)&pfd, 1, 300, 0, 0);
+#else
         i64 pr = sc3(SYS_poll, (i64)&pfd, 1, 300);
+#endif
         if (pr <= 0) continue;
         i64 rd = sc3(SYS_read, fd, (i64)rx_buf, sizeof(rx_buf));
         if (rd > 0) {
@@ -202,7 +240,7 @@ __attribute__((naked)) void _start(void) {
         "ldr x0, [sp]\n"        /* argc */
         "add x1, sp, #8\n"      /* argv */
         "bl c_main\n"
-        "mov x8, #248\n"        /* exit_group */
+        "mov x8, #" STR(EXIT_NR) "\n" /* exit_group */
         "svc #0\n"
     );
 }
@@ -214,7 +252,7 @@ __attribute__((naked)) void _start(void) {
         "ldr r0, [sp]\n"
         "add r1, sp, #4\n"
         "bl c_main\n"
-        "mov r7, #248\n"
+        "mov r7, #" STR(EXIT_NR) "\n"
         "svc #0\n"
     );
 }
