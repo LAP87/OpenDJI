@@ -59,3 +59,18 @@ exist under `/data/local/tmp/odji/`:
 
 These optional calls are experimental; remove the flag files and kill the
 probe to stop them.
+
+## Live verification notes
+
+- On the bench G2, exact `0x15/0x08` frames (`msg_id 0x00150008`, attr `0x40`,
+  destination `imu:2`, payload `{type,value}`) delivered from the
+  `dji_upgrade` domain with the source host patched to `0x1c00` were ACKed by
+  the MCU (`cmdSet 0x15` in `dji_glasses` logs) while ICC was open. The raw
+  fallback here uses the module's hooked `duss_event_send` trampoline and logs
+  its return; a client without a command descriptor for `0x15/0x08` can reject
+  it with `-1007` (the bench harness bypassed that check with an internal pack
+  helper).
+- `duss_shell msg_send` is a text wrapper (`msg_id 0x89`), not a raw DUSS MB
+  sender; do not use it as a `0x15/0x08` frame source.
+- No native `0x15/0x02` stream was observed after injecting the condition
+  sequence while M7 was enabled.

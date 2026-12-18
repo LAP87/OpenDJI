@@ -10,8 +10,8 @@
 | Device | DJI Goggles 2 (ZV900), `ro.product.device=e3t_zv900` |
 | Firmware | `ro.dji.build.version=10.00.81.84`, incremental `19109` (Android 9 userdebug/test-keys) |
 | Date | 2026-12-15 to 2026-12-18 |
-| Method | **STATIC** disassembly of AP binaries (`dji_sys`, `libapp_util.so`, `libduml_hal.so`, `libduml_osal.so`) and kernel module (`icc_chnl.ko`); **LIVE** read-only root ADB and `/blackbox/system/system.log`; **HOST** parser and codec tests |
-| Evidence status | **STATIC** message/layout and lifecycle analysis; **HOST** tests pass; **LIVE** capture of `0x15/0x02` or `0x15/0x08` has not yet been obtained |
+| Method | **STATIC** disassembly of AP binaries (`dji_sys`, `libapp_util.so`, `libduml_hal.so`, `libduml_osal.so`) and kernel module (`icc_chnl.ko`); **LIVE** root ADB on the bench G2, `/blackbox/system/system.log`, `/proc/driver/icc`, and controlled DUSS framing through an experimental `dji_upgrade`-domain harness; **HOST** parser and codec tests |
+| Evidence status | **STATIC** message/layout and lifecycle analysis; **HOST** tests pass; **LIVE** exact `0x15/0x08` frames delivered to `imu:2` and ACKed; **LIVE** M7 300 s disable and ICC state transitions observed; **LIVE** `0x15/0x02` stream capture still pending |
 
 The G2 head-tracking path is internal DUSS/ICC traffic between the MCU, `dji_sys`
 and `dji_glasses`. No stock USB/RNDIS pose stream was found in the inspected AP
@@ -52,6 +52,12 @@ lifecycle logic found in the G2 build above.
   - `condition_type` `1`: motor-up state.
   - `condition_type` `2`: head-track enable/disable.
   - `condition_type` `3`: UAV head-track support state.
+- **Live delivery check (2026-12-18 host date, device clock 2026-09-11):**
+  exact event frames (`msg_id 0x00150008`, target `0x1902`, attr `0x40`,
+  `2 B` payload) were sent from a `dji_upgrade`-domain `duss_shell` client with
+  the source host patched to `0x1c00`. Conditions `1=1`, `3=1` and `2=1` were
+  each acknowledged by `cmdSet 0x15` in `dji_glasses` logs while ICC was open.
+  No `0x15/0x02` handler log appeared afterwards (`glass imu` count stayed 0).
 
 ### Paths absent on G2
 
@@ -100,17 +106,32 @@ Static findings in G2 `libapp_util.so`:
     (`Set M7 Reboot`, DUSS to `0x1902`).
   - otherwise: calls `fcFGRpmClose`, which invokes `fg_rpm_off_sync_suspend` and
     logs `disable M7 success`.
-- No **300 s** timer was found among the 27 `duss_osal_timer_create` call sites
-  in G2 `libapp_util.so`; the only long M7 timer there is the 120 s timer above.
+- No **300 s** `duss_osal_timer_create` call site was found among the 27 sites
+  in G2 `libapp_util.so`; the only long timer there is the 120 s `fgRpm` timer
+  above.
 
-### External report (not locally reproduced)
+**LIVE (2026-12-18 host date, device clock 2026-09-11):** the M7 window on the
+bench is **300 s**, not 120 s. `dji_glasses` logs `fcFGRpmOpen(): enable M7
+success` at boot and `fcFGRpmClose(): disable M7 success` exactly 300 s later:
+
+- 12:18:14.607 -> 12:23:14.685 (300.078 s)
+- 12:12:42.209 -> 12:17:42.289 (300.080 s)
+- 12:04:37.594 -> 12:09:37.672 (300.078 s; this cycle also logged
+  `fcFGRpmSetRebootDevice(): Set M7 Reboot`)
+
+Immediately after the 300 s disable, `/proc/driver/icc` showed the MCU side of
+the channel as `CLOSED`; after a clean reboot it showed both directions `OPEN`.
+So the external ~300 s observation matches the live M7 disable timer, while the
+AP 120 s constant found statically does not by itself explain the 300 s wall
+time.
+
+### External report (partially matched locally)
 
 An external G2 head-tracking experiment reported a USB IMU orientation stream
 that stopped at about 300 s together with `Set M7 Reboot` and
-`disable M7 success` log lines. This was **EXTERNAL** and is not reproduced on
-the bench unit in this tree. The AP timer analysis above makes the AP `fgRpm`
-timer a 120 s mechanism, so the reported 300 s stop likely involves another
-component (for example the M7/Pigeon/USB path) or a different test condition.
+`disable M7 success` log lines. The 300 s M7 disable is now reproduced locally
+(above); the USB orientation stream itself is not reproduced on this bench
+tree.
 
 ## ICC and service-domain observations
 
@@ -132,18 +153,61 @@ unit's USB/ADB link dropped afterwards. The probe binary was removed, and no
 such process was observed after the unit reconnected. Do not repeat channel-0
 reset/receive ioctls until the MCU channel protocol and peer are understood.
 
+**LIVE service-domain harness (2026-12-18 host date):** stock `dji_glasses` and
+`dji_sys` remain protected and `su:s0` still cannot connect to `@/duss/mb/*`.
+`dji_upgrade` is in `dji_domain` and can execute files created under `/tmp`
+because SELinux type-transitions `tmpfs` files to `dji_upgrade_tmpfs` with
+`execute`. The `upgrade_test` init service runs
+`/system/bin/start_upgrade_test.sh -e dji.upgrade_test_param`; its unquoted
+`upgrade_test $(cat /data/upgrade_test_param)` plus the
+`busybox unzip -o <package> -d <base>/` `system()` call in
+`upgrade_test functest external_upgrade` gives a controlled shell-injection
+vector in `dji_upgrade` when the base path contains shell syntax. This is an
+experimental research path, not a firmware write; it starts an upgrade-test /
+sysmode session and is not a production shim.
+
+- `/proc/driver/icc` is readable (writing `dump` remains forbidden/risky) and
+  reports each virtual-channel direction and peer status. After a clean boot
+  both `ap0-mcu0-1` and `mcu0-ap0-1` directions were `OPEN`. Once M7 disabled
+  after 300 s, the MCU side became `CLOSED`; sends failed in kmsg with
+  `ap0-mcu0-1.0 target is not ready, target status:0` and the DUSS router
+  reported `-1012` (`EAGAIN` mapped in `linux_icc_send`).
+- A custom `duss_shell` client can be run in `dji_upgrade` using
+  `/data/dji/duss_shell.conf` plus `DJI_JSON=/tmp/<copy>.json`: a new
+  `test/diag_ht` role at host index 9 (`0x1e09`) avoided the stock `test/diag`
+  host `0x1e07` held by the running `upgrade_test` process. DUSS v1 pack-id
+  mapping preserves only 3 low index bits, so index 9 aliases to test index 1
+  (`0x1e01`) on the wire; use indices 0..7 for unique test hosts.
+- `duss_shell msg_send ...` is **not** a raw DUSS MB command sender: a preload
+  dump of `duss_event_send_sync_v2` showed `msg_id 0x00000089` and an ASCII
+  payload `msg_send target_machine=...`. Use a custom event frame for real
+  `0x15/0x08` traffic.
+- Exact stock `0x15/0x08` framing was built with `msg_id 0x00150008`,
+  destination host `0x1902`, attr `0x40`, length `2`, payload `{type,value}`
+  and the event-client / MB-client source host patched to `0x1c00` (spoofing
+  `dji_glasses` without binding its socket). Calling the internal
+  `duss_event_send_pack` helper directly avoided `duss_event_send`'s
+  command-descriptor lookup on the test client. The MCU/`imu:2` ACKed every
+  injected condition (`duss_common_ack_handler cmdSet: 0x15` in `dji_glasses`
+  logs), including back-to-back `1=1`, `3=1`, `2=1`. This validates the
+  `0x15/0x08` payload/routing but did not yet make `imu:2` start emitting
+  `0x15/0x02`.
+
 ## Limitations and open checks
 
-- **LIVE capture pending:** no `0x15/0x02` or `0x15/0x08` traffic has been
-  captured on the unit yet. The payload scale, sample rate, mode behavior and
-  burst cadence are unverified.
+- **LIVE capture pending:** exact `0x15/0x08` condition frames were injected and
+  delivered/ACKed, but no native `0x15/0x02` sample has been observed, including
+  after conditions `1=1`, `3=1`, `2=1` while M7 was enabled and ICC open. The
+  payload scale, sample rate, mode behavior and burst cadence remain unverified.
 - The 50 Hz value is the `dji_sys` scheduler tick; actual MCU emission rate may
   be higher and batched.
-- Whether the MCU emits `0x15/0x02` without a UAV/FC link or after a direct
-  `HeadTrackManager::updateHeadTrackStatus(true)` call is unverified.
+- Whether the MCU needs an additional FC/aircraft-link/UI state or a different
+  trigger before emitting `0x15/0x02` is unverified; the 300 s M7 disable closes
+  the ICC peer channel on the bench.
 - No AP-side roll, raw gyroscope or full quaternion stream was found.
-- Loading an observation module into stock `dji_sys`/`dji_glasses` requires the
-  service domain; a `su:s0` relaunch is not equivalent.
+- Loading an observation module into stock `dji_sys`/`dji_glasses` still requires
+  service-domain code execution; the experimental `dji_upgrade`/`/tmp` harness
+  verifies `0x15/0x08` framing but does not load into those protected services.
 
 ## Tools and tests
 
