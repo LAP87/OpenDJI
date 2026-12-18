@@ -5,7 +5,7 @@
 extern uint64_t cvbs_line_ticks, cvbs_pixel_ticks, cvbs_lines, cvbs_fast, cvbs_full_color;
 /* The batch timer has one writer, sampled after the final drain. Worker
  * execution overlaps the producer, including some of its wait time. */
-extern uint64_t cvbs_batch_ticks, cvbs_wait_ticks, cvbs_batches, cvbs_jobs;
+extern uint64_t cvbs_batch_ticks, cvbs_wait_ticks, cvbs_batches, cvbs_jobs, cvbs_simd_rows, cvbs_history_rows, cvbs_sync_fast;
 static inline uint64_t cvbs_ticks(void)
 {
     uint64_t ticks;

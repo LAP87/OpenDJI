@@ -1907,7 +1907,7 @@ static int bench_ap8(int color, int verify, enum replay_input input)
         }
     }
     if (verify) colors = check.colors;
-    char line[512], *p = buf_str(line, "samples=");
+    char line[1024], *p = buf_str(line, "samples=");
     p = buf_u64(p, bytes);
     p = buf_str(p, " fields="); p = buf_u64(p, g_demod.frames_completed);
     p = buf_str(p, " published="); p = buf_u64(p, ap8_published);
@@ -1929,6 +1929,9 @@ static int bench_ap8(int color, int verify, enum replay_input input)
     p = buf_str(p, " full_color="); p = buf_u64(p, cvbs_full_color);
     p = buf_str(p, " line_us="); p = buf_u64(p, cvbs_us(cvbs_line_ticks));
     p = buf_str(p, " pixel_us="); p = buf_u64(p, cvbs_us(cvbs_pixel_ticks));
+    p = buf_str(p, " simd_rows="); p = buf_u64(p, cvbs_simd_rows);
+    p = buf_str(p, " history_rows="); p = buf_u64(p, cvbs_history_rows);
+    p = buf_str(p, " sync_fast="); p = buf_u64(p, cvbs_sync_fast);
     p = buf_str(p, " jobs="); p = buf_u64(p, cvbs_jobs);
     p = buf_str(p, " batches="); p = buf_u64(p, cvbs_batches);
     p = buf_str(p, " batch_us="); p = buf_u64(p, cvbs_us(cvbs_batch_ticks));

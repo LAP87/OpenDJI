@@ -1194,14 +1194,20 @@ int main(int argc, char **argv)
     make_ref_image(ref_img);
 
     if (argc == 2 && (!strcmp(argv[1], "--ap8-fixture") ||
-                      !strcmp(argv[1], "--ap8-pal") || !strcmp(argv[1], "--ap8-noisy"))) {
+                      !strcmp(argv[1], "--ap8-pal") || !strcmp(argv[1], "--ap8-noisy") ||
+                      !strcmp(argv[1], "--ap8-weak-pal") || !strcmp(argv[1], "--ap8-weak") ||
+                      !strcmp(argv[1], "--ap8-noisy-long"))) {
         int pal = !strcmp(argv[1], "--ap8-pal"), noisy = !strcmp(argv[1], "--ap8-noisy");
+        int weak_pal = !strcmp(argv[1], "--ap8-weak-pal");
+        int weak = weak_pal || !strcmp(argv[1], "--ap8-weak");
+        int long_noise = !strcmp(argv[1], "--ap8-noisy-long");
+        pal |= weak_pal;
         static uint32_t pattern[640 * 288];
         for (int y = 0; y < 288; ++y)
             memcpy(pattern+y*640, ref_img+(y%240)*640, 640*sizeof(uint32_t));
         uint32_t n;
-        int16_t *iq = synthesize_fm_iq_std(pattern, 15360000u, pal || noisy ? 10 : 60,
-                                          noisy ? 8 : 25, 180000, 4000000, 1, 1, 1, pal, &n);
+        int16_t *iq = synthesize_fm_iq_std(pattern, 15360000u, pal || noisy || weak ? 10 : 60,
+                                          noisy || long_noise ? 8 : weak ? 12 : 25, 180000, 4000000, 1, 1, 1, pal, &n);
         if (!iq) return 1;
         int8_t *phase = iq_to_fm_s8(iq, n);
         int failed = !phase || fwrite(phase, 1, n, stdout) != n;

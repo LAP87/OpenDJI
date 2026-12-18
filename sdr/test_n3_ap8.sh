@@ -121,3 +121,35 @@ clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -O2 -Wall -Wextra -Werror \
     test_n3_pixels.c -o "$tmp/pixels"
 timeout 20 qemu-aarch64 "$tmp/pixels"
 echo "AArch64 canvas and 2x pixels PASS"
+
+for variant in scalar neon; do
+    flags=()
+    if [[ $variant == neon ]]; then flags+=(-DODJI_CVBS_NEON); fi
+    clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 \
+        -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-builtin \
+        -nostdlib -static -fuse-ld=lld "${flags[@]}" test_n3_stream.c fm_cvbs_demod.c -o "$tmp/stream"
+    timeout 90 qemu-aarch64 "$tmp/stream" > "$tmp/$variant.state"
+    [[ $(wc -c < "$tmp/$variant.state") == 64 ]]
+done
+cmp "$tmp/scalar.state" "$tmp/neon.state"
+echo "IQ8 and phase stream state PASS"
+
+# Check the vertical filters on intact weak signals before injecting losses.
+for signal in noisy weak weak-pal; do
+    "$tmp/gen" --ap8-"$signal" > "$tmp/input"
+    reference=
+    for exe in scalar queue24 queue28 queue34 queue38; do
+        result=$(timeout 90 qemu-aarch64 "$tmp/$exe" --verify-ap8 < "$tmp/input")
+        echo "history $signal $exe $result"
+        [[ $result == *"fields=9 published=9 last_id=9 color_locked=1 vsync=10 "* ]]
+        [[ $result =~ colors=[89]\ id_errors=0\ hash=[0-9]+ ]]
+        sig=${BASH_REMATCH[0]}
+        if [[ -z $reference ]]; then reference=$sig; fi
+        [[ $sig == "$reference" ]]
+        if [[ $exe != scalar ]]; then
+            [[ $result =~ simd_rows=([0-9]+)\ history_rows=([0-9]+)\ sync_fast=([0-9]+) ]]
+            (( BASH_REMATCH[1] >= BASH_REMATCH[2] && BASH_REMATCH[2] > 1500 &&
+               BASH_REMATCH[3] > 1000000 ))
+        fi
+    done
+done

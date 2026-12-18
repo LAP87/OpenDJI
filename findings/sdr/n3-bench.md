@@ -592,3 +592,84 @@ All four archived N3-03D/E traces fail this check, including the
 Verify viewer presentation intervals separately under sustained load.
 Use the native 59.94 Hz NTSC and 50 Hz PAL field rates when counting
 unique pictures.
+
+## N3-05A to C · weak signal and deadline matrix
+
+**Synthetic replay, 18 December 2026.** AArch64 under QEMU, using the
+[fixture generator](../../sdr/test_fm_cvbs.c) and the N3-04 revision
+`e132241` as the baseline. The dB values are generator inputs. They do
+not represent measured receiver sensitivity. No device timing was collected.
+
+### A · Vertical chroma filtering
+
+The previous worker accepted only independent color rows. At 8 dB NTSC
+one of 2,400 decoded rows qualified. The [NEON path](../../sdr/cvbs_neon.h)
+now transposes four adjacent columns of Y/U/V and applies the two- or
+four-line chroma filter in row order. The producer reserves ring slots,
+and the consumer writes unaveraged chroma into them. Scalar color rows
+that need history drain outstanding work first. Short lines, mono and
+unplaced rows keep their existing fallbacks. SNR thresholds are unchanged.
+
+| Input, 10 fields | SIMD rows / decoded | History writes | Published / in color | Canvas hash |
+|---|---:|---:|---:|---:|
+| NTSC 8 dB | 1,737 / 2,400 | 1,736 | 9 / 9 | `543059812903622424` |
+| NTSC 12 dB | 2,399 / 2,400 | 2,398 | 9 / 9 | `16861585161393651807` |
+| PAL 12 dB | 2,589 / 2,777 | 2,589 | 9 / 8 | `3481440449036045270` |
+
+All four queues matched the scalar hashes and field IDs. The PAL reference
+also produced one non-color field. More SIMD coverage alone does not
+establish a speedup or improved reception.
+
+### B · FM and synchronization
+
+The [decoder](../../sdr/fm_cvbs_demod.c) widens signed IQ8 products to
+32 bits before accumulating cross and dot products. The discriminator
+and click filter still run in sample order. AP8 input already contains
+phase differences and bypasses the IQ8 calculation. Its sync path widens
+eight phase bytes, preserves the two recursive filters and checks seven
+samples against the held threshold with a vector minimum. The eighth
+sample refreshes the envelope separately. On the short 8 dB fixture,
+1,949,619 of 2,562,560 samples passed this fast check.
+
+The [stream test](../../sdr/test_n3_stream.c) hashes the complete decoder
+state after each block, including short tails, signed extrema and inverted
+FM. Scalar and NEON results matched for both discriminator settings.
+
+### C · Local benchmark matrix
+
+Run the following on the host with GCC, Clang, LLD and QEMU user mode.
+Choose a fresh output directory. The build script performs file replay
+only and records binary and input SHA-256 digests.
+
+```sh
+bash sdr/test_n3_ap8.sh
+python3 -B -m unittest discover -s sdr -p 'test_n3*.py'
+bash sdr/n3_matrix_build.sh /tmp/n3-05-bundle
+```
+
+All six uninstrumented builds (scalar, NEON, q24, q28, q34, q38) matched
+on each 60-field NTSC input. The first digit gives the slot count and
+the second gives rows per job. Each build published 59 color fields
+with zero ID errors. Clean and noisy hashes were `3181742927056550983`
+and `4923078315312721877` respectively.
+
+For a later isolated native run, the [runner](../../sdr/n3_matrix_run.sh)
+accepts `sh n3_matrix_run.sh paced` from the bundle root. It verifies
+checksums and scalar image equivalence first. Three rotated rounds produce
+36 local traces in a fresh `paced/` directory. Each replay buffers the
+timestamps in RAM until it finishes. No USB polling is required. The
+runner does not check device availability or stop other workloads.
+
+Analyze the copied directory with
+`python3 sdr/n3_matrix.py paced > matrix.csv`. The [report](../../sdr/n3_matrix.py)
+compares field metadata to the first scalar run for each signal and gives
+p50, p95, p99 and maximum edge-to-ready delay, maximum publication gap,
+irregular source intervals, late fields and repaired rows. The strict
+`--require-deadlines` option requires every trace to meet the clean
+N3-04 criteria. Noise can disturb sync or require repairs even when a
+build agrees with scalar. A missing or truncated run invalidates the matrix.
+
+Reanalysis of the [earlier stock trace](n3-03de/replay-1.csv) gives
+129,800 µs p99 and a 40,306 µs maximum publication gap at 59.943 fields/s.
+This illustrates why average rate alone cannot demonstrate deadline
+compliance. The new native matrix and viewer presentation remain unmeasured.

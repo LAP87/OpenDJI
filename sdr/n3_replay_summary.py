@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 
-def summarize(path, *, require_deadlines=False):
+def read_trace(path):
     lines = Path(path).read_text().splitlines()
     legacy = "field,edge_us,ready_us,color,rows"
     header = legacy + ",interpolated,held,blank"
@@ -28,6 +28,15 @@ def summarize(path, *, require_deadlines=False):
     lag = sorted(r - e for r, e in zip(ready, edges))
     if lag[0] < 0:
         raise ValueError(f"{path}: ready before source edge")
+    if any(c not in (0, 1) for c in colors):
+        raise ValueError(f"{path}: invalid color flag")
+    return rows, lag
+
+
+def summarize(path, *, require_deadlines=False):
+    rows, lag = read_trace(path)
+    _, edges, ready, colors, heights, *repairs = zip(*rows)
+    detailed = bool(repairs)
     if require_deadlines:
         # Only the deterministic 15.36 MS/s NTSC fixture has this edge pattern.
         if any(b - a not in (16683, 16684) for a, b in zip(edges, edges[1:])):

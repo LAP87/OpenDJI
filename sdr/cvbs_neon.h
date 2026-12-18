@@ -1,5 +1,5 @@
 /* Four independent rows in the SIMD lanes. Each chroma IIR still advances
- * one pixel at a time. Only full-length, no-history colour rows qualify.
+ * one pixel at a time. Apply vertical history in source order.
  * Private to the single-decoder AP8 build. */
 #include <arm_neon.h>
 #ifdef ODJI_CVBS_PROFILE
@@ -8,7 +8,8 @@
 
 enum { CVBS_BATCH_MAX = 1024 };
 typedef struct {
-    const fm_cvbs_demod_t *grid;
+    fm_cvbs_demod_t *grid;
+    unsigned history, stage[4], slot[4];
     unsigned count;
     uint32_t *dst[4];
     float blank[4], scale[4], bc[4], bs[4], gain[4], flip[4];
@@ -25,11 +26,31 @@ static inline uint32x4_t byte4(float32x4_t v)
     return vminq_u32(vcvtq_u32_f32(v * 255.0f + 0.5f), vdupq_n_u32(255));
 }
 
-static __attribute__((noinline)) void pixel_batch(const cvbs_batch *job)
+static inline uint32x4_t pack_color(float32x4_t y, float32x4_t u, float32x4_t v)
 {
-#ifdef ODJI_CVBS_PROFILE
-    uint64_t start = cvbs_ticks();
-#endif
+    uint32x4_t red = byte4(vfmaq_n_f32(y, v, 1.140f));
+    uint32x4_t green = byte4(vfmsq_n_f32(vfmsq_n_f32(y, u, 0.395f), v, 0.581f));
+    uint32x4_t blue = byte4(vfmaq_n_f32(y, u, 2.032f));
+    return vdupq_n_u32(0xff000000u) | (red << 16) | (green << 8) | blue;
+}
+
+/* Save unaveraged IIR output. The addition order matches the scalar ring. */
+static inline float32x4_t vertical(float hist[4][CVBS_OUT_W], unsigned slot,
+                                   unsigned stage, int x, float32x4_t value)
+{
+    vst1q_f32(hist[slot]+x, value);
+    if (!stage) return value;
+    value += vld1q_f32(hist[(slot+3)&3]+x);
+    if (stage == 1) return value * 0.5f;
+    value += vld1q_f32(hist[(slot+2)&3]+x);
+    value += vld1q_f32(hist[(slot+1)&3]+x);
+    return value * 0.25f;
+}
+
+/* Specialize once per group so clean rows keep their original inner loop. */
+static inline __attribute__((always_inline)) void color_tiles(const cvbs_batch *job, int history)
+{
+    float32x4_t ys[4], us[4], vs[4];
     const fm_cvbs_demod_t *d = job->grid;
     float32x4_t s[CVBS_BATCH_MAX];
     uint32x4_t rgba[4];
@@ -58,15 +79,42 @@ static __attribute__((noinline)) void pixel_batch(const cvbs_batch *job)
             float32x4_t chroma = gain*(c-y);
             u = vfmaq_n_f32(0.30f*(chroma*ru), u, 0.70f);
             v = vfmaq_n_f32(0.30f*(-chroma*(rv*flip)), v, 0.70f);
-            uint32x4_t red = byte4(vfmaq_n_f32(y, v, 1.140f));
-            uint32x4_t green = byte4(vfmsq_n_f32(vfmsq_n_f32(y, u, 0.395f), v, 0.581f));
-            uint32x4_t blue = byte4(vfmaq_n_f32(y, u, 2.032f));
-            rgba[x - base] = vdupq_n_u32(0xff000000u) | (red << 16) | (green << 8) | blue;
+            if (history) {
+                ys[x-base] = y;
+                us[x-base] = u;
+                vs[x-base] = v;
+            } else {
+                rgba[x-base] = pack_color(y, u, v);
+            }
         }
-        uint32x4x4_t out = vld4q_u32((const uint32_t *)rgba);
-        for (unsigned k = 0; k < job->count; ++k)
-            vst1q_u32(job->dst[k]+base, out.val[k]);
+        if (history) {
+            float32x4x4_t yy = vld4q_f32((const float *)ys);
+            float32x4x4_t uu = vld4q_f32((const float *)us);
+            float32x4x4_t vv = vld4q_f32((const float *)vs);
+            for (unsigned k = 0; k < job->count; ++k) {
+                float32x4_t a = uu.val[k], b = vv.val[k];
+                if (job->history & (1u << k)) {
+                    unsigned slot = job->slot[k], stage = job->stage[k];
+                    a = vertical(job->grid->u_hist, slot, stage, base, a);
+                    b = vertical(job->grid->v_hist, slot, stage, base, b);
+                }
+                vst1q_u32(job->dst[k]+base, pack_color(yy.val[k], a, b));
+            }
+        } else {
+            uint32x4x4_t out = vld4q_u32((const uint32_t *)rgba);
+            for (unsigned k = 0; k < job->count; ++k)
+                vst1q_u32(job->dst[k]+base, out.val[k]);
+        }
     }
+}
+
+static __attribute__((noinline)) void pixel_batch(const cvbs_batch *job)
+{
+#ifdef ODJI_CVBS_PROFILE
+    uint64_t start = cvbs_ticks();
+#endif
+    if (job->history) color_tiles(job, 1);
+    else color_tiles(job, 0);
 #ifdef ODJI_CVBS_PROFILE
     cvbs_batch_ticks += cvbs_ticks() - start;
     cvbs_batches++;
@@ -232,11 +280,17 @@ static void drain_batches(void)
 }
 
 static void queue_row(fm_cvbs_demod_t *d, uint32_t *dst, float blank,
-                      float scale, float bc, float bs, float gain, int flip)
+                      float scale, float bc, float bs, float gain, int flip, int store_hist, int stage)
 {
     unsigned row = jobs[current].rows++;
     cvbs_batch *job = &jobs[current].groups[row / 4];
     unsigned k = row % 4;
+    if (!k) job->history = 0;
+    if (store_hist) {
+        job->history |= 1u << k;
+        job->slot[k] = d->chroma_hist_idx;
+        job->stage[k] = stage;
+    }
     job->count = k + 1;
     job->grid = d;
     job->dst[k] = dst;
