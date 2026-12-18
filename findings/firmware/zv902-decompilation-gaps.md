@@ -45,7 +45,9 @@ $SAFE/g3-decomp-audit-2026-12-17/g3_failed_functions_unique.csv
 | 14 ELF32 ARM binaries per release | Decompiled once for the identical binaries and copied to all 8 releases: **18,074 / 18,076 functions ok**; residual failures `iotop` `0x0008faec` `FUN_0008faec` (7,434 B) and `xbin/busybox` `0x001292ec` `FUN_001292ec` (96 B) |
 
 Updated per-release totals after these closures (binary count = decompile
-directories; `fw-0200` has two zero-body programs, `sgdisk` and `test_audio`):
+directories; `fw-0200` has two zero-body programs, `sgdisk` and `test_audio`,
+which `build_index.py` omits from the JSON index, so its JSON contains 834
+programs):
 
 | Version | Binaries | Functions ok / rows | Failed rows |
 |---|---:|---:|---:|
@@ -110,11 +112,13 @@ addition to the 15 failed rows. This contradicts the function-index claim that
 placeholders are kept so the table is complete.
 
 **Closure update (2026-12-18):** the stale index JSONs were regenerated on
-2026-12-18 (`fw-0029` 818 binaries/486,354 functions, `fw-0100` 818/486,363,
-`fw-0200` 817/485,107, `fw-0300` 828/494,237). The `fw-0200` JSON has 817
-rather than 819 programs because `sgdisk` (1 failed function, no body) and
-`test_audio` (0 functions) have no decompiled bodies and `build_index.py`
-omits empty programs.
+2026-12-18 before and again after the recovered/ELF32 entries were added.
+Final JSON-indexed counts are `fw-0029` 835/505,972, `fw-0100` 835/505,981,
+`fw-0200` 834/504,725, `fw-0300` 845/513,855, `fw-0900` 849/521,547,
+`fw-1000` 849/521,768, `fw-1300` 850/526,656, and `fw-1400` 859/548,048.
+The `fw-0200` JSON has 834 rather than 836 programs because `sgdisk` (1 failed
+function, no body) and `test_audio` (0 functions) have no decompiled bodies and
+`build_index.py` omits empty programs.
 
 ---
 
