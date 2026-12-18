@@ -422,12 +422,14 @@ Details:
    - use the two-domain Enforcing route: `su` remounts `/vendor`, `dji_services` writes
      **flat** `/vendor` files, and execute from `/vendor` in `dji_services`; state/read-write
      files can live under `/data/tinkerglass` (`system_data_file`) but binaries/libs cannot
-     execute/map from `/data` in `dji_services`.
+     execute/map from `/data` in `dji_services`. **2026-12-18 LIVE update:** the flat
+     two-domain permanent install and `upgrade_test`/`ctl.loadrc` boot start are live-verified
+     on N3 0900/29024 (see §0 and §3.2).
 4. **The `/cache/upgrade_test` boot trigger is the common boot carrier** on both units and
-   is already understood on N3 0900. Before relying on it for N3: arm a harmless marker via
-   `dji_services` after a full backup, verify domain + write AVCs + `ctl.loadrc` on N3 init.
-   The trigger runs at ~9 s from the `start_upgrade_test.sh -r` chain and is consumed; plan
-   self-rearm or `tgd` re-plant, and remember `/cache` is wiped by OTA.
+   is already understood on N3 0900. **2026-12-18 LIVE update:** arming via `dji_services`,
+   execution in `u:r:start_dji_system:s0` at ~9 s and N3 `ctl.loadrc` parsing are now verified
+   (see §0). The trigger is consumed; re-plant it from the boot script (or `tgd`), and remember
+   `/cache` is wiped by OTA.
 5. **On G3, harden the devmem guard** with a readback check of the 32-bit word (expect
    `0x01000000`) and keep the signature guard; treat any non-matching read (including the
    0x67-fill/Bad-address behavior we saw on fw 1400) as "stay enforcing / refuse" rather
@@ -442,15 +444,16 @@ Details:
 
 ## 5. Where this comes from (OpenDJI findings)
 
-- `findings/root-and-security/community-methods-comparison.md` — G3 devmem addresses,
-  OpenGoggles/OpenG3/OpenDJI comparison, `upgrade_test` trigger, root/carrier details.
+- `community-methods-comparison.md` (pre-reorganization note, not carried into the reorganized
+  tree) — G3 devmem addresses, OpenGoggles/OpenG3/OpenDJI comparison, `upgrade_test` trigger,
+  root/carrier details.
 - `findings/root-and-security/n3-root-and-persistence.md` — N3 `dji_blackbox 19/31` RCE,
   `boot-adb.sh`, fw 1000 whitelist, `sys_perf` hook, idle suspend/power-off, `otg_state`.
 - `findings/root-and-security/n3-permaroot-hunt.md` — `0x54/0x30` md-upgrade sink,
   `dji_agent` temp.zip sink, `/blackbox` survival, live trigger negative.
-- `findings/root-and-security/n3-upgrade-test-trigger.md` — full N3 `upgrade_test`
-  saved-command chain, three-file format, write path/AVC walls, bench plan, other
-  subcommands.
+- `n3-upgrade-test-trigger.md` (pre-reorganization note, not carried into the reorganized
+  tree) — full N3 `upgrade_test` saved-command chain, three-file format, write path/AVC walls,
+  bench plan, other subcommands; its live results are consolidated here.
 - `findings/root-and-security/n3-duss-event-self-helper.md` — ptrace SELinux denial,
   `duss_event_send_self` patch details, `/vendor` executability.
 - `findings/root-and-security/selinux-and-injection.md` — N3 `su` vs `dji_services`
