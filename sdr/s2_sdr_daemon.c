@@ -656,16 +656,19 @@ static u32 g_canvas_seq = 0u;
 static uint64_t blit_ticks, publish_ticks;
 #endif
 
-static int canvas_publish(void)
+enum { CVBS_HUD_ROWS = 24 };
+static int canvas_publish(int direct)
 {
     if (g_canvas_shm_mode) {
         if (!g_canvas_shm && canvas_shm_init() != 0) g_canvas_shm_mode = 0;
         else {
-            odji_canvas_shm_publish_field(g_canvas_shm, g_canvas.hdr.mode,
+            odji_canvas_shm_publish_rows(g_canvas_shm, g_canvas.hdr.mode,
                                     g_canvas.hdr.freq_mhz, g_canvas.hdr.signal_db,
                                     g_canvas.hdr.ant_sel, g_canvas.hdr.hsync_score,
                                     g_canvas.pixels, g_canvas.hdr.reserved[1],
-                                    g_canvas.hdr.reserved[2], g_canvas.hdr.reserved[3]);
+                                    g_canvas.hdr.reserved[2], g_canvas.hdr.reserved[3],
+                                    direct ? g_demod.fb : 0, g_demod.out_h > 0 ? g_demod.out_h : 240,
+                                    CVBS_HUD_ROWS);
             g_canvas_seq += 2u;
             return 0;
         }
@@ -963,12 +966,17 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
 #ifdef ODJI_CVBS_PROFILE
         uint64_t begin = cvbs_ticks();
 #endif
-        fm_cvbs_blit_640x360(&g_demod, g_canvas.pixels, (int)CANVAS_W);
+        int direct = 0;
+#ifdef ODJI_CVBS_NEON
+        /* The first publish can still fall back to file I/O during mmap setup. */
+        direct = g_canvas_shm_mode && g_canvas_shm;
+#endif
+        if (!direct) fm_cvbs_blit_640x360(&g_demod, g_canvas.pixels, (int)CANVAS_W);
 #ifdef ODJI_CVBS_PROFILE
         blit_ticks += cvbs_ticks() - begin;
 #endif
-        px_fill(0, 0, CANVAS_W, 24, 0xd0102434);
-        px_fill(0, 23, CANVAS_W, 1, 0xff2fd3c8);
+        px_fill(0, 0, CANVAS_W, CVBS_HUD_ROWS, 0xd0102434);
+        px_fill(0, CVBS_HUD_ROWS - 1, CANVAS_W, 1, 0xff2fd3c8);
         char hud[128], *p = hud;
         p = buf_str(p, "ODJI SDR ");
         p = buf_str(p, band_lbl); p = buf_u64(p, ch_num);
@@ -983,7 +991,7 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
 #ifdef ODJI_CVBS_PROFILE
         begin = cvbs_ticks();
 #endif
-        if (canvas_publish() != 0)
+        if (canvas_publish(direct) != 0)
             odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
 #ifdef ODJI_CVBS_PROFILE
         publish_ticks += cvbs_ticks() - begin;
@@ -996,7 +1004,7 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
 
     /* Top HUD bar (24 px) */
     px_fill(0, 0, CANVAS_W, 24, 0xff102434);
-    px_fill(0, 23, CANVAS_W, 1, 0xff2fd3c8);
+    px_fill(0, CVBS_HUD_ROWS - 1, CANVAS_W, 1, 0xff2fd3c8);
     char hud[128], *p = hud;
     p = buf_str(p, "ODJI SPARROW2 SDR | ");
     p = buf_str(p, mode == 2 ? "SCANNING " : (mode == 1 ? "ANALOG " : "DIGITAL "));
@@ -1068,7 +1076,7 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
         px_fill(538, y + 12u, bw, 10, bcol);
     }
 
-    if (canvas_publish() != 0)
+    if (canvas_publish(0) != 0)
         odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
 }
 
@@ -1078,8 +1086,8 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
 static void render_fence_hud(u32 freq_mhz, u32 elapsed_ms)
 {
     g_canvas.hdr.freq_mhz = freq_mhz;
-    px_fill(0, 0, CANVAS_W, 24, 0xd0102434);
-    px_fill(0, 23, CANVAS_W, 1, 0xff2fd3c8);
+    px_fill(0, 0, CANVAS_W, CVBS_HUD_ROWS, 0xd0102434);
+    px_fill(0, CVBS_HUD_ROWS - 1, CANVAS_W, 1, 0xff2fd3c8);
     char hud[128], *p = hud;
     p = buf_str(p, "ODJI SDR | RETUNING ");
     p = buf_u64(p, freq_mhz);
@@ -1087,7 +1095,7 @@ static void render_fence_hud(u32 freq_mhz, u32 elapsed_ms)
     p = buf_u64(p, elapsed_ms);
     p = buf_str(p, "ms");
     px_text(8, 8, hud, 0xffe8f7ff);
-    if (canvas_publish() != 0)
+    if (canvas_publish(0) != 0)
         odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
 }
 
@@ -1100,7 +1108,8 @@ static void save_canvas_ppm(const char *path)
     static u8 row_rgb[CANVAS_W * 3u];
     for (u32 y = 0; y < CANVAS_H; y++) {
         for (u32 x = 0; x < CANVAS_W; x++) {
-            u32 p = g_canvas.pixels[y * CANVAS_W + x];
+            u32 p = g_canvas_shm_mode && g_canvas_shm
+                ? g_canvas_shm->pixels[y * CANVAS_W + x] : g_canvas.pixels[y * CANVAS_W + x];
             row_rgb[x * 3u + 0u] = (u8)((p >> 16) & 0xffu);
             row_rgb[x * 3u + 1u] = (u8)((p >> 8)  & 0xffu);
             row_rgb[x * 3u + 2u] = (u8)(p & 0xffu);
@@ -1920,6 +1929,7 @@ static int bench_ap8(int color, int verify, enum replay_input input)
     p = buf_str(p, " full_color="); p = buf_u64(p, cvbs_full_color);
     p = buf_str(p, " line_us="); p = buf_u64(p, cvbs_us(cvbs_line_ticks));
     p = buf_str(p, " pixel_us="); p = buf_u64(p, cvbs_us(cvbs_pixel_ticks));
+    p = buf_str(p, " jobs="); p = buf_u64(p, cvbs_jobs);
     p = buf_str(p, " batches="); p = buf_u64(p, cvbs_batches);
     p = buf_str(p, " batch_us="); p = buf_u64(p, cvbs_us(cvbs_batch_ticks));
     p = buf_str(p, " wait_us="); p = buf_u64(p, cvbs_us(cvbs_wait_ticks));

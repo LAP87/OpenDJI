@@ -42,7 +42,11 @@ int main(void)
         for (uint32_t f = 0; f < FRAMES; f++) {
             uint32_t tag = 0xff000000u | (f & 0x00ffffffu);
             for (uint32_t i = 0; i < ODJI_CANVAS_PIXELS; i++) px[i] = tag;
-            odji_canvas_shm_publish_field(shm, 1u, 5805u + (f % 48u), -40, 8u, 90u, px, f, f*100u, 1u);
+            if (f & 1)
+                odji_canvas_shm_publish_rows(shm, 1u, 5805u + (f % 48u), -40, 8u, 90u,
+                                             px, f, f*100u, 1u, px, f & 2 ? 288 : 240, 24);
+            else
+                odji_canvas_shm_publish_field(shm, 1u, 5805u + (f % 48u), -40, 8u, 90u, px, f, f*100u, 1u);
             nanosleep(&ts, NULL);
         }
         _exit(0);

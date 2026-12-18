@@ -524,3 +524,71 @@ Recompute the saved summaries offline from the repository root:
 python3 sdr/n3_profile_summary.py findings/sdr/n3-03de/profile.txt
 python3 sdr/test_n3_profile.py
 ```
+
+## N3-04A to E · offline color pipeline
+
+**Synthetic replay, 18 December 2026.** The host ran the freestanding
+AArch64 daemon under QEMU. No new headset, RF, thermal or display timings
+were collected. The scalar build remains the default. The following
+changes target the waiting and publication costs seen in N3-03D/E.
+
+- **A · Synchronization.** The [pixel worker](../../sdr/cvbs_neon.h)
+  consumes jobs in order. Each slot has a ready bit and a waiter bit.
+  After bounded spinning the waiting thread parks on a private futex.
+  The producer drains the queue before field completion, free wrap and
+  return to the caller. Slots hold row groups within a field.
+- **B · Queue size.** In parallel builds, set `ODJI_CVBS_SLOTS` to 2 or 3
+  and `ODJI_CVBS_ROWS` to 4 or 8. The experimental default of 3 × 4
+  permits another outstanding job without waiting to collect eight rows.
+  On the first 2,562,560 clean samples, both depths produced 687 SIMD
+  batches. Eight rows reduced submissions from 687 to 401 (41.6%).
+  Partial jobs still flush at slice boundaries. Larger jobs may delay
+  the first rows. Device measurements must determine the best setting.
+- **C · Publication.** Once shared memory is ready, NEON builds publish
+  the 24 HUD rows and vertically mapped decoder rows directly under the
+  [canvas seqlock](../../sdr/canvas_shm.h). This skips one 921,600-byte
+  intermediate canvas write per field. The reader retains a consistent
+  snapshot. File fallback still builds the full local canvas. Scaling
+  now contributes to `publish_us` on the direct path. Compare total
+  `render_us` across versions.
+- **D · Pixels.** The color loop transposes four columns at a time,
+  reducing its RGBA temporary from 10,240 to 64 bytes while keeping
+  the chroma filter state across tiles. AArch64 vector loads and stores
+  copy canvas rows and expand viewer pixels 2× with a scalar tail.
+  The [pixel test](../../sdr/test_n3_pixels.c) checks both source heights,
+  HUD boundaries, sequence state and unaligned row widths 0 through 640.
+- **E · Recovery.** The [regression suite](../../sdr/test_n3_ap8.sh)
+  shifts 980-sample blocks by up to three samples in fields two and three
+  and replaces two subsequent fields with zero phase bytes. This models
+  timing disturbance and signal loss in the input stream. All four queue
+  configurations matched the scalar publications below, including the
+  2 × 8 case with spinning disabled. All finished color-locked with zero
+  ID errors. Only one batch qualified for SIMD on the noisy NTSC input.
+
+| Input | Published | Color fields | Canvas hash |
+|---|---:|---:|---:|
+| Clean NTSC prefix | 9 | 9 | `8026048626034340874` |
+| Noisy NTSC with jitter and loss | 6 | 3 | `5601936641749930694` |
+| PAL with jitter and loss | 5 | 3 | `17784358021112224288` |
+
+The full clean NTSC replay retained the N3-03 hash
+`3181742927056550983` over 59 publications. The host concurrency test
+accepted 500 snapshots with zero torn reads. Reproduce from the root:
+
+```sh
+bash sdr/test_n3_ap8.sh
+bash mods/mods/sdr-view/test_host.sh
+gcc -O2 -Wall -Wextra sdr/test_canvas_shm_race.c -o /tmp/n3-race && /tmp/n3-race
+python3 -B -m unittest discover -s sdr -p 'test_n3*.py'
+```
+
+For a future paced RAM trace, run
+`python3 sdr/n3_replay_summary.py --require-deadlines run.csv`.
+The clean NTSC fixture must have 1,799 consecutive publications, source
+intervals of 16,683 or 16,684 µs, 240 original color rows per field and
+zero publications later than 16,683 µs after their source edge.
+All four archived N3-03D/E traces fail this check, including the
+59.943 fields/s run. Passing demonstrates decoder-to-RAM readiness only.
+Verify viewer presentation intervals separately under sustained load.
+Use the native 59.94 Hz NTSC and 50 Hz PAL field rates when counting
+unique pictures.

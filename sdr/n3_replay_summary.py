@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Read n3_replay.sh logs after the timed run has finished on the N3."""
+import argparse
 import csv
 import math
 import statistics
@@ -7,7 +8,7 @@ import sys
 from pathlib import Path
 
 
-def summarize(path):
+def summarize(path, *, require_deadlines=False):
     lines = Path(path).read_text().splitlines()
     legacy = "field,edge_us,ready_us,color,rows"
     header = legacy + ",interpolated,held,blank"
@@ -27,6 +28,14 @@ def summarize(path):
     lag = sorted(r - e for r, e in zip(ready, edges))
     if lag[0] < 0:
         raise ValueError(f"{path}: ready before source edge")
+    if require_deadlines:
+        # Only the deterministic 15.36 MS/s NTSC fixture has this edge pattern.
+        if any(b - a not in (16683, 16684) for a, b in zip(edges, edges[1:])):
+            raise ValueError(f"{path}: unexpected source cadence")
+        if not detailed or min(heights) != 240 or any(c != 1 for c in colors):
+            raise ValueError(f"{path}: need 240 original color rows per field")
+        if lag[-1] > 16683:
+            raise ValueError(f"{path}: {sum(t > 16683 for t in lag)} late fields")
     return [Path(path).stem, len(rows), round(1e6*(len(rows)-1)/(ready[-1]-ready[0]), 3),
             sum(t > 16683 for t in lag), statistics.median(lag),
             lag[math.ceil(0.95 * len(lag))-1], lag[-1],
@@ -35,10 +44,16 @@ def summarize(path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        sys.exit("usage: n3_replay_summary.py run.log [run2.log ...]")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-deadlines", action="store_true",
+                        help="fail on late, repaired or non-color NTSC fixture fields")
+    parser.add_argument("logs", nargs="+")
+    args = parser.parse_args()
     out = csv.writer(sys.stdout, lineterminator="\n")
     out.writerow(["run", "fields", "fields_per_s", "late", "median_us", "p95_us",
                   "max_us", "color_fields", "min_rows", "interpolated", "held", "blank"])
-    for filename in sys.argv[1:]:
-        out.writerow(summarize(filename))
+    for filename in args.logs:
+        try:
+            out.writerow(summarize(filename, require_deadlines=args.require_deadlines))
+        except ValueError as exc:
+            sys.exit(str(exc))

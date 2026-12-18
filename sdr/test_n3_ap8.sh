@@ -54,10 +54,70 @@ for signal in fixture noisy pal; do
         build_daemon profiled -DODJI_CVBS_PROFILE -DODJI_CVBS_NEON -DODJI_CVBS_WORKER
         result=$(timeout 90 qemu-aarch64 "$tmp/profiled" --verify-ap8 < "$tmp/input")
         echo "profiled $result"
+        [[ $result == *" blit_us="* ]]
         sig=${result##* colors=}
         [[ ${sig%% lines=*} == "$reference" ]]
-        for key in batches batch_us wait_us blit_us publish_us; do
+        for key in batches batch_us wait_us publish_us; do
             [[ $result =~ " $key="[1-9][0-9]* ]]
         done
     fi
 done
+
+# Exercise wraparound, partially filled jobs and the parking path. Include
+# a clean run because noise can push nearly every row to the scalar fallback.
+for config in 24 28 34 38; do
+    flags=(-DODJI_CVBS_SLOTS=${config:0:1} -DODJI_CVBS_ROWS=${config:1:1})
+    if [[ $config == 28 ]]; then flags+=(-DODJI_CVBS_SPINS=0); fi
+    build_daemon "queue$config" -DODJI_CVBS_PROFILE -DODJI_CVBS_NEON -DODJI_CVBS_WORKER "${flags[@]}"
+done
+for signal in fixture noisy pal; do
+    "$tmp/gen" --ap8-"$signal" > "$tmp/input"
+    if [[ $signal == fixture ]]; then
+        head -c 2562560 "$tmp/input" > "$tmp/stress"
+    else
+        python3 - "$tmp/input" "$tmp/stress" <<'PY'
+import sys
+from pathlib import Path
+src = Path(sys.argv[1]).read_bytes()
+data = bytearray(src)
+# Deterministic horizontal jitter in the second and third fields.
+field = len(data) // 10
+for i in range(field, field * 3, 980):
+    shift = (i // 980) % 7 - 3
+    data[i:i+980] = src[i+shift:i+shift+980]
+# Drop two whole fields, then leave five fields for recovery.
+data[3*field:5*field] = bytes(2*field)
+Path(sys.argv[2]).write_bytes(data)
+PY
+    fi
+    reference=
+    for exe in scalar queue24 queue28 queue34 queue38; do
+        result=$(timeout 90 qemu-aarch64 "$tmp/$exe" --verify-ap8 < "$tmp/stress")
+        echo "stress $signal $exe $result"
+        [[ $result =~ fields=([0-9]+)\ published=([0-9]+)\ last_id=([0-9]+)\ color_locked=1 ]]
+        fields=${BASH_REMATCH[1]}
+        (( fields == BASH_REMATCH[2] && fields == BASH_REMATCH[3] ))
+        [[ $result =~ colors=[1-9][0-9]*\ id_errors=0\ hash=[0-9]+ ]]
+        sig="$fields ${BASH_REMATCH[0]}"
+        if [[ -z $reference ]]; then reference=$sig; fi
+        [[ $sig == "$reference" ]]
+        if [[ $signal == fixture ]]; then
+            (( fields == 9 ))
+            if [[ $exe != scalar ]]; then
+                [[ $result =~ jobs=([0-9]+)\ batches=([0-9]+) ]]
+                jobs=${BASH_REMATCH[1]}
+                batches=${BASH_REMATCH[2]}
+                (( jobs > 0 && batches > 500 ))
+                if [[ $exe == *8 ]]; then (( jobs < batches )); else (( jobs == batches )); fi
+            fi
+        else
+            (( fields >= 4 && fields < 9 ))
+        fi
+    done
+done
+
+clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -O2 -Wall -Wextra -Werror \
+    -ffreestanding -fno-stack-protector -fno-builtin -nostdlib -static -fuse-ld=lld \
+    test_n3_pixels.c -o "$tmp/pixels"
+timeout 20 qemu-aarch64 "$tmp/pixels"
+echo "AArch64 canvas and 2x pixels PASS"

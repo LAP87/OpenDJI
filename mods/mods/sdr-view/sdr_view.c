@@ -144,20 +144,11 @@ void sv_blit_2x_centered(uint32_t *dst_fb, int dst_w, int dst_h,
             dst_fb[y * dst_w + (ox + src_w * 2 + 1)] = border;
         }
     }
-    /* Four scalar stores per source pixel beat every "clever" variant measured
-     * on the host (row-expand+memcpy and 64-bit-pair stores were both slower at
-     * the -O2 the mod is built with).  The compiler already vectorises this. */
     for (int y = 0; y < src_h; y++) {
         const uint32_t *srow = src_px + (size_t)y * (size_t)src_w;
         uint32_t *d0 = dst_fb + (size_t)(oy + y * 2) * (size_t)dst_w + ox;
         uint32_t *d1 = d0 + dst_w;
-        for (int x = 0; x < src_w; x++) {
-            uint32_t p = srow[x];
-            d0[x * 2]     = p;
-            d0[x * 2 + 1] = p;
-            d1[x * 2]     = p;
-            d1[x * 2 + 1] = p;
-        }
+        odji_expand_2x(d0, d1, srow, src_w);
     }
 }
 
