@@ -42,6 +42,12 @@ lifecycle logic found in the G2 build above.
   `0x02`), byte `9 = 2`, and `0x0006` at bytes `[10:12]`.
 - **No timestamp:** the message carries no timestamp; arrival rate and burst
   cadence require a live capture.
+- **Live handler validation (2026-12-18 host date):** a synthetic DUSS
+  `0x15/0x02` frame injected in `dji_upgrade` (`msg_id 0x00150002`, target
+  `0x1c01`, attr `0`, `5 B` payload yaw `1234`, pitch `-567`, mode `2`)
+  reached `dji_sys` and produced `received imu ctrl message firstly, start the
+  task!` and `glass imu yaw=1234, pitch=-567, mode=2, send yaw=0, pitch=-567`.
+  This confirms handler registration, payload decoding and the scheduler path.
 
 ### Head-track condition: app -> `imu:2`
 
@@ -55,9 +61,16 @@ lifecycle logic found in the G2 build above.
 - **Live delivery check (2026-12-18 host date, device clock 2026-09-11):**
   exact event frames (`msg_id 0x00150008`, target `0x1902`, attr `0x40`,
   `2 B` payload) were sent from a `dji_upgrade`-domain `duss_shell` client with
-  the source host patched to `0x1c00`. Conditions `1=1`, `3=1` and `2=1` were
-  each acknowledged by `cmdSet 0x15` in `dji_glasses` logs while ICC was open.
-  No `0x15/0x02` handler log appeared afterwards (`glass imu` count stayed 0).
+  the source host patched to `0x1c00` (and separately from `test` index 0
+  `0x1e00`, which has a return route in `system_service`). Conditions
+  `1=1`, `3=1` and `2=1` were each acknowledged by `cmdSet 0x15` in
+  `dji_glasses` logs while ICC was open; stock `dji_glasses` boot conditions
+  `1=0`, `3=0` produced the same ACK at boot (`ret 0`). Additional bench
+  variants were delivered and ACKed: source `0x1c00`, attrs `0x00`/`0x40`/
+  `0x1040`, `type1` `0`/`1`, `type3` `0`/`1`/`2`, `type2` `0`/`1`/`2`, and
+  orders `1,3,2`, `3,1,2`, `2,0 -> 1,1 -> 3,1 -> 2,1` plus back-to-back
+  millisecond bursts. None produced a `0x15/0x02` handler log (`glass imu`
+  count stayed 0 after the synthetic validation).
 
 ### Paths absent on G2
 
@@ -197,8 +210,11 @@ sysmode session and is not a production shim.
 
 - **LIVE capture pending:** exact `0x15/0x08` condition frames were injected and
   delivered/ACKed, but no native `0x15/0x02` sample has been observed, including
-  after conditions `1=1`, `3=1`, `2=1` while M7 was enabled and ICC open. The
-  payload scale, sample rate, mode behavior and burst cadence remain unverified.
+  after the full condition value/attribute/source/order matrix above while M7
+  was enabled and ICC open. The synthetic `0x15/0x02` test confirms the
+  `system_service` receive handler works, so the missing piece is on the M7
+  trigger side. The payload scale, sample rate, mode behavior and burst cadence
+  remain unverified.
 - The 50 Hz value is the `dji_sys` scheduler tick; actual MCU emission rate may
   be higher and batched.
 - Whether the MCU needs an additional FC/aircraft-link/UI state or a different
