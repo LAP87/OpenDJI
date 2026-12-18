@@ -12,7 +12,9 @@ IMU data:
 * ``0x4A4D`` (~200 Hz, 88-byte payload): 22 little-endian float32 fields.
   Offsets 0/4/8 are gyroscope (x, y, z), 12/16/20 accelerometer (x, y, z),
   36 temperature, 54/58/62/66 an orientation quaternion (w, x, y, z), and
-  70/74/78 the corresponding yaw, pitch and roll in degrees.
+  70/74/78 the corresponding yaw, pitch and roll in degrees. At rest the
+  inverse quaternion maps world gravity (0, 0, -1) onto the accelerometer
+  vector, consistent with a body-to-world quaternion.
 * ``0x089C`` (~50 Hz, 36-byte payload): gyroscope and accelerometer floats
   at the same offsets plus a temperature field at offset 24.  Its first six
   floats match every fourth ``0x4A4D`` sample.

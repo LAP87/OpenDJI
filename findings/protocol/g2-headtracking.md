@@ -243,7 +243,10 @@ yet at the time of writing.
   accelerometer (x, y, z), `36` = temperature (°C), `54/58/62/66` = unit
   quaternion `(w, x, y, z)`, and `70/74/78` = yaw/pitch/roll in degrees
   (consistent with the quaternion). The first record is zero before sensor
-  warm-up; non-zero records have unit-norm quaternions.
+  warm-up; non-zero records have unit-norm quaternions. At rest, rotating world
+  gravity `(0, 0, -1)` by the inverse quaternion reproduces the accelerometer
+  vector within ~0.02 g, consistent with `q` being body-to-world and with the
+  standard roll/pitch/yaw formulas.
 - `0x089C` (48-byte frame, **~50 Hz**): 36-byte payload with the same
   gyroscope/accelerometer floats at offsets `0..20` and temperature at `24`;
   its first six floats match every fourth `0x4A4D` record exactly (verified
@@ -269,9 +272,14 @@ yet at the time of writing.
   `0.999999..1.000001`; `glass imu` stayed 0. This demonstrates a reversible
   root userspace shim path that needs no firmware or `/system` write: tail the
   `GFLY*.DAT` file, decode `0x4A4D`, and forward pose to a PC over ADB, TCP or
-  another transport. Root is required to read `/blackbox/gls_flyctrl/`; the
-  M7 ~300 s auto-disable and coordinate/calibration conventions remain
-  limitations/open checks.
+  another transport. `gfly_shim.c` exposes the same decoded stream on a
+  localhost TCP port (`adb forward`); a host client received **1,001 records
+  in 4.997 s (~200.1 Hz)** with unit-norm quaternions. Restarting
+  `dji_glasses` twice while M7 was open kept ICC OPEN and `GFLY031.DAT`
+  growing continuously across both restarts; the largest post-warmup
+  `0x4A4D` tick gap was 5.033 ms. Root is required to read
+  `/blackbox/gls_flyctrl/`; the M7 ~300 s auto-disable and
+  coordinate/calibration conventions remain limitations/open checks.
 
 ## ICC and service-domain observations
 
@@ -391,3 +399,4 @@ for cleanup after the investigation.
   tests.
 - `python3 -m unittest discover -s tools/headtrack -p 'test_*.py'` — 12 tests.
 - `sh tools/headtrack/mod_headtrack_probe/test_host.sh` — parser/decoder test.
+- `tools/headtrack/gfly_shim.c` — root TCP pose-shim prototype validated at ~200 Hz over `adb forward`.
