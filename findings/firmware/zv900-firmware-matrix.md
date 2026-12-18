@@ -1,26 +1,30 @@
 # ZV900 (Goggles 2) Firmware Package Matrix
 
-**Status: ✅ all public ZV900 packages downloaded and SHA-256 verified on 2026-12-13. The binaries are kept off-repo; only this manifest is committed.**
+**Status: ✅ all 15 public ZV900 packages downloaded and verified (2026-12-18). The binaries are kept off-repo; only this manifest is committed.**
 
-Source: the DankDroneDownloader web catalog (`https://www.dankdronedownloader.com/DDD2/app`) which serves the original DJI packages. The 11 versions below are the complete ZV900 catalog exposed there.
+Sources: the 11-version DankDroneDownloader snapshot (`https://www.dankdronedownloader.com/DDD2/app`, 2026-12-13) and the official DJI Assistant 2 (Consumer Drones Series) V2.1.42 signed cloud endpoints (`mydjiflight.dji.com/getfile/getallfile`, `/getfile/download`, `/getfile/firmware`, 2026-12-18). The official `product_id=zv900` catalog exposes **15 `formal` versions**, `01.01.0000`–`01.15.0000`; DDD lacked `01.11.0000`, `01.12.0000`, `01.14.0000` and `01.15.0000`.
 
 > **Safety:** these packages are for offline analysis only. Do not run DJI Assistant or any updater against the borrowed goggles; do not flash these images. The unit on the bench is a loaner.
 
-| Version | Category | Package | Size (B) | SHA-256 |
+| Version | Source | Package | Size (B) | SHA-256 |
 |---|---|---|---:|---|
-| `01.01.0000` | Other | `V01.01.0000_zv900_dji_system.bin` | 185589760 | `943E88AE96F1BCA051EE80AE82B189F96220F7FD2AA41D35012568A92512045C` |
-| `01.02.0000` | Other | `V01.02.0000_zv900_dji_system.bin` | 194385920 | `C2FE799598E64FAFABEA53D0F5A0AE03F5CC39D86408019C5935D3BEF461EB64` |
-| `01.03.0000` | Other | `V01.03.0000_zv900_dji_system.bin` | 206888960 | `DA68F0934F4D84E30D7B9C7A02D1189EAF22E3A4DF75268040601B302AEEE776` |
-| `01.04.0000` | Other | `V01.04.0000_zv900_dji_system.bin` | 207134720 | `664D420E2545EE56CB9EBAD0171EC082E3D2AF01EDCA2FB73D7E990935589A92` |
-| `01.05.0000` | Aircraft | `V01.05.0000_zv900_dji_system.bin` | 222033920 | `5AEE1A6835C0396A495173B75A8648FE783DFCA26003D297195A4B1C69DE5676` |
-| `01.06.0000` | Other | `V01.06.0000_zv900_dji_system.bin` | 216586240 | `3F5774A74EEC82247190F4BCBA0698180750B70DB8145A736AE30C6F1357CDD9` |
-| `01.07.0000` | Other | `V01.07.0000_zv900_dji_system.bin` | 228075520 | `9E3C0879FF7835C23D047A4EB2513EFA3E562091F677FD10359B255885F424EE` |
-| `01.08.0000` | Other | `V01.08.0000_zv900_dji_system.bin` | 230615040 | `8B2106243C0404ABD597DEF28B5A4B9AE35BCDCC70BA27EEFA9FE575883FE1A6` |
-| `01.09.0000` | Other | `V01.09.0000_zv900_dji_system.bin` | 232540160 | `ADA4A84E97773D1393E5752F10E0E58C8319686AD8CB5EA155BC5A2966DD8BC4` |
-| `01.10.0000` | Other | `V01.10.0000_zv900_dji_system.bin` | 231843840 | `F68AC8D9CDD0C68D53B3A7CD957371CF83010E0B962B096ACD0B9F029F746CBC` |
-| `01.13.0000` | Other | `V01.13.0000_zv900_dji_system.bin` | 232724480 | `AB3B21A28CD1449DCEF306854539B36ECCB21D240DE5FE05B3B0A63D3BD8D175` |
+| `01.01.0000` | DDD | `V01.01.0000_zv900_dji_system.bin` | 185589760 | `943E88AE96F1BCA051EE80AE82B189F96220F7FD2AA41D35012568A92512045C` |
+| `01.02.0000` | DDD | `V01.02.0000_zv900_dji_system.bin` | 194385920 | `C2FE799598E64FAFABEA53D0F5A0AE03F5CC39D86408019C5935D3BEF461EB64` |
+| `01.03.0000` | DDD | `V01.03.0000_zv900_dji_system.bin` | 206888960 | `DA68F0934F4D84E30D7B9C7A02D1189EAF22E3A4DF75268040601B302AEEE776` |
+| `01.04.0000` | DDD | `V01.04.0000_zv900_dji_system.bin` | 207134720 | `664D420E2545EE56CB9EBAD0171EC082E3D2AF01EDCA2FB73D7E990935589A92` |
+| `01.05.0000` | DDD | `V01.05.0000_zv900_dji_system.bin` | 222033920 | `5AEE1A6835C0396A495173B75A8648FE783DFCA26003D297195A4B1C69DE5676` |
+| `01.06.0000` | DDD | `V01.06.0000_zv900_dji_system.bin` | 216586240 | `3F5774A74EEC82247190F4BCBA0698180750B70DB8145A736AE30C6F1357CDD9` |
+| `01.07.0000` | DDD | `V01.07.0000_zv900_dji_system.bin` | 228075520 | `9E3C0879FF7835C23D047A4EB2513EFA3E562091F677FD10359B255885F424EE` |
+| `01.08.0000` | DDD | `V01.08.0000_zv900_dji_system.bin` | 230615040 | `8B2106243C0404ABD597DEF28B5A4B9AE35BCDCC70BA27EEFA9FE575883FE1A6` |
+| `01.09.0000` | DDD | `V01.09.0000_zv900_dji_system.bin` | 232540160 | `ADA4A84E97773D1393E5752F10E0E58C8319686AD8CB5EA155BC5A2966DD8BC4` |
+| `01.10.0000` | DDD | `V01.10.0000_zv900_dji_system.bin` | 231843840 | `F68AC8D9CDD0C68D53B3A7CD957371CF83010E0B962B096ACD0B9F029F746CBC` |
+| `01.11.0000` | Assistant | `V01.11.0000_zv900_dji_system.bin` | 232253440 | `3A4DFA16288C9509B30A1ED306FB92274974F2F0C4F03F53102C6B36CD436B3F` |
+| `01.12.0000` | Assistant | `V01.12.0000_zv900_dji_system.bin` | 232468480 | `65376B1443B556083638739420884263391F5C3E45F2857C037E7F4E88A5E138` |
+| `01.13.0000` | DDD | `V01.13.0000_zv900_dji_system.bin` | 232724480 | `AB3B21A28CD1449DCEF306854539B36ECCB21D240DE5FE05B3B0A63D3BD8D175` |
+| `01.14.0000` | Assistant | `V01.14.0000_zv900_dji_system.bin` | 232437760 | `3F9475FDBD1FA3B266262042C85369426B58B2710386BB090AA43D16971CF0ED` |
+| `01.15.0000` | Assistant | `V01.15.0000_zv900_dji_system.bin` | 232560640 | `BDA9720FC46210D1925986ACC6609E882636F8794E121B53ADB4EACA33D51ED5` |
 
-Bench copy: `~/dji-firmware/zv900/` (2.3 GiB) with `manifest.tsv`. The packages are not part of the repository.
+Bench copy: `~/dji-firmware/zv900/` (3.1 GiB) with `manifest.tsv` (11 retained DDD packages + 4 new Assistant-fetched packages). The complete 15-version Assistant archive with raw DJI-served configs/modules, local PAX tar wrappers, `MANIFEST.assistant.json`, `SHA256SUMS.txt` and README is off-repo at `~/Projekt/opendji-archive/artifacts/firmware-archive/assistant-2026-12-18-g2/`. The four Assistant-source package SHA-256 values above are for the locally built tar wrappers; every module's size and MD5 matches its signed `zv900.cfg.sig`. All 11 DDD packages' cfg/module payloads were cross-checked byte-identical to the Assistant-served files.
 
 ## Notes
 
@@ -36,22 +40,24 @@ Bench copy: `~/dji-firmware/zv900/` (2.3 GiB) with `manifest.tsv`. The packages 
 | `01.08.0000` | `10.00.74.76` |
 | `01.09.0000` | `10.05.75.27` |
 | `01.10.0000` | `10.00.79.45` |
+| `01.11.0000` | `10.00.81.54` |
+| `01.12.0000` | `10.00.81.84` |
 | `01.13.0000` | `10.00.81.94` |
-| **bench unit** | **`10.00.81.84`** (no matching package) |
+| `01.14.0000` | `10.00.81.97` |
+| `01.15.0000` | `10.00.81.98` |
+| **bench unit** | **`10.00.81.84`** (matches `01.12.0000`) |
 
 
 - `01.05.0000` is the build the public Goggles 2 root vector targets (`10.00.70.96`, V01.05).
-- `01.13.0000` is the latest package in this catalog; its main module is `zv900_2805_v10.00.81.94_20260605.pro.fw.sig` (232,552,288 B), `UFIE`/`PRAK`, and the package SHA-256 is `AB3B21A2…D175` (matches the archive's 01.13.0000 note).
-- The bench unit reports `ro.dji.build.version=10.00.81.84`, which sits **just
-  below the 01.13 module (`10.00.81.94`) and above 01.10 (`10.00.79.45`)**. The
-  catalog has no 01.11/01.12; the unit's own `/blackbox/upgrade/part_b/zv900.cfg.sig`
-  identifies its retained package as **`formal="01.12.0000"`**, module `2805`
-  `10.00.81.84` (`232,292,512` B, `PRAK`/`UFIE`) plus module `2803` CPLD
-  `34.08.30.02` (`164,128` B, `PRAK`/`UFIE`). The active slot is raw-readable
-  (`p14`/`p16`) and indexed; the inactive slot (`p13`/`p15`) is build
-  `10.00.79.45`, matching the public `01.10.0000` module. The unit is older than
-  the patched `10.00.81.97` (the GxVRX "V01.14" build); the local `01.12`
-  package is also recorded in
+- `01.15.0000` is the latest package in the official 15-version catalog; its main module is `zv900_2805_v10.00.81.98_20261102.pro.fw.sig` (232,382,144 B), `UFIE`/`PRAK`. `01.13.0000` was the latest package in the older DDD snapshot; its main module is `zv900_2805_v10.00.81.94_20260605.pro.fw.sig` (232,552,288 B), `UFIE`/`PRAK`, and the DDD package SHA-256 is `AB3B21A2…D175` (matches the archive's 01.13.0000 note).
+- The bench unit reports `ro.dji.build.version=10.00.81.84`, matching the official
+  `01.12.0000` package (module `2805` `10.00.81.84`, `232,292,512` B,
+  `PRAK`/`UFIE`, plus module `2803` CPLD `34.08.30.02`, `164,128` B,
+  `PRAK`/`UFIE`). The unit's own `/blackbox/upgrade/part_b/zv900.cfg.sig`
+  identifies its retained package as **`formal="01.12.0000"`**. The active slot
+  is raw-readable (`p14`/`p16`) and indexed; the inactive slot (`p13`/`p15`)
+  is build `10.00.79.45`, matching the public `01.10.0000` module. The unit is
+  older than `01.13`/`01.14`/`01.15`; the `01.12` package is also recorded in
   [`zv900-device-images-and-partitions.md`](zv900-device-images-and-partitions.md).
 - The Pigeon sub-images (`normal.img`/`cp.img`/`info.img`) are inside the main AP package and are the layer decrypted offline in [`../sdr/pigeon-zv900-architecture.md`](../sdr/pigeon-zv900-architecture.md).
 
@@ -59,25 +65,25 @@ Bench copy: `~/dji-firmware/zv900/` (2.3 GiB) with `manifest.tsv`. The packages 
 
 - **Latest public release is `01.15.0000` (2026-12-17, DJI Fly v1.21.22)**
   per the official [DJI Goggles 2 release notes PDF](https://terra-1-g.djicdn.com/6189933d30024fc1b331bffe4fe41837/goggles-2/RN/20261217/DJI_Goggles_2_Release_Notes_EN.pdf);
-  the release-note change is only “Fixed some minor bugs.” It is newer than
-  `01.14.0000` (2026-10-20, DJI Fly v1.21.16) and the 11-package downloaded
-  catalog ending at `01.13.0000`. Third-party captures and the `goggles-bridge`
-  experiments report `01.14.0000` as `ZV900_E3T` module **`10.00.81.97`** and
-  identity date `Aug 11 2026`; `01.12.0000` is reported as module
-  `10.00.81.84`, and an OpenG2 read-only probe on an `01.11` unit reported
-  `10.00.81.54` (build/version reporting, not local measurements). The DDD
-  preview has metadata for `01.14.0000` (SHA-256
+  the release-note change is only “Fixed some minor bugs.” The signed DJI
+  Assistant catalog (`product_id=zv900`) lists 15 `formal` releases through
+  `01.15.0000`; all 15 configs and modules were downloaded and MD5/size-verified
+  on 2026-12-18 (see table above). The official configs confirm the
+  third-party-reported module versions: `01.11.0000` = `10.00.81.54`,
+  `01.12.0000` = `10.00.81.84`, `01.14.0000` = `10.00.81.97`, and
+  `01.15.0000` = `10.00.81.98`. The DDD preview has metadata for `01.14.0000`
+  (SHA-256
   `9D3A6B4A2BAF449BADEA69D701397C50C9907B2C5A2ED20E8910EF0EB5BBA482`) but its
-  download endpoint currently returns 404; `01.15.0000` is not yet in the DDD
-  preview (checked 2026-12-18).
+  download endpoint returns 404; `01.15.0000` is not in the DDD preview
+  (checked 2026-12-18). The DDD snapshot had 11 versions (missing 01.11, 01.12,
+  01.14 and 01.15).
 - **Package sealing:** an `o-gs/dji-firmware-tools` issue report on `01.14.0000`
   records `E3T`, `auth_alg 0x40003`, `enc_key UFIE`, 384-byte signature, and
   failure of all six public UFIE keys with `Decrypted chunks checksum
   verification failed`. This matches the whole-catalog `PRAK`/`UFIE` result
-  above: the `01.14` package is not offline-readable without a key or a rooted
-  unit's partition dump; `01.15.0000` has not been downloaded or inspected yet.
-  Neither `01.14.0000` nor `01.15.0000` is in the local bench archive; no
-  update/flash was performed on the loaner.
+  above. The downloaded `01.14.0000` and `01.15.0000` modules are also
+  `IM*H` v2 with `PRAK`/`UFIE`; they are not offline-readable without a key or a
+  rooted unit's partition dump. No update/flash was performed on the loaner.
 - **Root on V01.14:** `Twotoz/GxVRX` still gates the direct SSID exploit to
   `V01.05` (`10.00.70.96`). [`unRealityWorks/OpenG2`](https://github.com/unRealityWorks/OpenG2)
   carries root forward: plant `/data/enable_uvc` on V01.05, update with DJI
@@ -94,7 +100,7 @@ Bench copy: `~/dji-firmware/zv900/` (2.3 GiB) with `manifest.tsv`. The packages 
 
 ## Downgrade / anti-rollback (2026-12-13)
 
-**Package level: no anti-rollback floor.** Every one of the 11 packages has
+**Package level: no anti-rollback floor.** Every one of the 15 packages has
 `antirollback="0"` / `antirollback_ext="cn:0"` / `enforce="0"` /
 `enforce_ext="cn:0"` on the `<release>` element, and the main `ZV900_E3T`
 module's `IM*H` header has `anti_version=0`. The package itself therefore does
@@ -146,8 +152,8 @@ tested unit.
 - Live `unrd`: active slot **2**, `slot_1`/`slot_2` both bootable/successful,
   `boot.mode=none`, `force_ota=no`, `crash_counter=0`,
   `bootrom_change_num=0`; `boot_control` reports `current slot is 2`.
-- Package level: all 11 public packages are `antirollback="0"`/`enforce="0"`,
-  main `IM*H` `anti_version=0`. The lowest package in the DDD catalog is
+- Package level: all 15 public packages are `antirollback="0"`/`enforce="0"`,
+  main `IM*H` `anti_version=0`. The lowest package in the public catalog is
   `01.01.0000`; DJI Assistant's "factory" build may be lower and is not in the
   public catalog.
 - Device level: the RPMB counter/TEE is the gate. If the unit's counter is at
@@ -192,7 +198,8 @@ with `-u -k PRAK-2020-01 -k <UFIE>`:
 | `UFIE-2021-08` | **fail** | high-entropy garbage |
 
 All six also fail the RSA head-signature check (expected: `PRAK-2020-01` is a
-different key family). `01.13.0000` is `PRAK`/`UFIE` as well.
+different key family). `01.13.0000`, `01.14.0000` and `01.15.0000` are
+`PRAK`/`UFIE` as well.
 
 **Scope of the result.** The tested keys did not yield a verified AP
 rootfs from the public packages. The display study used files from the
@@ -209,11 +216,12 @@ package — they are `TBIE`, a different container family than the AP module.
 
 ---
 
-## Catalog-wide payload scan — no version is extractable (2026-12-13)
+## Catalog-wide payload scan — no version is extractable (updated 2026-12-18)
 
 To rule out the possibility that some release ships an unsealed payload (older
-build, engineering drop, partial package), every package in the catalog was
-scanned end to end for a plaintext ELF header and for an ext4 superblock magic:
+build, engineering drop, partial package), every package in the 15-version
+catalog was scanned end to end for a plaintext ELF header and for an ext4
+superblock magic:
 
 | Package | Size | `\x7fELF` hits | ext4 magic hits |
 |---|---:|---:|---:|
@@ -227,18 +235,22 @@ scanned end to end for a plaintext ELF header and for an ext4 superblock magic:
 | `01.08.0000` | 230.6 MB | 0 | 3,556 |
 | `01.09.0000` | 232.5 MB | 0 | 3,502 |
 | `01.10.0000` | 231.8 MB | 0 | 3,537 |
+| `01.11.0000` | 232.1 MB | 0 | 3,602 |
+| `01.12.0000` | 232.3 MB | 0 | 3,510 |
 | `01.13.0000` | 232.7 MB | 0 | 3,528 |
+| `01.14.0000` | 232.3 MB | 0 | 3,558 |
+| `01.15.0000` | 232.4 MB | 0 | 3,574 |
 
-**Not one ELF header in 2.3 GB of packages.** The ext4 counts are byte-pair
+**Not one ELF header in 3.3 GB of packages.** The ext4 counts are byte-pair
 coincidences in ciphertext, not superblocks — a real ext4 volume would carry a
 contiguous inode table and a matching group descriptor, which none of these
 offsets have.
 
-So the `UFIE` seal is applied to the whole catalog, not just the two releases
-tested earlier in detail. Per-version binaries exist nowhere in the packages;
-the only source for ZV900 code is a live unit (or a future key).
+So the `UFIE` seal is applied to the whole catalog, not just the releases tested
+earlier in detail. Per-version binaries exist nowhere in the packages; the only
+source for ZV900 code is a live unit (or a future key).
 
 Consequence for coverage claims: the ZV900 decompile pass describes **one
 release tree — the build running on the bench unit** — and a per-release index
-for the other ten versions is not achievable from public packages.
+for the other fourteen versions is not achievable from public packages.
 
