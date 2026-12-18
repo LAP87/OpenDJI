@@ -72,8 +72,8 @@ ELFs, 7 pulled G2 AP display ELFs and, in a separate raw pass, 6 ARM raw images
 added the missing AP/display/priority/TA ELFs, the full 926-file AP
 `/system`+`/vendor` pull (486 unique ELFs), full index rows for the raw images
 and retried failures; published index:
-`findings/reversing/index/zv900-0105-plus.csv.gz` (627 programs, 446,001
-functions, 9 documented failures). The three custom DSP images (`X164`, `X450`,
+`findings/reversing/index/zv900-0105-plus.csv.gz` (641 programs, 542,190
+functions, 13 documented failures). The three custom DSP images (`X164`, `X450`,
 `X451`) have no Ghidra processor; see
 `findings/dsp/g2-ceva-x-images.md`. Full coverage and limitations:
 [`findings/firmware/zv900-ghidra-pass.md`](../../findings/firmware/zv900-ghidra-pass.md).

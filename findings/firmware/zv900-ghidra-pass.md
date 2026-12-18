@@ -1,6 +1,6 @@
 # ZV900 Ghidra Pass — Coverage & Key Functions
 
-**Status:** baseline pass completed 2026-12-13; gap-closure pass completed 2026-12-17 (`STATIC` offline analysis).
+**Status:** baseline pass completed 2026-12-13; gap-closure pass 2026-12-17; vendor-variant and K2 pass 2026-12-18 (`STATIC` offline analysis).
 The baseline pass indexed 148 programs (9 host E3T, 132 unique Pigeon rootfs ELFs,
 7 G2 AP display ELFs) with Ghidra 12.2 (Java 21); the 6 raw ARM images were
 summary/selected-C only and the 3 CEVA-X DSP images had no Ghidra processor.
@@ -8,7 +8,7 @@ The 2026-12-17 closure pass added the missing AP/display/priority/TA ELFs, full
 raw-image indexes, retried failed functions and decoded the DSPs with the
 external CEVA-X SDK. Published:
 [`zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz) —
-**627 programs, 446,001 functions, 366,997 named, 9 documented failures**.
+**641 programs, 542,190 functions, 367,788 named, 13 documented failures**.
 
 > **Safety:** fully offline. No USB/ADB, no flash, no vendor binaries or keys in
 > the repository. Outputs live under `/tmp/opencode/zv900/ghidra_out/` on the
@@ -27,7 +27,8 @@ external CEVA-X SDK. Published:
 | DSP images | 3 | 0 Ghidra | `X164`, `X450`, `X451`: CEVA-X family DSP, no Ghidra processor; decoded/segmented offline with the external SDK ([`../dsp/g2-ceva-x-images.md`](../dsp/g2-ceva-x-images.md)) |
 | **Baseline indexed total (2026-12-13)** | **148** | **148** | **117,761 functions / 87,899 named / 16 failed** |
 | Full G2 AP `/system`+`/vendor` ELF set (closure) | 486 | 486 unique hashes covered | 91 were already in the earlier gap closure; **395 new ELFs** indexed in 4 batches (234,403 rows) |
-| **Closure indexed total (2026-12-17)** | **627** | **627** | **446,001 functions / 366,997 named / 9 documented failures** (+479 programs over baseline: missing AP ELFs, full AP rootfs, display/priority pulls, raw indexes, TA ELF) |
+| Pigeon vendor RTOS variants + K2 images (2026-12-18) | 15 | 15 | 12 new unique Pigeon RTOS variants (80,356 rows), `Image_k2.bin` (12,691), `ramdisk_k2_busybox` (3,142) |
+| **Closure indexed total (2026-12-18)** | **641** | **641** | **542,190 functions / 367,788 named / 13 documented failures** (+493 programs over baseline) |
 
 Raw load addresses: `TZOS` `0x1F600000`, `vmlinux` `0xC0008000`, `RTOS`
 `0x10020000`, `M0IM` `0x0FFFC000`, `BLLK` `0xFAB80000`, `BLFA` `0xFABAE000`.
@@ -206,8 +207,13 @@ The closure pass is recorded in
   read-only; they are `PRAK`/`TBIE` sealed and no public TBIE key verifies their
   `plain_cksum`, so AP kernel/LK/ramdisk remain encrypted blobs.
 - **Merged index:** [`findings/reversing/index/zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz)
-  (**627 programs, 446,001 rows, 366,997 named, 9 empty hashes** = the 2 Pigeon
-  and 7 AP documented failures). Baseline `zv900-0105.csv.gz` remains unchanged.
+  (**641 programs, 542,190 rows, 367,788 named, 13 empty hashes** = the 2 Pigeon,
+  7 AP and 4 Pigeon RTOS-variant documented failures). Baseline `zv900-0105.csv.gz` remains unchanged.
+- **Vendor Pigeon variants and K2 images (2026-12-18):** 13 unique `cp.img`
+  variants in AP `/vendor/modem_firmware` decrypt with `TBIE-2020-02`; 12 new
+  unique RTOS images indexed (80,356 rows; 4 deterministic failures), plus
+  `Image_k2.bin` (12,691) and `ramdisk_k2_busybox` (3,142); see
+  [`zv900-pigeon-variants.md`](zv900-pigeon-variants.md).
 - **TRACE32 closed as no-go:** requires a license for disassembly/analysis; the
   free software only permits browsing. The external E420Z CEVA-X SDK remains
   the working decoder (`../dsp/tooling.md` §8).

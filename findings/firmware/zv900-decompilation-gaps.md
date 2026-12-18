@@ -14,8 +14,9 @@ counted as full decompilation. The index stores hashes, not full C bodies; the
 > **Closure addendum (2026-12-17):** the gaps below were worked through by
 > [`zv900-decompilation-workplan.md`](zv900-decompilation-workplan.md). The merged
 > result is [`findings/reversing/index/zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz):
-> **627 programs, 446,001 function rows, 366,997 named, 9 documented empty hashes**
-> (2 Pigeon + 7 AP residual failures, listed in the closure notes below).
+> **641 programs, 542,190 function rows, 367,788 named, 13 documented empty hashes**
+> (2 Pigeon + 7 AP + 4 Pigeon RTOS-variant residual failures; see the closure notes and
+> [`zv900-pigeon-variants.md`](zv900-pigeon-variants.md)).
 > All **926 `/system`+`/vendor` files** were pulled (486 unique ELF files: 91
 > already covered + 395 new indexed); the 27 originally pulled AP ELFs, 11 display/
 > OMX/mdc ELFs, 55 priority AP ELFs (7 services + 48 modules), 1 TA ELF and 6 raw

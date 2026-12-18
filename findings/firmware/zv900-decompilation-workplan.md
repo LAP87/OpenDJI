@@ -1,6 +1,6 @@
 # Goggles 2 (ZV900) — workplan to close all decompilation gaps
 
-**Status:** ✅ executed/completed 2026-12-17 (static scope; P7 Frida not required)
+**Status:** completed 2026-12-17; extended 2026-12-18 for vendor Pigeon variants and K2 images (`STATIC`; P7 Frida not required)
 **Companion gap inventory:** [`zv900-decompilation-gaps.md`](zv900-decompilation-gaps.md)
 **Rule:** everything below is offline unless a task explicitly says *device-gated*.
 For device-gated tasks: no flash/OTP/efuse/RPMB writes, no TX/PA/TXDFE, keep the
@@ -9,8 +9,9 @@ Pigeon die stock and use the existing read-only puller guards.
 **Execution result:** P0–P6 and P8 completed (P4 ran read-only against the connected
 G2 `e3t_zv900`); P7 (Frida) was explicitly optional and not required for static
 closure. Output: [`../reversing/index/zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz)
-— **627 programs, 446,001 functions, 366,997 named, 9 documented failures**
-(including the full 926-file AP `/system`+`/vendor` pull: 486 unique ELFs indexed).
+— **641 programs, 542,190 functions, 367,788 named, 13 documented failures**
+(including the full 926-file AP `/system`+`/vendor` pull: 486 unique ELFs indexed,
+12 new Pigeon RTOS variants, `Image_k2.bin` and `ramdisk_k2_busybox`).
 Bench evidence is under the bench scratch tree (`zv900/gap_run/`: `out/*_report.md`,
 `out/*.log`, `index/`, `listings/`, `scripts/`, `proj/`).
 
@@ -33,7 +34,7 @@ The workplan is complete when **all** of these are true:
       `media-launch-1.0`), **7 remain documented** (`busybox:0x001292ec`,
       `libsqlite.so:0x0003fccc`, `astronotify:0x0010d838`/`0x0011d2f8`,
       `libclang_rt.ubsan...:0x0012d458`/`0x0013cf18`, `sh:0x00111c78`) — total
-      **9 documented empty hashes** in the merged index.
+      **13 documented empty hashes** in the merged index (4 additional 100-byte Pigeon RTOS-variant functions: `wa140:0x100af840`, `wa233:0x100af274`, `wa520:0x100afaec`, `za530:0x100afaec`).
 - [x] All pulled/known G2 AP display/OMX/mdc libraries are pulled (11 new ELFs
       pulled; `libdji_display.so`, `libwlm_liveview.so`, `app_liveview_pipe.json`
       explicitly missing on the unit) and indexed; AP `/system`+`/vendor` inventory
@@ -49,8 +50,8 @@ The workplan is complete when **all** of these are true:
       classified, `sepolicy`, scripts, `LDTB`, `SHRI`/`PHYS`/`RFNV`, bootarea
       `PL*I`/`BDIF` documented.
 - [x] A merged, reproducible index exists alongside the baseline
-      (`zv900-0105-plus.csv.gz`, **627 programs / 446,001 functions / 366,997 named /
-      9 documented failures**); docs/counts are corrected (`zv900-0105.csv.gz` is
+      (`zv900-0105-plus.csv.gz`, **641 programs / 542,190 functions / 367,788 named /
+      13 documented failures**); docs/counts are corrected (`zv900-0105.csv.gz` is
       148 programs / 117,761 functions, not 147/139,550; bench build `10.00.81.84`)
       and no vendor blobs/keys enter the repo.
 - [x] Frida conditional: **not required** for static closure and not executed;
