@@ -34,25 +34,56 @@ $SAFE/g3-decomp-audit-2026-12-17/g3_failed_functions_unique.csv
 
 ---
 
+## 0. Closure progress (2026-12-18)
+
+**Evidence:** STATIC (offline Ghidra runs; no device access).
+
+| Item | Result |
+|---|---|
+| Stale `g3-matrix` JSON indexes (`0029`–`0300`) | Regenerated 2026-12-18 from completed exports |
+| Unreadable `bin/secilc`, `bin/logd`, `xbin/su` in `0029`–`1300` | Decompiled with zero failures: `secilc` 851 functions, `logd` 643 (two variants), `su` 50 (two variants); outputs and inventory entries added to all seven releases |
+| 14 ELF32 ARM binaries per release | Decompiled once for the identical binaries and copied to all 8 releases: **18,074 / 18,076 functions ok**; residual failures `iotop` `0x0008faec` `FUN_0008faec` (7,434 B) and `xbin/busybox` `0x001292ec` `FUN_001292ec` (96 B) |
+
+Updated per-release totals after these closures (binary count = decompile
+directories; `fw-0200` has two zero-body programs, `sgdisk` and `test_audio`):
+
+| Version | Binaries | Functions ok / rows | Failed rows |
+|---|---:|---:|---:|
+| `fw-0029zv902` | 835 | 505,972 / 506,141 | 169 |
+| `fw-0100zv902` | 835 | 505,981 / 506,001 | 20 |
+| `fw-0200zv902` | 836 | 504,725 / 505,284 | 559 |
+| `fw-0300zv902` | 845 | 513,855 / 513,874 | 19 |
+| `fw-0900zv902` | 849 | 521,547 / 521,566 | 19 |
+| `fw-1000zv902` | 849 | 521,768 / 521,787 | 19 |
+| `fw-1300zv902` | 850 | 526,656 / 526,675 | 19 |
+| `fw-1400zv902` | 859 | 548,048 / 548,065 | 17 |
+
+The audit snapshot in §§1–9 records the pre-closure state; remaining gaps
+listed there are open unless marked closed here or inline.
+
+---
+
 ## 1. Executive summary
 
 | Area | What exists | Fully decompiled/indexed | Gap |
 |---|---|---|---|
 | G3 system AArch64 ELF, 8 releases | `g3-matrix` sweeps for `0029`–`1300`, `g3-full` for `1400` | All release directories have `.done`; 1400 has 845 binaries / 529,974 ok / 529,989 rows | **15 failed functions in 1400**; **825 failed rows / 739 unique entries across all releases**; older release failures listed below |
 | Missing/unreadable ELF | 3 root-owned ELF files in `0029`–`1300` | Present and covered in 1400 only | **`bin/secilc`, `bin/logd`, `xbin/su` missing from inventory/decompile for 7 releases** — closed 2026-12-18 |
-| 32-bit ARM ELF | 14 ELF32 files per release | Skipped by `inventory_full.py` (ELF64-only rule) | **14 files × 8 releases not decompiled** |
+| 32-bit ARM ELF | 14 ELF32 files per release | Included for all 8 releases on 2026-12-18 (18,074/18,076 ok) | Closed; 2 residual failed functions |
 | Nested AP code | `root/bin/Image_k2`, `root/bin/ramdisk_k2.img` | None in 1400 sweep | Crash kernel not imported; ramdisk contains a duplicate ARM32 busybox and a unique **x86-64 busybox** ELF not indexed |
 | Production kernel / SoC containers | `ota/normal.img`, `tos.img`, `scp.img`, `bootarea.img`; local `g3-normal-1400.img` | Container headers only | Inner-layer encrypted/outer-container unparsed; production kernel not decompiled |
 | Vendor partition | `fw-1400` `root_vendor` | 8 unique AArch64 vendor ELFs covered; 3 more are duplicates of system copies | **`vendor.img` for `0029`–`1300` never extracted or swept** |
 | Sparrow2 radio | 102 files / 64 unique hashes in 1400 `root_vendor` across 9 variants; 261 unique verified plaintexts in `SAFE/decrypted-all` | Decryption solved; targeted analyses only | **No full Ghidra index for AP/CP/CP2/L1C/L1C2/SCP/LK/DSP**; LK only 39/414 per-function `.c` files published; DSP is CEVA-X family with no Ghidra processor; only selected variants analysed; radio `bootarea.img` outer container unresolved |
 | Other G3 firmware | GFSK `1403`, CPLD `2803`/`cpld.bit`/`top.bin`, GNSS `gnssmodem.bin`, WCN `wcnmodem.bin`, 6 `dspf` files, 13 Iris6 files, 2 TEE TAs | Classified by container/magic only | **Not Ghidra-decompiled**; `dspf`/TA containers not opened; CPLD is a bitstream; Iris6 is proprietary display-processor firmware |
 | G3 `01.00.16.00` (build 38460) | Live findings and hook offsets only | No extracted system/vendor | **No inventory or Ghidra sweep exists** |
-| Public indexes | `findings/reversing/index/fw-1400zv902.csv.gz` | 845 programs, 529,974 ok rows | No published CSV for `0029`–`1300` or `1600`; `g3-matrix` JSON index stale for `0029`/`0100`/`0200`/`0300` |
+| Public indexes | `findings/reversing/index/fw-1400zv902.csv.gz` | 845 programs, 529,974 ok rows in Ghidra export; published CSV has 509,400 named rows | Placeholder names omitted from CSV by `symbols_only` heuristic; no published CSV for `0029`–`1300`, `1600`, or the 2026-12-18 closures |
 | Frida / dynamic | No G3 Frida scripts, logs, hooks or traces | n/a | **Zero G3 Frida coverage**; live G3 work used ADB/DUML/shell/mods |
 
 ---
 
 ## 2. System-partition coverage per release
+
+Audit baseline snapshot (before the 2026-12-18 closures in §0):
 
 `artifacts/g3-matrix/fw-<ver>zv902` (`0029`–`1300`) and
 `artifacts/g3-full/fw-1400zv902` (linked from `g3-matrix`) contain one directory
@@ -71,8 +102,12 @@ per unique ELF with `index.csv`, `decomp.c`, and `.done`.
 
 Totals across the eight releases: **3,993,977 rows, 3,993,152 ok, 825 failed
 (739 unique binary/address/function entries)**. The published
-`findings/reversing/index/fw-1400zv902.csv.gz` has 529,974 rows (`ok=1` only),
-so its 15 failed rows are absent.
+`findings/reversing/index/fw-1400zv902.csv.gz` has **509,400 rows**, not the
+529,974 ok functions in the Ghidra export: `publish_index.py` sets
+`symbols_only = len(binaries) > 100` and omits generated placeholder names
+(`FUN_`, `thunk_`, `switchD_`, …), dropping 20,574 functions at audit time in
+addition to the 15 failed rows. This contradicts the function-index claim that
+placeholders are kept so the table is complete.
 
 **Closure update (2026-12-18):** the stale index JSONs were regenerated on
 2026-12-18 (`fw-0029` 818 binaries/486,354 functions, `fw-0100` 818/486,363,
@@ -155,11 +190,17 @@ and inventory entries were added to `fw-0029`–`fw-1300`.
 
 ### 4.2 32-bit ARM ELF (14 per release)
 
-`inventory_full.py` requires 64-bit ELF (`EI_CLASS == 2`), so these are skipped
-in every release (names as present in `fw-1400`):
+`inventory_full.py` requires 64-bit ELF (`EI_CLASS == 2`), so these were skipped
+in every release during the audit (names as present in `fw-1400`):
 `bin/blkparse`, `bin/blktrace`, `bin/btt`, `bin/bulk`, `bin/iostat`,
 `bin/iotop`, `bin/mpstat`, `bin/pidstat`, `bin/sadc`, `bin/sadf`, `bin/sar`,
 `bin/schedtool`, `bin/trace-cmd`, `xbin/busybox`.
+
+**Closure update (2026-12-18):** all 14 identical ELF32 binaries were imported
+with the ARM 32-bit processor and exported, then copied into all eight release
+directories and added to the inventories. Residual failures: `iotop`
+`0x0008faec` `FUN_0008faec` (7,434 B) and `xbin/busybox` `0x001292ec`
+`FUN_001292ec` (96 B).
 
 ---
 
