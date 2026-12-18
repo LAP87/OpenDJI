@@ -4,8 +4,9 @@
 comparison with [`earlynerd/second-sight`](https://github.com/earlynerd/second-sight)
 (G3 `zv902`, builds 35808/38460, commit `1501b41`). Initial assessment 2026-12-18;
 the same day's live early-hook and pre-free `.init` capture test, with stock
-restoration, is in [N3 early boot hook](n3-early-boot-hook.md). No SD card or partition
-was changed.
+restoration, is in [N3 early boot hook](n3-early-boot-hook.md). Later that day the
+host-built N3 bundle, load-only `kexec` gate and SD-card deployment were exercised;
+the first actual SD-OS boot has not been run yet.
 
 ## What second-sight does on G3
 
@@ -42,12 +43,12 @@ internal eMMC:
 | Early init hook | `/vendor/default.prop` is loaded before `LoadBootScripts()`; non-empty `ro.boot.init_rc` makes init parse only that rc. A flat `/vendor` rc importing the stock list and a `dji_services_exec` carrier ran at 0.637 s | Live-verified flat alternative to the G3 pad + `gps.default.so` proxy for capture; early SD-mount use is not yet live-tested |
 | FDT `/sys/firmware/fdt` | 165,929 B, raw SHA-256 `e5418dd2be3f920213d1381a81cb84f2ce8ec035913dbbecb5e495607bc9560a`; normalized SHA-256 `8137703042079e0bb8c2a0ca9f960a8ebe724eaa4fda33f152c837d18b1156c4`; 1,151 nodes | Storage, `/chosen`, memory, pstore/ramoops, VISUB/MCTF IDs and clock gates all satisfy `build_sd_dtb` checks; only node count (G3 pins 1,220) and profile hash differ |
 | SELinux policy | `dji_domain` has `capability sys_boot`; `su` does not. `dji_services`, `start_dji_system` and `su` can read/write `device`/`kmem_device` char files | `kexec_load`/`kexec -e` are permitted from `dji_services` by policy (not executed yet); `su` cannot reboot/kexec; no permissive toggle is needed for the syscall itself |
-| `kexec` | `/system/bin/kexec` present; `/sys/kernel/kexec_loaded=0`, `/sys/kernel/kexec_crash_loaded=1`, `kexec_load_disabled=0` | Crash-kernel loading is live; normal `kexec` remains to be bench-tested |
+| `kexec` | `/system/bin/kexec` present; `/sys/kernel/kexec_loaded=0`, `/sys/kernel/kexec_crash_loaded=1`, `kexec_load_disabled=0` | Crash-kernel loading is live; load-only normal `kexec` gate passed 2026-12-18 from `dji_services` under Enforcing (load rc 0, `kexec_loaded` 1, unload rc 0, `kexec_loaded` 0, crash slot stayed 1); `-e` not run yet |
 | Stock files | `/init` `1b34d3d4…`, `/init.rc` `7d5271d5…`, `/init.devtmpfs.rc`/`/init.environ.rc`/`/logo` match G3 hashes; `/vendor/build.prop` `0a3d7e1a…`, `fstab.e3t` `8b16b7fa…`, `product_config.sh` `ec8321c6…`, `dji.json` `8f284849…`, `media_storage_conf.json` matches G3 `4c43620b…`, `spi-slave-nrf52810-rx.ko` `00bfc2e6…`; `/system/etc/init` has 29 files (G3 19) | Need a new `BuildProfile` and N3 `initramfs.py` service/property/module lists; G3 `/vendor/firmware/iris` set is absent on N3 |
 | `/vendor` | Stock vendor UUID `57f8f4bc-abf4-655f-bf67-946fc0f9f25b` (same as G3); only flat files in `/vendor` root can be created; `su` can remount, `dji_services` writes; no `mkdir` in `/vendor` | G3 layout (`/vendor/lib64/gps.default.stock.so`, `/vendor/g3_sd_boot/`, `/vendor/lib64/g3_initcap/`) is not allowed; adapt to flat `/vendor/*` plus backup under `/data` |
 | SD storage | Removable card on `f9304000.dwsd0` (`mmcblk1`, 59.5 GiB present, one partition); eMMC on `f9300000.dwmmc0` | FDT already has the storage nodes second-sight expects |
 
-## Recommended N3 SD layout and boot flow (host plan; live `kexec` untested)
+## N3 SD layout and boot flow (host-built and deployed; first boot not yet run)
 
 **Card layout for v1** (destroys existing card content; back up videos first):
 
@@ -138,42 +139,61 @@ SELinux permissive requirement in `extract.py` is unnecessary for `/dev/fmem` re
    are `EPERM`; whether `/dev/fmem` exposes the relevant MMIO registers is untested,
    so the quiesce checks need an N3 path or replacement. N3 display/camera/radio node
    names and service properties also differ from G3 and need validation.
-5. **kexec on stock Enforcing.** Policy allows `dji_services` `sys_boot` and
-   `kexec_load_disabled=0`, so `kexec -c -l`/`-e` from a `dji_services` boot hook is
-   policy-allowed; `su` lacks `sys_boot`, `CONFIG_KEXEC_FILE` is off, and the crash
-   slot is already occupied. G3's permissive flip (which N3 cannot do) must not be
-   carried over blindly. This has not been exercised on hardware.
-6. **SD OS initramfs.** `initramfs.py` builds a G3 `sdsvc.x` from G3's 19 init files,
-   service/property names, module list and `product_config.sh` property sequence.
-   N3 has 29 init files, extra services/properties (`upgrade_test`, `dji_upgrade`,
-   `dji_sec`, `dji_amt`, `init.e3t.usb`, etc.) and no `/vendor/firmware/iris` path.
-   The N3 `sdsvc.x` prototype still carries G3 modules (`camecg_drv`, `dji_wl`); the
-   real N3 list is 54 modules (26 selected by dependency order), with N3 root aliases,
-   USB product/typing (`Goggles_N3` vs G3), comment-only `init.mount.rc`, and
-   Enforcing staging still to validate. The SD OS init and fstab generation need an
-   N3 variant and hardware validation.
+5. **kexec on stock Enforcing.** Policy allows `dji_services` `sys_boot`;
+   `su` lacks `sys_boot`, `CONFIG_KEXEC_FILE` is off, and the crash slot is already
+   occupied. G3's permissive flip (which N3 cannot do) must not be carried over
+   blindly. **Load-only gate passed 2026-12-18** from a `dji_services` shell under
+   Enforcing: `kexec -c -l Image --dtb=retail-ram.dtb --initrd=rootfs.cpio.gz
+   --append=<bootargs> --mem-min=0x5000000 --mem-max=0x1dffffff` returned 0 with four
+   segments (entry `0x6e0d690`), `kexec_loaded` went 0→1, then `kexec -c -u` returned
+   0 and `kexec_loaded` returned to 0; `kexec_crash_loaded` stayed 1 and neither
+   `-e` nor `-p` was used. Payload was staged in RAM under `/dev` via a temporary
+   copy on `/data/local/tmp` that was removed; the test left no loaded kernel.
+6. **SD OS initramfs.** The N3 host port generates an N3 `sdsvc.x` from the 29 stock
+   init files, N3 service/property sets, 26 selected modules of the 54 stock modules
+   (no G3 `camecg_drv`/`dji_wl`), N3 root aliases, USB product/typing, comment-only
+   `init.mount.rc`, and Enforcing staging. A 29/29 host validation pass covers
+   bootstrap hashes, symlinks, SELinux labels/capabilities, `N3ROOT`/`N3VENDOR`
+   UUID/label and `e2fsck`. The real N3 initramfs/rootfs boot remains to be validated
+   on hardware.
 
-## Bench status and next checks (no flash writes)
+## Bench status and next checks
 
-Completed live 2026-12-18: `/dev/fmem` read from `dji_services`; early
-`ro.boot.init_rc` hook with stock-preserving imports; pre-free `.init` capture at
-0.748 s (589,824 B, zero eMMC writes); stock `default.prop`/flat-file restore and
-post-reboot stock verification; stock DUML `19/31` ADB re-entry. Details in
-[N3 early boot hook](n3-early-boot-hook.md).
+Completed live 2026-12-18:
+
+- `/dev/fmem` read from `dji_services`; early `ro.boot.init_rc` hook with
+  stock-preserving imports; pre-free `.init` capture at 0.748 s (589,824 B, zero eMMC
+  writes); stock `default.prop`/flat-file restore and post-reboot stock verification;
+  stock DUML `19/31` ADB re-entry. Details in
+  [N3 early boot hook](n3-early-boot-hook.md).
+- Host-built N3 SD-OS bundle: patched Image, DTB, initramfs (`Alpine` busybox/musl +
+  static `sd-mount`), N3 `sdsvc.x`/fstab/DVR configs, and clean filesystem images with
+  xattrs/capabilities; 29/29 host validation checks passed (`e2fsck` clean, bootstrap
+  hashes, symlinks, SELinux labels, UUID/label). The N3 early-capture/profile port
+  passes 43/43 kernel witness checks.
+- Load-only normal `kexec` gate from `dji_services` under Enforcing with the built
+  Image/DTB/initramfs in RAM: load and unload both returned 0, `kexec_loaded` went
+  0→1→0, crash slot stayed loaded and untouched; no `-e` or `-p` was used.
+- Reduced deployment set (64 MiB N3BOOT, 512 MiB N3VENDOR, 2 GiB N3ROOT) written to
+  the card's N3BOOT/N3ROOT/N3VENDOR partitions through a `dji_services` network
+  listener streaming gzip directly to the block devices (no host card reader, no
+  `/vendor` writes). Readback hashes match the images; the 2 GiB N3ROOT filesystem
+  occupies the start of its 8 GiB partition, with trailing space unused. `N3VIDEO`
+  stayed mounted and its write counters were unchanged.
 
 Remaining:
 
-1. Host-integrate the N3 profile/cold-state/pad/witness fixes into the SD-OS builder,
-   regenerate the N3 `sdsvc.x`/initramfs/DTB, and host-build the patched N3 Image;
-   resolve the `panel_num` choice and N3 `boe_*` cold-state rules.
-2. Test a read-only `kexec -c -l`/`-u` from a `dji_services` shell with a known
-   image/DTB in RAM after a full backup/guard review; never touch the crash slot and
-   never run `kexec -c -e` until the SD OS kernel/initramfs checks pass.
-3. Diff the N3 `stock_transition.sh` hardware reads against `/dev/fmem`/sysfs before
-   porting the handoff; validate N3 display/camera/audio/USB/ADB and vold behaviour.
-4. First SD OS boot via the safe carrier or `upgrade_test` lane, then install early
-   hook autoboot only after restore/rollback and kill/cancel/card-absent tests; track
-   pre-`kexec` eMMC write-sector deltas. DVR/media storage paths are in
+1. First SD-OS boot via a safe carrier/`upgrade_test` lane (`kexec -e` has not been
+   run). Verify display/panel without iris, touch/buttons, audio, camera/video,
+   GNSS/Wi-Fi/BT, USB/ADB, SELinux Enforcing, vold/DVR on `N3VIDEO`, eMMC absence and
+   shutdown/reboot.
+2. Diff the N3 `stock_transition.sh` hardware reads against `/dev/fmem`/sysfs before
+   porting the handoff to the early boot hook; validate the N3 display/camera/audio/
+   USB/ADB and vold behaviour on the booted SD OS.
+3. Measure pre-`kexec` and post-switch-root eMMC write-sector deltas; the stock
+   first-stage mounts remain a known residual.
+4. Install early-hook autoboot only after manual first boot and restore/rollback,
+   kill/cancel and card-absent tests pass. DVR/media storage paths are in
    [N3 media and DVR storage](n3-dvr-media-storage.md).
 
 No vendor binaries, keys or decrypted firmware are included in this repository;
