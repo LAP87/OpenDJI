@@ -1,7 +1,8 @@
 # Pigeon X450/X451 — O4 Ground-RX PHY, First Offline Pass
 
-**Status: ⚠️ offline static (2026-12-17) — images decrypted and string/data-mined,
-no disassembly or live run yet.** Source: the bench ZV900's own
+**Status: STATIC (2026-12-17) — images decrypted and data-mined offline; no
+disassembly or live run yet. Source: LIVE root ADB on the bench ZV900 (Goggles 2,
+"zv900 gl" Ver.05, 2026-12-16), read-only `adb pull` of the unit's own
 `/vendor/modem_firmware/pigeon/cp.img` (sha256 `bbe8d7d5a7dc6c3a…f21421`,
 pulled over the rooted unit's ADB), decrypted with the public o-gs
 `TBIE-2020-02` key via `tools/pigeon/pigeon_unpack.py extract`
@@ -88,13 +89,13 @@ live table dumps: its session-root is already proven on this bench unit
 ## 5. Next steps
 
 1. **XC4500 ISA tooling** — a new decoder (the Sparrow2 CEVA-X decoder from
-   [dsp/README](../../dsp/README.md) is a different core). XC4500 is CEVA's
+   [dsp/README](../dsp/README.md) is a different core). XC4500 is CEVA's
    comm-DSP family; start from the public ISA manual and the twiddle-table
    addressing patterns as ground truth.
 2. **Live probe path** — the RTOS exposes `P_DIAG_HLC_ACCESS_MEMORY_REQ`
    (0-read/1-write) and `RRC_ACCESS_MEMORY_REQ`; combined with the known
    `dji_hdvt_gnd` `hdvt_sdr_debug_read/write` surface
-   ([pigeon-zv900-architecture.md](pigeon-zv900-architecture.md) §"SDR owning
+   ([pigeon-zv900-architecture.md](../sdr/pigeon-zv900-architecture.md) §"SDR owning
    surface") this gives a read/write window into the running DSPs — dump the
    live bw tables at runtime instead of guessing from static images.
 3. **PHYS/RFNV decode** — 8 KB + 64 KB config blobs, likely band plan and

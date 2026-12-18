@@ -6,6 +6,7 @@
 |---|---|---|
 | Which goggles list the Air Units? | [O3 and O4 matrix](../firmware/o3-compat-on-goggles.md) | Manufacturer documentation |
 | What did third-party receivers observe? | [Video-link measurements](o4-link-phy.md) · [CSV](data/o4-phy.csv) | Aircraft IQ recordings |
+| What does the goggles' own modem implement? | [Pigeon O4 PHY](pigeon-o4-phy.md) | Decrypted G2 radio firmware, offline |
 | Why might recorded motion jump? | [Gyro metadata](o4-gyro-telemetry.md) | External reports about air-side MP4 files |
 | Can other video reach the display? | [Digital video paths](../digital-video/README.md) | Receiver and display evidence by model |
 
