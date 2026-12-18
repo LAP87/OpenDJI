@@ -17,7 +17,9 @@
 | Document | Summary | Status |
 |---|---|---|
 | [`firmware/zv900-firmware-matrix.md`](zv900-firmware-matrix.md) | ZV900 (Goggles 2) public firmware catalog: `01.01.0000`–`01.13.0000`, sizes/SHA-256, 01.05 root target, 01.13 module, bench build `10.00.81.84` gap; packages kept off-repo | ✅ downloaded/verified |
-| [`firmware/zv900-ghidra-pass.md`](zv900-ghidra-pass.md) | Full offline Ghidra 12.2 pass over ZV900: 9 host ELFs + 132 Pigeon rootfs ELFs + 6 ARM raw images (147 programs, 139,550 functions), key SDR/DUSS/AMT/boot functions, raw load addresses; DSP `X164/X450/X451` unsupported | ✅ offline |
+| [`firmware/zv900-ghidra-pass.md`](zv900-ghidra-pass.md) | ZV900 Ghidra 12.2 coverage: baseline 148 programs / 117,761 functions and 2026-12-17 closure index **627 programs / 446,001 functions** (full AP `/system`+`/vendor`, raw ARM images, AP pulls, TA ELF; 9 documented failures); DSP `X164/X450/X451` via external CEVA-X SDK | STATIC |
+| [`firmware/zv900-decompilation-gaps.md`](zv900-decompilation-gaps.md) | G2 decompilation audit and closure record: full AP pull (926 files / 486 ELFs), TA and substructures, 9 residual Ghidra failures, AP partition encryption limits | STATIC |
+| [`firmware/zv900-decompilation-workplan.md`](zv900-decompilation-workplan.md) | Executed G2 decompilation closure workplan: batch commands, outputs, acceptance criteria and CEVA-X tooling/no-go notes | STATIC |
 | [`firmware/zv300-firmware-matrix.md`](zv300-firmware-matrix.md) | ZV300 `0112`–`1300` SHA-256 catalog (`antirollback=0`), 12-dimension security audit (`otacerts` testkey, `/xbin/su`), `0900→1000` diff, downgrade routes | ✅ |
 | [`firmware/decompilation-map.md`](decompilation-map.md) | ZV300 `0900` 601-ELF inventory (`335,189` functions), subsystem map, `wlm_cfg.json` & `disp_agent` glue | ✅ |
 

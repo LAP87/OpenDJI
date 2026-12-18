@@ -1,9 +1,14 @@
 # ZV900 Ghidra Pass — Coverage & Key Functions
 
-**Status: ✅ full offline pass completed 2026-12-13.** All 9 host E3T binaries,
-all 132 unique Pigeon rootfs ELFs, and the ARM raw images were imported and
-analyzed with Ghidra 12.2 (Java 21). The three custom DSP images are not
-supported by a Ghidra processor and were not analyzed as code.
+**Status:** baseline pass completed 2026-12-13; gap-closure pass completed 2026-12-17 (`STATIC` offline analysis).
+The baseline pass indexed 148 programs (9 host E3T, 132 unique Pigeon rootfs ELFs,
+7 G2 AP display ELFs) with Ghidra 12.2 (Java 21); the 6 raw ARM images were
+summary/selected-C only and the 3 CEVA-X DSP images had no Ghidra processor.
+The 2026-12-17 closure pass added the missing AP/display/priority/TA ELFs, full
+raw-image indexes, retried failed functions and decoded the DSPs with the
+external CEVA-X SDK. Published:
+[`zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz) —
+**627 programs, 446,001 functions, 366,997 named, 9 documented failures**.
 
 > **Safety:** fully offline. No USB/ADB, no flash, no vendor binaries or keys in
 > the repository. Outputs live under `/tmp/opencode/zv900/ghidra_out/` on the
@@ -17,9 +22,12 @@ supported by a Ghidra processor and were not analyzed as code.
 |---|---:|---:|---|
 | Host E3T binaries | 9 | 9 | `dji_sys`, `dji_sdrs_agent`, `dji_blackbox`, `dji_amt`, `duss_shell`, `dji_mb_ctrl`, `libduml_frwk.so`, `libduml_hal.so`, `brload` |
 | Pigeon rootfs ELFs | 132 | 132 | all unique ELFs: `dji_sys`, `dji_hdvt_gnd`, `dji_amt`, `dji_blackbox`, `duss_shell`, `dji_mb_ctrl`, `libduml_*`, `libdji_*`, kernel modules, system tools |
-| Raw ARM images | 6 | 6 | `TZOS`, `vmlinux` (decompressed zImage), `RTOS`, `M0IM`, `BLLK`, `BLFA` |
-| DSP images | 3 | 0 | `X164`, `X450`, `X451`: CEVA-X family DSP, no Ghidra processor ([`../dsp/`](../dsp/README.md)) |
-| **Total** | **147** | **147** | **139,550 functions** (Ghidra count incl. thunks/external) |
+| G2 AP display ELFs (baseline) | 7 | 7 | pulled display set: `dji_glasses`, `libdisp_eng.so`, `libduml_fb.so`, `libduml_hal.so`, `libduml_media.so`, `libewplatform_unity.so`, `libwlm.so` |
+| Raw ARM images | 6 | 6 in closure index | `TZOS`, `vmlinux` (decompressed zImage), `RTOS`, `M0IM`, `BLLK`, `BLFA` (0 funcs); summary pass 2026-12-13, full ExportIndex 2026-12-17 |
+| DSP images | 3 | 0 Ghidra | `X164`, `X450`, `X451`: CEVA-X family DSP, no Ghidra processor; decoded/segmented offline with the external SDK ([`../dsp/g2-ceva-x-images.md`](../dsp/g2-ceva-x-images.md)) |
+| **Baseline indexed total (2026-12-13)** | **148** | **148** | **117,761 functions / 87,899 named / 16 failed** |
+| Full G2 AP `/system`+`/vendor` ELF set (closure) | 486 | 486 unique hashes covered | 91 were already in the earlier gap closure; **395 new ELFs** indexed in 4 batches (234,403 rows) |
+| **Closure indexed total (2026-12-17)** | **627** | **627** | **446,001 functions / 366,997 named / 9 documented failures** (+479 programs over baseline: missing AP ELFs, full AP rootfs, display/priority pulls, raw indexes, TA ELF) |
 
 Raw load addresses: `TZOS` `0x1F600000`, `vmlinux` `0xC0008000`, `RTOS`
 `0x10020000`, `M0IM` `0x0FFFC000`, `BLLK` `0xFAB80000`, `BLFA` `0xFABAE000`.
@@ -85,8 +93,7 @@ Outputs (local, not committed):
 /tmp/opencode/zv900/ghidra_out/<program>.decomp.c      # selected decompiled functions
 ```
 
-The bench used a local post-script, `tools/ghidra/ExportSummary.java`.
-The script is absent from this checkout. The command below records the original environment.
+The reusable post-script is in [`tools/ghidra/ExportSummary.java`](../../tools/ghidra/ExportSummary.java).
 The three input lists (`ghidra_host.list`, `ghidra_pigeon_key.list`,
 `ghidra_pigeon_rest.list`) and the raw commands are in the bench scratch area;
 the general form is:
@@ -118,7 +125,7 @@ matching Ghidra processor; they remain a static-data analysis target.
   `FUN_*` except where dynamic symbols/strings identify a routine.
 - The pass is offline; live behavior is in
   [`pigeon-zv900-architecture.md`](../sdr/pigeon-zv900-architecture.md) and the
-  Antigravity live-root thread.
+  bench live-root notes.
 
 ---
 
@@ -149,9 +156,59 @@ Published as
 [`findings/reversing/index/zv900-0105.csv.gz`](../reversing/index/zv900-0105.csv.gz)
 with the coverage table in [`findings/reversing/FUNCTION_INDEX.md`](../reversing/FUNCTION_INDEX.md).
 
-**Scope warning:** this index covers **one release tree**, the build on the
-bench unit (V01.05 / 10.00.70.96). It is not a per-release matrix: the public
-packages are `UFIE`-sealed and contain no plaintext ELF at all (see
+**Scope warning:** this index covers **one release tree**, the live bench unit
+build `10.00.81.84` (newer than the public `01.05` package build
+`10.00.70.96`). It is not a per-release matrix: the public packages are
+`UFIE`-sealed and contain no plaintext ELF at all (see
 [`zv900-firmware-matrix.md`](zv900-firmware-matrix.md#catalog-wide-payload-scan--no-version-is-extractable-2026-12-13)),
 so versions other than the one on the unit cannot be indexed without the key.
+
+---
+
+## 6. Gap-closure pass (2026-12-17)
+
+The closure pass is recorded in
+[`zv900-decompilation-workplan.md`](zv900-decompilation-workplan.md) and
+[`zv900-decompilation-gaps.md`](zv900-decompilation-gaps.md). Results:
+
+- **12 missing pulled AP ELFs** indexed: the 7 update/firmware CLIs/libs, the
+  AP `icc_chnl.ko`, `dji_arhome`, `test_icc2`, `libapp_util.so` and the 68 MB
+  `libew_gls.so` (29,426 functions; one function retried with a 200 MB payload
+  limit). All 27 previously pulled AP ELFs now have an index entry.
+- **11 new G2 display/OMX/mdc ELFs** pulled from the live unit (the remaining
+  `libdji_display.so`, `libwlm_liveview.so`, `app_liveview_pipe.json` are absent
+  on the unit and recorded as missing), plus **55 priority AP ELFs** (7
+  services + 48 kernel modules, 13,227 functions) indexed; an AP inventory of
+  926 `/system`+`/vendor` files (324 libraries/modules) was recorded.
+- **6 raw ARM images** fully indexed: `normal_TZOS.bin` (1,174), `normal_vmlinux.bin`
+  (23,502), `cp_RTOS.bin` (6,659), `cp_M0IM.bin` (15), `bootarea_BLLK.bin` (431),
+  `bootarea_BLFA.bin` (0 functions, data/stub).
+- **Pigeon rootfs 16 failed functions:** 14 retried to non-empty hashes (longer
+  timeout, larger decompile payload/bad-data limits); 2 remain deterministic
+  Ghidra low-level failures documented with disassembly fallback:
+  `pigeon_system__bin__simpleperf32` `0x001afdb4` `DecodeIITType` and
+  `pigeon_system__xbin__busybox` `0x001228d0` `FUN_001228d0`.
+- **Pigeon TA** `vendor/ta/e91c9402-…ta` unwrapped to an ARM/Thumb ELF
+  (`TZTA_embedded.elf`), analyzed with mixed-mode seed and indexed: 532
+  functions, 0 empty hashes.
+- **CEVA-X `X164`/`X450`/`X451`:** full disassembly listings, base/address
+  decision (`base=0`, 18-bit branch-target canonicalization), line/cell
+  segmentation and call/CFG candidate maps in
+  [`../dsp/g2-ceva-x-images.md`](../dsp/g2-ceva-x-images.md).
+- **Full AP `/system`+`/vendor` pull (2026-12-17, read-only):** all **926 regular
+  files** (329 MiB, 166 symlinks) pulled and SHA-256 recorded; **486 unique ELF
+  files** in the rootfs — 91 already covered, **395 new ELFs (117.9 MiB)**
+  indexed in 4 balanced batches (62,445 + 52,897 + 55,526 + 63,535 =
+  **234,403 rows**). 10 batch failures were retried: 3 recovered (`iotop`,
+  `libLLVM_android.so`, `media-launch-1.0`), 7 remain deterministic Ghidra
+  native/error cases documented with disassembly evidence. All 8 AP partitions
+  (`boot0/1`, `scp` ×2, `tos` ×2, `normal` ×2, 136 MiB) were also pulled
+  read-only; they are `PRAK`/`TBIE` sealed and no public TBIE key verifies their
+  `plain_cksum`, so AP kernel/LK/ramdisk remain encrypted blobs.
+- **Merged index:** [`findings/reversing/index/zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz)
+  (**627 programs, 446,001 rows, 366,997 named, 9 empty hashes** = the 2 Pigeon
+  and 7 AP documented failures). Baseline `zv900-0105.csv.gz` remains unchanged.
+- **TRACE32 closed as no-go:** requires a license for disassembly/analysis; the
+  free software only permits browsing. The external E420Z CEVA-X SDK remains
+  the working decoder (`../dsp/tooling.md` §8).
 
