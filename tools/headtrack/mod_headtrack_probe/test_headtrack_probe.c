@@ -77,7 +77,20 @@ int main(void)
     if (ht_decode_condition(&m, &type, &value) == 0) {
         printf("FAIL short cond accepted\n"); return 1;
     }
+    /* builder emits the same condition event framing */
+    uint8_t built[HT_HDR + 2];
+    if (ht_build_condition_event(built, sizeof built, 2, 1) != HT_HDR + 2) {
+        printf("FAIL build length\n"); return 1;
+    }
+    if (ht_parse(built, sizeof built, &m) != 0 || !ht_is_ht_condition(&m) ||
+        m.field4 != 0 || m.field6 != 0x1902 || m.attrib != 0x0040 ||
+        m.len != 2 || m.payload_len != 2) {
+        printf("FAIL build header\n"); return 1;
+    }
+    if (ht_decode_condition(&m, &type, &value) != 0 || type != 2 || value != 1) {
+        printf("FAIL build payload\n"); return 1;
+    }
 
-    printf("test_headtrack_probe: OK (imu/condition parse, signed values, bounds)\n");
+    printf("test_headtrack_probe: OK (imu/condition parse, signed values, bounds, builder)\n");
     return 0;
 }

@@ -16,12 +16,15 @@
  * Optional opt-in (only if the flag files exist, otherwise completely passive):
  *   headtrack-enable             after hooks attach, call
  *                                HeadTrackManager::updateHeadTrackStatus(true)
+ *                                when libapp_util.so is loaded; otherwise send
+ *                                a raw DUSS 0x15/0x08 type 2=1 event through the
+ *                                captured DUSS client
  *   headtrack-enable-force       also send 0x15/0x08 condition types 3=1, 1=1
  *                                before type 2=1 (emulates link/motor support)
  *
- * Load into a service-context process that owns the local DUSS host (dji_sys
- * for 0x15/0x02 RX; dji_glasses for 0x15/0x08 TX).  No firmware or /system
- * writes.  MIT, original code.
+ * Load into a process that owns the local DUSS host (dji_sys for 0x15/0x02 RX
+ * and raw condition TX; dji_glasses for 0x15/0x08 TX via libapp_util).  No
+ * firmware or /system writes.  MIT, original code.
  */
 #define _GNU_SOURCE
 #include <stdint.h>
@@ -103,6 +106,23 @@ int ht_decode_condition(const ht_msg_t *m, uint8_t *type, uint8_t *value)
     return 0;
 }
 
+/* Pure builder for a raw app->imu:2 condition event (host-tested). */
+int ht_build_condition_event(uint8_t *out, size_t n, uint8_t type, uint8_t value)
+{
+    if (!out || n < HT_HDR + 2) return -1;
+    memset(out, 0, HT_HDR + 2);
+    uint16_t f6 = 0x1902;
+    uint16_t attr = 0x0040;
+    uint32_t len = 2;
+    memcpy(out + 0, &(uint32_t){HT_MSG_HT_COND}, 4);
+    memcpy(out + 6, &f6, 2);
+    memcpy(out + 8, &attr, 2);
+    memcpy(out + 0x10, &len, 4);
+    out[HT_HDR] = type;
+    out[HT_HDR + 1] = value;
+    return HT_HDR + 2;
+}
+
 #ifndef ODJI_HT_TEST
 
 typedef int (*ht_handle_fn)(void *, void *);
@@ -113,6 +133,8 @@ static volatile unsigned long g_seen;
 static volatile unsigned long g_match;
 static volatile unsigned long g_cond;
 static volatile int g_started;
+static volatile int g_enable_sent;
+static void *g_client;
 static pthread_t g_thread;
 static int g_log_fd = -1;
 static int g_bin_fd = -1;
@@ -186,6 +208,7 @@ static void ht_capture(const char *where, void *msg)
 __attribute__((visibility("default")))
 unsigned long duss_event_send(void *client, void *msg)
 {
+    if (client) __atomic_store_n(&g_client, client, __ATOMIC_RELAXED);
     ht_capture("send", msg);
     if (g_send_tramp)
         return g_send_tramp(client, msg);
@@ -196,50 +219,81 @@ unsigned long duss_event_send(void *client, void *msg)
 
 static int ht_hook_recv(void *client, void *msg)
 {
+    if (client) __atomic_store_n(&g_client, client, __ATOMIC_RELAXED);
     ht_capture("recv", msg);
     return g_tramp ? g_tramp(client, msg) : 0;
 }
 
 static unsigned long ht_hook_send(void *client, void *msg)
 {
+    if (client) __atomic_store_n(&g_client, client, __ATOMIC_RELAXED);
     ht_capture("send", msg);
     return g_send_tramp ? g_send_tramp(client, msg) : 0;
+}
+
+static unsigned long ht_send_raw_condition(void *client, uint8_t type, uint8_t value)
+{
+    uint8_t ev[HT_HDR + 2];
+    if (ht_build_condition_event(ev, sizeof ev, type, value) < 0) return (unsigned long)-1;
+    unsigned long ret = g_send_tramp ? g_send_tramp(client, ev) : (unsigned long)-1;
+    ht_log("enable: raw 0x15/0x08 type=%u value=%u client=%p ret=%lu",
+           type, value, client, ret);
+    return ret;
 }
 
 static void ht_maybe_enable(void)
 {
     int force = access(HT_ENABLE_FORCE_FLAG, F_OK) == 0;
-    if (!force && access(HT_ENABLE_FLAG, F_OK) != 0) return;
+    int enable = access(HT_ENABLE_FLAG, F_OK) == 0;
+    if (!force && !enable) {
+        __atomic_store_n(&g_enable_sent, 0, __ATOMIC_RELAXED);
+        return;
+    }
+    if (__atomic_load_n(&g_enable_sent, __ATOMIC_RELAXED)) return;
+
     void *lib = odji_hk_resolve_lib("libapp_util.so", "/system/lib64/libapp_util.so");
-    if (!lib) {
-        ht_log("enable: libapp_util.so not found");
-        return;
-    }
-    void *(*get_instance)(void) =
-        (void *(*)(void))odji_hk_resolve(lib, "_ZN16HeadTrackManager11getInstanceEv");
-    void (*update_status)(void *, int) =
-        (void (*)(void *, int))odji_hk_resolve(lib, "_ZN16HeadTrackManager21updateHeadTrackStatusEb");
-    void (*send_cond)(void *, int, unsigned short) =
-        (void (*)(void *, int, unsigned short))odji_hk_resolve(
-            lib, "_ZN16HeadTrackManager26sendHeadTrackConditionToM7E27HEAD_TRACK_CONDITION_TYPE_Eh");
-    if (!get_instance || !update_status) {
-        ht_log("enable: symbols missing get=%p update=%p", get_instance, update_status);
-        return;
-    }
-    void *inst = get_instance();
-    if (force) {
-        if (send_cond) {
-            send_cond(inst, 3, 1);
-            usleep(10000);
-            send_cond(inst, 1, 1);
-            usleep(10000);
-            ht_log("enable: sent force condition types 3=1, 1=1");
-        } else {
-            ht_log("enable: sendHeadTrackConditionToM7 symbol missing");
+    if (lib) {
+        void *(*get_instance)(void) =
+            (void *(*)(void))odji_hk_resolve(lib, "_ZN16HeadTrackManager11getInstanceEv");
+        void (*update_status)(void *, int) =
+            (void (*)(void *, int))odji_hk_resolve(lib, "_ZN16HeadTrackManager21updateHeadTrackStatusEb");
+        void (*send_cond)(void *, int, unsigned short) =
+            (void (*)(void *, int, unsigned short))odji_hk_resolve(
+                lib, "_ZN16HeadTrackManager26sendHeadTrackConditionToM7E27HEAD_TRACK_CONDITION_TYPE_Eh");
+        if (get_instance && update_status) {
+            void *inst = get_instance();
+            if (force) {
+                if (send_cond) {
+                    send_cond(inst, 3, 1);
+                    usleep(10000);
+                    send_cond(inst, 1, 1);
+                    usleep(10000);
+                    ht_log("enable: sent force condition types 3=1, 1=1");
+                } else {
+                    ht_log("enable: sendHeadTrackConditionToM7 symbol missing");
+                }
+            }
+            update_status(inst, 1);
+            ht_log("enable: called updateHeadTrackStatus(true) inst=%p", inst);
+            __atomic_store_n(&g_enable_sent, 1, __ATOMIC_RELAXED);
+            return;
         }
     }
-    update_status(inst, 1);
-    ht_log("enable: called updateHeadTrackStatus(true) inst=%p", inst);
+
+    void *client = __atomic_load_n(&g_client, __ATOMIC_RELAXED);
+    if (!client || !g_send_tramp) {
+        ht_log("enable: waiting for DUSS client (client=%p send_tramp=%p)", client, g_send_tramp);
+        return;
+    }
+    if (force) {
+        ht_send_raw_condition(client, 3, 1);
+        usleep(10000);
+        ht_send_raw_condition(client, 1, 1);
+        usleep(10000);
+    }
+    ht_send_raw_condition(client, 2, 1);
+    ht_log("enable: sent raw condition type 2=1 via DUSS client %p", client);
+    __atomic_store_n(&g_enable_sent, 1, __ATOMIC_RELAXED);
 }
 
 static void *ht_worker(void *arg)
@@ -276,10 +330,10 @@ static void *ht_worker(void *arg)
         usleep(200 * 1000);
     }
     usleep(500 * 1000);
-    ht_maybe_enable();
     while (g_started) {
+        ht_maybe_enable();
+        for (int j = 0; j < 10 && g_started; j++) usleep(500 * 1000);
         ht_log("stats seen=%lu imu=%lu cond=%lu", g_seen, g_match, g_cond);
-        sleep(5);
     }
     return NULL;
 }
