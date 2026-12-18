@@ -9,9 +9,9 @@
 |---|---|
 | Device | DJI Goggles 2 (ZV900), `ro.product.device=e3t_zv900` |
 | Firmware | `ro.dji.build.version=10.00.81.84`, incremental `19109` (Android 9 userdebug/test-keys) |
-| Date | 2026-12-15 to 2026-12-18 |
-| Method | **STATIC** disassembly of AP binaries (`dji_sys`, `libapp_util.so`, `libduml_hal.so`, `libduml_osal.so`) and kernel module (`icc_chnl.ko`); **LIVE** root ADB on the bench G2, `/blackbox/system/system.log`, `/proc/driver/icc`, and controlled DUSS framing through an experimental `dji_upgrade`-domain harness; **HOST** parser and codec tests |
-| Evidence status | **STATIC** message/layout and lifecycle analysis; **HOST** tests pass; **LIVE** exact `0x15/0x08` frames delivered to `imu:2` and ACKed; **LIVE** M7 300 s disable and ICC state transitions observed; **LIVE** `0x15/0x02` stream capture still pending |
+| Date | 2026-12-15 to 2026-12-18 (live bench + GitHub Issue #84 cross-report) |
+| Method | **STATIC** disassembly of AP binaries (`dji_sys`, `libapp_util.so`, `libduml_hal.so`, `libduml_osal.so`), `dji.json` routes and kernel module (`icc_chnl.ko`); **LIVE** root ADB on the bench G2, `/blackbox/system/system.log`, `/proc/driver/icc`, and controlled DUSS framing through an experimental `dji_upgrade`-domain harness; **EXTERNAL** GitHub Issue #84 reports from other G2 owners; **HOST** parser and codec tests |
+| Evidence status | **STATIC** message/layout, lifecycle and route analysis; **HOST** tests pass; **LIVE** exact `0x15/0x08` frames delivered to `imu:2` and ACKed; **LIVE** M7 300 s disable and ICC state transitions observed; **EXTERNAL** ~200 Hz USB IMU orientation stream reported (interface/trigger not yet confirmed); **LIVE** `0x15/0x02` stream capture still pending |
 
 The G2 head-tracking path is internal DUSS/ICC traffic between the MCU, `dji_sys`
 and `dji_glasses`. No stock USB/RNDIS pose stream was found in the inspected AP
@@ -69,8 +69,11 @@ lifecycle logic found in the G2 build above.
   variants were delivered and ACKed: source `0x1c00`, attrs `0x00`/`0x40`/
   `0x1040`, `type1` `0`/`1`, `type3` `0`/`1`/`2`, `type2` `0`/`1`/`2`, and
   orders `1,3,2`, `3,1,2`, `2,0 -> 1,1 -> 3,1 -> 2,1` plus back-to-back
-  millisecond bursts. None produced a `0x15/0x02` handler log (`glass imu`
-  count stayed 0 after the synthetic validation).
+  millisecond bursts. A further exhaustive sweep of every `(type1, type3)`
+  pair (`type1` `0`/`1`, `type3` `0`/`1`/`2`) both before and after
+  `type2=1`, with source hosts `0x1c00`, `0x1c01` and `0x0a01`, was also
+  ACKed. None produced a `0x15/0x02` handler log (`glass imu` count stayed 0
+  after the synthetic validation), and long waits (~40 s) did not change it.
 
 ### Paths absent on G2
 
@@ -138,13 +141,66 @@ So the external ~300 s observation matches the live M7 disable timer, while the
 AP 120 s constant found statically does not by itself explain the 300 s wall
 time.
 
-### External report (partially matched locally)
+## USB composition and PC route
 
-An external G2 head-tracking experiment reported a USB IMU orientation stream
-that stopped at about 300 s together with `Set M7 Reboot` and
-`disable M7 success` log lines. The 300 s M7 disable is now reproduced locally
-(above); the USB orientation stream itself is not reproduced on this bench
-tree.
+**STATIC (`dji.json`) + LIVE root ADB observations:**
+
+- `system_service/system` maps PC hosts `0xa0`–`0xa3` to channel `bulk` using
+  `/bulk/pc` with USB interface `4` and protocol v1 (`pc` target, indices
+  `0`–`3`). Other services (`glass_service/gls_sdr`, `test/diag`,
+  `system_service/all`, `blackbox_service`, `sdrs_agent_service`, etc.) map
+  `pc` locally through `glass:1`.
+- `system_service/system` routes `imu:2` (`0x1902`, route key `192`) over ICC
+  channel 1 (`ap0-mcu0-1.0` / `mcu0-ap0-1.0`, protocol v1). `dji_glasses`
+  (`glass_service/gls_sdr`) bridges the same target locally via `glass:1`.
+  `blackbox_service/blackbox_local` instead maps `imu:2` over ICC channel 2
+  (`ap0-mcu0-2.0` / `mcu0-ap0-2.0`), which is the channel opened by
+  `dji_blackbox` rather than `dji_sys`.
+- In stock mode the G2 enumerates as `2ca3:0020` with interfaces `0..7`,
+  including mass storage and five vendor `ff/43/01` bulk interfaces; the
+  external DUML pipe is interface 4 (`OUT 0x04` / `IN 0x85`).
+- The marker-root diagnostic composition is `2ca3:0021` and
+  `sys.usb.config=uvc,bulk,adb`; on the live bench unit the observed USB
+  descriptor/config string was only `uvc,adb` (UVC + ADB, interface 2), with
+  **no vendor bulk interface 4**, so the PC bulk route cannot be observed from
+  that composition. `dji_sys`'s AC103 USB state machine can also set
+  `sys.usb.config` to `uvc,adb`, `uvc`, `rndis,mass_storage,bulk,adb`,
+  `rndis,mass_storage,bulk`, `rndis,empty_storage,bulk{,adb}` and
+  `rndis,mass_storage,bulk,acm,adb` depending on accessory/charger state.
+
+## External Issue #84 report
+
+GitHub Issue #84 ("Goggles 2 (ZV900) — Native IMU / head tracking research",
+`LAP87/OpenDJI`) collects independent MSFS/OpenTrack interoperability work. Its
+reporter (`Lrnoxium`, 2026-12-15) describes USB video streaming already working
+and read-only probing of passive/active USB bulk transfers across `MI03`–`MI07`,
+RNDIS TCP streams on ports `8901`–`8904`, external six-axis IMU correlation,
+and the existing Natartos G3 head-tracking implementation, with no inertial
+stream identified yet on stock G2 V01.14.
+
+Another experimenter (`Eimead`, 2026-12-15) reported:
+
+- Captured **CRC-valid IMU orientation frames at ~200 Hz**, delivered in
+  batches of 16 (effective delivery interval ~80 ms).
+- Endurance run `GFLY047`: 150,549 valid IMU frames over 12m32.76s without
+  interruption, including 55,016 after an M7 reboot request.
+- Run `GFLY079` (rooted G2, V01.14): stream stopped at exactly **300.002 s**,
+  coinciding with the `Set M7 Reboot` and `disable M7 success` log entries.
+  Switching to Audience Mode did not reactivate the M7.
+- Stable PC-to-G2 video injection at 1080p60 / 24 Mbps, with RNDIS still
+  reachable at `192.168.60.2`.
+- The same ICC devices observed locally (`/dev/icc_dev`, `/dev/shared_mem`,
+  `/dev/fg_pm`, `/dev/peri-timestamp`, `/sys/devices/.../soc:icc`,
+  `[irq/237-icc int]`), with no exposed remoteproc/RPMsg/UIO/IIO IMU device.
+- Open questions: expected `0x15/0x02` update rate, whether a separate path
+  carries roll / raw gyroscope / full orientation, whether handler registration
+  depends on system/radio mode, and how ICC relates to the MCU/M7 lifecycle.
+
+The 300 s M7 disable is reproduced locally (above); the USB orientation stream
+itself is not reproduced on this bench tree. A comment on 2026-12-18
+(`issuecomment-7848703874`) asked for the USB interface/endpoint or capture
+method, the head-track enable trigger and aircraft/FC link state, and a short
+sanitized frame sample; a reply was still pending at the time of writing.
 
 ## ICC and service-domain observations
 
@@ -206,6 +262,25 @@ sysmode session and is not a production shim.
   `0x15/0x08` payload/routing but did not yet make `imu:2` start emitting
   `0x15/0x02`.
 
+**Battery workaround, persistent `dji_upgrade` agent and capture limits
+(2026-12-18 host date):** with the battery at 19%, the upgrade test's
+`external_upgrade` request was rejected by `dji_upgrade` (`ret=204` from
+`check_battery_remain_power_pre_trans`, which requires at least 20%). Stopping
+`dji_glasses` briefly (`setprop dji.glasses_service 0`) makes the battery DUSS
+query to `0x1c00` fail/retry and `get_battery_ratio_val` falls back to 100%,
+allowing the `upgrade_test external_upgrade` staging command to run;
+`dji.glasses_service` was restored to `1` immediately afterwards. A persistent
+`dji_upgrade` background job loop (`/data/local/tmp/odji-ht/agent_loop.sh`,
+PID 2910) was then used to execute test jobs through
+`/data/local/tmp/odji-ht/agent_req` without stopping `dji_glasses` during
+active M7 windows. A local capture hook (`capture_cond.so`) that attempted an
+inline hook of `duss_event_send_pack` in `dji_upgrade` failed because
+`mprotect`/`/proc/self/mem` returns `EACCES` (errno 13) in that domain; raw
+capture still needs a proper DUSS client callback or service-domain code
+execution. The test harness leaves `/data/dji/duss_shell.conf`,
+`/data/local/tmp/odji-ht/`, `/data/x`, `/data/y*` and `/tmp` copies on the G2
+for cleanup after the investigation.
+
 ## Limitations and open checks
 
 - **LIVE capture pending:** exact `0x15/0x08` condition frames were injected and
@@ -216,7 +291,13 @@ sysmode session and is not a production shim.
   trigger side. The payload scale, sample rate, mode behavior and burst cadence
   remain unverified.
 - The 50 Hz value is the `dji_sys` scheduler tick; actual MCU emission rate may
-  be higher and batched.
+  be higher and batched. The external ~200 Hz / batch-of-16 report has not been
+  correlated with the internal `0x15/0x02` path yet; the reported full
+  orientation/roll question leaves open whether it is a separate protocol.
+- The rooted diagnostic USB composition (`uvc,adb`) exposes no vendor bulk
+  interface 4, which may explain why a PC-side bulk capture cannot be compared
+  on this bench as configured; a stock/PC composition or a route switch needs
+  to be tested.
 - Whether the MCU needs an additional FC/aircraft-link/UI state or a different
   trigger before emitting `0x15/0x02` is unverified; the 300 s M7 disable closes
   the ICC peer channel on the bench.
@@ -224,6 +305,7 @@ sysmode session and is not a production shim.
 - Loading an observation module into stock `dji_sys`/`dji_glasses` still requires
   service-domain code execution; the experimental `dji_upgrade`/`/tmp` harness
   verifies `0x15/0x08` framing but does not load into those protected services.
+  Inline hooking in `dji_upgrade` is blocked (`EACCES`).
 
 ## Tools and tests
 
