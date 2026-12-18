@@ -158,3 +158,44 @@ the proven `dji_services` transport).
 - **As risk:** any process with cache_file write can plant a boot-time root exec —
   treat unexpected files in `/cache/upgrade_test/` as compromise markers in the
   pre-owned-unit hygiene check (rescue-matrix §0 candidate addition).
+
+## 7. External confirmations (2026-12-18, EXTERNAL — not our measurements)
+
+Three independent projects now use this exact trigger, which confirms the primitive
+beyond our own chain evidence. Sources: `raven-analog/raven` PR #86 (merged
+2026-12-18) and `docs/N3-PORT.md` "Permanent N3 install"; `TamairNV/analog-n3`
+`tools/root/n3_tg_probe.py`. All claims below are those projects' live results on
+their own bench units (N3 `01.00.0900` / build `29024`), not ours.
+
+- **Executing domain answered:** the stock loader runs the saved command as
+  `u:r:start_dji_system:s0` at ~9 s uptime (matches our kmsg evidence: the loader is
+  spawned by `start_dji_system`).
+- **New init surface — `ctl.loadrc`:** `setprop ctl.loadrc /vendor/<name>.rc` makes
+  init parse a flat `/vendor` rc file synchronously; both Raven (`/vendor/raven_boot.rc`)
+  and the N3 Analog mod (`/vendor/tg_boot.rc`) chain their boot services off it. The
+  armed command shape they use:
+  `/system/bin/setprop ctl.loadrc /vendor/raven_boot.rc; /system/bin/setprop
+  dji.raven.boot 1; : upgrade_test` (the trailing `: upgrade_test` satisfies the
+  stock `strstr` guard). Their rc defines a oneshot init service that runs
+  `/system/bin/dji_glasses` with `LD_PRELOAD=<flat /vendor bootstrap.so>`, which
+  `execv`s a boot script in `u:r:dji_services:s0`.
+- **Flat `/vendor` payload pattern:** executables/libs copied to
+  `/vendor/<prefix>_<path with / -> _>` inherit `vendor_file`; `dji_services` can
+  execute them (`execute_no_trans`) while `su:s0` cannot; no `/vendor` directory
+  creation is possible under the stock policy, hence the flat prefix. `/vendor` is
+  left read-only after install.
+- **Interop rule both projects implement:** arm/disarm scripts read the current
+  saved command first and REFUSE to overwrite a foreign trigger (Raven's
+  `arm_cache.sh` exits 2 on a foreign command; live-tested against the N3 Analog
+  mod's trigger). `tools/rescue/arm_upgrade_test.py` now implements the same guard
+  (`check_foreign_trigger`).
+- **Performance context (Raven, their bench):** four RXDFE chains live on N3 with
+  their loader patch (stock clocks two — matches our antenna finding), 60 FPS
+  sustained on native `VIDEO0`, and they use our quiet window
+  `0x73340000..0x733bffff` (512 KiB).
+
+Consequence for our bench plan: before arming, check whether the unit already
+carries a foreign trigger (Raven/N3-Analog persistent installs may be present on
+shared bench units) — the tool now refuses automatically. The `ctl.loadrc` surface
+deserves its own RE pass (what else can an rc define; is the parse synchronous and
+domain-fixed) — candidate follow-up, not yet started.

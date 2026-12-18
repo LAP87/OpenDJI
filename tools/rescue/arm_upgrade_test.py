@@ -120,6 +120,30 @@ def preconditions() -> None:
     print("preconditions OK: su:s0 + 19/31 transport (dji_services) alive")
 
 
+def check_foreign_trigger() -> None:
+    """Refuse to overwrite a foreign saved command.
+
+    Other N3 projects (Raven's permanent install, the N3 Analog mod) arm the same
+    /cache/upgrade_test/UP_INFO_BLK_UP_TEST_SAVED_CMD trigger with their own boot
+    commands (e.g. a ctl.loadrc line for /vendor/raven_boot.rc or /vendor/tg_boot.rc).
+    Overwriting a foreign trigger would break that install's boot path; their own
+    arm/disarm scripts refuse the same way. Read the current block through the
+    transport and compare against our marker command.
+    """
+    rc, out, err = rce_cmd(f"cat {BLOCK_FILE} 2>/dev/null", timeout=15)
+    current = out.strip()
+    if rc == 0 and current:
+        if current == ARMED_CMD:
+            print("existing trigger is our own marker command — re-arming is safe")
+            return
+        raise SystemExit(
+            f"FOREIGN TRIGGER present in {BLOCK_FILE}:\n  {current!r}\n"
+            "Refusing to overwrite (another project's boot path). Disarm theirs "
+            "first, or run their disarm script; see "
+            "findings/root-and-security/n3-upgrade-test-trigger.md §6.")
+    print("no existing saved command (or unreadable from this domain) — clear to arm")
+
+
 def rce_lines(lines, dry: bool):
     """Run each line through the dji_services transport (or print in dry-run)."""
     for line in lines:
@@ -167,6 +191,7 @@ def main() -> None:
             raise SystemExit("--arm requires --backup-manifest <manifest.json> "
                              "(or explicit --skip-backup-check)")
         check_backup(args.backup_manifest)
+    check_foreign_trigger()
 
     dry = False
     print(f"arming {DIR} with the marker payload (no SELinux flip, no UI swap)")
