@@ -27,6 +27,34 @@ Supported messages:
 - `0x04/0x0A` (`forward`): 12-byte gimbal-control payload generated from
   `0x15/0x02`.
 
+## GFLY (`gls_flyctrl`) IMU decoder and live tailer
+
+`gfly.py` decodes the G2 M7 blackbox files under
+`/blackbox/gls_flyctrl/GFLY*.DAT`. The file format, `0x4A4D`/`0x089C` fields
+and quaternion layout are documented in
+[`findings/protocol/g2-headtracking.md`](../../findings/protocol/g2-headtracking.md#gfly-gls_flyctrl-orientation-source-and-userspace-shim-path).
+
+```sh
+python3 -m unittest discover -s tools/headtrack -p 'test_*.py' -v
+python3 tools/headtrack/gfly.py summary GFLY029.DAT
+python3 tools/headtrack/gfly.py last GFLY029.DAT -n 5
+python3 tools/headtrack/gfly.py text GFLY029.DAT -n 20
+```
+
+`gfly_live.c` is a small device-side tailer that validates frames, decodes
+`0x4A4D` records and prints the orientation quaternion/Euler angles while the
+file grows. Build with the Android NDK and run as root (the file is root-only):
+
+```sh
+aarch64-linux-android28-clang -O2 -o gfly_live tools/headtrack/gfly_live.c -lm
+adb push gfly_live /data/local/tmp/odji-ht/ && adb shell chmod 755 /data/local/tmp/odji-ht/gfly_live
+adb shell /data/local/tmp/odji-ht/gfly_live /blackbox/gls_flyctrl/GFLY030.DAT 10
+```
+
+This was used to prove the root userspace shim path: 1,508 live `0x4A4D`
+records were streamed to the host over root ADB in 7.505 s (~200.79 Hz) with
+unit quaternions while the `0x15/0x02` `glass imu` log remained absent.
+
 ## Head-track DUSS probe module
 
 `mod_headtrack_probe/` is an `odji-mod` that hooks `libduml_frwk.so`'s

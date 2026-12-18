@@ -11,7 +11,7 @@ and [message route map](g3-mb-route-map.md).
 |---|---|---|
 | [`protocol/duml-and-duss.md`](duml-and-duss.md) | DUML v1 + iAP2/CAN demux, DUSS `logiid2packid`, service & `mb_route_table` map, `duss_event_shell` (`00/89`→`00/8a`), `setup_usb.sh`, AOA `0x53` | ✅ |
 | [`protocol/duml-commands-reference.md`](duml-commands-reference.md) | 404 DUML commands extracted from DJI Fly 1.21.8 | ✅ |
-| [`protocol/g2-headtracking.md`](g2-headtracking.md) | G2 (ZV900) head-tracking DUSS messages `0x15/0x02`, `0x15/0x08`, gimbal forwarding `0x04/0x0A`, enable flow, live M7 300 s disable window, PC bulk route `/bulk/pc` interface 4, external Issue #84 ~200 Hz USB orientation report and exhaustive condition sweep; `0x15/0x08`/handler validated live, native `0x15/0x02` capture pending | ⚠️ static + live partial |
+| [`protocol/g2-headtracking.md`](g2-headtracking.md) | G2 (ZV900) head-tracking DUSS messages `0x15/0x02`, `0x15/0x08`, gimbal forwarding `0x04/0x0A`, enable flow, live M7 300 s disable window, PC bulk route `/bulk/pc` interface 4, decoded GFLY `0x4A4D`/`0x089C` 200/50 Hz IMU + unit quaternion logs and live root-ADB shim stream, external Issue #84 report and exhaustive condition sweep; `0x15/0x08`/handler validated live, native `0x15/0x02` capture pending | ✅ live GFLY decode + shim proof; ⚠️ `0x15/0x02` pending |
 
 ## Field hosts
 

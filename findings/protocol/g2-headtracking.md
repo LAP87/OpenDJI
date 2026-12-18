@@ -10,8 +10,8 @@
 | Device | DJI Goggles 2 (ZV900), `ro.product.device=e3t_zv900` |
 | Firmware | `ro.dji.build.version=10.00.81.84`, incremental `19109` (Android 9 userdebug/test-keys) |
 | Date | 2026-12-15 to 2026-12-18 (live bench + GitHub Issue #84 cross-report) |
-| Method | **STATIC** disassembly of AP binaries (`dji_sys`, `libapp_util.so`, `libduml_hal.so`, `libduml_osal.so`), `dji.json` routes and kernel module (`icc_chnl.ko`); **LIVE** root ADB on the bench G2, `/blackbox/system/system.log`, `/proc/driver/icc`, and controlled DUSS framing through an experimental `dji_upgrade`-domain harness; **EXTERNAL** GitHub Issue #84 reports from other G2 owners; **HOST** parser and codec tests |
-| Evidence status | **STATIC** message/layout, lifecycle and route analysis; **HOST** tests pass; **LIVE** exact `0x15/0x08` frames delivered to `imu:2` and ACKed; **LIVE** M7 300 s disable and ICC state transitions observed; **EXTERNAL** ~200 Hz USB IMU orientation stream reported (interface/trigger not yet confirmed); **LIVE** `0x15/0x02` stream capture still pending |
+| Method | **STATIC** disassembly of AP binaries (`dji_sys`, `libapp_util.so`, `libduml_hal.so`, `libduml_osal.so`), `dji.json` routes and kernel module (`icc_chnl.ko`); **LIVE** root ADB on the bench G2, `/blackbox/system/system.log`, `/proc/driver/icc`, `GFLY*.DAT` blackbox logs and controlled DUSS framing through an experimental `dji_upgrade`-domain harness; **EXTERNAL** GitHub Issue #84 reports from other G2 owners; **HOST** parser and codec tests |
+| Evidence status | **STATIC** message/layout, lifecycle and route analysis; **HOST** tests pass; **LIVE** exact `0x15/0x08` frames delivered to `imu:2` and ACKed; **LIVE** M7 300 s disable and ICC state transitions observed; **LIVE** GFLY `0x4A4D`/`0x089C` IMU records decoded (200/50 Hz, unit quaternion) and streamed to a PC over root ADB; **LIVE** `0x15/0x02` stream capture still pending |
 
 The G2 head-tracking path is internal DUSS/ICC traffic between the MCU, `dji_sys`
 and `dji_glasses`. No stock USB/RNDIS pose stream was found in the inspected AP
@@ -178,29 +178,100 @@ RNDIS TCP streams on ports `8901`–`8904`, external six-axis IMU correlation,
 and the existing Natartos G3 head-tracking implementation, with no inertial
 stream identified yet on stock G2 V01.14.
 
-Another experimenter (`Eimead`, 2026-12-15) reported:
+Another experimenter (`Eimead`) reported on 2026-12-15 and clarified on
+2026-12-18:
 
-- Captured **CRC-valid IMU orientation frames at ~200 Hz**, delivered in
-  batches of 16 (effective delivery interval ~80 ms).
-- Endurance run `GFLY047`: 150,549 valid IMU frames over 12m32.76s without
-  interruption, including 55,016 after an M7 reboot request.
-- Run `GFLY079` (rooted G2, V01.14): stream stopped at exactly **300.002 s**,
-  coinciding with the `Set M7 Reboot` and `disable M7 success` log entries.
-  Switching to Audience Mode did not reactivate the M7.
-- Stable PC-to-G2 video injection at 1080p60 / 24 Mbps, with RNDIS still
-  reachable at `192.168.60.2`.
-- The same ICC devices observed locally (`/dev/icc_dev`, `/dev/shared_mem`,
-  `/dev/fg_pm`, `/dev/peri-timestamp`, `/sys/devices/.../soc:icc`,
-  `[irq/237-icc int]`), with no exposed remoteproc/RPMsg/UIO/IIO IMU device.
-- Open questions: expected `0x15/0x02` update rate, whether a separate path
-  carries roll / raw gyroscope / full orientation, whether handler registration
-  depends on system/radio mode, and how ICC relates to the MCU/M7 lifecycle.
+- USB acquisition was on G2 firmware `01.12.00.00` (pre-root) with
+  Wireshark/USBPcap on vendor bulk `MI04` (OUT `0x04`, IN `0x85`), with valid
+  DUML CRC8/CRC16. The **200 Hz records were reconstructed from a USB-exported
+  log**, not confirmed live `0x15/0x02`; the batch-of-16 interpretation remains
+  unverified and the exact UI/FC state for that capture is still being
+  confirmed.
+- Record types in the exported log: `0x4A4D` = 59,913 records (~200 Hz) and
+  `0x089C` = 14,979 records (~50 Hz). Clock estimate 3,840,000 ticks/s,
+  maximum stabilized sample interval 5.034 ms, zero CRC rejections, and all
+  14,978 comparable six-axis pairs match exactly
+  (`slow[i] == fast[4*i+3]`).
+- The final 200 Hz sample (tick 1,176,252,118) is followed 229 µs later by a
+  `0x8000` record of length 54 at tick 1,176,252,998: `INFO:disable sensors
+  for reboot`. On two boots `FlyCtrlManager` issued `Set M7 Reboot` exactly
+  300 s after M7 activation; older boots with `Uav support local connected`
+  events showed GFLY activity beyond that threshold.
+- Independently observed `CHL, [00] size: 2, name: gls_flyctrl, host: 0x1902`.
+- On rooted G2 V01.14 they now have live orientation acquisition, PC-side pose
+  reception and desktop rendering without visible tearing; rootless acquisition
+  remains open. They asked whether GFLY continues recording inertial samples on
+  our bench while `0x15/0x02` remains absent.
+- Earlier report: endurance run `GFLY047` captured 150,549 valid IMU frames over
+  12m32.76s without interruption, including 55,016 after an M7 reboot request;
+  run `GFLY079` (rooted G2 V01.14) stopped at exactly 300.002 s, coinciding
+  with `Set M7 Reboot` and `disable M7 success`; switching to Audience Mode did
+  not reactivate the M7. Stable PC-to-G2 video injection at 1080p60 / 24 Mbps
+  with RNDIS at `192.168.60.2`, and the ICC devices observed locally
+  (`/dev/icc_dev`, `/dev/shared_mem`, `/dev/fg_pm`, `/dev/peri-timestamp`,
+  `/sys/devices/.../soc:icc`, `[irq/237-icc int]`) were also reported.
+- Open questions from the external thread: expected `0x15/0x02` update rate,
+  whether a separate path carries roll/raw gyroscope/full orientation, whether
+  handler registration depends on system/radio mode, and how ICC relates to
+  the MCU/M7 lifecycle.
 
-The 300 s M7 disable is reproduced locally (above); the USB orientation stream
-itself is not reproduced on this bench tree. A comment on 2026-12-18
-(`issuecomment-7848703874`) asked for the USB interface/endpoint or capture
-method, the head-track enable trigger and aircraft/FC link state, and a short
-sanitized frame sample; a reply was still pending at the time of writing.
+The 300 s M7 disable is reproduced locally (above). Our local GFLY result below
+answers the GFLY/`0x15/0x02` question: GFLY records inertial samples at
+200/50 Hz while no `glass imu` (`0x15/0x02`) handler log appears. A comment on
+2026-12-18 (`issuecomment-7848703874`) asked about the USB interface/capture
+method, enable trigger/FC link and a sample frame; no follow-up reply was posted
+yet at the time of writing.
+
+## GFLY (`gls_flyctrl`) orientation source and userspace shim path
+
+**STATIC + LIVE (bench G2, build 10.00.81.84):**
+
+- `dji.json` maps `blackbox_service/blackbox_local` route key `192` to
+  `imu:2` over ICC channel 2 (`ap0-mcu0-2.0` / `mcu0-ap0-2.0`), matching the
+  `gls_flyctrl` blackbox module (`/blackbox/gls_flyctrl`, prefix `GFLY`). On
+  the bench, `/blackbox/gls_flyctrl/GFLYNNN.DAT` (index in `latest`) grows only
+  while M7/ICC is active and is owned by root.
+- GFLY file framing: a `0x100`-byte file header ending in `DJI_LOG_V3;`,
+  followed by `0x55` records using the same length/CRC8/CRC16 framing as DUML
+  (`crc8` seed `0x77`, poly `0x8c`; `crc16` seed `0x3692`, poly `0x8408`),
+  with occasional 256-byte zero gaps at flush boundaries. After the frame
+  length/CRC8, the body starts with `<u16 record_type, u32 tick>` (tick rate
+  **3,840,000 ticks/s**); the remaining payload bytes are XORed with
+  **`tick & 0xff`**.
+- `0x4A4D` (100-byte frame, **~200 Hz**): 88-byte payload of little-endian
+  float32 fields. Offsets `0/4/8` = gyroscope (x, y, z), `12/16/20` =
+  accelerometer (x, y, z), `36` = temperature (°C), `54/58/62/66` = unit
+  quaternion `(w, x, y, z)`, and `70/74/78` = yaw/pitch/roll in degrees
+  (consistent with the quaternion). The first record is zero before sensor
+  warm-up; non-zero records have unit-norm quaternions.
+- `0x089C` (48-byte frame, **~50 Hz**): 36-byte payload with the same
+  gyroscope/accelerometer floats at offsets `0..20` and temperature at `24`;
+  its first six floats match every fourth `0x4A4D` record exactly (verified
+  14,979/14,979 slow records against fast records).
+- `0x8000` records are variable-length M7 text logs after XOR decoding, e.g.
+  `{root}INFO:reset by power[0]`, `[L-FMU/VERSION]...`,
+  `{task_a}INFO:disable sensors for reboot`, and
+  `{task_a}INFO:eram sleep sync, timeout tick:313777`. Other types appear at
+  lower rates (`0x4F74`/`0x08D0`/`0x057A`/`0x057B` at 150 Hz, etc.).
+- Full file `GFLY029.DAT` (16,680,683 B): 344,339 valid records over
+  **299.583 s**, including **59,913** `0x4A4D` (~200 Hz), **14,979** `0x089C`
+  (~50 Hz), 15,997 `0x8000`, and 14,978 `0x8010`. This reproduces the external
+  counts/rates and 3.84 MHz tick clock. During that whole capture the
+  `glass imu` log count was **0** and no `0x15/0x02` handler log appeared; the
+  M7 window closed after ~300 s and the file stopped.
+- **Live shim proof:** after restarting `dji_glasses` (`setprop
+  dji.glasses_service 0/1`, ~3 s, ICC OPEN, new `GFLY030.DAT`), a root
+  userspace tailer (`tools/headtrack/gfly_live.c`, run as `u:r:su:s0` from
+  `/data/local/tmp/odji-ht`) decoded `GFLY030.DAT` while it was being written.
+  Over the host ADB pipe it delivered **1,508 orientation records in 7.505 s
+  (~200.79 Hz)**; device tick span was 7.535 s, host-vs-device elapsed delta
+  stayed within `-0.034..+0.003 s`, and quaternion norms were
+  `0.999999..1.000001`; `glass imu` stayed 0. This demonstrates a reversible
+  root userspace shim path that needs no firmware or `/system` write: tail the
+  `GFLY*.DAT` file, decode `0x4A4D`, and forward pose to a PC over ADB, TCP or
+  another transport. Root is required to read `/blackbox/gls_flyctrl/`; the
+  M7 ~300 s auto-disable and coordinate/calibration conventions remain
+  limitations/open checks.
 
 ## ICC and service-domain observations
 
@@ -291,9 +362,15 @@ for cleanup after the investigation.
   trigger side. The payload scale, sample rate, mode behavior and burst cadence
   remain unverified.
 - The 50 Hz value is the `dji_sys` scheduler tick; actual MCU emission rate may
-  be higher and batched. The external ~200 Hz / batch-of-16 report has not been
-  correlated with the internal `0x15/0x02` path yet; the reported full
-  orientation/roll question leaves open whether it is a separate protocol.
+  be higher and batched. The external ~200 Hz orientation records are explained
+  by GFLY `0x4A4D`/`0x089C` (verified locally); the batch-of-16 interpretation
+  remains unverified. Their exact relationship to the internal
+  `0x15/0x02`/gimbal path is not established.
+- **GFLY shim limitations:** reading `/blackbox/gls_flyctrl/` requires root on
+  the rooted unit; M7 auto-disables after ~300 s, closing ICC and stopping the
+  file until `dji_glasses` is restarted or a keepalive is found; quaternion
+  coordinate convention and long-term drift were not calibrated against
+  physical motion. Rootless acquisition remains open.
 - The rooted diagnostic USB composition (`uvc,adb`) exposes no vendor bulk
   interface 4, which may explain why a PC-side bulk capture cannot be compared
   on this bench as configured; a stock/PC composition or a route switch needs
@@ -301,7 +378,7 @@ for cleanup after the investigation.
 - Whether the MCU needs an additional FC/aircraft-link/UI state or a different
   trigger before emitting `0x15/0x02` is unverified; the 300 s M7 disable closes
   the ICC peer channel on the bench.
-- No AP-side roll, raw gyroscope or full quaternion stream was found.
+- No DUSS/AP-side roll, raw gyroscope or full quaternion message was found in the inspected AP binary paths; the GFLY blackbox log provides gyroscope, accelerometer and a unit orientation quaternion (above).
 - Loading an observation module into stock `dji_sys`/`dji_glasses` still requires
   service-domain code execution; the experimental `dji_upgrade`/`/tmp` harness
   verifies `0x15/0x08` framing but does not load into those protected services.
@@ -310,6 +387,7 @@ for cleanup after the investigation.
 ## Tools and tests
 
 - [`tools/headtrack/`](../../tools/headtrack/README.md): offline DUSS codec,
-  probe module, ICC open/close probe and host tests.
-- `python3 -m unittest discover -s tools/headtrack -p 'test_*.py'` — 10 tests.
+  GFLY decoder and live tailer, probe module, ICC open/close probe and host
+  tests.
+- `python3 -m unittest discover -s tools/headtrack -p 'test_*.py'` — 12 tests.
 - `sh tools/headtrack/mod_headtrack_probe/test_host.sh` — parser/decoder test.
