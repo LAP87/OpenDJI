@@ -39,7 +39,7 @@ $SAFE/g3-decomp-audit-2026-12-17/g3_failed_functions_unique.csv
 | Area | What exists | Fully decompiled/indexed | Gap |
 |---|---|---|---|
 | G3 system AArch64 ELF, 8 releases | `g3-matrix` sweeps for `0029`–`1300`, `g3-full` for `1400` | All release directories have `.done`; 1400 has 845 binaries / 529,974 ok / 529,989 rows | **15 failed functions in 1400**; **825 failed rows / 739 unique entries across all releases**; older release failures listed below |
-| Missing/unreadable ELF | 3 root-owned ELF files in `0029`–`1300` | Present and covered in 1400 only | **`bin/secilc`, `bin/logd`, `xbin/su` missing from inventory/decompile for 7 releases** |
+| Missing/unreadable ELF | 3 root-owned ELF files in `0029`–`1300` | Present and covered in 1400 only | **`bin/secilc`, `bin/logd`, `xbin/su` missing from inventory/decompile for 7 releases** — closed 2026-12-18 |
 | 32-bit ARM ELF | 14 ELF32 files per release | Skipped by `inventory_full.py` (ELF64-only rule) | **14 files × 8 releases not decompiled** |
 | Nested AP code | `root/bin/Image_k2`, `root/bin/ramdisk_k2.img` | None in 1400 sweep | Crash kernel not imported; ramdisk contains a duplicate ARM32 busybox and a unique **x86-64 busybox** ELF not indexed |
 | Production kernel / SoC containers | `ota/normal.img`, `tos.img`, `scp.img`, `bootarea.img`; local `g3-normal-1400.img` | Container headers only | Inner-layer encrypted/outer-container unparsed; production kernel not decompiled |
@@ -74,9 +74,12 @@ Totals across the eight releases: **3,993,977 rows, 3,993,152 ok, 825 failed
 `findings/reversing/index/fw-1400zv902.csv.gz` has 529,974 rows (`ok=1` only),
 so its 15 failed rows are absent.
 
-The stale index JSONs were built at 2026-12-12 20:54–20:55 before the
-`0029`–`0300` `.done` files finished on 2026-12-13. Re-run
-`tools/rev/build_index.py --base artifacts/g3-matrix` to regenerate them.
+**Closure update (2026-12-18):** the stale index JSONs were regenerated on
+2026-12-18 (`fw-0029` 818 binaries/486,354 functions, `fw-0100` 818/486,363,
+`fw-0200` 817/485,107, `fw-0300` 828/494,237). The `fw-0200` JSON has 817
+rather than 819 programs because `sgdisk` (1 failed function, no body) and
+`test_audio` (0 functions) have no decompiled bodies and `build_index.py`
+omits empty programs.
 
 ---
 
@@ -144,6 +147,11 @@ index entry**:
 | `xbin/su` | AArch64 setuid shared object | 68,400 / 68,408 |
 
 All three are present and decompiled in `fw-1400`.
+
+**Closure update (2026-12-18):** readable copies were made and the three ELFs
+were Ghidra-decompiled with zero failures: `secilc` (851 functions), `logd`
+(643 functions; two variants), and `su` (50 functions; two variants). Outputs
+and inventory entries were added to `fw-0029`–`fw-1300`.
 
 ### 4.2 32-bit ARM ELF (14 per release)
 
