@@ -380,3 +380,100 @@ pubkey.
 - `o-gs/dji-firmware-tools` — `IM*H` v2 parser and public `TBIE-2020-02` key.
 - `ggurov/dji-goggles3-display-unit` — sibling Sparrow2 load chain, G2 Pigeon
   `cp.img` layout, fail-open partition gate.
+
+---
+
+## 11. CP `SDR_AP_CMD` receive path and sub-dispatcher (2026-12-17)
+
+**Evidence:** STATIC from `cp_RTOS.bin` and `dji_hdvt_gnd` disassembly;
+runtime memory/fd inspection LIVE on Pigeon `10.00.81.84` (volatile LK boot,
+SELinux permissive). No live CP command was sent from this path yet.
+
+### 11.1 `0xFEEDFACE` receive and message routing
+
+- CP receive loop `0x1007c778` checks magic `0xFEEDFACE` at frame[0],
+  `data_size <= 1599`, takes `cmd_set` from word2 bits[15:14], `cmd_id` from
+  byte[6], and copies the payload into the message at `+72`
+  (`0x1018ccf0(..., 0x6f)`).
+- `0x1018ccf0` is the event/message router. A dense handler table at
+  `0x10a79af4` (indexed by message id, default stub `0x107ff740`) has index
+  111 (`0x6f`, the `0xFEEDFACE` frame message) → `0x1080efa4`.
+- The `0x1080xxxx` handler entries are 16-byte prefixes of task/subscriber
+  descriptors: `+0x00=0`, `+0x04=self`, `+0x08=u32` (`hi16=4`, `lo16=msg id`,
+  e.g. `0x0004006f`), `+0x0c=u32` (`hi16=4/1`, `lo16` second id
+  `0x1b`/`0x1d`/`0x1a`), `+0x18=fn`, `+0x1c=ctx`, `+0x24=u32`, `+0x28=name
+  ptr`, `+0x38=inline name` (`"HLC"`, `"Sys_monitor"`, `"Diag_recv"`). Entry
+  `0x1080efa4` names `"HLC"`: `fn=0x101949a0`, `ctx=0x110563b8`.
+- `0x101949a0` dispatches on `[msg+0x10]`. The `0xFEEDFACE` receive loop sets
+  that word to `0x2005`; the decoder reaches the `0x1104` branch as
+  `0x2005 - 0x533 - 0x9ce = 0x1104` at `0x10194c54` → `0x1019507c`.
+- `0x1019507c` loads `flags=[msg+0x20]` (frame byte5 bits 2–3),
+  `len=[msg+0x1c]` (byte4 + byte5 bits 0–1 = payload+id length),
+  `set=[msg+0x24]` (byte5 bits 6–7), `buf=[msg+0x48]` (id + payload), and
+  calls the SDR command dispatcher `0x101a0978(flags, len, set, buf)`.
+
+### 11.2 SDR command dispatcher `0x101a0978`
+
+- Switches on `buf[0]` (frame byte6, command id) via a 58-entry jump table at
+  `0x101a09e4` (ids `0x06..0x3f`) plus secondary tables; id `0x3f` has a
+  separate branch at `0x101a0fd8`.
+- For `set == 1` commands, after the handler it calls
+  `0x1019ad64(cmd_id, unsupported)` as an ACK. `unsupported=1` is set only by
+  the default stub; recognized ids pass `0`.
+- Mapped handlers/ids:
+  - `0x06` `SDR_DEBUG_READ`, `0x07` `SDR_DEBUG_WRITE`, `0x0d`
+    `REQ_SDR_RT_STATUS`, `0x0e` `REQ_FREQ_ENERGY`, `0x10` `REQ_SDR_LOG`,
+    `0x12` `SET_RF_CERT_CONFIG`, `0x13` `PUSH_FC_OSD`, `0x14`
+    `SET_GPS_PUSH_CONFIG_ACK`, `0x15` `PUSH_GPS_INFO`, `0x1e`
+    `CHANNEL_TEST_REQ`, `0x1f` `SDR_FACTORY_REQ`, `0x33`/`0x34` country-code
+    set/get, `0x39`–`0x3b` MAC/PHY params, `0x3f` `SEARCH_REQ`, `0x40`
+    `SELECT_UAV_REQ`, `0x45` `WATCH_MODE_QUERY`, `0x46`
+    `SIGNAL_STRENGTH_CONFIG`, `0x53` `DFS_CAC_REP_IND`, `0x5b`
+    `MU_FPV_CONFIG_REQ`, `0x64` `PEER_CANCEL`, `0x65`
+    `RELAY_FREQ_PEER_START`, `0x69` `RELAY_FUNC_SWITCH`.
+  - `0x19` (`SET_SDR_SILENT`) → `0x1019f82c`: payload[0]==0 calls
+    `0x1019d6d4` + 100 ms sleep + `0x1019f740`; payload[0]==1 runs
+    `0x101d6428(6)`/`0x101d8834` + 100 ms + stops/resets several subsystems.
+    The payload has real side effects.
+  - `0x2e` (`SET_ANALOG_MODE`) → `0x101a0f24`: log-only stub calling
+    `0x1006d190(0x2358, 2, 0)` then returning, ACKed with `unsupported=0`.
+    The handler ignores the payload. The hdvt `SET_ANALOG_MODE` frame
+    (`set=1, id=0x2e`) therefore does not change gain or mode in this Pigeon
+    CP RTOS; its expected payload layout (`hdvt arg+0x14`, `u16 len` at
+    `arg+0x10`) is irrelevant to the CP handler.
+  - `0x30` checks payload[0]==1 then logs and sends CP message `0x53` via
+    `0x101de69c`; this id is used by `hg_hdvt_racing_phy_check_req`.
+  - `0x2f` is a no-op stub; `0x35`–`0x3e` handlers are mapped in the jump
+    table (`0x32`, `0x35`, `0x36`, `0x37`, `0x38`, `0x39`, `0x3a`, `0x3b`,
+    `0x3d`, `0x3e`).
+- The hdvt `bl 0x226d4` call-site scan yields the id map of `SDR_AP_CMD`
+  senders in `dji_hdvt_gnd` (e.g. `set=1,id=0x19` silent, `set=1,id=0x2e`
+  analog mode, `set=3,id=0x0d` rt status, `set=3,id=0x06/0x07` debug
+  read/write, `set=3,id=0x3f` search req).
+
+### 11.3 hdvt runtime table and device channel
+
+- On Pigeon with `setenforce 0`, `/proc/232/mem` is readable. Runtime layout:
+  text at `0x7f580000`, data at `0x7f5d6000` (file offset `0x55000`); the sparse
+  ops-like table resolves to a dense 12-byte-entry table at `0x7f5d9000`
+  (`{fn_ptr, ctx/lib_ptr, flag}`): entry 27 (`0x7f5d9144`) = `0x7f590d09`
+  (`SET_ANALOG_MODE` sender `0x10d09`), entry 29 (`0x7f5d915c`) = `0x7f591811`
+  (`SET_SDR_SILENT` `0x11811`).
+- `SDR_AP_CMD_SET_ANALOG_MODE` sender `0x10d08` passes `payload=arg+0x14`,
+  `len=u16[arg+0x10]`, `set=1`, `id=0x2e`, log id `0x57` to
+  `hdvt_send_cmd_to_cp` (`0x226d4`). The DUSS caller and payload layout are
+  still unresolved: no ARM/Thumb `bl` target, literal, `R_ARM_RELATIVE` or
+  `movw/movt` pair references `0x10d08/0x10d09`; all 410 `.ARM.exidx`
+  functions decode as Thumb and the reference scan found no pointer into the
+  ops region (`0x58000..0x58250`), so the reference is runtime-populated or
+  fixed-base. Scanning runtime text/data for addresses into the ops-table
+  region yields no references; `dji_sys` `antenna_analog` strings belong to
+  the unrelated ADSB `set_antenna` path.
+- Runtime fd inspection shows `dji_hdvt_gnd` (pid 229) holds
+  `/dev/dmi_msg_remote_cmd` (fd 33) plus `/dev/dmi_data_hs`,
+  `/dev/dmi_data_video`, `/dev/dmi_data_video2`. The earlier assumption that
+  `0xFEEDFACE` frames go to `/dev/dmi_msg_amt_cmd` is wrong: AMT "MT" frames
+  use `amt_cmd`, while hdvt's `SDR_AP_CMD_*` frames belong on `remote_cmd`
+  (write with `dji_hdvt_gnd` stopped / fd free).
+- Live `0xFEEDFACE` testing from this path is still pending: `set=1,id=0x2e` is
+  a low-risk no-op+ACK probe; `set=1,id=0x19` has real side effects.

@@ -31,7 +31,35 @@ Frequency, standard and received strength were not measured.
 - **RTA7 `sh=8` + `7.68 MS/s` decimation + `0x0E8DDC` root cause:**
   Live `mb[11]=peak` / `mb[12]=zero_wait` telemetry showed `zw=0` at `15.36 MS/s`, `pk` swinging `2 → 581 → 29 → 182`, and `live_15m_sh8.png` alternating clean Betaflight OSD with static noise bands. Inspecting `cp.img` revealed `pigeon_patch_analog.py` pinned the 2.4 GHz search list (`0x0E8DC4..0x0E8DDA`) but missed the adjacent 12-entry **5.8 GHz search list (`0x0E8DDC..0x0E8DF4`)** and two 5.8 GHz channel tables (`0x0E8C24..0x0E8C3A`, `0x0E8CA4..0x0E8CD8`) plus trailing `cp_RTOS.bin` slots (`0x2BEDDC..0x2BEE70`). These extra slots are now exposed behind `--lock-all-tables` in `pigeon_patch_analog.py` / `g2_analog_start.sh` (and `7.68 MS/s` behind `--7m68`) for live bench verification.
 
-Still open: runtime CEVA `X164` frequency-change path without LK reload, and the stock `libOmxMdcSenderSink` liveview injection path ([`findings/mods-and-ui/display-compositor-and-ui.md`](../../findings/mods-and-ui/display-compositor-and-ui.md)).
+## 2026-12-17 continuous RX, gain and display fixes
+
+- **Display flicker fixed (LIVE):** `mod_display_hook.so` now also interposes
+  `EwBspDisplayCommitBuffer` and parks the Embedded Wizard render thread while
+  `hold_ui` is active, so the stock wallpaper and connection dialog stop
+  painting over the analog canvas. Verified with `ui_held=1`, `health=1`,
+  growing `frames` and consecutive dmabuf captures showing only the updating
+  canvas. The launcher waits for `init.svc.dji_glasses=stopped` before the
+  manual `LD_PRELOAD` start and retries once if no frames appear.
+- **AMT continuous RX tooling:** [`sdr/pigeon_amt_rx.c`](../../sdr/pigeon_amt_rx.c)
+  enters/exits Pigeon CP AMT RX mode (`0x0608` mode 2 auto-AGC or mode 3 manual
+  gain, `0x0602` exit) and provides `status`, `cap`, `bench`, `mmu` and
+  `pin` helpers. `analog.cmd` accepts `rows N` (32..240, default 180) to
+  relax the publish gate for AMT partial fields.
+- **Current picture limit:** SEARCH mode self-paces contiguous fields but the
+  CP AGC hunts between saturation and near-zero (`pk` 4095 / ~100–280 / ~2–11);
+  AMT mode 2 saturates the ADC and AMT mode 3 manual gain gives clean levels
+  (`-34` → `pk≈188`) but the CP resets intermittently. Hook-side gain pinning
+  is also unsafe (CP reset). The CP SDR `SET_ANALOG_MODE` command (`set=1,
+  id=0x2e`) is a log-only stub on this firmware and does not change gain or
+  mode. Bench measurements and CP dispatch analysis:
+  [`findings/sdr/g2-pigeon-analog-rx-and-display.md`](../../findings/sdr/g2-pigeon-analog-rx-and-display.md)
+  and
+  [`findings/sdr/pigeon-sdr-command-map.md`](../../findings/sdr/pigeon-sdr-command-map.md).
+
+Still open: runtime CEVA `X164` frequency-change path without LK reload, a
+stable gain/AGC mode without CP resets, live verification of CP
+`0xFEEDFACE` frames on `/dev/dmi_msg_remote_cmd`, and the stock
+`libOmxMdcSenderSink` liveview injection path ([`findings/mods-and-ui/display-compositor-and-ui.md`](../../findings/mods-and-ui/display-compositor-and-ui.md)).
 
 DJI's [Goggles 2 FAQ](https://www.dji.com/support/product/goggles-2) lists no
 stock analog video input. This describes the product's supported functions.
