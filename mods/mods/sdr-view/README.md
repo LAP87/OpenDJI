@@ -27,3 +27,21 @@ The viewer polls at **60 Hz** (16 ms) and the daemon's canvas floor is now
 cd mods/mods/sdr-view && ./test_host.sh
 cd mods/mods/sdr-view && ./build.sh
 ```
+
+## Optional per-field trace
+
+For a local bench session create an empty `field-trace-on` marker in
+`/data/local/tmp/odji` before viewer startup. Archive any previous
+`field-trace.csv` first. The worker samples the marker once, buffers up
+to 1,800 instrumented canvas events in RAM and writes the CSV once,
+at capacity or on clean worker exit. Existing files are never replaced.
+Remove the marker before the next normal start. An abrupt exit can lose
+the in-memory trace.
+
+After retrieving the CSV, run `python3 sdr/n3_field_trace.py field-trace.csv`
+from the repository root. The viewer records the decoder epoch, field ID,
+canvas construction timestamp, repush return timestamp and status. Both
+timestamps use the low 32 bits of monotonic microseconds. The analyzer
+handles wrap, counts repeats, skipped IDs and failures separately, and
+flags ages above one NTSC period. Age excludes the time before canvas
+construction. Repush success cannot verify panel scanout or source uniqueness.

@@ -95,6 +95,31 @@ static void sv_record(sv_cadence_t *c, const sv_canvas_hdr_t *h, uint32_t now, i
 }
 
 
+/* One opt-in window. Keep disk I/O outside the measured interval. */
+#define SV_TRACE_LIMIT 1800u
+typedef struct {
+    uint32_t epoch, id, canvas_us, returned_us;
+    int rc;
+} sv_event_t;
+
+static void sv_trace_add(sv_event_t *events, unsigned *n, const sv_canvas_hdr_t *h,
+                         uint32_t now, int rc)
+{
+    if (!events || !h->reserved[3] || *n >= SV_TRACE_LIMIT) return;
+    events[(*n)++] = (sv_event_t){h->reserved[3], h->reserved[1], h->reserved[2], now, rc};
+}
+
+static int sv_trace_write(FILE *out, const sv_event_t *events, unsigned n)
+{
+    if (fprintf(out, "epoch,field,canvas_us,returned_us,rc\n") < 0) return -1;
+    for (unsigned i = 0; i < n; i++) {
+        const sv_event_t *e = &events[i];
+        if (fprintf(out, "%u,%u,%u,%u,%d\n", e->epoch, e->id, e->canvas_us,
+                    e->returned_us, e->rc) < 0) return -1;
+    }
+    return fflush(out);
+}
+
 /* Pure 2x centered upscale blit (640x360 -> 1280x720 at x=320, y=180) into 1920x1080 ARGB.
  * Also exported for host unit testing. */
 void sv_blit_2x_centered(uint32_t *dst_fb, int dst_w, int dst_h,
@@ -395,6 +420,18 @@ static void sv_poll_back_longpress(int *fds, int nfds, long *down_ms, int *trigg
     }
 }
 
+static void sv_finish_trace(sv_event_t *events, unsigned n)
+{
+    if (!events) return;
+    if (n) {
+        FILE *out = fopen(SV_DIR "/field-trace.csv", "wx");
+        int failed = !out || sv_trace_write(out, events, n);
+        if (out && fclose(out)) failed = 1;
+        sv_log("field trace: %u records, %s", n, failed ? "write failed" : "saved");
+    }
+    free(events);
+}
+
 static void *sv_worker_main(void *arg)
 {
     (void)arg;
@@ -420,6 +457,9 @@ static void *sv_worker_main(void *arg)
     uint32_t last_seq = 0;
     int held = 0;
     sv_cadence_t cadence = {0};
+    unsigned traced = 0;
+    sv_event_t *events = sv_file_exists(SV_DIR "/field-trace-on")
+        ? calloc(SV_TRACE_LIMIT, sizeof(*events)) : NULL;
     long last_scan = sv_now_ms();
 
     while (g_run) {
@@ -489,6 +529,13 @@ static void *sv_worker_main(void *arg)
                     clock_gettime(CLOCK_MONOTONIC, &ts);
                     uint32_t us = (uint32_t)(ts.tv_sec * 1000000ULL + ts.tv_nsec / 1000);
                     sv_record(&cadence, &g_canvas.hdr, us, rc);
+                    if (events) {
+                        sv_trace_add(events, &traced, &g_canvas.hdr, us, rc);
+                        if (traced == SV_TRACE_LIMIT) {
+                            sv_finish_trace(events, traced);
+                            events = NULL;
+                        }
+                    }
                     if (cadence.received % 120u == 0)
                         sv_log("epoch=%u elapsed_us=%u seen=%u skipped=%u duplicates=%u "
                                "repush_ok=%u failed=%u max_gap_us=%u max_age_us=%u",
@@ -502,6 +549,7 @@ static void *sv_worker_main(void *arg)
     }
     if (held && g_set_hold_ui) g_set_hold_ui(0);
     if (g_g2_full && g_set_pre_push) g_set_pre_push(NULL);
+    sv_finish_trace(events, traced);
     if (evfds[0] >= 0) close(evfds[0]);
     if (evfds[1] >= 0) close(evfds[1]);
     return NULL;

@@ -341,3 +341,95 @@ gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c rx_diversity.c test_fm
 bash test_n3_ap8.sh
 python3 test_n3_replay_summary.py
 ```
+
+## N3-03 · receiver and field audit, 18 December 2026
+
+One ZV300, build 29024. The running receiver identified itself as
+`v0.1.07-517bb8c6`. No receiver configuration, channel or firmware changes
+were made. The measurements below are three distinct experiments.
+
+### A · Lane evidence
+
+The running receiver reported `antenna_policy=quadfusion`, `quad_path=cp`,
+10 MHz bandwidth and 5806 MHz. These fields describe policy and processing
+location. The sampled status files did not include per-lane counters or
+a physical antenna map. In a separate [source revision](https://github.com/raven-analog/raven/blob/e411663bcc9d41129eede4f6e5df1ef04aa383ee/device/rk_analogd.c#L2624-L2634)
+the N3 UI lane count is compiled as two even though the
+[port report](https://github.com/raven-analog/raven/blob/e411663bcc9d41129eede4f6e5df1ef04aa383ee/docs/N3-PORT.md#four-chain-live-verification-2026-12-17)
+describes four. Neither the UI count nor the policy label establishes the
+number of live inputs on the installed build.
+
+Re-read 13 archived December 13 files from the device. Under the recorded
+IQ8×4 interpretation, lanes 0 and 1 were zero across 182,272 records in
+12 files. Exclude q8.iq because records [20480, 81920) fit dual IQ16.
+These data predate the external four-chain report. To resolve the map,
+capture four synchronous streams with known layout, per-chain counters
+and fixed gain. Compare baseline, selective attenuation of one physical
+element and recovery in repeated trials. Reject a common gain change,
+a format switch or a duplicated stream as evidence of independence.
+
+### B · Matched comparison
+
+[Archived inputs and SHA-256 digests](n3-03-matched.csv) cover 56 blocks
+of up to 3,840 records each. Run `--n3-iq8` on one validated file at a
+time. The same selection rule and differential demodulator see either
+lanes 2/3 or all four lanes. Neither selected masks nor phase bytes changed.
+Two clipped blocks in b1 had no selection in either mode. This is a fallback
+check. None of these windows can establish four-live-lane image quality.
+
+The [synthetic comparison](n3-quad.csv) now includes `matched2`, which
+restricts the exact `guard4` rule to the first two generated inputs. The
+older `guarded` method uses a different rule. Each run completes three fields.
+
+| Scenario | Luma PSNR gain, four minus two (dB) | Chroma MAE, two → four |
+|---|---:|---:|
+| Balanced | +0.38 | 0.1414 → 0.1396 |
+| Fade | +0.63 | 0.1375 → 0.1413 |
+| Clipping | +0.63 | 0.1375 → 0.1413 |
+| Delayed branch | +0.91 | 0.1773 → 0.1404 |
+| Two silent | 0.00 | 0.1414 → 0.1414 |
+
+### C · Local timing
+
+1. **Existing live receiver.** [450 monotonic snapshots](n3-03-passive.csv)
+   cover 90.093 s. The first snapshot is a baseline. Count one update
+   per change in `frames` or `returns_total` independently. There were
+   89 viewer intervals totaling 90.040 s, 4,190 reported presentations
+   (46.535/s) and zero busy skips. The cumulative return delta was also
+   4,190. The 90 asynchronous receiver updates counted 4,195 decoded
+   fields, 4,196 publications, 1,211 shed fields, 54 block drops, zero
+   resyncs and zero reported gap overruns. Maximum backlog was 64,264 µs.
+   Signal ranged from −60 to −49 on the receiver's dB scale. The counters
+   suggest decoder pressure. Separate update boundaries prevent matching
+   individual fields. A preliminary shell poll averaged 43.58/s and is
+   excluded from this run because it used a wall clock and spawned processes.
+2. **OpenDJI under contention.** After observation ended, the NEON + worker
+   daemon replayed the NTSC fixture entirely from RAM while the other
+   receiver was still running. The [trace](n3-03-trace.csv) has 1,799
+   consecutive IDs and color lock on every field. Publication averaged
+   42.077/s. Every field exceeded 16,683 µs from source edge to readiness.
+   The final lag reached 12.77 s. This measures a competing workload.
+   It cannot estimate standalone decoder speed or viewer presentation.
+3. **OpenDJI viewer.** The [optional trace](../../mods/mods/sdr-view/README.md#optional-per-field-trace)
+   captures individual repush results. It was host-tested and cross-built,
+   without installing it over the active receiver. The two measurements
+   above lack optical scanout evidence. Neither establishes locked 59.94 Hz.
+
+### Reproduce the analysis
+
+Build the [observer](../../sdr/n3_observe.c) using Android NDK arm64 clang.
+On the existing compatible receiver, run it once with stdout redirected
+to a new private device file. Retrieve it only after completion. The
+observer reads existing status files and sleeps 200 ms between samples.
+Run the following from the repository root with a local copy of that log
+and a verified IQ8×4 input. The CSV comparator emits the five numeric
+columns after the filename and digest in the archived comparison.
+
+```sh
+python3 sdr/n3_observe.py mono.log new-observation.csv
+python3 sdr/n3_replay_summary.py findings/sdr/n3-03-trace.csv
+python3 sdr/n3_lanes.py iq8x4 capture.iq
+gcc -O3 -DODJI_FM_CVBS_TEST sdr/fm_cvbs_demod.c sdr/rx_diversity.c sdr/test_fm_cvbs.c -lm -o /tmp/n3-cvbs
+/tmp/n3-cvbs --n3-iq8 < capture.iq
+/tmp/n3-cvbs --n3-quad
+```

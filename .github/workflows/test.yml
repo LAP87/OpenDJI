@@ -29,6 +29,7 @@ jobs:
           /tmp/t_cvbs --diversity
           /tmp/t_cvbs --n3-pairs
           /tmp/t_cvbs --n3-quad
+          python3 test_n3_iq8.py /tmp/t_cvbs
           /tmp/t_cvbs --n3-sync
           /tmp/t_cvbs --timing
           bash ../mods/mods/sdr-view/test_host.sh
@@ -43,6 +44,7 @@ jobs:
           python3 -m pip install numpy
           python3 sdr/test_n3_lanes.py
           python3 sdr/test_n3_replay_summary.py
+          python3 sdr/test_n3_observe.py
       - name: field tools tests
         run: |
           python3 tools/gate_stats.py --selftest
