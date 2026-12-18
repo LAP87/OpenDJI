@@ -49,6 +49,10 @@ mov_rr,"SC.mov {A:r},{D:r}",0,1,0E00,"A:(bit0,cell0,bit0),(bit1,cell0,bit1),(bit
 mov_gr,"SC.mov {A:g},{D:r}",0,1,0E08,"A:(bit0,cell0,bit0),(bit1,cell0,bit1),(bit2,cell0,bit2);D:(bit0,cell0,bit4),(bit1,cell0,bit5),(bit2,cell0,bit6)",,,{}
 mov_rg,"SC.mov {A:r},{D:g}",0,1,0E80,"A:(bit0,cell0,bit0),(bit1,cell0,bit1),(bit2,cell0,bit2);D:(bit0,cell0,bit4),(bit1,cell0,bit5),(bit2,cell0,bit6)",,,{}
 mov_gg,"SC.mov {A:g},{D:g}",0,1,0E88,"A:(bit0,cell0,bit0),(bit1,cell0,bit1),(bit2,cell0,bit2);D:(bit0,cell0,bit4),(bit1,cell0,bit5),(bit2,cell0,bit6)",,,{}
+cpm_out_r,"SC.out{dw,cpm} {S:r},({P:r})",0,2,B3B9 A000,"S:(bit0,cell1,bit0),(bit1,cell1,bit1),(bit2,cell1,bit2);P:(bit0,cell1,bit5),(bit1,cell1,bit6),(bit2,cell1,bit7)",,,{}
+cpm_out_g,"SC.out{dw,cpm} {S:g},({P:r})",0,2,B3B9 A008,"S:(bit0,cell1,bit0),(bit1,cell1,bit1),(bit2,cell1,bit2);P:(bit0,cell1,bit5),(bit1,cell1,bit6),(bit2,cell1,bit7)",,,{}
+cpm_in_r,"SC.in{dw,cpm} ({P:r}),{D:r}",0,2,B3B8 A000,"D:(bit0,cell1,bit0),(bit1,cell1,bit1),(bit2,cell1,bit2);P:(bit0,cell1,bit5),(bit1,cell1,bit6),(bit2,cell1,bit7)",,,{}
+cpm_in_g,"SC.in{dw,cpm} ({P:r}),{D:g}",0,2,B3B8 A100,"D:(bit0,cell1,bit0),(bit1,cell1,bit1),(bit2,cell1,bit2);P:(bit0,cell1,bit5),(bit1,cell1,bit6),(bit2,cell1,bit7)",,,{}
 mov_lci,"SQ.mov {A},lci0",0,2,9E80 0084,"A:(bit0,cell1,bit10),(bit1,cell1,bit11),(bit2,cell1,bit12),(bit3,cell1,bit13),(bit4,cell1,bit14)",,,{}
 mov_lci,"SQ.mov {A},lci0",1,2,DE80 0084,"A:(bit0,cell1,bit10),(bit1,cell1,bit11),(bit2,cell1,bit12),(bit3,cell1,bit13),(bit4,cell1,bit14)",,,{}
 vld,"LS0.vlddw{8dw} ({P:r}),{D:vi}",0,2,8760 4000,"P:(bit0,cell1,bit3),(bit1,cell1,bit4),(bit2,cell1,bit5);D:(bit0,cell1,bit15),(bit1,cell0,bit0),(bit2,cell0,bit1),(bit3,cell0,bit2)",,,{}

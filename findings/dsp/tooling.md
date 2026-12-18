@@ -72,6 +72,7 @@ Example listing format:
   `SQ.call{t[,dsN]} ADDR`, `SQ.brr`/`SQ.callr` (2-cell short and 4-cell signed `{..,ext}`
   PC-relative), optional leading `|| ` for the VLIW parallel bit `0x4000` on extended forms.
 - Predicated stores `LS0.st{dw} aY,(rN)[+],?PRED`; `M0.mpy[{su|us|uu}]`.
+- `SC.out{dw,cpm} r|g,(rP)` and `SC.in{dw,cpm} (rP),r|g` (generalized register-pair forms).
 - `VB.vadd16/vsub16/vadd32/vsub32/vxor/vand{8op}` and `VB.vshift{8op,ar|lg}` on any
   vi/vo registers; `VB.vlbf #imm,vps0|vmsn0|vsatmod|vrndx|vrndv`.
 
@@ -91,11 +92,12 @@ VB.vfill{8op,dw} vc,vi             VB.vmovi #imm,vc
 VA.vmpyxp{8op,conj} vi,vi,vi
 ```
 
-**Exact encodings that ran on hardware (`data/ceva-x-fixed-encodings.csv`, 85 entries):**
-core-register access (`SC.in/out{dw,cpm}`, `SC.tsts{bit}`, `SC.mov modp|modpb,rN`),
-interrupt control (`SQ.dint`, `SQ.eint`, `SQ.set #0x3F,imask`, `SQ.rst #0x0F,ipendt`),
-`SQ.ret`, `LS0.push lr`, `LS0.pop lr`, `SQ.modlci lci0<<1+1`, `SC.lbf` (vux, stride0,
-stride1), `VB.vmova` forms, `VA.vmpy` forms and `LS0.vstdw{8dw,concat}`.
+**Exact encodings that ran on hardware (`data/ceva-x-fixed-encodings.csv`, 79 entries):**
+`SC.tsts{bit}`, `SC.mov modp|modpb,rN`, interrupt control (`SQ.dint`, `SQ.eint`,
+`SQ.set #0x3F,imask`, `SQ.rst #0x0F,ipendt`), `SQ.ret`, `LS0.push lr`, `LS0.pop lr`,
+`SQ.modlci lci0<<1+1`, `SC.lbf` (vux, stride0, stride1), `VB.vmova` forms, `VA.vmpy`
+forms and `LS0.vstdw{8dw,concat}`. The core-register `SC.in/out{dw,cpm}` forms are now
+covered by the general formula forms above.
 
 **Anything else:** `.cells` / `.mem`. The disassembler decodes all of the above and prints
 `.cells XXXX` for unknown cells.
@@ -150,8 +152,9 @@ print([hex(mem[0x40 + 4 * i]) for i in range(8)], x.packets)
 
 The SDK's `tests/test_sdk.py` checks: every example assembles, disassembles back to its own
 text and reassembles to the same image; formula sweeps round-trip; the simulator runs the
-10 scalar examples it covers and gets their expected words. We ran this test suite on
-2026-12-15: `simulated 10 examples / OK`.
+10 scalar examples it covers and gets their expected words, including the post-increment
+to `SC.adds` hazard check. We ran this suite on 2026-12-15 (commit `4f6afae`) and again on
+2026-12-18 against commit `71dff17`: `simulated 10 examples / OK` both times.
 
 ## 7. Self-test coverage and gaps
 

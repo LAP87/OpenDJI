@@ -62,21 +62,28 @@ The G3 `01.00.1600` plaintext `dsp_BLLK.bin` from `EklavyaSehraway/FreeFPV`
 The 14 vector-table stubs and the reset/entry sequence are shared; the bodies diverge from
 `0x361` onward. This independently supports the SDK's claim that the same core and memory
 map are present on G3, while confirming that the two builds are distinct releases.
+The live G3 `01.00.1400` plaintext in the local archive is byte-identical to this G3
+`01.00.1600` plaintext (same SHA-256); see [`g3-verification.md`](g3-verification.md).
 
 ## 4. Live N3 image disassembly check
 
-Using the reference SDK (`cevax.disassemble` with memory-order cells, base 0):
+Using the reference SDK (`cevax.disassemble` with memory-order cells, base 0; re-run with
+SDK commit `71dff17` on 2026-12-18):
 
 | Metric | Value |
 |---|---|
 | Cells (16-bit) | 122,400 |
-| Decoded entries (`show_nops=True`) | 108,360 |
-| Recognized instructions | 44,270 |
-| Cells consumed by recognized instructions | 58,310 |
-| Unknown cells printed `.cells XXXX` | 64,090 |
+| Decoded entries (`show_nops=True`) | 108,344 |
+| Recognized instructions | 44,286 |
+| Cells consumed by recognized instructions | 58,342 |
+| Unknown cells printed `.cells XXXX` | 64,058 |
 | `nop` entries | 5,087 |
 | Raw zero cells `0x0000` (decoded as `SC.adds r0,#0,r0`) | 25,217 (23,003 decoded entries) |
-| Other recognized instruction entries | 16,180 |
+| Other recognized instruction entries | 16,196 |
+
+The first run with SDK `4f6afae` on 2026-12-15 gave 108,360 decoded, 44,270 recognized,
+58,310 consumed and 64,090 unknown cells; the small differences come from later
+disassembler/PC-relative branch fixes, not from a changed image.
 
 Most common non-zero recognized mnemonics: `SC.mov` 3,001 · `S.mov` 1,190 ·
 `SQ.brr{t,ext}` 1,118 · `LS0.st{dw}` 1,037 · `SQ.call{t,ds1}` 659 · `SQ.call{t}` 579 ·

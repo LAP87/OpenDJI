@@ -4,6 +4,13 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-18
+
+| Finding | Status | Source |
+|---|---|---|
+| G3 decompilation closure: stale `g3-matrix` JSON indexes regenerated; previously unreadable `secilc`/`logd`/`su` and all 14 ELF32 binaries across eight releases added; two residual ELF32 failures documented; published `fw-1400zv902.csv.gz` omits 20,574 generated-placeholder functions at audit time. | ⚠️ Static | [G3 decompilation gaps](firmware/zv902-decompilation-gaps.md) |
+| G3 CEVA-X DSP plaintext images decoded with E420Z SDK commit `71dff17`: G3 `1400` live is byte-identical to G3 `1600`; nine variant images decoded; SDK adds G3-silicon cold-boot, DMA-wait and vector-latency observations. | ⚠️ Static + external device notes | [G3 DSP verification](dsp/g3-verification.md) |
+
 ## 2026-12-16
 
 | Finding | Status | Source |

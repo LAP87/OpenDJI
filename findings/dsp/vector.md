@@ -128,10 +128,15 @@ First packet distance at which a dependent instruction reads the new value [devi
 | `VB.vmovi` → `VB.vshift` reading that vc | 3 | the old vc value |
 | `VB.vmova{1op} a0,vc0` → `VB.vfill` from vc0 | 2 | the old vc value |
 | `VA.vadd32` / `vsub32{8op}` → VB | 4 | the old value |
+| `VA.vmpyxp{8op,conj}` → `LS0.vstdw` | 4 | stale / wrong value |
+| `VA.vmpyxp{8op,conj}` → VB (`vadd16` / `vsub16`) | 5 | **0** / stale value |
 
 A `vi` register that is the destination of a VB instruction still in flight reads as 0.
-Keep every read of the old value strictly before the write. VA multiply latencies are not
-measured; the examples leave 2 NOPs after VA instructions.
+Keep every read of the old value strictly before the write. `VA.vmpyxp{8op,conj}`
+latencies were measured on Sparrow2 (Goggles 3) silicon in `pack` layout: `LS0.vstdw`
+works at distance 4 (3 NOPs), while `VB.vadd16`/`vsub16` requires distance 5 (4 NOPs; at
+distance 4 VB reads 0/stale). Examples using only 2 NOPs after VA rely on `line` layout's
+per-line NOP padding and will fail in `pack` layout. `VA.vmpy` latencies remain unmeasured.
 
 - A vector packet costs the same time as a scalar one.
 - Vector instructions run back to back in the pack layout and inside `SQ.bkrep` loops

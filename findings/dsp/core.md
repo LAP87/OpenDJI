@@ -59,21 +59,35 @@ Measured speeds [device]:
 | external → data memory | ~2.3 GB/s |
 | data memory → external | ~3.3 GB/s |
 
-Wait-loop pattern used by stock firmware:
+Wait-loop pattern in `pack` layout (verified on Sparrow2 / Goggles 3 silicon):
 
 ```asm
+// Wait ~12 packets after writing cpm 0x24 (DDMA) or 0x10 (PDMA) before the
+// first poll so the DMA engine has asserted busy bit 29 (0x1D).
 wait:
-SC.in{dw,cpm} (r1),g1       // r1 = 0x24
+SC.in{dw,cpm} (r1),g1       // r1 = 0x24 (or 0x10 for PDMA)
+nop                         // SC.in{dw,cpm} -> SC.tsts{bit} requires distance 7 (6 NOPs)
+nop
+nop
 nop
 nop
 nop
 SC.tsts{bit} g1,#0x1D,prs0  // prs0 := busy (bit 29)
-nop
-nop
+nop                         // distance 2 to conditional branch
 SQ.br{nt} wait,?prs0
 nop
 nop
 ```
+
+With only 3 NOPs (distance 4) after `SC.in{dw,cpm}` in `pack` layout, `SC.tsts{bit}`
+tests the stale `g1` value and exits before the DMA finishes. See
+[`pitfalls.md`](pitfalls.md) §4.
+
+On Goggles 3 (Sparrow2) cold DSP boot from `0x73340000`, a standalone loader that sets
+`modg = 0x1B`, points `sp` into local DMEM (`0x7EFFC`), initializes the vector unit
+(`vux`, `stride0/1`, `vps0/vmsn0`), and loads PMEM/DMEM sections via PDMA
+(`0x08/0x0C/0x10`) and DDMA (`0x1C/0x20/0x24`) runs cleanly without any vendor CPM
+`0x530..0x590` writes [EXTERNAL, G3 device].
 
 ### 2.3 Other core registers
 

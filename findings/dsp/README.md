@@ -4,10 +4,12 @@ The DSP inside DJI's S2 radio chip (`dsp` / `BLLK` image) is a **CEVA-X family V
 This category records its instruction set, vector units, memory/DMA/interrupts, pitfalls,
 assembler/disassembler/simulator behaviour, and the live N3 image checks.
 
-Source: `E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm` (2026-12-15, AGPL-3.0). The author states
-the core, memory map and CPM DMA interface are present on N3 and verified on G3.
+Source: `E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm` (commit `71dff17`, 2026-12-16, AGPL-3.0). The author states
+the core, memory map and CPM DMA interface are present on N3 and verified on G3, including a
+G3 cold-boot loader sequence and G3-silicon latency measurements.
 Our own verification: live N3 `01.00.0900` `dsp.img` pull and decrypted `BLLK` checksum,
-plus offline disassembly of the live N3 and G3 `dsp` images.
+plus offline disassembly of the live N3 and G3 `dsp` images (G3 `1400` live matches the
+G3 `1600` plaintext byte-for-byte; G3 variants also decode with the same ISA).
 
 Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / partial · ❌ disproven.
 
@@ -24,6 +26,7 @@ Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / p
 | [`tooling.md`](tooling.md) | Source syntax, line/pack layouts, CLI, encoder coverage, Python API, simulator semantics and coverage | ⚠️ third-party |
 | [`examples.md`](examples.md) | All 35 device-verified example programs, grouped by property, with their checks | ⚠️ device |
 | [`n3-live-verification.md`](n3-live-verification.md) | Our live N3 `dsp.img` pull, container/plaintext hashes, N3↔G3 image comparison, disassembly coverage and what was not executed | ✅ live (read-only) |
+| [`g3-verification.md`](g3-verification.md) | Offline G3 `1400`/`1600` and variant `dsp_BLLK` disassembly with SDK commit `71dff17`: hashes, coverage tables, vector-table checks, G3 silicon latency/cold-boot notes | ⚠️ static (offline) + EXTERNAL device notes |
 
 Data tables:
 
@@ -31,7 +34,7 @@ Data tables:
 |---|---|
 | [`data/ceva-x-instructions.csv`](data/ceva-x-instructions.csv) | Condensed instruction reference: syntax, cells, encoding formula, effect, evidence |
 | [`data/ceva-x-forms.csv`](data/ceva-x-forms.csv) | Every encoder form/variant with bit fields, cells, predicates and signed/same rules |
-| [`data/ceva-x-fixed-encodings.csv`](data/ceva-x-fixed-encodings.csv) | All 85 exact one-off encodings verified on device |
+| [`data/ceva-x-fixed-encodings.csv`](data/ceva-x-fixed-encodings.csv) | All 79 exact one-off encodings verified on device |
 | [`data/ceva-x-latencies.csv`](data/ceva-x-latencies.csv) | Scalar and vector producer→consumer distances and early-read values |
 | [`data/ceva-x-vps0.csv`](data/ceva-x-vps0.csv) | `vps0` → `VA.vmpyxp` right-shift table (0..16) |
 | [`data/ceva-x-core-regs.csv`](data/ceva-x-core-regs.csv) | CPM core registers, reset values, busy bits and DMA controls |
@@ -93,7 +96,7 @@ shows code/constants across the whole `0x3BC40` payload, see
 
 ## Reference tree and licence
 
-[Upstream SDK by E420Z](https://github.com/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm).
+[Upstream SDK by E420Z](https://github.com/E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm).
 The tree is **AGPL-3.0**. OpenDJI is MIT; do not copy the reference Python into this tree.
 The facts, encodings and tables in this category are documentation extracted independently;
 the reference tree remains the runnable assembler/disassembler/simulator.

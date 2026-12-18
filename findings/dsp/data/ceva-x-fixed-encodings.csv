@@ -1,8 +1,4 @@
 instruction,cells_execution_order
-"SC.out{dw,cpm} r0,(r2)",B3B9 A040
-"SC.out{dw,cpm} r1,(r2)",B3B9 A041
-"SC.out{dw,cpm} g2,(r1)",B3B9 A02A
-"SC.in{dw,cpm} (r1),g1",B3B8 A121
 "VB.vlbf #0x0F,vsatmod",BFF5 C20F
 "VB.vlbf #0x0,vrndx",BFF5 CA00
 "VB.vlbf #0x0,vrndv",BFF5 9E00
@@ -39,8 +35,6 @@ instruction,cells_execution_order
 "VB.vlbf #0x10,vps0",BFF5 C610
 SQ.dint,9C80 0000
 "SQ.rst #0x0F,ipendt",9E00 610F
-"SC.out{dw,cpm} g1,(r0)",B3B9 A009
-"SC.out{dw,cpm} g1,(r1)",B3B9 A029
 "SC.mov modp,r0",B3EC 000D
 "SC.mov modpb,r1",B3EC 0031
 "SQ.set #0x3F,imask",9E00 083F

@@ -34,7 +34,7 @@ SQ.ret / LS0.push lr / LS0.pop lr,1 each,3C1F / 5C90 / 5C10,return / push lr / p
 SQ.dint / SQ.eint,2,9C80 0000 / 9C80 0001,disable / enable interrupts,device
 "SQ.set #0x3F,imask / SQ.rst #0x0F,ipendt",2,9E00 083F / 9E00 610F,set interrupt mask bits / clear pending bits,device
 "S.mov #imm16,modg",2,8DE2 imm,modg := imm; 0x1B disables store saturation,device: 06
-"SC.out{dw,cpm} gN,(rM) / SC.in{dw,cpm} (rM),gN",2,B3B9 pay / B3B8 pay,write/read CPM core register at address rM,"device: 30,31"
+"SC.out{dw,cpm} rN|gN,(rM) / SC.in{dw,cpm} (rM),rN|gN",2,B3B9 pay / B3B8 pay,write/read CPM core register at address rM,"device: 30,31"
 "SC.mov modp,rN / SC.mov modpb,rN",2,B3EC forms,read interrupt mask/pending,device
 VB.vadd16/vsub16/vadd32/vsub32{8op},2 (3 if B>=8),"BFE4, base + (B&3)+((B>>2)&1)<<13+0x1C+A<<5+D<<9; base 4000/C000/0000/8000; B>=8 -> FFE4 + 3808",vector 16-/32-bit add/sub on both units; 32-bit wraps,device
 VB.vand/vxor{8op},2 (3 if B>=8),BFE5/8000 base; BFE6/4000 base; B>=8 -> FFE5/FFE6 + 3808,vector bitwise and/xor,device
