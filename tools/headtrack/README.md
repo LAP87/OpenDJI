@@ -70,6 +70,18 @@ adb forward tcp:39531 tcp:39531
 
 A live run through `adb forward` delivered 1,001 records in 4.997 s
 (~200.1 Hz) with unit-norm quaternions. Root is required to read the log.
+The host-side client prints decoded samples:
+
+```sh
+python3 tools/headtrack/gfly_client.py --port 39531 --seconds 5 --rate 5
+```
+
+To keep M7/ICC and the GFLY file alive beyond the ~300 s auto-disable on the
+bench, `dji_glasses` was restarted every ~40 s (9 cycles, 15:51:58–16:00:06):
+the same `GFLY031.DAT` stayed continuous for 579.48 s with 115,893 `0x4A4D`
+records (199.996 Hz), no tick gap above 5.033 ms and unit quaternions. This
+service restart is a research keepalive; UI/display impact was not visually
+assessed.
 
 ## Head-track DUSS probe module
 

@@ -11,7 +11,7 @@
 | Firmware | `ro.dji.build.version=10.00.81.84`, incremental `19109` (Android 9 userdebug/test-keys) |
 | Date | 2026-12-15 to 2026-12-18 (live bench + GitHub Issue #84 cross-report) |
 | Method | **STATIC** disassembly of AP binaries (`dji_sys`, `libapp_util.so`, `libduml_hal.so`, `libduml_osal.so`), `dji.json` routes and kernel module (`icc_chnl.ko`); **LIVE** root ADB on the bench G2, `/blackbox/system/system.log`, `/proc/driver/icc`, `GFLY*.DAT` blackbox logs and controlled DUSS framing through an experimental `dji_upgrade`-domain harness; **EXTERNAL** GitHub Issue #84 reports from other G2 owners; **HOST** parser and codec tests |
-| Evidence status | **STATIC** message/layout, lifecycle and route analysis; **HOST** tests pass; **LIVE** exact `0x15/0x08` frames delivered to `imu:2` and ACKed; **LIVE** M7 300 s disable and ICC state transitions observed; **LIVE** GFLY `0x4A4D`/`0x089C` IMU records decoded (200/50 Hz, unit quaternion) and streamed to a PC over root ADB; **LIVE** `0x15/0x02` stream capture still pending |
+| Evidence status | **STATIC** message/layout, lifecycle and route analysis; **HOST** tests pass; **LIVE** exact `0x15/0x08` frames delivered to `imu:2` and ACKed; **LIVE** M7 300 s disable and ICC state transitions observed; **LIVE** GFLY `0x4A4D`/`0x089C` IMU records decoded (200/50 Hz, unit quaternion), streamed to a PC over root ADB/TCP, and kept continuous for 579 s with periodic `dji_glasses` restarts; **LIVE** `0x15/0x02` stream capture still pending |
 
 The G2 head-tracking path is internal DUSS/ICC traffic between the MCU, `dji_sys`
 and `dji_glasses`. No stock USB/RNDIS pose stream was found in the inspected AP
@@ -277,9 +277,16 @@ yet at the time of writing.
   in 4.997 s (~200.1 Hz)** with unit-norm quaternions. Restarting
   `dji_glasses` twice while M7 was open kept ICC OPEN and `GFLY031.DAT`
   growing continuously across both restarts; the largest post-warmup
-  `0x4A4D` tick gap was 5.033 ms. Root is required to read
-  `/blackbox/gls_flyctrl/`; the M7 ~300 s auto-disable and
-  coordinate/calibration conventions remain limitations/open checks.
+  `0x4A4D` tick gap was 5.033 ms. A longer keepalive test restarted
+  `dji_glasses` every ~43 s for 9 cycles (15:51:58–16:00:06): ICC stayed
+  OPEN, `GFLY031.DAT` stayed continuous for **579.48 s** with **115,893**
+  `0x4A4D` (199.996 Hz), **28,973** `0x089C` (49.999 Hz), quaternion norm
+  `0.99999992..1.00000012`, no post-warmup tick gap above 5.033 ms,
+  `glass imu` count 0 and no `disable M7` in the log tail. This gives a
+  practical keepalive beyond the 300 s window, though restarting
+  `dji_glasses` may interrupt UI/service state (not visually assessed).
+  Root is required to read `/blackbox/gls_flyctrl/`; coordinate/calibration
+  conventions remain open checks.
 
 ## ICC and service-domain observations
 
@@ -375,10 +382,12 @@ for cleanup after the investigation.
   remains unverified. Their exact relationship to the internal
   `0x15/0x02`/gimbal path is not established.
 - **GFLY shim limitations:** reading `/blackbox/gls_flyctrl/` requires root on
-  the rooted unit; M7 auto-disables after ~300 s, closing ICC and stopping the
-  file until `dji_glasses` is restarted or a keepalive is found; quaternion
-  coordinate convention and long-term drift were not calibrated against
-  physical motion. Rootless acquisition remains open.
+  the rooted unit; M7 auto-disables after ~300 s, but periodic `dji_glasses`
+  service restarts every ~40 s kept ICC/GFLY continuous for 579 s in testing.
+  Restarting `dji_glasses` may transiently affect UI/display state (not
+  visually assessed); a lighter keepalive and rootless acquisition remain
+  open. Quaternion coordinate convention was consistent with body-to-world
+  gravity but long-term drift was not calibrated against physical motion.
 - The rooted diagnostic USB composition (`uvc,adb`) exposes no vendor bulk
   interface 4, which may explain why a PC-side bulk capture cannot be compared
   on this bench as configured; a stock/PC composition or a route switch needs
