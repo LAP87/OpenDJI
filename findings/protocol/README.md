@@ -11,6 +11,7 @@ and [message route map](g3-mb-route-map.md).
 |---|---|---|
 | [`protocol/duml-and-duss.md`](duml-and-duss.md) | DUML v1 + iAP2/CAN demux, DUSS `logiid2packid`, service & `mb_route_table` map, `duss_event_shell` (`00/89`→`00/8a`), `setup_usb.sh`, AOA `0x53` | ✅ |
 | [`protocol/duml-commands-reference.md`](duml-commands-reference.md) | 404 DUML commands extracted from DJI Fly 1.21.8 | ✅ |
+| [`protocol/g2-headtracking.md`](g2-headtracking.md) | G2 (ZV900) head-tracking DUSS messages `0x15/0x02`, `0x15/0x08`, gimbal forwarding `0x04/0x0A`, enable flow and M7 120 s timer; live capture pending | ⚠️ static |
 
 ## Field hosts
 

@@ -4,6 +4,14 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-18
+
+| Finding | Status | Source |
+|---|---|---|
+| G2 (`ZV900`, build `10.00.81.84`) head-tracking DUSS messages, payload layouts, enable flow and M7 timer were mapped statically; live `0x15/0x02` capture remains pending. | ⚠️ static; live capture pending | [G2 head tracking](protocol/g2-headtracking.md) |
+| Offline G2 head-track codec, probe module and ICC probe were added with host tests; no live DUSS capture yet. | ⚠️ host tests | [tools/headtrack](../tools/headtrack/README.md) |
+| ICC channel-0 reset/receive probe on the G2 left a process in kernel `icc_irq_send` sleep and was followed by an ADB drop; open/close probing remained clean. | ⚠️ scoped negative (live incident) | [17–18 December log](log/2026-12-17-to-18.md) |
+
 ## 2026-12-16
 
 | Finding | Status | Source |

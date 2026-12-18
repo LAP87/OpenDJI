@@ -11,7 +11,11 @@ messages. Built offline; no device needed.
 ```
 
 Set `ANDROID_NDK_CLANG=/path/to/aarch64-linux-android28-clang` or
-`ANDROID_NDK=/path/to/ndk` if the NDK is not at the default bench path.
+`ANDROID_NDK=/path/to/ndk` if the NDK is not in `ANDROID_HOME`, `ANDROID_NDK_HOME`
+or `ANDROID_NDK_ROOT` and the compiler is not on `PATH`.
+
+Protocol details and static findings are in
+[`findings/protocol/g2-headtracking.md`](../../../findings/protocol/g2-headtracking.md).
 
 ## What it hooks
 
