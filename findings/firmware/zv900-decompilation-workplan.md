@@ -9,11 +9,12 @@ Pigeon die stock and use the existing read-only puller guards.
 **Execution result:** P0–P6, P8 and P9 completed (P4 ran read-only against the connected
 G2 `e3t_zv900`); P7 (Frida) was explicitly optional and not required for static
 closure. Output: [`../reversing/index/zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz)
-— **840 programs, 749,833 functions, 527,673 named, 14 documented failures**
+— **840 programs, 749,833 functions, 527,673 named, 7 documented failures**
 (including the active 926-file live AP `/system`+`/vendor` pull + raw slot 2
 recovery to 957 files/506 ELFs, inactive slot 1 951 files/506 ELFs, both Pigeon
 builds' changed ELFs/kernel/LK/RTOS, 12 new Pigeon RTOS variants, `Image_k2.bin`
-and `ramdisk_k2_busybox`, and all 14 unique CEVA-X X-image sets decoded).
+and `ramdisk_k2_busybox`, and all 14 unique CEVA-X X-image sets decoded; the
+late residual pass recovered 7 of 14 empties).
 Bench evidence is under the bench scratch tree (`zv900/gap_run/`: `out/*_report.md`,
 `out/*.log`, `index/`, `listings/`, `scripts/`, `proj/`).
 
@@ -53,7 +54,7 @@ The workplan is complete when **all** of these are true:
       `PL*I`/`BDIF` documented.
 - [x] A merged, reproducible index exists alongside the baseline
       (`zv900-0105-plus.csv.gz`, **840 programs / 749,833 functions / 527,673 named /
-      14 documented failures**); docs/counts are corrected (`zv900-0105.csv.gz` is
+      7 documented failures**); docs/counts are corrected (`zv900-0105.csv.gz` is
       148 programs / 117,761 functions, not 147/139,550; bench build `10.00.81.84`)
       and no vendor blobs/keys enter the repo.
 - [x] P9 (2026-12-18 late): inactive slot 1 (`p13`/`p15`, build `10.00.79.45`)
@@ -451,7 +452,7 @@ Completed offline/read-only (bench reports in `zv900/gap_run/out/`):
    files (20 ELF + 11 non-ELF) recovered, 19 ELF hashes match slot 1 and
    active-only `system/xbin/su` became `v19109_su` (50 rows, 0 empty). Slot 1:
    951 files / 506 ELF; 155 new unique AP ELF hashes indexed as `v13472_*` in
-   four batches (121,767 rows; 1 residual empty in `v13472_sh:0x00111c78`).
+   four batches (121,767 rows; `v13472_sh:0x00111c78` recovered in P10).
 2. **Pigeon slot 1 build:** active vs inactive chunk comparison (`pigeon_unpack.py
    extract`): only `pigeon_wm169_unit` CP differs; `normal_LRFS` has 40 changed
    ELFs (`pigeon_13472_*`, 31,352 + 23,882 rows), kernel `normal_vmlinux` adds
@@ -467,5 +468,28 @@ Completed offline/read-only (bench reports in `zv900/gap_run/out/`):
    `p1` GPT pulled/analyzed; documented in
    [`zv900-device-images-and-partitions.md`](zv900-device-images-and-partitions.md).
 5. **Final QA:** merged index is **840 programs, 749,833 rows, 527,673 named,
-   14 documented empty hashes** (2 Pigeon rootfs, 7 active AP, 4 Pigeon RTOS
-   variant, 1 slot-1 `sh`); baseline `zv900-0105.csv.gz` remains unchanged.
+   7 documented empty hashes** after P10 (2 busybox, 1 `libsqlite`, 4 Pigeon
+   RTOS); baseline `zv900-0105.csv.gz` remains unchanged.
+
+---
+
+## P10 — Residual-function recovery and alternative decompilation (2026-12-18 late)
+
+Completed for the 14 empty-hash functions (full details:
+[`../reversing/residual-functions.md`](../reversing/residual-functions.md)):
+
+1. **Recovered 7 Ghidra hashes:** `astronotify` + `libclang_rt.ubsan` `parse_type`
+   and `parse_expression` (debug-stripped copies, byte-identical `.text`);
+   `pigeon_system__bin__simpleperf32` `DecodeIITType` (Thumb TBH 37-case
+   JumpTable override); `sh` + `v13472_sh` `expand` (mini-debug-stripped full
+   body analysis). Updated index sizes for the previously truncated rows.
+2. **Remaining 7 proven Ghidra limits with alternative analysis:** 2 byte-identical
+   busybox syscall wrappers (r2 `pdc` + disassembly); `libsqlite` `sqlite3VdbeExec`
+   (Ghidra native SIGFPE in `OpBehaviorIntSdiv`; r2 `pdc` complete 19,561-line
+   pseudo-C; symbol size 55,152 vs Ghidra body 1,244); 4 Pigeon RTOS 100-byte
+   functions (Ghidra block-collapse failure; r2 `pdc` + manual reconstruction).
+   Alternative outputs: `gap_run/out/altdecomp/`.
+3. **CEVA-X gaps:** all 14 unique X-image sets decoded/segmented; remaining
+   unknown-cell/decoder limits recorded as explicit blocked coverage in
+   [`../dsp/g2-ceva-x-images.md`](../dsp/g2-ceva-x-images.md) §9; encrypted
+   `p7`–`p12` and two TA containers remain opaque.

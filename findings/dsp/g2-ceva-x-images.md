@@ -167,5 +167,61 @@ variants (e.g. `wm162`/`wm260`/`wm2605`/`wm261`) reflect identical code-line
 statistics, not identical image hashes. These remain decoder/segmentation
 inventories, not C decompilation; no Ghidra processor exists for CEVA-X.
 
+## 9. Explicit blocked coverage — CEVA-X decoder gaps and encrypted containers (2026-12-18)
+
+No complete CEVA-X decompiler exists in this environment; the following limits
+are recorded as **blocked coverage**, not as closed decompilation:
+
+### 9.1 DSP unknown cells / decoder gaps
+
+The external SDK has 54 operand/instruction forms plus 85 exact fixed
+encodings (`data/ceva-x-forms.csv`, `data/ceva-x-fixed-encodings.csv`); every
+other cell decodes as `.cells XXXX`. Across all 14 unique Pigeon X-image sets
+(42 images, 14 × X164/X450/X451), baseline decoding leaves:
+
+| Metric | X164 (active) | X450 (active) | X451 (active) | Slot1 old `wm169_unit` X164/X450/X451 | All 14 sets (42 images) |
+|---|---:|---:|---:|---|---:|
+| Total cells | 497,904 | 413,792 | 238,672 | 492,688 / 412,128 / 238,592 | 16,316,000 |
+| Unknown `.cells` (all groups) | 248,928 | 89,865 | 46,552 | 244,840 / 89,068 / 46,445 | 5,373,194 |
+| Likely-code group unknown / group cells | 227,499 / 308,320 (73.79 %) | 78,669 / 133,520 (58.92 %) | 38,994 / 68,928 (56.57 %) | 224,660 / 304,280 (73.83 %); 77,891 / 132,128 (58.95 %); 38,897 / 68,848 (56.50 %) | 4,819,881 / 7,138,320 (67.5 %) |
+
+Per-variant totals and top unknown code words:
+`gap_run/out/ceva_variants_summary.tsv`,
+`gap_run/out/ceva/p6_unknown_summary.json`,
+`gap_run/out/ceva_variants/*/p6_unknown_summary.json` (top code word examples:
+X164 `0xCDEC` 2,704, `0x8793` 2,667, `0x9790` 2,453, `0x3BFE` 2,429,
+`0x3BFF` 2,402; X450 `0xC72A` 1,668, `0x3BFF` 1,265, `0xB3C8` 1,196;
+X451 `0x8720` 499, `0xCDEC` 485, `0xF800` 478). Prefix buckets in the active
+images include `unknown_f8xx_cells`, `unknown_after_f8xx_prefix_cells`,
+`unknown_extension_like_38xx_cells` and `unknown_branchish_9Axx_DAxx_cells`
+(e.g. X164: 3,804 / 7,306 / 12,993 / 883). These counts are an **upper bound**
+on missing instructions: they include multi-cell payload cells of unsupported
+forms, embedded data/constants in dense code spans, and fill patterns; unknown
+runs range from single cells to >100 cells (`unknown_run_length_histogram`).
+They cannot be labelled as instructions or decompiled without authoritative
+bit layouts for the missing forms. The external SDK deliberately documents
+missing vector forms and some `0x3Dxx`/`F4xx`/`FBxx`/`SQ.trap3` areas
+([`isa.md`](isa.md) §4, [`tooling.md`](tooling.md) §7); no Ghidra SLEIGH
+processor exists; TRACE32 requires a license for analysis/disassembly
+([`tooling.md`](tooling.md) §8). Closing this requires an authoritative CEVA-X
+bit-level specification or upstream SDK extension, neither available here.
+
+### 9.2 Encrypted / opaque containers
+
+| Container | Size / hash | Status |
+|---|---|---|
+| `mmcblk0boot0`, `mmcblk0boot1` | 4 MiB each | `PRAK`/`TBIE` sealed LK; no public key |
+| `p7` `scp`, `p8` `scp_2` | 16 MiB each | `PRAK`/`TBIE` sealed; no public key |
+| `p9` `tos`, `p10` `tos_2` | 16 MiB each | `PRAK`/`TBIE` sealed; no public key |
+| `p11` `normal`, `p12` `normal_2` | 32 MiB each | `PRAK`/`TBIE` sealed; no public key (AP kernel/rootfs slot images) |
+| AP `/vendor/ta/09db16c0-873b-4fed-b87ea5d2b86293a2.ta` | 203,296 B, `84d83db5…` | `PRAK`/`TBIE`/`TZTA`; none of six public keys verifies `plain_cksum` |
+| AP `/vendor/ta/e91c9402-64a0-470f-88e7bf5d3c606b6a.ta` | 263,296 B, `aaf3b6dd…` | `PRAK`/`TBIE`/`TZTA`; none of six public keys verifies `plain_cksum` |
+| Pigeon rootfs `vendor/ta/e91c9402-…ta` | 175,328 B, `9791c4af…` | **Different** Pigeon TA container; already unwrapped to `TZTA_embedded.elf` and indexed (532 functions, 0 empty) |
+
+The `.ta` payloads and sealed partitions remain opaque; their bytes are not
+recoverable with the public key tables, so they are explicit blocked
+coverage. The 7 remaining Ghidra empty-hash functions are a separate explicit
+limit documented in [`../reversing/residual-functions.md`](../reversing/residual-functions.md).
+
 Related: [`tooling.md`](tooling.md), [`n3-live-verification.md`](n3-live-verification.md),
 [`../sdr/pigeon-zv900-architecture.md`](../sdr/pigeon-zv900-architecture.md).

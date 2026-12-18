@@ -11,9 +11,11 @@ rootfs (build `10.00.79.45`), the active-slot raw-only hidden files, the second
 Pigeon build's changed rootfs ELFs/kernel/LK/RTOS, and decoded every unique
 Pigeon X-image variant. Published:
 [`zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz) —
-**840 programs, 749,833 functions, 527,673 named, 14 documented failures**
-(13 prior residual failures + the slot-1 `sh` `0x00111c78` failure; the slot-1
-`libLLVM` and Pigeon `adbd` failures were recovered by targeted retries).
+**840 programs, 749,833 functions, 527,673 named, 7 documented failures**
+(a late 2026-12-18 residual pass recovered 7 of the earlier 14 empties via
+debug-stripped/minimal reanalysis and a Thumb TBH JumpTable override; the
+remaining 7 are documented with alternative decompilation in
+[`../reversing/residual-functions.md`](../reversing/residual-functions.md)).
 
 > **Safety:** fully offline. No USB/ADB, no flash, no vendor binaries or keys in
 > the repository. Outputs live under `/tmp/opencode/zv900/ghidra_out/` on the
@@ -35,9 +37,9 @@ Pigeon X-image variant. Published:
 | Pigeon vendor RTOS variants + K2 images (2026-12-18) | 15 | 15 | 12 new unique Pigeon RTOS variants (80,356 rows), `Image_k2.bin` (12,691), `ramdisk_k2_busybox` (3,142) |
 | **Closure indexed total (2026-12-18, pre-slot1)** | **641** | **641** | **542,190 functions / 367,788 named / 13 documented failures** (+493 programs over baseline) |
 | Active raw slot 2 AP (`p14`/`p16`) recovery | 506 ELF in raw slots | +1 new program | live `/system`+`/vendor` had 926 files / 486 ELF; raw adds 31 files (20 ELF). 19 ELFs hash-match slot-1 copies; active-only `system/xbin/su` indexed as `v19109_su` (50 rows, 0 failures) |
-| Inactive slot 1 AP rootfs (`p13`/`p15`, build `10.00.79.45`) | 506 ELF | 155 new programs | 4 batches (`v13472_*`), **121,767 rows** (28,855 + 28,455 + 31,279 + 33,178), 1 residual failure (`v13472_sh:0x00111c78`); remaining 351 ELF hashes already covered by active/baseline sets |
+| Inactive slot 1 AP rootfs (`p13`/`p15`, build `10.00.79.45`) | 506 ELF | 155 new programs | 4 batches (`v13472_*`), **121,767 rows** (28,855 + 28,455 + 31,279 + 33,178); `v13472_sh:0x00111c78` was recovered by minimal full-body reanalysis (2026-12-18 late); remaining 351 ELF hashes already covered by active/baseline sets |
 | Inactive Pigeon build (`10.00.79.45`) | 40 changed rootfs ELF + 4 raw/RTOS | 43 programs | changed rootfs ELFs 40 (`pigeon_13472_*`, 31,352 + 23,882 = 55,234 rows), old `pigeon_wm169_unit` RTOS (6,659), `pigeon_13472_vmlinux.bin` (23,502), `pigeon_13472_BLLK.bin` (431); `BLFA` 0 funcs. **85,826 rows**; retries recovered `adbd` and 5 `libLLVM` empties |
-| **Final merged total (2026-12-18)** | **840** | **840** | **749,833 functions / 527,673 named / 14 documented failures** (+199 programs over pre-slot1 closure) |
+| **Final merged total (2026-12-18)** | **840** | **840** | **749,833 functions / 527,673 named / 7 documented failures** (+199 programs over pre-slot1 closure; residual pass recovered 7) |
 
 Raw load addresses: `TZOS` `0x1F600000`, `vmlinux` `0xC0008000`, `RTOS`
 `0x10020000`, `M0IM` `0x0FFFC000`, `BLLK` `0xFAB80000`, `BLFA` `0xFABAE000`.
@@ -240,9 +242,9 @@ Read-only raw partition pulls recovered both AP slots and both Pigeon builds:
 
 - **Slot 1 (`p13`/`p15`, build `10.00.79.45`, display build `13472`)**:
   506 unique AP ELFs, of which 155 new hashes were indexed as `v13472_*`
-  in four batches (121,767 rows; 1 residual empty hash `v13472_sh`
-  `0x00111c78` `expand`, deterministic `PTRSUB off of non structured pointer
-  type`). All 40 changed Pigeon rootfs ELFs were indexed as `pigeon_13472_*`
+  in four batches (121,767 rows; `v13472_sh` `0x00111c78` `expand` was
+  recovered in the late residual pass by minimal full-body analysis). All 40
+  changed Pigeon rootfs ELFs were indexed as `pigeon_13472_*`
   (31,352 rows in the 39-file batch + 23,882 for `libLLVM.so`); the older
   `pigeon_wm169_unit` RTOS added 6,659 rows; `normal_vmlinux.bin` (kernel
   `4.9.130-rt125-g7603def9`) added 23,502 rows; `bootarea_BLLK` added 431;
@@ -256,8 +258,9 @@ Read-only raw partition pulls recovered both AP slots and both Pigeon builds:
   `servicemanager`, `tombstoned`, `su` and SELinux policy files; raw extraction
   shows 19 of the 20 ELFs are byte-identical to slot-1 files already indexed
   and only active `system/xbin/su` (`v19109_su`) is new (50 rows, 0 empty).
-- **Merged index QA:** 840 programs, 749,833 rows, 527,673 named, 14 empty
-  hashes (2 Pigeon rootfs, 7 active AP, 4 Pigeon RTOS variant, 1 slot-1 `sh`).
+- **Merged index QA:** 840 programs, 749,833 rows, 527,673 named, **7 empty
+  hashes** after the residual pass (2 busybox, 1 `libsqlite`, 4 Pigeon RTOS
+  functions; see [`../reversing/residual-functions.md`](../reversing/residual-functions.md)).
   Bench evidence: `gap_run/out/` reports/logs and `gap_run/in/slot{1,2}_raw_inventory.tsv`;
   device/OTA state is in
   [`zv900-device-images-and-partitions.md`](zv900-device-images-and-partitions.md).
