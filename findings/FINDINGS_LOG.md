@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-18
+
+| Finding | Status | Source |
+|---|---|---|
+| The N3 `0900` boot hook and flat Enforcing layout were verified live: the stock `upgrade_test` saved command ran at ~9 s in `u:r:start_dji_system:s0`, `ctl.loadrc /vendor/raven_boot.rc` was parsed by init, and a `dji.*` property trigger started an init service running stock `dji_glasses` with `LD_PRELOAD` in `dji_services`. `sys_perf`-only cold boot differed between test runs; the `upgrade_test` trigger re-armed the hooks after boot. The `/dev/mem` and write-primitive matrix across N3/G3/O4/G2 was consolidated on 2026-12-17. | ✅ LIVE (N3 `0900`/`29024`) + ⚠️ synthesis | [devmem and writes](root-and-security/devmem-and-writes.md), [17–18 December log](log/2026-12-17-to-18.md) |
+
 ## 2026-12-16
 
 | Finding | Status | Source |
