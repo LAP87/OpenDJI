@@ -1,14 +1,19 @@
 # ZV900 Ghidra Pass — Coverage & Key Functions
 
-**Status:** baseline pass completed 2026-12-13; gap-closure pass 2026-12-17; vendor-variant and K2 pass 2026-12-18 (`STATIC` offline analysis).
+**Status:** baseline pass completed 2026-12-13; gap-closure pass 2026-12-17; vendor-variant, K2, inactive-slot build `10.00.79.45` and active-raw recovery pass 2026-12-18 (`STATIC` offline analysis).
 The baseline pass indexed 148 programs (9 host E3T, 132 unique Pigeon rootfs ELFs,
 7 G2 AP display ELFs) with Ghidra 12.2 (Java 21); the 6 raw ARM images were
 summary/selected-C only and the 3 CEVA-X DSP images had no Ghidra processor.
 The 2026-12-17 closure pass added the missing AP/display/priority/TA ELFs, full
 raw-image indexes, retried failed functions and decoded the DSPs with the
-external CEVA-X SDK. Published:
+external CEVA-X SDK. The 2026-12-18 late pass added the inactive slot 1 AP
+rootfs (build `10.00.79.45`), the active-slot raw-only hidden files, the second
+Pigeon build's changed rootfs ELFs/kernel/LK/RTOS, and decoded every unique
+Pigeon X-image variant. Published:
 [`zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz) —
-**641 programs, 542,190 functions, 367,788 named, 13 documented failures**.
+**840 programs, 749,833 functions, 527,673 named, 14 documented failures**
+(13 prior residual failures + the slot-1 `sh` `0x00111c78` failure; the slot-1
+`libLLVM` and Pigeon `adbd` failures were recovered by targeted retries).
 
 > **Safety:** fully offline. No USB/ADB, no flash, no vendor binaries or keys in
 > the repository. Outputs live under `/tmp/opencode/zv900/ghidra_out/` on the
@@ -28,7 +33,11 @@ external CEVA-X SDK. Published:
 | **Baseline indexed total (2026-12-13)** | **148** | **148** | **117,761 functions / 87,899 named / 16 failed** |
 | Full G2 AP `/system`+`/vendor` ELF set (closure) | 486 | 486 unique hashes covered | 91 were already in the earlier gap closure; **395 new ELFs** indexed in 4 batches (234,403 rows) |
 | Pigeon vendor RTOS variants + K2 images (2026-12-18) | 15 | 15 | 12 new unique Pigeon RTOS variants (80,356 rows), `Image_k2.bin` (12,691), `ramdisk_k2_busybox` (3,142) |
-| **Closure indexed total (2026-12-18)** | **641** | **641** | **542,190 functions / 367,788 named / 13 documented failures** (+493 programs over baseline) |
+| **Closure indexed total (2026-12-18, pre-slot1)** | **641** | **641** | **542,190 functions / 367,788 named / 13 documented failures** (+493 programs over baseline) |
+| Active raw slot 2 AP (`p14`/`p16`) recovery | 506 ELF in raw slots | +1 new program | live `/system`+`/vendor` had 926 files / 486 ELF; raw adds 31 files (20 ELF). 19 ELFs hash-match slot-1 copies; active-only `system/xbin/su` indexed as `v19109_su` (50 rows, 0 failures) |
+| Inactive slot 1 AP rootfs (`p13`/`p15`, build `10.00.79.45`) | 506 ELF | 155 new programs | 4 batches (`v13472_*`), **121,767 rows** (28,855 + 28,455 + 31,279 + 33,178), 1 residual failure (`v13472_sh:0x00111c78`); remaining 351 ELF hashes already covered by active/baseline sets |
+| Inactive Pigeon build (`10.00.79.45`) | 40 changed rootfs ELF + 4 raw/RTOS | 43 programs | changed rootfs ELFs 40 (`pigeon_13472_*`, 31,352 + 23,882 = 55,234 rows), old `pigeon_wm169_unit` RTOS (6,659), `pigeon_13472_vmlinux.bin` (23,502), `pigeon_13472_BLLK.bin` (431); `BLFA` 0 funcs. **85,826 rows**; retries recovered `adbd` and 5 `libLLVM` empties |
+| **Final merged total (2026-12-18)** | **840** | **840** | **749,833 functions / 527,673 named / 14 documented failures** (+199 programs over pre-slot1 closure) |
 
 Raw load addresses: `TZOS` `0x1F600000`, `vmlinux` `0xC0008000`, `RTOS`
 `0x10020000`, `M0IM` `0x0FFFC000`, `BLLK` `0xFAB80000`, `BLFA` `0xFABAE000`.
@@ -58,6 +67,11 @@ Ghidra reports the function addresses already rebased to those values.
 | `normal_TZOS.bin` | ARM:LE:32:v7 | 1,174 |
 | `bootarea_BLLK.bin` | ARM:LE:32:v7 | 431 |
 | `cp_M0IM.bin` | ARM:LE:32:v7 | 15 |
+| `pigeon_13472_vmlinux.bin` | ARM:LE:32:v7 | 23,502 |
+| `pigeon_13472_system__lib__libLLVM.so` | ARM:LE:32:v8 | 23,882 |
+| `v13472_libew_gls.so` | AARCH64 | 28,855 |
+| `v13472_libFlightRecordEngine.so` | AARCH64 | 9,624 |
+| `v19109_su` | AARCH64 | 50 |
 
 ---
 
@@ -217,4 +231,34 @@ The closure pass is recorded in
 - **TRACE32 closed as no-go:** requires a license for disassembly/analysis; the
   free software only permits browsing. The external E420Z CEVA-X SDK remains
   the working decoder (`../dsp/tooling.md` §8).
+
+---
+
+## 7. Inactive slot 1 build `10.00.79.45` and active raw recovery (2026-12-18 late)
+
+Read-only raw partition pulls recovered both AP slots and both Pigeon builds:
+
+- **Slot 1 (`p13`/`p15`, build `10.00.79.45`, display build `13472`)**:
+  506 unique AP ELFs, of which 155 new hashes were indexed as `v13472_*`
+  in four batches (121,767 rows; 1 residual empty hash `v13472_sh`
+  `0x00111c78` `expand`, deterministic `PTRSUB off of non structured pointer
+  type`). All 40 changed Pigeon rootfs ELFs were indexed as `pigeon_13472_*`
+  (31,352 rows in the 39-file batch + 23,882 for `libLLVM.so`); the older
+  `pigeon_wm169_unit` RTOS added 6,659 rows; `normal_vmlinux.bin` (kernel
+  `4.9.130-rt125-g7603def9`) added 23,502 rows; `bootarea_BLLK` added 431;
+  `bootarea_BLFA` is 128 B data (0 functions). RetrySingle recovered the
+  deterministic empties in slot-1 Pigeon `adbd` (`0x0004c830`, 752 s) and
+  `libLLVM` (the same five addresses as the active build; see bench
+  `gap_run/out/slot1_pigeon_*_retry.log`).
+- **Active raw slot 2 (`p14`/`p16`, build `10.00.81.84`, display build `19109`)**:
+  957 regular files / 506 unique ELFs vs 926 / 486 from the live shell. The 31
+  hidden files (20 ELF + 11 non-ELF) include `adbd`, `logd`, `vold`, `netd`,
+  `servicemanager`, `tombstoned`, `su` and SELinux policy files; raw extraction
+  shows 19 of the 20 ELFs are byte-identical to slot-1 files already indexed
+  and only active `system/xbin/su` (`v19109_su`) is new (50 rows, 0 empty).
+- **Merged index QA:** 840 programs, 749,833 rows, 527,673 named, 14 empty
+  hashes (2 Pigeon rootfs, 7 active AP, 4 Pigeon RTOS variant, 1 slot-1 `sh`).
+  Bench evidence: `gap_run/out/` reports/logs and `gap_run/in/slot{1,2}_raw_inventory.tsv`;
+  device/OTA state is in
+  [`zv900-device-images-and-partitions.md`](zv900-device-images-and-partitions.md).
 

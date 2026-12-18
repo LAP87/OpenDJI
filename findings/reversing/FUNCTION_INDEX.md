@@ -23,35 +23,48 @@ Searchable index of the AArch64 user-space binaries in the ZV300 (Goggles N3), Z
 | `fw-1400zv902` | Goggles 3 (ZV902) 01.00.1400 | 845 | 529,974 | 509,400 | [`fw-1400zv902.csv.gz`](index/fw-1400zv902.csv.gz) |
 | `zv300-0900` | Goggles N3 (ZV300) 01.00.0900 | 587 | 381,547 | 367,738 | [`zv300-0900.csv.gz`](index/zv300-0900.csv.gz) |
 | `zv900-0105` | Goggles 2 (ZV900) live unit build 10.00.81.84 (baseline) | 148 | 117,761 | 87,899 | [`zv900-0105.csv.gz`](index/zv900-0105.csv.gz) |
-| `zv900-0105-plus` | Goggles 2 (ZV900) live unit build 10.00.81.84 + closure/full-AP/variants | 641 | 542,190 | 367,788 | [`zv900-0105-plus.csv.gz`](index/zv900-0105-plus.csv.gz) |
+| `zv900-0105-plus` | Goggles 2 (ZV900) active build 10.00.81.84 + inactive slot build 10.00.79.45 + closure/full-AP/variants | 840 | 749,833 | 527,673 | [`zv900-0105-plus.csv.gz`](index/zv900-0105-plus.csv.gz) |
 
 The index covers **4,231,053 function rows** in **6,331 binaries** across the two ZV900 index files.
 Across the N3 and G3 releases, **80,381** functions have matching normalized bodies.
 
-The ZV900 binaries come from one device build (`10.00.81.84`). The public packages
-examined were sealed with `UFIE`; with only one ZV900 build indexed, comparisons
-across G2 releases remain open. The same normalization supports comparison with
-shared N3 and G3 libraries such as `libc`, `libduml_*` and `libcrypto`.
+The ZV900 binaries come from the **two builds present on the bench unit's slots**:
+active slot 2 build `10.00.81.84` and inactive slot 1 build `10.00.79.45`
+(matching the public `01.10.0000` module version). The 11 public packages
+examined are sealed with `UFIE`; other public releases remain unindexed, while
+the unit's own unlisted `01.12.0000` package (build `10.00.81.84`) is retained
+on `/blackbox/upgrade/part_b` and was covered via the live/raw active slot. The
+same normalization supports comparison with shared N3 and G3 libraries such as
+`libc`, `libduml_*` and `libcrypto`.
 
 `zv900-0105-plus.csv.gz` adds the 12 previously missing AP ELFs, 11 display/OMX/mdc
 libraries, 55 priority AP ELFs (7 services + 48 kernel modules), the Pigeon TA ELF,
-the 6 raw ARM images (5 with functions; `BLFA` has 0) and the full AP `/system` +
-`/vendor` rootfs (926 files; 486 unique ELFs = 91 already covered + 395 newly
-indexed in four batches, 234,403 new rows). It also includes the 12 new Pigeon RTOS variant images (80,356 rows), the K2
-kernel `Image_k2.bin` (12,691 rows) and `ramdisk_k2_busybox` (3,142 rows). It has
-**13 documented empty hashes**
-(2 Pigeon, 7 AP and 4 Pigeon RTOS-variant failures; see
+the 6 active raw ARM images (5 with functions; `BLFA` has 0), the full active AP
+`/system` + `/vendor` rootfs (926 live files + raw slot 2 recovery to 957 files /
+506 ELF: 486 live ELFs + 19 hidden ELFs already matching slot-1 hashes + 1
+active-only `v19109_su`), the inactive slot-1 AP rootfs (951 files / 506 ELF;
+155 new `v13472_*` ELFs in four batches = 121,767 rows), the second Pigeon build
+(40 changed rootfs ELFs = 55,234 rows, `pigeon_13472_vmlinux.bin` 23,502,
+`pigeon_13472_BLLK.bin` 431, old `pigeon_wm169_unit` RTOS 6,659), the 12 new
+active Pigeon RTOS variant images (80,356 rows), the K2 kernel `Image_k2.bin`
+(12,691 rows) and `ramdisk_k2_busybox` (3,142 rows). It has **14 documented empty
+hashes** (2 Pigeon rootfs, 7 active AP, 4 Pigeon RTOS-variant and 1 slot-1 `sh`
+failure; slot-1 Pigeon `adbd`/`libLLVM` empties were recovered by retries; see
 [`../firmware/zv900-decompilation-gaps.md`](../firmware/zv900-decompilation-gaps.md)):
 `pigeon_system__bin__simpleperf32` `0x001afdb4` `DecodeIITType`;
 `pigeon_system__xbin__busybox` `0x001228d0` `FUN_001228d0`; `busybox` `0x001292ec`;
 `libsqlite.so` `0x0003fccc` `sqlite3VdbeExec`; `astronotify` `0x0010d838`/`0x0011d2f8`;
 `libclang_rt.ubsan_standalone-aarch64-android.so` `0x0012d458`/`0x0013cf18`; `sh` `0x00111c78`;
+`v13472_sh` `0x00111c78` `expand`;
 `pigeon_rtos_pigeon_wa140.bin` `0x100af840`; `pigeon_rtos_pigeon_wa233.bin` `0x100af274`;
 `pigeon_rtos_pigeon_wa520.bin` `0x100afaec`; `pigeon_rtos_pigeon_za530.bin` `0x100afaec`.
-The eight AP block partitions (`boot0/1`, `scp` ×2, `tos` ×2, `normal` ×2) were
+The 8 encrypted AP partitions (`boot0/1`, `scp` ×2, `tos` ×2, `normal` ×2) were
 pulled read-only but are `PRAK`/`TBIE`-sealed with no public key. The CEVA-X DSP
-images `X164`/`X450`/`X451` are not in the Ghidra index; see
-[`../dsp/g2-ceva-x-images.md`](../dsp/g2-ceva-x-images.md).
+images `X164`/`X450`/`X451` (all 14 unique Pigeon variant sets) are not in the
+Ghidra index; they have decoder/segmentation/CF inventories in
+[`../dsp/g2-ceva-x-images.md`](../dsp/g2-ceva-x-images.md). Device slot/OTA
+evidence is in
+[`../firmware/zv900-device-images-and-partitions.md`](../firmware/zv900-device-images-and-partitions.md).
 
 ## Binaries covered
 

@@ -106,5 +106,66 @@ All under `$GAP=<bench-scratch>/zv900/gap_run`:
 - Stats/segmentation/CFG: `out/ceva/p6_{stats,segments_mask,cf,functions,call_edges,callgraph,unknown_cells,unknown_words_top_code}.*`
 - Script/log: `scripts/ceva/p6_analyze.py`, `logs/p6_analyze.log`
 
+## 7. Inactive-slot `pigeon_wm169_unit` variant (2026-12-18)
+
+The inactive slot (`10.00.79.45`) carries a distinct older `pigeon_wm169_unit`
+CP image; its three CEVA-X chunks differ from the active-slot images (see
+[`../firmware/zv900-pigeon-variants.md`](../firmware/zv900-pigeon-variants.md)).
+The same external SDK and `p6_analyze.py` pipeline (copy
+`gap_run/scripts/ceva/p7_slot1_wm169_unit_analyze.py`) was run on the three
+inactive-slot chunks (`base=0`):
+
+| Image | Core | Size (B) | Cells | Unknown `.cells` | `nop` | Line classes `code`/`code_unknown`/`data`/`padding_zero` | CF / calls / branches |
+|---|---|---:|---:|---:|---:|---|---|
+| `cp_X164.bin` (slot1) | X1643 | 985,376 | 492,688 | 244,840 | 18,721 | 29,189 / 8,846 / 2,901 / 18,398 | 11,712 / 3,448 / 6,899 |
+| `cp_X450.bin` (slot1) | XC4500_0 | 824,256 | 412,128 | 89,068 | 14,949 | 14,420 / 2,096 / 1,395 / 33,202 | 5,346 / 2,280 / 2,694 |
+| `cp_X451.bin` (slot1) | XC4500_1 | 477,184 | 238,592 | 46,445 | 4,524 | 7,542 / 1,064 / 1,479 / 19,374 | 3,533 / 1,449 / 1,771 |
+
+Class-cell counts give recognized/unknown cells inside `code + code_unknown`
+lines of 234,613/69,667 (X164), 115,968/16,160 (X450) and 60,677/8,171 (X451).
+`X450` vs `X451` again share the `{1,0x1000}` header and a 40-byte prefix
+(first diff `0x28`), with 474 identical non-zero 16-byte lines at the same
+offsets; this is the same two-instance relationship as the active variant.
+Full listings and CSV/JSON maps:
+`gap_run/listings/ceva_slot1_wm169_unit/p6_{X164,X450,X451}_base0_full.lst` and
+`gap_run/out/ceva_slot1_wm169_unit/` (23.4 + 20.3 + 11.8 MiB listings). No
+Ghidra processor exists for these chunks; this remains a disassembly/CFG
+inventory, not C decompilation.
+
+## 8. All 14 unique Pigeon X-image sets decoded (2026-12-18)
+
+The 14 unique X164/X450/X451 sets across the active AP vendor tree (13 unique
+`cp.img` variants; `pigeon_wm169` is `pigeon`) plus the inactive-slot older
+`pigeon_wm169_unit` set were all run through the same external-SDK decoder,
+segmentation and CF/candidate pipeline. Entries / unknown `.cells` per image:
+
+| Variant set | X164 | X450 | X451 |
+|---|---:|---:|---:|
+| active `pigeon` (= `pigeon_wm169`) | 475,442 / 248,928 | 393,725 / 89,865 | 226,008 / 46,552 |
+| slot1 `pigeon_wm169_unit` (old) | 470,598 / 244,840 | 392,373 / 89,068 | 225,908 / 46,445 |
+| `pigeon_universal` | 468,542 / 244,580 | 392,388 / 89,071 | 225,897 / 46,409 |
+| `pigeon_wa140` | 481,650 / 253,981 | 443,915 / 90,772 | 228,193 / 47,127 |
+| `pigeon_wa233` | 480,148 / 253,577 | 443,915 / 90,772 | 228,193 / 47,127 |
+| `pigeon_wa520` | 480,891 / 252,714 | 443,925 / 90,770 | 228,196 / 47,148 |
+| `pigeon_wm150_unit` | 471,187 / 246,331 | 394,266 / 89,133 | 227,075 / 46,403 |
+| `pigeon_wm162` | 463,940 / 241,259 | 393,521 / 89,787 | 225,844 / 46,371 |
+| active `pigeon_wm169_unit` | 475,854 / 249,036 | 437,597 / 90,200 | 226,083 / 46,611 |
+| `pigeon_wm170` | 475,442 / 248,928 | 393,725 / 89,865 | 226,008 / 46,552 |
+| `pigeon_wm260` | 463,940 / 241,259 | 393,521 / 89,787 | 225,844 / 46,371 |
+| `pigeon_wm2605` | 463,940 / 241,259 | 393,521 / 89,787 | 225,844 / 46,371 |
+| `pigeon_wm261` | 463,940 / 241,259 | 393,521 / 89,787 | 225,844 / 46,371 |
+| `pigeon_za530` | 481,082 / 252,805 | 443,925 / 90,769 | 228,196 / 47,147 |
+
+Outputs: `gap_run/out/ceva_variants/<variant>/` (stats, segments, CF, function
+candidates, call edges/graphs and compare JSON), full listings under
+`gap_run/listings/ceva_variants/<variant>/` (`p6_X*_base0_full.lst`), aggregate
+summary `gap_run/out/ceva_variants_summary.{tsv,json}`, runner
+`gap_run/scripts/ceva/p8_all_variants_analyze.py`. The active `pigeon` set is
+`out/ceva/` and the slot1 old `wm169_unit` set is
+`out/ceva_slot1_wm169_unit/` (section 7). Identical decoder counts for several
+variants (e.g. `wm162`/`wm260`/`wm2605`/`wm261`) reflect identical code-line
+statistics, not identical image hashes. These remain decoder/segmentation
+inventories, not C decompilation; no Ghidra processor exists for CEVA-X.
+
 Related: [`tooling.md`](tooling.md), [`n3-live-verification.md`](n3-live-verification.md),
 [`../sdr/pigeon-zv900-architecture.md`](../sdr/pigeon-zv900-architecture.md).

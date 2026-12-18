@@ -1,17 +1,19 @@
 # Goggles 2 (ZV900) — workplan to close all decompilation gaps
 
-**Status:** completed 2026-12-17; extended 2026-12-18 for vendor Pigeon variants and K2 images (`STATIC`; P7 Frida not required)
+**Status:** completed 2026-12-17; extended 2026-12-18 for vendor Pigeon variants/K2, inactive slot-1 build `10.00.79.45`, raw active slot and all Pigeon DSP variants (`STATIC`; P7 Frida not required)
 **Companion gap inventory:** [`zv900-decompilation-gaps.md`](zv900-decompilation-gaps.md)
 **Rule:** everything below is offline unless a task explicitly says *device-gated*.
 For device-gated tasks: no flash/OTP/efuse/RPMB writes, no TX/PA/TXDFE, keep the
 Pigeon die stock and use the existing read-only puller guards.
 
-**Execution result:** P0–P6 and P8 completed (P4 ran read-only against the connected
+**Execution result:** P0–P6, P8 and P9 completed (P4 ran read-only against the connected
 G2 `e3t_zv900`); P7 (Frida) was explicitly optional and not required for static
 closure. Output: [`../reversing/index/zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz)
-— **641 programs, 542,190 functions, 367,788 named, 13 documented failures**
-(including the full 926-file AP `/system`+`/vendor` pull: 486 unique ELFs indexed,
-12 new Pigeon RTOS variants, `Image_k2.bin` and `ramdisk_k2_busybox`).
+— **840 programs, 749,833 functions, 527,673 named, 14 documented failures**
+(including the active 926-file live AP `/system`+`/vendor` pull + raw slot 2
+recovery to 957 files/506 ELFs, inactive slot 1 951 files/506 ELFs, both Pigeon
+builds' changed ELFs/kernel/LK/RTOS, 12 new Pigeon RTOS variants, `Image_k2.bin`
+and `ramdisk_k2_busybox`, and all 14 unique CEVA-X X-image sets decoded).
 Bench evidence is under the bench scratch tree (`zv900/gap_run/`: `out/*_report.md`,
 `out/*.log`, `index/`, `listings/`, `scripts/`, `proj/`).
 
@@ -50,10 +52,16 @@ The workplan is complete when **all** of these are true:
       classified, `sepolicy`, scripts, `LDTB`, `SHRI`/`PHYS`/`RFNV`, bootarea
       `PL*I`/`BDIF` documented.
 - [x] A merged, reproducible index exists alongside the baseline
-      (`zv900-0105-plus.csv.gz`, **641 programs / 542,190 functions / 367,788 named /
-      13 documented failures**); docs/counts are corrected (`zv900-0105.csv.gz` is
+      (`zv900-0105-plus.csv.gz`, **840 programs / 749,833 functions / 527,673 named /
+      14 documented failures**); docs/counts are corrected (`zv900-0105.csv.gz` is
       148 programs / 117,761 functions, not 147/139,550; bench build `10.00.81.84`)
       and no vendor blobs/keys enter the repo.
+- [x] P9 (2026-12-18 late): inactive slot 1 (`p13`/`p15`, build `10.00.79.45`)
+      pulled/extracted (951 files / 506 ELF; 155 new ELFs indexed in 4 batches,
+      plus 40 changed Pigeon rootfs ELFs, Pigeon vmlinux/BLLK/old `wm169_unit`
+      RTOS); active raw slot 2 (`p14`/`p16`) recovered 31 live-hidden files
+      (20 ELF, 19 covered by slot-1 hashes, active-only `v19109_su` indexed);
+      all 14 unique Pigeon X-image sets decoded with the external SDK.
 - [x] Frida conditional: **not required** for static closure and not executed;
       no G2 Frida scripts/traces were added (dynamic coverage remains via existing
       LD_PRELOAD mods/raw hooks only).
@@ -429,3 +437,35 @@ closure (do not pretend it is covered).
    back into P1 pipeline).
 3. **Only if required:** P7.
 4. Always finish with P8.
+
+---
+
+## P9 — Inactive slot 1, raw active slot and second Pigeon build (2026-12-18 late)
+
+Completed offline/read-only (bench reports in `zv900/gap_run/out/`):
+
+1. **Raw AP slot pulls:** active slot 2 `p14`/`p16` and inactive slot 1
+   `p13`/`p15` were pulled with `adb exec-out dd` (read-only), extracted with
+   `debugfs`, and hash-inventoried (`gap_run/in/slot{1,2}_raw_inventory.tsv`).
+   Active raw: 957 files / 506 ELF (vs live 926 / 486); 31 live-shell-hidden
+   files (20 ELF + 11 non-ELF) recovered, 19 ELF hashes match slot 1 and
+   active-only `system/xbin/su` became `v19109_su` (50 rows, 0 empty). Slot 1:
+   951 files / 506 ELF; 155 new unique AP ELF hashes indexed as `v13472_*` in
+   four batches (121,767 rows; 1 residual empty in `v13472_sh:0x00111c78`).
+2. **Pigeon slot 1 build:** active vs inactive chunk comparison (`pigeon_unpack.py
+   extract`): only `pigeon_wm169_unit` CP differs; `normal_LRFS` has 40 changed
+   ELFs (`pigeon_13472_*`, 31,352 + 23,882 rows), kernel `normal_vmlinux` adds
+   23,502, `bootarea_BLLK` 431, `bootarea_BLFA` 0, old `wm169_unit` RTOS 6,659.
+   Targeted retries recovered `adbd:0x0004c830` (752 s) and five `libLLVM`
+   empties; both Pigeon builds' 132 rootfs ELFs are covered.
+3. **Pigeon DSP variants:** all 14 unique X164/X450/X451 image sets (13 active
+   variants plus inactive old `wm169_unit`) decoded/segmented/CF-mapped with the
+   external E420Z SDK; aggregate `gap_run/out/ceva_variants_summary.tsv`.
+4. **Device partition/OTA evidence:** `env`, `panic` (kpanic ELF core),
+   `factory`, `cali`, `cache` recovery logs, `upgrade` files (`zv900.cfg.sig`,
+   `2803` CPLD, `2805` 10.00.81.84 package), `blackbox` kpanic artifacts and
+   `p1` GPT pulled/analyzed; documented in
+   [`zv900-device-images-and-partitions.md`](zv900-device-images-and-partitions.md).
+5. **Final QA:** merged index is **840 programs, 749,833 rows, 527,673 named,
+   14 documented empty hashes** (2 Pigeon rootfs, 7 active AP, 4 Pigeon RTOS
+   variant, 1 slot-1 `sh`); baseline `zv900-0105.csv.gz` remains unchanged.

@@ -1,6 +1,6 @@
 # Goggles 2 (ZV900) — decompilation coverage audit and gap list
 
-**Date:** 2026-12-17 · **Evidence:** STATIC/offline initial audit of the published function index, the
+**Date:** 2026-12-17 (audit) · **Updated:** 2026-12-18 (slot 1, raw active slot and second Pigeon build) · **Evidence:** STATIC/offline initial audit of the published function index, the
 Ghidra bench inputs/outputs/logs, the pulled G2 AP sets, and the decrypted Pigeon
 images; closure addendum added read-only G2 AP pulls (no writes to the unit).
 
@@ -11,22 +11,36 @@ Analysed/imported-only, summary-only and selected-function C dumps are **not**
 counted as full decompilation. The index stores hashes, not full C bodies; the
 `.decomp.c` files are capped at 60 selected functions per program.
 
-> **Closure addendum (2026-12-17):** the gaps below were worked through by
+> **Closure addendum (2026-12-17, updated 2026-12-18):** the gaps below were worked through by
 > [`zv900-decompilation-workplan.md`](zv900-decompilation-workplan.md). The merged
 > result is [`findings/reversing/index/zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz):
-> **641 programs, 542,190 function rows, 367,788 named, 13 documented empty hashes**
-> (2 Pigeon + 7 AP + 4 Pigeon RTOS-variant residual failures; see the closure notes and
+> **840 programs, 749,833 function rows, 527,673 named, 14 documented empty hashes**
+> (2 Pigeon rootfs + 7 active AP + 4 Pigeon RTOS-variant + 1 slot-1 `sh`
+> residual failure; the slot-1 Pigeon `adbd`/`libLLVM` empties were recovered by
+> targeted retries; see the closure notes and
 > [`zv900-pigeon-variants.md`](zv900-pigeon-variants.md)).
-> All **926 `/system`+`/vendor` files** were pulled (486 unique ELF files: 91
-> already covered + 395 new indexed); the 27 originally pulled AP ELFs, 11 display/
-> OMX/mdc ELFs, 55 priority AP ELFs (7 services + 48 modules), 1 TA ELF and 6 raw
-> ARM images (5 with functions; BLFA 0) are covered. The 8 AP partitions
-> (`boot0/1`, `scp`, `tos`, `normal` slots) were pulled read-only and are
-> `PRAK`/`TBIE` sealed (no public key); `X164`/`X450`/`X451` are decoded/segmented
-> with the external CEVA-X SDK in
-> [`../dsp/g2-ceva-x-images.md`](../dsp/g2-ceva-x-images.md). **TRACE32 is a no-go**
-> (license required for disassembly). The detailed audit below is retained as the
-> historical starting snapshot.
+> Both AP slots were pulled as raw ext4 images and extracted: active slot 2
+> (`p14`/`p16`, build `10.00.81.84`) has **957 files / 506 ELF** (the live
+> `/system`+`/vendor` shell pull saw 926/486; 31 hidden files = 20 ELF + 11
+> non-ELF), and inactive slot 1 (`p13`/`p15`, build `10.00.79.45`) has **951
+> files / 506 ELF**. The 19 hidden active ELFs that match slot-1 hashes are
+> covered via the slot-1 batches; active-only `v19109_su` (50 rows), all 155
+> new slot-1 AP ELFs (121,767 rows; 1 residual `sh` failure), and all 40 changed
+> slot-1 Pigeon rootfs ELFs (55,234 rows) plus Pigeon `normal_vmlinux` (23,502),
+> `BLLK` (431), old `wm169_unit` RTOS (6,659) are indexed. The 27 originally
+> pulled AP ELFs, 11 display/OMX/mdc ELFs, 55 priority AP ELFs, 1 TA ELF and 6
+> active raw ARM images (5 with functions; BLFA 0) remain covered.
+> The 8 encrypted AP partitions (`boot0/1`, `scp`, `tos`, `normal` slots) stay
+> `PRAK`/`TBIE` sealed (no public key); `X164`/`X450`/`X451` (all 14 unique
+> Pigeon X-image sets, including the inactive-slot old `wm169_unit`) are
+> decoded/segmented with the external CEVA-X SDK in
+> [`../dsp/g2-ceva-x-images.md`](../dsp/g2-ceva-x-images.md). Device partition,
+> env/panic, recovery-log and local `01.12.0000` package evidence is in
+> [`zv900-device-images-and-partitions.md`](zv900-device-images-and-partitions.md).
+> All non-ELF firmware/rootfs data files are hash-recorded; they are not code
+> decompilation targets. **TRACE32 is a no-go** (license required for
+> disassembly). The detailed audit below is retained as the historical starting
+> snapshot.
 
 ---
 
@@ -149,10 +163,13 @@ they are not decompiled and cannot even be enumerated from the packages.
 The 11 public ZV900 packages `01.01.0000`–`01.13.0000` all carry the AP module
 as `IM*H v2 auth=PRAK enc=UFIE`; none of the six public UFIE keys decrypts it
 and a catalog-wide scan found zero plaintext ELF headers. Therefore the index
-covers **one live-unit tree only** (the bench unit reports build
-`10.00.81.84`; `zv900-ghidra-pass.md` still labels the index scope
-`V01.05 / 10.00.70.96`, which is stale/inconsistent). No other release's AP
-code is decompiled or extractable.
+covers **the two builds present on the bench unit's slots** (active
+`10.00.81.84` and inactive `10.00.79.45`; the latter matches the public
+`01.10.0000` module version and was recovered from `p13`/`p15`, not from the
+sealed package). Other public releases remain unindexed and cannot be
+extracted without the key (the bench unit's unlisted `01.12.0000` package is retained in
+`/blackbox/upgrade/part_b`; see
+[`zv900-device-images-and-partitions.md`](zv900-device-images-and-partitions.md)).
 
 ---
 
@@ -213,15 +230,22 @@ functions** in `*.decomp.c` (not all functions exported/hashed):
 | `bootarea_BLLK.bin` | 154,076 | `0xFAB80000` | 431 | 10 | no full function index/decomp |
 | `bootarea_BLFA.bin` | 128 | `0xFABAE000` | 0 | 0 | data/no functions |
 
-Total not indexed in these raw images: **31,781 functions** (summary counts).
-`normal_KERN.bin` is the compressed zImage (not separately decompiled;
-`normal_vmlinux.bin` is its decompressed result).
+Total originally not indexed in these raw images: **31,781 functions** (summary
+counts; all six active-build images were fully indexed in the 2026-12-17
+closure). `normal_KERN.bin` is the compressed zImage (not separately decompiled;
+`normal_vmlinux.bin` is its decompressed result). The inactive slot 1 Pigeon
+build adds a second `normal_vmlinux.bin` (23,502 rows), `bootarea_BLLK.bin`
+(431 rows), `bootarea_BLFA.bin` (128 B, 0 functions), and older
+`pigeon_wm169_unit` `cp_RTOS.bin` (6,659 rows), all indexed on 2026-12-18.
 
 ### 3.4 CEVA-X DSP images: zero code decompilation
 
 No Ghidra processor exists for these; the attempted DATA-language import failed
 for all three (`InvalidInputException: Unsupported language: DATA:LE:32:default`,
-rc=1 in `ghidra_raw.log`). No functions were analysed, indexed or decompiled:
+rc=1 in `ghidra_raw.log`). No functions were analysed, indexed or decompiled by
+Ghidra; all **14 unique Pigeon X-image sets** (13 active plus the inactive-slot
+old `wm169_unit`) are now decoded/segmented/CF-mapped with the external SDK
+(see [`../dsp/g2-ceva-x-images.md`](../dsp/g2-ceva-x-images.md) §7–8):
 
 | Image | Size (B) | Load VA | Core | Status |
 |---|---:|---:|---|---|

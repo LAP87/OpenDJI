@@ -44,9 +44,15 @@ Bench copy: `~/dji-firmware/zv900/` (2.3 GiB) with `manifest.tsv`. The packages 
 - `01.13.0000` is the latest package in this catalog; its main module is `zv900_2805_v10.00.81.94_20260605.pro.fw.sig` (232,552,288 B), `UFIE`/`PRAK`, and the package SHA-256 is `AB3B21A2…D175` (matches the archive's 01.13.0000 note).
 - The bench unit reports `ro.dji.build.version=10.00.81.84`, which sits **just
   below the 01.13 module (`10.00.81.94`) and above 01.10 (`10.00.79.45`)**. The
-  catalog has no 01.11/01.12, so the unit is one of those unlisted builds; it is
-  older than the patched `10.00.81.97` (the GxVRX "V01.14" build). Treat the
-  unit as a distinct build until a matching package is found.
+  catalog has no 01.11/01.12; the unit's own `/blackbox/upgrade/part_b/zv900.cfg.sig`
+  identifies its retained package as **`formal="01.12.0000"`**, module `2805`
+  `10.00.81.84` (`232,292,512` B, `PRAK`/`UFIE`) plus module `2803` CPLD
+  `34.08.30.02` (`164,128` B, `PRAK`/`UFIE`). The active slot is raw-readable
+  (`p14`/`p16`) and indexed; the inactive slot (`p13`/`p15`) is build
+  `10.00.79.45`, matching the public `01.10.0000` module. The unit is older than
+  the patched `10.00.81.97` (the GxVRX "V01.14" build); the local `01.12`
+  package is also recorded in
+  [`zv900-device-images-and-partitions.md`](zv900-device-images-and-partitions.md).
 - The Pigeon sub-images (`normal.img`/`cp.img`/`info.img`) are inside the main AP package and are the layer decrypted offline in [`../sdr/pigeon-zv900-architecture.md`](../sdr/pigeon-zv900-architecture.md).
 
 ## Downgrade / anti-rollback (2026-12-13)

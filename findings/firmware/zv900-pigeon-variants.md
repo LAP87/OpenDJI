@@ -47,6 +47,55 @@ the same 100-byte ARM pattern): `pigeon_rtos_pigeon_wa140.bin:0x100af840`,
 and `pigeon_rtos_pigeon_za530.bin:0x100afaec`. The X164/X450/X451 variant chunks are
 CEVA-X DSP code and were not Ghidra-decompiled; they are recorded by hash here.
 
+### Inactive slot (10.00.79.45) Pigeon differences
+
+The inactive slot's `/vendor/modem_firmware` adds a distinct older build of
+`pigeon_wm169_unit` (`cp_info` release candidate
+`glass_for_wm169_unit_20221226213308`, vs
+`glass_for_wm169_unit_20240819122729` in the active slot). All other CP
+variants in the inactive slot decrypt to the same chunk hashes as the active
+slot; only `pigeon_wm169_unit` differs:
+
+| Chunk | Active slot SHA-256 prefix | Inactive slot SHA-256 prefix |
+|---|---|---|
+| `cp_RTOS.bin` | `579341675048` (3,634,792 B) | `ac3623eba055` (3,633,596 B) |
+| `cp_X164.bin` | `a29f0280a567` (996,768 B) | `7c3be48f9b2c` (985,376 B) |
+| `cp_X450.bin` | `ed55ab231fb6` (915,456 B) | `049e5d162b6e` (824,256 B) |
+| `cp_X451.bin` | `f072c4ec6146` (477,536 B) | `0c7dfac43328` (477,184 B) |
+
+The inactive-slot `cp_RTOS.bin` was indexed as
+`pigeon_rtos_pigeon_wm169_unit_slot1.bin` (6,659 functions, 0 empty hashes).
+The inactive-slot `normal.img` and `bootarea.img` also differ from the active
+slot:
+
+- Pigeon Ubuntu/Android rootfs build IDs: active
+  `full_pigeon_zv900-userdebug 6.0 MDB08M 19109` (2025-02-26), inactive
+  `full_pigeon_zv900-userdebug 6.0 MDB08M 13472` (2024-05-16).
+- `normal_KERN`/`vmlinux`: active kernel
+  `4.9.130-rt125-gcc9451ceb` (2025-02-26), inactive
+  `4.9.130-rt125-g7603def9` (2024-05-16); both 17,424,384 B decompressed
+  vmlinux, different bodies.
+- `normal_LRFS`: 183 files in both; 45 changed (40 ELFs, plus `default.prop`,
+  `system/build.prop`, `selinux_version`, `sepolicy`, `system/etc/sepolicy.dbg`).
+  All 132 Pigeon rootfs ELFs in each build are indexed (active names
+  `pigeon_*`, inactive changed 40 as `pigeon_13472_*`). The two `libLLVM.so`
+  files differ in only 31 bytes (build-id/rodata; all in-file function byte
+  ranges are identical), and the five retried functions (`0x001c55e4`,
+  `0x00242278`, `0x00337874`, `0x005fb33c`, `0x0060e720`) hash identically to
+  the active build after retry.
+- `bootarea_BLLK` differs (154,076 B; indexed in both builds);
+  `bootarea_BLFA` is a changed 128 B data block (0 functions in both);
+  `normal_TZOS`, `normal_LDTB` and `info_SHRI` are byte-identical.
+
+See [`zv900-device-images-and-partitions.md`](zv900-device-images-and-partitions.md)
+and the slot-1 extraction/index reports in the bench `gap_run/`. The three
+inactive-slot `cp_X164`/`cp_X450`/`cp_X451` chunks were decoded with the same
+external CEVA-X SDK (full listings/stats under
+`gap_run/out/ceva_slot1_wm169_unit/` and `gap_run/listings/ceva_slot1_wm169_unit/`;
+all 14 unique X164/X450/X451 sets are covered in
+[`../dsp/g2-ceva-x-images.md`](../dsp/g2-ceva-x-images.md) §8, aggregate
+`gap_run/out/ceva_variants_summary.tsv`).
+
 ## 2. K2 kernel / ramdisk and AP TA containers
 
 - `system/bin/Image_k2` is an ARM64 Linux kernel Image (4,356,104 B; Linux
