@@ -57,25 +57,35 @@ Bench copy: `~/dji-firmware/zv900/` (2.3 GiB) with `manifest.tsv`. The packages 
 
 ### Online release and root status (2026-12-18)
 
-- **Latest public release is `01.14.0000` (2026-10-20)**, newer than the 11-package
-  downloaded catalog ending at `01.13.0000`. Third-party captures and the
-  `goggles-bridge` experiments report `ZV900_E3T` module **`10.00.81.97`** and
+- **Latest public release is `01.15.0000` (2026-12-17, DJI Fly v1.21.22)**
+  per the official [DJI Goggles 2 release notes PDF](https://terra-1-g.djicdn.com/6189933d30024fc1b331bffe4fe41837/goggles-2/RN/20261217/DJI_Goggles_2_Release_Notes_EN.pdf);
+  the release-note change is only “Fixed some minor bugs.” It is newer than
+  `01.14.0000` (2026-10-20, DJI Fly v1.21.16) and the 11-package downloaded
+  catalog ending at `01.13.0000`. Third-party captures and the `goggles-bridge`
+  experiments report `01.14.0000` as `ZV900_E3T` module **`10.00.81.97`** and
   identity date `Aug 11 2026`; `01.12.0000` is reported as module
   `10.00.81.84`, and an OpenG2 read-only probe on an `01.11` unit reported
-  `10.00.81.54` (build/version reporting, not local measurements).
+  `10.00.81.54` (build/version reporting, not local measurements). The DDD
+  preview has metadata for `01.14.0000` (SHA-256
+  `9D3A6B4A2BAF449BADEA69D701397C50C9907B2C5A2ED20E8910EF0EB5BBA482`) but its
+  download endpoint currently returns 404; `01.15.0000` is not yet in the DDD
+  preview (checked 2026-12-18).
 - **Package sealing:** an `o-gs/dji-firmware-tools` issue report on `01.14.0000`
   records `E3T`, `auth_alg 0x40003`, `enc_key UFIE`, 384-byte signature, and
   failure of all six public UFIE keys with `Decrypted chunks checksum
   verification failed`. This matches the whole-catalog `PRAK`/`UFIE` result
-  above: the latest package is not offline-readable without a key or a rooted
-  unit's partition dump. The `01.14.0000` package is **not** in the local
-  bench archive; no update/flash was performed on the loaner.
+  above: the `01.14` package is not offline-readable without a key or a rooted
+  unit's partition dump; `01.15.0000` has not been downloaded or inspected yet.
+  Neither `01.14.0000` nor `01.15.0000` is in the local bench archive; no
+  update/flash was performed on the loaner.
 - **Root on V01.14:** `Twotoz/GxVRX` still gates the direct SSID exploit to
   `V01.05` (`10.00.70.96`). [`unRealityWorks/OpenG2`](https://github.com/unRealityWorks/OpenG2)
   carries root forward: plant `/data/enable_uvc` on V01.05, update with DJI
   Assistant 2, and V01.14 boots with root ADB (`2ca3:0021`); reported end-to-end
   2026-12-09 on one unit and independently confirmed in OpenG2 issue #5. The
-  marker lives on `/data`, which the official update preserves.
+  marker lives on `/data`, which the official update preserves. **Root on
+  `01.15.0000` is untested**; it is not known whether its `start_dji_system.sh`
+  still honours the marker or whether `01.15` fixes the path.
 - **HaloOS web installer:** its public page advertises a V01.05 preparation
   image and a V01.14 target-firmware flash before installing HaloOS; the target
   packages are server-backed/gated, and the public site states that Native
