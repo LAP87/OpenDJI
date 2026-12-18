@@ -55,6 +55,22 @@ This was used to prove the root userspace shim path: 1,508 live `0x4A4D`
 records were streamed to the host over root ADB in 7.505 s (~200.79 Hz) with
 unit quaternions while the `0x15/0x02` `glass imu` log remained absent.
 
+`gfly_shim.c` is a root userspace TCP shim prototype. It follows
+`/blackbox/gls_flyctrl/latest`, tails the current `GFLY*.DAT` file, decodes
+`0x4A4D` records and serves newline-delimited `Q ...` pose lines on
+`127.0.0.1:<port>` (use `adb forward tcp:<port> tcp:<port>` on the host):
+
+```sh
+aarch64-linux-android28-clang -O2 -o gfly_shim tools/headtrack/gfly_shim.c -lm
+adb push gfly_shim /data/local/tmp/odji-ht/ && adb shell chmod 755 /data/local/tmp/odji-ht/gfly_shim
+adb shell '/data/local/tmp/odji-ht/gfly_shim 39531 30' &
+adb forward tcp:39531 tcp:39531
+# host reads lines such as: Q <tick> <seconds> g <gx> <gy> <gz> a <ax> <ay> <az> q <w> <x> <y> <z> e <roll> <pitch> <yaw> t <temp>
+```
+
+A live run through `adb forward` delivered 1,001 records in 4.997 s
+(~200.1 Hz) with unit-norm quaternions. Root is required to read the log.
+
 ## Head-track DUSS probe module
 
 `mod_headtrack_probe/` is an `odji-mod` that hooks `libduml_frwk.so`'s
