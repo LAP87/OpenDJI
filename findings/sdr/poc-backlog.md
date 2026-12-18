@@ -22,14 +22,14 @@ while a bench transmission is live.
 
 **Status:** ☐ not started · 🔄 in progress · ✅ done (linked) · ⛔ blocked.
 
-**Context that shapes the list:** an independent project (Twotoz, `C5VRX` / `GxVRX` on
-GitHub) is reported to run FM demod **inside the Sparrow2 die**, no raw I/Q over USB,
-with full 2×2 antenna usage and strongest-input roaming. That matches our own numbers:
-`CMD_IQ_STREAM_RAW` tops out at ~25.5 MB/s while 2×2 at 15.36 MSPS needs 61.4 MB/s, and
+**Why test on-die demodulation?** An earlier, unverified design report
+described FM demodulation on Sparrow2 with 2×2 reception, strongest-input
+roaming and no raw I/Q transfer over USB. OpenDJI measurements establish
+the bandwidth constraint independently. `CMD_IQ_STREAM_RAW` tops out at ~25.5 MB/s while 2×2 at 15.36 MSPS needs 61.4 MB/s, and
 the firmware-driven ~507–519 ms receive cycle (live-reproduced, see
 [FINDINGS_LOG](../FINDINGS_LOG.md) 12-08) rotates gain across chains with ~0.33 duty in
-the strong phase. The backlog items below either reproduce that architecture with our own
-tooling or open the tracks it implies.
+the strong phase. The tests below evaluate whether moving work onto the die
+can reduce the transfer load.
 
 ---
 
@@ -37,10 +37,10 @@ tooling or open the tracks it implies.
 
 | # | POC | Goal | Approach | State |
 |---|---|---|---|---|
-| 1.1 | **Fixed-point demod core for the M7** | run the FM-CVBS chain inside the die so only demodulated video crosses USB | freestanding, no-libc demod core derived from [`fm_cvbs_demod.c`](../../../sdr/fm_cvbs_demod.c) / `fm_s8_ap.h` LUT math; host test proves it on the synthetic VTX signal before any on-die run | 🔄 core landed (`fm_fe_m7.c`: host test ALL PASS, 30/30 sync edges, track RMSE 0.28 %; 732 B / 0 B bss on Cortex-M7; hook cmd + on-die cycle measurement pending) |
+| 1.1 | **Fixed-point demod core for the M7** | run the FM-CVBS chain inside the die so only demodulated video crosses USB | freestanding, no-libc demod core derived from [`fm_cvbs_demod.c`](../../sdr/fm_cvbs_demod.c) / `fm_s8_ap.h` LUT math; host test proves it on the synthetic VTX signal before any on-die run | 🔄 core landed (`fm_fe_m7.c`: host test ALL PASS, 30/30 sync edges, track RMSE 0.28 %; 732 B / 0 B bss on Cortex-M7; hook cmd + on-die cycle measurement pending) |
 | 1.2 | **M7 hook plumbing for demod output** | stream demodulated CVBS (not I/Q) over `usb0bulk10` | `CMD_FM_FE_BENCH` (id 64) live: **AP core clock ~622 MHz** (first direct measurement), naive device-memory front-end **~189 cyc/sample** → 4.7× over budget at 15.36 MSPS, 2.3× at 7.68. Path: bulk-copy + cached processing + division-free phase (~40 cyc/sample budget at 15.36) — feasible but tight; streaming CVBS output is the next build step | ✅ measured (2026-12-10) |
 | 1.3 | **AGC / gain-state ride** | kill the dead phase of the ~507 ms cycle without touching the scheduler | freeze or rewrite the gain-state byte (`0x0a→0x2b→0xec`, table `0x71216180`, 88×0x38, gain byte `+0x27`) during the strong phase; measure with `gate-scan` | ☐ |
-| 1.4 | **L1C2 scheduler rewrite (volatile)** | shorten the ~507–519 ms receive cycle at the source | patch the L1C2 scheduler in RAM via the proven LK staging path; target <100 ms cycle; verify with `gate-scan` (511/519 ms baselines recorded) | ✅ measured (2026-12-15): live counter block at `0x7302af16`..`0x7302af26` (not the static-RE addresses); `ODJI_L1C2_PATCH` bring-up knob applies P1+P3-style byte patches (both immediates → `0xff`, volatile). Cycle ~343→~514 ms, strong duty 18.7→24 %, chain lockstep 43→290/300, fields 1.7→4/s — but **no visual improvement**: scheduler duty is not the video-quality bottleneck (field assembly / V-sync is; see the no-skip intake). <100 ms target not met; deprioritised. [analog-receive-cycle](analog-receive-cycle.md) §5 |
+| 1.4 | **L1C2 scheduler rewrite (volatile)** | shorten the ~507–519 ms receive cycle at the source | patch the L1C2 scheduler in RAM via the proven LK staging path; target <100 ms cycle; verify with `gate-scan` (511/519 ms baselines recorded) | ⚠️ External G3 test (2026-12-15), live counter block at `0x7302af16`..`0x7302af26` (not the static-RE addresses); `ODJI_L1C2_PATCH` bring-up knob applies P1+P3-style byte patches (both immediates → `0xff`, volatile). Cycle ~343→~514 ms, strong duty 18.7→24 %, chain lockstep 43→290/300, fields 1.7→4/s — but **no visual improvement**: field assembly and V-sync placement remain possible limiting factors (see the no-skip intake). <100 ms target not met; deprioritised. [analog-receive-cycle](analog-receive-cycle.md) §5 |
 | 1.5 | **Non-USB datapath census** | establish what physical paths exist die → E3T besides USB | full `/proc/device-tree` enumeration on G3, pin/GPIO inventory while `dji_sdrs_agent` holds the interfaces (also yields the FEM/PA GPIO map, see 2.2) | ✅ census live: 16 I2C / 8 SPI / 4 UART (3 enabled), **CSI-in disabled** — no enabled non-USB die↔SoC path; on-die demod must still emit over USB bulk (see `sparrow2-g3-live-surface-scan.md` §3) |
 | 1.6 | **Display injection via the stock pipeline** | remove the 921 KB `sdr-canvas.bin` file round-trip before realtime lands (it caps at ~55 MB/s / 60 fields/s and burns CPU) | shm-canvas landed: `canvas_shm.h` seqlock (fence-correct, freestanding) + daemon `--canvas-shm` (mmap publish, `.bin` fallback) + mod mmap-first reader; race-proven on real SMP (2 processes, 500 snaps, 0 torn). **Daemon side live-verified on G3 (2026-12-15, fw 01.00.1600, VTX 5658 MHz): `.shm` created lazily on first publish (921664 B), header magic `OSDR` + 640×360 + live telemetry valid, seqlock advances (seq 92→608 over ~3 s), and the `.bin` fallback stays stale (mtime frozen) while shm is live.** **Mod side live-verified same day:** NDK r27c build via the `opendji-mods-builder` docker image; loader loads all 8 mods; `mod_sdr_view` logs `canvas: shared-memory mmap ok` and blits the shm frame 2×-scaled centered into the two `1920×1080×4` dmabuf surfaces — visually confirmed on-device (canvas HUD + band structure match the pulled `.shm` PNG). Direct-render into the mmap and hardware scaling are the follow-ups | ✅ |
 
@@ -49,7 +49,7 @@ tooling or open the tracks it implies.
 | # | POC | Goal | Approach | State |
 |---|---|---|---|---|
 | 2.1 | **TXDFE carrier bring-up** | first proof that the TX chain radiates at all | `s2_ap_hook_g3_tx.bin` build exists (`ODJI_TX_ENABLE=1`); minimal TX descriptor per the mapped builder (L1C `0x71018298`), lowest `pwr.bin` step, TX DMA `0x52081000` trigger `+0x64`; dummy load + attenuator, verify on a reference receiver | ☐ |
-| 2.2 | **FEM/PA GPIO map** | find the front-end enables `dji_sdrs_agent` holds | static half done: `fem_power_pin` G3/P0/I3 + `sys_power_pin` G3/P0/I0 from `dji.json` (`sa_rf_power_pin_ctrl`), plus the P1/S1/hub reset surface ([sdrs-agent-surface.md](sdrs-agent-surface.md)); bench half pending | 🔄 |
+| 2.2 | **FEM/PA GPIO map** | find the front-end enables `dji_sdrs_agent` holds | static half done: `fem_power_pin` G3/P0/I3 + `sys_power_pin` G3/P0/I0 from `dji.json` (`sa_rf_power_pin_ctrl`), plus the P1/S1/hub reset surface ([sdrs-agent-surface.md](radio-control-and-telemetry.md#radio-service-observations)); bench half pending | 🔄 |
 | 2.3 | **`pwr.bin` re-point** | establish TX power control granularity | write a custom power table at `0x73000000 + k*0x2000` (15 × 8192 int8, `-100` sentinel) and observe whether CP loads it; also dump/analyze the 15 stock tables | ☐ |
 | 2.4 | **Cross-bench** | calibrate our RX against an independent TX and vice versa | replay `ODJI_DUMP_CVBS`/`ODJI_DUMP_IQ16` files (built for exactly this) on community TX hardware; run our TXDFE against `C5VRX`-class receivers | ☐ |
 
