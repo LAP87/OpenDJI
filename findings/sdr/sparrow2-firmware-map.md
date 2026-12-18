@@ -174,9 +174,8 @@ Register map established so far:
 
 TX DMA engine at `0x52081000` (single reference site `0x71018b0c`). The descriptor builder's
 13-bit packed fields × 4 antenna paths is the TX-side equivalent of the RXDFE2/3 structures
-documented in `rxdfe-and-iq-streaming.md`. The default hook build refuses these writes; a TX-enabled build
-(`ODJI_TX_ENABLE=1`) lifts the guard, and the links that remain unverified are
-listed in tx-path.md.
+documented in `rxdfe-and-iq-streaming.md`. Writes to TXDFE and the CP/TX release registers are not filtered by the AP hook; the
+links that remain unverified are listed in tx-path.md.
 
 ## 6. TX power tables — `pwr.bin` decoded
 

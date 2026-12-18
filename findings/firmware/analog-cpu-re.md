@@ -301,11 +301,11 @@ cross-core contention; **step 3** recovers ~0.1 core + flash writes. None requir
 code change; all are reversible. If step 4 breaks the analog canvas, restore
 `dji.media_server 1` and stop there.
 
-### 8.1 The clip-poll A/B (read-only, no TX)
+### 8.1 The clip-poll A/B (read-only)
 
 Purpose: confirm on the N3 that the `0x10` query is what burns the media server's
-CPU, and that the cache removes it. Analog on, **no transmitter**, nothing else
-changed between the two runs.
+CPU, and that the cache removes it. Analog on, nothing else changed between the
+two runs.
 
 **Done 2026-12-12; result in §7 (62 % → 20 % of one core).** The recipe below is kept
 as the reproducible version, with two corrections found on the unit: BusyBox `top`

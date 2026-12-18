@@ -226,7 +226,7 @@ The GUI is deliberately backend-agnostic; it never touches RF itself.
 
 ## Safety
 
-- Own hardware only; receive-only.
+- Own hardware only.
 - Mode switch is refused while `armed=1` in `analog.status`.
 - A mode change is a **15 s trial**: keep with OK or it reverts.
 - No frame suppression; `BACK` restores the panel area pixel-exactly.

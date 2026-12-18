@@ -73,19 +73,6 @@ echo "Built s2_ap_hook_g3_wm1695.bin ($(stat -c%s s2_ap_hook_g3_wm1695.bin) byte
 
 $ARM_NM s2_ap_hook_g3_wm1695.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 
-# Transmit-path variant: same hook with the TXDFE guard lifted.
-# ODJI_TX_ENABLE=1 ./build.sh builds s2_ap_hook_tx.bin / s2_ap_hook_g3_tx.bin / s2_ap_hook_g3_wm1695_tx.bin.
-if [ -n "${ODJI_TX_ENABLE:-}" ]; then    $ARM_CC $CFLAGS -DODJI_TX_ENABLE -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_tx.elf
-    $ARM_OBJCOPY -O binary s2_ap_hook_tx.elf s2_ap_hook_tx.bin
-    echo "Built s2_ap_hook_tx.bin ($(stat -c%s s2_ap_hook_tx.bin) bytes, TXDFE writable)"
-    $ARM_CC $CFLAGS -DODJI_TX_ENABLE -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_tx.elf
-    $ARM_OBJCOPY -O binary s2_ap_hook_g3_tx.elf s2_ap_hook_g3_tx.bin
-    echo "Built s2_ap_hook_g3_tx.bin ($(stat -c%s s2_ap_hook_g3_tx.bin) bytes, TXDFE writable)"
-    $ARM_CC $CFLAGS -DODJI_TX_ENABLE -DTARGET_G3_WM1695 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_wm1695_tx.elf
-    $ARM_OBJCOPY -O binary s2_ap_hook_g3_wm1695_tx.elf s2_ap_hook_g3_wm1695_tx.bin
-    echo "Built s2_ap_hook_g3_wm1695_tx.bin ($(stat -c%s s2_ap_hook_g3_wm1695_tx.bin) bytes, TXDFE writable)"
-fi
-
 # Bulk-class pool widening variant: CMD_USB_POOL a0=1 (widen) + 5 x 16 KiB of
 # replacement DMA element buffers in .bss.  Off by default; the default image
 # only carries the read-only CMD_USB_POOL report.

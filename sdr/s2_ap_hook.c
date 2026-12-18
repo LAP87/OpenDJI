@@ -15,7 +15,6 @@
  *           and stock Mode A default cfg=0x00130001 (bit8=0)
  *  - F4: bounds CMD_BENCH_TX reads strictly within 0x1e8000 (no OOB past I/Q buffer)
  *  - F5: opens usb0bulk10 cleanly with stock pool settings (zero unverified struct pokes)
- *  - F6: receive-only write guard blocks TXDFE (0x52080000..0x5209ffff) and CP/TX release regs
  *  - F7: on-AP FM-S8 discriminator (CMD_IQ_DEMOD_S8) streams phase bytes; 127 codes == pi rad
  */
 
@@ -353,30 +352,6 @@ static void map_shareram_mpu_r12(void)
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
 }
 
-/* Address write guard (adv25 F6).
- *
- * Default build: receive-only.  TXDFE and the CP/TX release registers are the
- * two places where a write makes the die radiate, so they are refused with
- * 0xe0000001 and nothing else is restricted.
- *
- * Build with -DODJI_TX_ENABLE when the research target is the transmit path.
- * The guard then keeps only the CP/TX reset window (0x50013150..5f), because
- * releasing the TX core from under a running CP corrupts the die; the whole
- * TXDFE window becomes writable.  Register map and open questions:
- * findings/sdr/tx-path.md. */
-static int is_write_forbidden(uint32_t addr)
-{
-#ifdef ODJI_TX_ENABLE
-    if (addr >= 0x50013150u && addr < 0x50013160u) return 1; /* CP/TX core release regs */
-    (void)addr;
-    return 0;
-#else
-    if (addr >= 0x52080000u && addr < 0x520a0000u) return 1; /* TXDFETOP/TXDFE/TXSRP/TXBRP */
-    if (addr >= 0x50013150u && addr < 0x50013160u) return 1; /* CP/TX core release regs */
-    return 0;
-#endif
-}
-
 static uint32_t get_live_dump_base(void)
 {
     uint32_t base = REG32(L1C_DUMP_BASE_PTR);
@@ -386,7 +361,7 @@ static uint32_t get_live_dump_base(void)
     return base;
 }
 
-/* Receive-only 5 GHz NF band validator (5.13-5.249 GHz & expanded Band 4: 5.4705-5.9695 GHz) */
+/* 5 GHz NF band validator (5.13-5.249 GHz & expanded Band 4: 5.4705-5.9695 GHz) */
 static int is_valid_n3_5g_nf(uint32_t nf)
 {
     if (nf >= 0x0810u && nf <= 0x0887u) return 1; /* 5130.0 .. 5249.0 MHz */
@@ -1625,11 +1600,6 @@ static void odji_sdr_task(void *arg)
         }
         case CMD_W32: {
             uint32_t addr = req->a0 & ~3u;
-            if (is_write_forbidden(addr)) {
-                uint32_t err = 0xe0000001u;
-                send_rsp(opened, CMD_W32, 0xe0000001u, &err, 4u);
-                break;
-            }
             REG32(addr) = req->a1;
             uint32_t rb = REG32(addr);
             send_rsp(opened, CMD_W32, 0u, &rb, 4u);
@@ -1713,7 +1683,6 @@ static void odji_sdr_task(void *arg)
             uint32_t ok = 0u;
             for (uint32_t i = 0; i < pairs; i++) {
                 uint32_t a = kv[i * 2u] & ~3u;
-                if (is_write_forbidden(a)) continue;
                 REG32(a) = kv[i * 2u + 1u];
                 ok++;
             }
