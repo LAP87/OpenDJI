@@ -80,9 +80,10 @@ Previously documented: only `dji_upgrade_get_unrd` as "a pure TEE client" ([upda
 | 15 | `dji_active_rpmb_get`, value in + memref out | `ret=0` (output zeros) |
 | 65 | `dji_keyrepo_read_pack_version`, value out | `ret=0xffffffff` (no keyrepo pack loaded on this unit) |
 | 8 | `dji_get_unrd("firmware.antirollback")` | `ret=0xffffffff` (different item space than cmd 35) |
+| 67 | `dji_keyrepo_get_key_length(name, arg1)`, layout `(PARTIAL_INPUT name, VALUE_INPUT arg1, VALUE_OUTPUT len)` — names tried: `PRAK`, `TBIE`, `device`, `zv300`, `e3t` × arg1 0/1 | layout **accepted** (no `0xffff0006`), but `ret=0xffffffff` for all — **no keyrepo pack is provisioned on this unit** (same as cmd 65); key extraction needs a unit with a loaded pack (loaded via cmd 64 from an update image) |
 
 Layouts not yet solved (all answered `ret=0xffff0006` to initial guesses, i.e. reachable but
-parameter-sensitive): cmds 11, 21, 22, 33, 34, 48, 54, 61, 62, 66, 67.
+parameter-sensitive): cmds 11, 21, 22, 33, 34, 48, 54, 61, 62, 66.
 
 ### 3.1 The flyctrl-filter gate is client-side only
 
