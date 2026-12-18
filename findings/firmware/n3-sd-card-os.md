@@ -116,7 +116,8 @@ Remaining:
 3. Diff the N3 `stock_transition.sh` hardware reads against `/dev/fmem`/sysfs before
    porting the handoff.
 4. Prototype early SD mount only with the verified backup/restore path, then validate
-   stock and SD-OS DVR/media storage paths on the card.
+   stock and SD-OS DVR/media storage paths on the card; the path/layout details are in
+   [N3 media and DVR storage](n3-dvr-media-storage.md).
 
 No vendor binaries, keys or decrypted firmware are included in this repository;
 the production kernel and rootfs files referenced above were kept in local scratch

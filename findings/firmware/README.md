@@ -10,7 +10,7 @@
 |---|---|---|
 | G2 | [ZV900 matrix](zv900-firmware-matrix.md) | [Media and playback](../mods-and-ui/g2-media.md) |
 | G3 | [Build requirements](g3-build-support-requirements.md) | [Build variants](../sdr/sparrow2-g3-1600-variants-and-selinux.md) |
-| N3 | [ZV300 matrix](zv300-firmware-matrix.md) | [Storage and recording](n3-on-device-storage.md) · [SD-card OS assessment](n3-sd-card-os.md) · [Early boot hook and .init capture](n3-early-boot-hook.md) · [Recovery evidence](../root-and-security/n3-recovery-evidence.md) |
+| N3 | [ZV300 matrix](zv300-firmware-matrix.md) | [Storage and recording](n3-on-device-storage.md) · [Media and DVR storage](n3-dvr-media-storage.md) · [SD-card OS assessment](n3-sd-card-os.md) · [Early boot hook and .init capture](n3-early-boot-hook.md) · [Recovery evidence](../root-and-security/n3-recovery-evidence.md) |
 
 ## Catalog and analysis notes
 
@@ -22,5 +22,6 @@
 | [`firmware/decompilation-map.md`](decompilation-map.md) | ZV300 `0900` 601-ELF inventory (`335,189` functions), subsystem map, `wlm_cfg.json` & `disp_agent` glue | ✅ |
 | [`firmware/n3-sd-card-os.md`](n3-sd-card-os.md) | Assessment of porting `earlynerd/second-sight` (G3 SD-card OS via `kexec`) to N3: `/dev/fmem` kernel dump, FDT checks, N3 profile/policy deltas, capture and kernel-patcher work items; links the live early hook/capture | ⚠️ live + static + external |
 | [`firmware/n3-early-boot-hook.md`](n3-early-boot-hook.md) | Live N3 early init hook via `/vendor/default.prop` → `ro.boot.init_rc`: stock-preserving rc imports, `dji_services` carrier, pre-free `.init` capture 1.09 s before `free_initmem()` with zero eMMC writes; capture hashes/witnesses and stock restore verified | ✅ live (N3 `0900`/29024, 2026-12-18) |
+| [`firmware/n3-dvr-media-storage.md`](n3-dvr-media-storage.md) | N3 normal DVR output on microSD, background recorder hardcoded to the eMMC `emulated` media partition, G3 second-sight SD `G3VIDEO` mapping, custom recording paths and residual eMMC writes | ⚠️ static/decomp + existing live-read; live DVR tests pending |
 
 For analog video, see [host CPU and media service observations](analog-cpu-re.md).
