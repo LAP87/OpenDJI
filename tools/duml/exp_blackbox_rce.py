@@ -19,10 +19,14 @@ The handler copies the string into  "busybox df | grep <string>"  and
 runs it with system() as uid 0 in u:r:dji_services:s0. Unquoted ⇒ shell
 metacharacters work.
 
-Reply codes: e8 = handler alive, grep found nothing (shell DID run);
-00 = system() returned 0 (injected command succeeded); d7 = exporter busy;
-e0 = no handler at that (cs,cid) on this build (ids may differ per build —
-use --scan to relocate them rather than assuming absence).
+Reply codes (observed on zv300 build 29024, 2026-12-18): e8 = handler alive,
+grep found nothing (shell DID run); d7 = exporter busy; e0 = no handler at
+that (cs,cid) on this build (ids may differ per build — use --scan to
+relocate them rather than assuming absence). 00 is NOT an exit-code echo:
+`foo;sh /data/dji/boot-adb.sh` returned 00 although the script does not
+exist on the bench unit (sh would exit non-zero), so 00 only means the
+handler accepted and ran the string. Do not use the reply to infer the
+injected command's exit status.
 
 Modes (ALL dry-run by default; --send --yes required to transmit):
   --probe           payload with client string "foo"  (read-only, no exec
