@@ -5,6 +5,11 @@ Payload scripts for the DJI Goggles N3 (`e3t_zv300`, fw `01.00.0900`, build
 provide the persistent buzzer mute UI. Captured from the device on 2026-12-17;
 they were deployed and verified live on 2026-12-14/15.
 
+**Evidence:** LIVE on one N3 (`e3t_zv300`, fw `01.00.0900`, build `29024`),
+2026-12-14/15. A cold boot re-rooted through the `/blackbox` carrier and
+`mute-ui.sh` loaded 20 inline buzzer hooks. The 2026-12-17 capture was
+read-only; see the state notes below for the limits at that time.
+
 ## Files
 
 | File | Purpose |
@@ -29,8 +34,8 @@ they were deployed and verified live on 2026-12-14/15.
 
 - The scripts were still present in `/blackbox/system/odji/` on the device, but
   `/data/dji/perma_off` was present and the `sys_perf` hook count was 0/0/0/0
-  (perma-root intentionally disabled outside this work). `/data/dji/boot-adb.sh`
-  was the older 4820-byte copy at that time; the `/blackbox` copy is the patched
+  at capture; the scripts were not re-enabled. `/data/dji/boot-adb.sh` was the
+  older 4820-byte copy at that time; the `/blackbox` copy is the patched
   5129-byte version.
 - The carrier must not be re-enabled blindly: remove `/data/dji/perma_off`,
   re-arm the 16 hooks, and verify on a cold boot.

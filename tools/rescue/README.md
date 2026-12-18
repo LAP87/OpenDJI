@@ -24,7 +24,7 @@ without the four rw-mounted data partitions.
 | `backup` | **no** (read-only streams) | wraps `tools/safe-restore/safe_restore.py backup`; `--all` = every GPT partition + boot0/boot1, `--skip-mounted` = stable boot-critical kit, `--snapshot-live` = best-effort rw data snapshots |
 | `rearm` | `/data/dji/*` + `/blackbox/system/sys_perf/*` only | push `assets/boot-adb.sh` + `assets/usb_adb.sh`, arm all 16 hook files (`--yes` required) |
 | `verify` | no | root adb, services, hook count, kill switch, backup freshness |
-| `slot show` | no | A/B slot env keys via on-device `unrd` (⚠️ CLI surface pending live confirmation) |
+| `slot show` | no | A/B slot env keys via on-device `/sbin/unrd` (live-verified on N3 `fw 0900`, 2026-12-14; `/system/bin/unrd` fallback) |
 | `matrix` | no | the failure-mode table |
 
 ## Assets
@@ -33,6 +33,12 @@ without the four rw-mounted data partitions.
   (archived 2026-11-30, restored from `opendji-archive/artifacts/permaroot/` after the
   repo cleanup; sha256s in the rescue-matrix doc). `boot-adb.sh` re-arms the hooks before
   every guard and is a no-op when `/data/dji/perma_off` exists.
+- `assets/n3-carrier/` — `/blackbox`-resident carrier and persistent `mute-ui`
+  payload scripts captured from the N3 (patched `boot-adb.sh` with `/data`
+  self-heal, `mute-ui.sh`, `n3mods.list`, `usb_adb.sh`); see
+  [`assets/n3-carrier/README.md`](assets/n3-carrier/README.md). At capture
+  (2026-12-17) `/data/dji/perma_off` was present and the `sys_perf` hook count
+  was 0/0/0/0, so the chain was not active.
 
 ## Relationship to other tools
 

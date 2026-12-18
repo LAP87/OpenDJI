@@ -60,21 +60,26 @@ clang --target=aarch64-linux-gnu -O2 -static -nostdlib \
       -o /tmp/opencode/odji_patch_bl tools/root/odji_patch_bl.c
 ```
 
-## Test plan (when the device is available)
+## Test plan (executed 2026-12-14; blocked at `PTRACE_ATTACH`)
 
 Run the helper as **`dji_services`** via the proven `19/31` RCE, not `su:s0`
-(the latter is denied ptrace on N3):
+(the latter is denied ptrace on N3). `dji_services` cannot execute from
+`/data/local/tmp` or `/blackbox`; install the Android PIE build as a flat
+`/vendor` file with [`tools/root/vendor_push.py`](../../tools/root/vendor_push.py)
+(the build command is in the header of
+[`tools/root/odji_patch_bl.c`](../../tools/root/odji_patch_bl.c)).
 
 ```sh
-adb push /tmp/opencode/odji_patch_bl /data/local/tmp/odji_patch_bl
-adb shell 'chmod 755 /data/local/tmp/odji_patch_bl'
+# 0. install the Android/NDK PIE helper as a flat /vendor file
+python3 tools/root/vendor_push.py --push mods/build/odji_patch_bl_android \
+  /vendor/odji_patch_bl --yes --i-own-this-device
 
 # 1. inspect
 python3 tools/duml/exp_blackbox_rce.py \
-  --cmd 'foo;/data/local/tmp/odji_patch_bl $(pidof dji_sys) check' --send --yes
+  --cmd 'foo;/vendor/odji_patch_bl $(pidof dji_sys) check' --send --yes
 # 2. patch
 python3 tools/duml/exp_blackbox_rce.py \
-  --cmd 'foo;/data/local/tmp/odji_patch_bl $(pidof dji_sys) patch' --send --yes
+  --cmd 'foo;/vendor/odji_patch_bl $(pidof dji_sys) patch' --send --yes
 # 3. trigger: 00/89 msg_send with a 32-byte payload (session 1 at +0x14,
 #    action 1 at +0x18); the call now reaches duss_event_send_self.
 # 4. check /blackbox/system/system.log for "SWARM: upgrade control
@@ -82,16 +87,21 @@ python3 tools/duml/exp_blackbox_rce.py \
 #    (plant the marker zip first; see n3-permaroot-hunt.md §1).
 # 5. restore
 python3 tools/duml/exp_blackbox_rce.py \
-  --cmd 'foo;/data/local/tmp/odji_patch_bl $(pidof dji_sys) restore' --send --yes
+  --cmd 'foo;/vendor/odji_patch_bl $(pidof dji_sys) restore' --send --yes
 ```
+
+The 2026-12-14 attempt stopped at step 1: `check` resolved the site but
+`PTRACE_ATTACH` was denied by SELinux (`dji_services` → `dji_sys`), so steps
+2–5 were not reached.
 
 ## Risks / gates
 
 - Patching `dji_sys` text is an in-process change; if the service dies, init
   restarts it or the unit needs a physical power-cycle (the `sys_perf` hooks
   re-root at cold boot; the recovery kit is in place).
-- `PTRACE_ATTACH` may be denied by SELinux even from `dji_services`; the helper
-  prints the failure and writes nothing.
+- `PTRACE_ATTACH` was denied by SELinux on N3 fw 0900 (2026-12-14,
+  `dji_services` → `dji_sys`; Yama is absent); the helper prints the failure and
+  writes nothing.
 - The helper is word-checked; a different library build is a hard error, not a
   blind write.
 - `flock_redirect.so` (build from `tools/controllers/flock_redirect.c`) plus
