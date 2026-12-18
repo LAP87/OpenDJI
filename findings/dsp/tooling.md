@@ -169,13 +169,13 @@ See [`n3-live-verification.md`](n3-live-verification.md) for how much of the liv
 this decoder resolves today (it deliberately prints `.cells` for unknown encodings and
 data-table regions).
 
-## 8. N3 CEVA-X DSP coverage and tooling status (2026-12-17, corrected)
+## 8. N3 CEVA-X DSP coverage and tooling status (2026-12-18, corrected)
 
 All seven N3 Sparrow2 radio DSP images (`root`, `wa020`, `wa520`, `wa521`, `wa530`,
 `za530_lite`, `za530_pro`) were extracted to plaintext with volatile live LK staging
 (and the archived live `za530_lite` dump), verified against their container
 `plain_cksum` and BLLK chunk size, and analyzed with the E420Z SDK. The post-closeout
-deep dive corrected the container model: each `dsp_BLLK` plaintext is a **typed record
+deep dives corrected the container model: each `dsp_BLLK` plaintext is a **typed record
 container** (32-byte headers `{type,size,load_addr,zeros}`; type 1 = code, type 2 = data,
 type 0 = terminator), not flat program memory. Earlier raw-container totals (1,037,600
 cells / 447,479 unknown) are superseded because they included record headers and type-2
@@ -185,22 +185,36 @@ data cells.
 |---|---:|
 | Code cells (7 variants) | 592,688 |
 | Decoded code entries | 495,052 |
-| Recognized entries / cells | 142,441 / 240,077 |
-| Unknown `.cells` entries/cells | 352,611 (59.50 % of code cells) |
+| SDK baseline recognized entries / cells | 142,441 / 240,077 |
+| Deep-dive #2 recognized instruction entries / cells | **146,845 / 248,127** (+4,404 / +8,050 vs SDK) |
+| Instruction-unrecognized cells | 344,561 |
+| Packet-header metadata cells (`0x3Dxx`) | 11,007 (separate from mnemonics) |
+| Remaining `.cells` after extensions + metadata | **333,554** (56.28 % of code cells; -19,057 / -5.41 % vs SDK unknown 352,611) |
 | NOP / raw zero cells | 37,403 / 21,440 |
 | External code record | identical type-1 record at `0x73340000`, size `0x520` (656 cells; 282 recognized / 169 unknown per variant) |
-| Extended decoder | +296 entries / -592 unknown cells (91 generalized `SC.out{dw,cpm}`, 205 exact-fixed parallel-bit variants) -> 142,737 recognized entries / 352,019 unknown cells |
+| Extension tags | `parallel_form` 2,443; `generalized_sc_out` 91; `parallel_fixed` 205; `generalized_sc_in` 21; `generalized_vlbf_field` 886 (placeholder fields); `generalized_modlci` 1,203; `packet_header` 11,007 |
 | Type-2 data | 0 strong code signatures; 2 chance control decodes in repeated data tables |
 | Vector/key checks | 0 failures (true vector stubs at PMEM `0x0..0x2C0`; earlier `0x64A4`/`0x68CA` failures were raw-offset artifacts) |
-| Boundary consistency | 13 mid-entry target refs out of 3,709 control targets; 182 out-of-image refs flagged unresolved |
+| Boundary consistency | Mid-entry target refs unchanged per variant: 13/12/11/12/12/10/13 (83 total) out of ~3,700 control targets; 1,151 out-of-image refs flagged unresolved |
+| Alignment QA | 0 parcel-alignment violations; all 445 pure-SDK entries removed relative to SDK were non-slot-start operand artefacts inside new 2-cell extensions; all 19 aggregate QA checks true |
 
-Variant artifacts: corrected listings `listings/cevax_retry/<variant>/dsp_bllk_main_base0.lst`,
-`dsp_bllk_ext_base0x73340000.lst` (+ `_extended.lst`), aggregate
-`out/p6_retry/p6_retry_summary.tsv` / `out/p6_retry/p6_retry_qa.json`, report
-`out/p6_deep_report.md`; original raw-container artifacts remain in
-`listings/cevax/<variant>/` and `out/p6_report.md` for provenance.
+Variant artifacts: deep-dive #2 listings `listings/cevax_retry2/<variant>/`, aggregate
+`out/p6_retry2/p6_retry2_summary.tsv` / `p6_retry2_qa.json`, report
+`out/p6_deep2_report.md`, script `scripts/p6_deep2_analyze.py`; baseline record-container
+artifacts remain in `listings/cevax_retry/`, `out/p6_retry/`, `out/p6_deep_report.md`;
+original raw-container artifacts remain in `listings/cevax/` and `out/p6_report.md`.
 Notable relations: `za530_pro` differs from `za530_lite` by 1 byte at `0x2DD9C`;
 `wa520` vs `wa521` by 1 byte at `0x2C17C`.
+
+Promoted rule tiers (details in `out/p6_deep2_report.md`):
+- SDK/device-tested inheritance: generalized `SC.out{dw,cpm}` (91 entries) and exact
+  fixed-encoding parallel-bit variants (205 entries).
+- SDK-encoded 2-cell form/fixed bit-14 variants: 2,443 `parallel_form` entries (4,886
+  cells), strictly parcel-aligned; 56 candidates in 3-cell extension families excluded.
+- Locally validated generalized hypotheses: `SC.in` field variants (21 entries),
+  `VB.vlbf` unknown field bytes as explicit placeholders (886 entries), and
+  `SQ.modlci` `0x3C81 -> lci0-1` (1,203 entries; 92.3 % next to `SQ.mov ...,lci0`).
+- Metadata: `0x3Dxx` VLIW packet headers (11,007 cells; zero nested headers).
 
 Tooling conclusion: the E420Z SDK (`references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm`)
 is the primary free path; `python3 tests/test_sdk.py` passes (`simulated 10 examples /

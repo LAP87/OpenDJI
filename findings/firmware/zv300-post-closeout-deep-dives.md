@@ -170,19 +170,27 @@ Offline decompilation (`libfw_util_ca.so`, `libfw_util.so`, `dji_fw_verify`,
 - **156 unique 16-byte key candidates × 4 N3 targets = 624 tests, 0 PASS**
   (`ss_dsp0.fw`, `ss_dsp1.fw`, `djita.ta`, `teeta.ta`), including all local public
   symmetric keys and broad literal sweep.
-- Current upstream `o-gs/dji-firmware-tools` (checked 2026-12-17; file SHA-256
-  `534680d1…`) still contains only 6 TBIE keys (`2018-07`–`2021-08`), 2 TKIE, 6 UFIE,
-  and zero FCIE keys; 86 historical commits were scanned with no extra TBIE/FCIE keys.
-  Newer keys (`IAEK-2022-11-29`, `PRAK-2021-09`, `PRAK-2020-04`, `PUEK-2017-09`,
-  `SLAK-2025-08`) do not decrypt these containers.
+- **Expanded search (2026-12-18):** 164 new 16-byte candidates × 4 targets = **656
+  additional tests, 0 PASS**; cumulative **320 unique candidates / 1,280 attempts /
+  0 PASS**. Broad local scan processed 5,340 keyword-hit files, 1,489 keyish-named
+  files, 17,463 text snippets, 1,220 binary hits and 634 raw `IM*H` hits (408 parsed
+  rows / 292 unique containers) with **no keyrepo image, `KRKE` keyrepo blob, encrypted
+  JSON `IM*H` container, or new N3 container/keyrepo pack** found.
+- Public check: `o-gs/dji-firmware-tools` still has only 6 TBIE keys (`2018-07`–`2021-08`),
+  2 TKIE, 6 UFIE and zero FCIE; 546 forks enumerated, 469 `dji_imah_fwsig.py` files
+  parsed with 0 new 16-byte keys; `UFIE-RAPTOR` remains censored; public N3 firmware
+  listings end at `01.00.1300` (no 1400–1800). Newer local/old public keys
+  (`IAEK-2022-11-29`, `PRAK-2021-09`, `PRAK-2020-04`, `PUEK-2017-09`, `SLAK-2025-08`,
+  `dji-ftpd`, `spray-system`) do not decrypt these containers.
 - Remaining blocker: the N3-generation TBIE key is not present in any offline artifact
   or public source found; it is most likely TEE/OTP/efuse/RPMB-derived, or a
   factory-provisioned keyrepo pack absent on this unit.
 
 Evidence: `out/fw_util_protocol_report.md`, `out/fw_util_analysis/test_matrix.tsv` /
 `test_matrix.md`, `out/live_tbie_report.md`, `out/tbie_keysearch_report.md`,
-`out/keysearch/`, `out/live_tbie_report.md`, `out/live_tbie/`, `live_tools/tbie_hook.*`,
-`live_tools/tbie_probe.*`, `live_tools/fwdec2.*`, `plaintext/live_n3/e3t.dts`.
+`out/keysearch/`, `out/keysearch2_report.md`, `out/keysearch2/`, `out/live_tbie_report.md`,
+`out/live_tbie/`, `live_tools/tbie_hook.*`, `live_tools/tbie_probe.*`,
+`live_tools/fwdec2.*`, `plaintext/live_n3/e3t.dts`.
 
 ---
 
@@ -216,17 +224,29 @@ Corrected true type-1 code totals (7 variants):
 | Unknown `.cells` entries/cells | **352,611** (59.50 % of code cells) |
 | NOP entries / raw zero cells | 37,403 / 21,440 |
 | External segment (per variant) | 656 cells, 451 entries (282 recognized / 169 unknown) |
-| Extended decoder | +296 entries / −592 unknown cells (91 generalized `SC.out{dw,cpm}`, 205 exact-fixed parallel-bit variants) → **142,737 recognized entries / 352,019 unknown cells** |
-| Boundary checks | 13 mid-entry target refs total (11 main + 2 ext) out of 3,709 control refs; 182 out-of-image refs remain flagged unresolved |
+| Deep-dive #2 recognized instruction entries / cells | **146,845 / 248,127** (+4,404 / +8,050 vs SDK; +4,108 / +7,458 vs prior extended) |
+| Instruction-unrecognized cells | 344,561 |
+| Packet-header metadata cells (`0x3Dxx`) | 11,007 (separate from mnemonics) |
+| Remaining `.cells` after extensions + metadata | **333,554** (56.28 % of code cells; -19,057 / -5.41 % vs SDK unknown) |
+| Extension tags | `parallel_form` 2,443; `generalized_sc_out` 91; `parallel_fixed` 205; `generalized_sc_in` 21; `generalized_vlbf_field` 886; `generalized_modlci` 1,203; `packet_header` 11,007 |
+| Boundary QA | 0 parcel-alignment violations; mid-entry target refs unchanged per variant (13/12/11/12/12/10/13; 83 total); 1,151 out-of-image refs unresolved; all 19 aggregate QA checks true |
 
 Raw P6 totals (1,037,600 container cells; 940,025 decoded; 492,546 recognized; 447,479
-unknown) are retained only as the superseded raw-container baseline. The corrected
-analysis accounts for record headers, data cells, and terminators separately.
+unknown) and the prior record-container extended totals (142,737 recognized / 352,019
+unknown cells) are retained as superseded baselines. Deep-dive #2 promotes conservative
+slot-aligned extensions: 2,443 `parallel_form` entries (SDK 2-cell forms with bit-14
+cleared, excluding 3-cell extension families), `SC.in` field variants (21), `VB.vlbf`
+unknown field placeholders (886), `SQ.modlci 0x3C81 -> lci0-1` (1,203; 92.3 % local
+context), and 11,007 `0x3Dxx` packet-header metadata cells. All 445 SDK entries removed
+relative to pure SDK were non-slot-start operand artefacts inside new 2-cell entries;
+no slot-start SDK instruction was lost. The remaining top unknown families
+(`F800`, `3801`, `F6CF`, `3BFE`, `B3C8`, etc.) have no safe SDK form match.
 
-Evidence: `out/p6_deep_report.md`, `out/p6_retry/p6_retry_summary.tsv`,
-`out/p6_retry/p6_retry_qa.json`, corrected listings
-`listings/cevax_retry/<variant>/dsp_bllk_main_base0.lst` and
-`dsp_bllk_ext_base0x73340000.lst` (+ `_extended.lst`), `scripts/p6_deep_analyze.py`.
+Evidence: `out/p6_deep2_report.md`, `out/p6_retry2/p6_retry2_summary.tsv`,
+`out/p6_retry2/p6_retry2_qa.json`, `listings/cevax_retry2/<variant>/`,
+`scripts/p6_deep2_analyze.py`; baseline record-container artifacts
+`out/p6_deep_report.md`, `out/p6_retry/`, `listings/cevax_retry/`,
+`scripts/p6_deep_analyze.py`.
 
 ---
 
@@ -234,13 +254,13 @@ Evidence: `out/p6_deep_report.md`, `out/p6_retry/p6_retry_summary.tsv`,
 
 1. **TBIE-encrypted AP boot chain** (`boot0/1`, `normal`, `tos`, AP `scp`): no plaintext
    route; TA rejects encrypted multi-chunk containers; key TEE/efuse/RPMB-backed.
-2. **N3 TBIE key for `ss_dsp0/1.fw` + `djita.ta`/`teeta.ta`:** 624 candidate tests
-   0 pass, no keyrepo image, no public newer key found; remains external
+2. **N3 TBIE key for `ss_dsp0/1.fw` + `djita.ta`/`teeta.ta`:** 320 unique candidates /
+   1,280 tests, 0 pass; no keyrepo image; no newer public key found; remains external
    key/hardware blocker.
 3. **Sparrow2 BootROM/mask-ROM:** hardware blocker (SWD/JTAG).
 4. **P5 checksum:** resolved 2026-12-18 by clean kickoff-skip capture; all 35/35
    containers and 48/48 chunks now match `plain_cksum` (earlier runtime-modified dumps
    preserved as historical evidence).
-5. **CEVA-X:** 352,611 unknown `.cells` remain (missing SDK opcode/operand families);
-   TRACE32/licence blocked; extended decoding only partially reduces this.
+5. **CEVA-X:** 333,554 `.cells` remain after conservative extensions and metadata
+   classification (344,561 instruction-unrecognized cells); TRACE32/licence blocked.
 6. **Frida/dynamic:** out of scope; no N3 Frida artifacts.

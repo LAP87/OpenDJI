@@ -97,12 +97,13 @@ P7 ✅ · P8 out of scope (no Frida) · P9 ✅**.
 - `wcnmodem.bin` (base `0x100000`): **3,823 rows, 0 empty hashes** (`0x10ab14`
   recovered likewise).
 - **External blocker:** `ss_dsp0/1.fw` (`IM*H dspimage/DIMG`) and `djita.ta` /
-  `teeta.ta` (`IM*H TZTA`) require the N3-generation TBIE key. 624 candidate tests
-  (156 keys × 4 targets) produced 0 `plain_cksum` passes; live TA tests verified only
+  `teeta.ta` (`IM*H TZTA`) require the N3-generation TBIE key. **320 unique candidate
+  keys / 1,280 tests** produced 0 `plain_cksum` passes; live TA tests verified only
   signed-only containers and returned `0xffff000a`/zeroed output for encrypted
-  targets; no keyrepo image exists on the unit. Evidence: `out/p4_report.md`,
-  `out/p4/blockers.tsv`, `out/p4/failed_functions.md`,
-  `out/tbie_keysearch_report.md`, `out/live_tbie_report.md`.
+  targets; no keyrepo image exists on the unit and expanded local/public search found
+  no keyrepo pack or newer key. Evidence: `out/p4_report.md`, `out/p4/blockers.tsv`,
+  `out/tbie_keysearch_report.md`, `out/keysearch2_report.md`,
+  `out/live_tbie_report.md`.
 
 ### P5 — Sparrow2 N3 radio: all variants, cores and LK
 - **P5a:** 7 variant sets catalogued (35 core containers + `bootarea.img`) with hashes
@@ -122,23 +123,26 @@ P7 ✅ · P8 out of scope (no Frida) · P9 ✅**.
 
 ### P6 — CEVA-X DSPs (all 7 variants)
 - All 7 variant DSP plaintexts verified against container `plain_cksum`/BLLK size.
-  The post-closeout deep dive corrected the container model: each `dsp_BLLK` is a
+  The post-closeout deep dives corrected the container model: each `dsp_BLLK` is a
   typed 32-byte record container (type 1 code, type 2 data, type 0 terminator), not
   flat program memory. Corrected true type-1 code totals: **592,688 code cells**,
-  **495,052 entries**, **142,441 recognized entries / 240,077 cells**, **352,611
-  unknown `.cells` (59.50 %)**, 37,403 NOP, 21,440 raw zero cells. A previously missed
-  identical external type-1 record at **`0x73340000` (`0x520`, 656 cells)** is
-  present in every variant. Type-2 records have 0 strong code signatures; corrected
-  vector checks have **0 failures**; an extended decoder recovers +296 entries
-  (142,737 recognized / 352,019 unknown cells). Raw P6 totals (1,037,600 cells /
-  447,479 unknown) are superseded by the record-container analysis.
+  **495,052 entries**, SDK baseline **142,441 recognized entries / 240,077 cells** and
+  **352,611 unknown `.cells` (59.50 %)**, 37,403 NOP, 21,440 raw zero cells. A
+  previously missed identical external type-1 record at **`0x73340000` (`0x520`, 656
+  cells)** is present in every variant. Deep-dive #2 promotes conservative slot-aligned
+  extensions to **146,845 recognized instruction entries / 248,127 cells** and
+  classifies 11,007 `0x3Dxx` packet-header metadata cells, leaving **333,554 `.cells`**
+  (-19,057 / -5.41 % vs SDK unknown); 0 parcel-alignment violations, 0 vector-check
+  failures, mid-entry refs unchanged at 83 total. Raw P6 totals (1,037,600 cells /
+  447,479 unknown) and prior extended totals are superseded.
 - `za530_pro` differs from `za530_lite` by 1 byte at `0x2DD9C`; `wa520` vs `wa521` by
   1 byte at `0x2C17C`.
 - Tooling: E420Z SDK primary path (`tests/test_sdk.py` → `simulated 10 examples / OK`,
   commit `4f6afae`); **TRACE32 blocked** by Lauterbach portal Keycloak login and a
   separately licensed CEVA-X Front-End, with no local archive.
-- Evidence: `out/p6_deep_report.md`, `out/p6_retry/`, `out/p6_report.md`,
-  `out/p6_variants_qa.json`, `listings/cevax_retry/`, `findings/dsp/tooling.md` §8.
+- Evidence: `out/p6_deep2_report.md`, `out/p6_retry2/`, `out/p6_deep_report.md`,
+  `out/p6_retry/`, `out/p6_report.md`, `listings/cevax_retry2/`,
+  `findings/dsp/tooling.md` §8.
 
 ### P8 — Frida / dynamic
 - Explicitly out of scope for static closure; no N3 Frida scripts, agents, traces or
@@ -184,15 +188,16 @@ also recovered separately outside the N3 `01.00.0900` index. Evidence:
    `normal(/2)` (`KERN`/`KN01..KN16`/`LRFS`/`LDTB`; production kernel and live rootfs
    were recovered separately via read-only device dump), `tos(/2)` (`LATF`/`TZOS`), AP
    `scp(/2)` (`BLM0`). No plaintext route found; hashes recorded in `out/p3_report.md`.
-2. **N3-generation TBIE key:** `ss_dsp0/1.fw` and `djita.ta`/`teeta.ta`; 624
-   candidate tests (156 keys × 4 targets) failed `plain_cksum`, no keyrepo image exists
-   on the unit, and live TA verification returned only zeroed output / `0xffff000a`
-   for encrypted containers (`out/p4/blockers.tsv`, `out/tbie_keysearch_report.md`,
-   `out/live_tbie_report.md`).
+2. **N3-generation TBIE key:** `ss_dsp0/1.fw` and `djita.ta`/`teeta.ta`; 320
+   unique candidates / 1,280 tests failed `plain_cksum`, expanded local/public search
+   found no keyrepo image or newer key, and live TA verification returned only zeroed
+   output / `0xffff000a` for encrypted containers (`out/p4/blockers.tsv`,
+   `out/tbie_keysearch_report.md`, `out/keysearch2_report.md`, `out/live_tbie_report.md`).
 3. **Sparrow2 BootROM/mask-ROM:** `2ca3:0040` download-only, mask-ROM unreachable;
    requires SWD/JTAG or equivalent hardware primitive (`findings/sdr/sparrow2-maskrom-and-bootrom.md`).
 4. **CEVA-X tooling:** TRACE32 blocked by Lauterbach portal login and licensed CEVA-X
-   Front-End; E420Z SDK used for full listings/CFG/masks instead (`findings/dsp/tooling.md`).
+   Front-End; E420Z SDK used for full listings/CFG/masks; conservative extensions leave
+   333,554 `.cells` explicit (`findings/dsp/tooling.md`).
 5. **Frida/dynamic:** out of scope by workplan; zero N3 Frida artifacts.
 
 ## 5. Safety and repository hygiene
