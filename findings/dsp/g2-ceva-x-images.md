@@ -1,11 +1,11 @@
 # G2 Pigeon CEVA-X DSP images — disassembly, segmentation and control-flow inventory
 
-**Status:** STATIC (offline static analysis, 2026-12-17). Decoder/segmentation/CFG
+**Status:** STATIC (offline static analysis, 2026-12-17; SDK re-check 2026-12-18). Decoder/segmentation/CFG
 inventory, **not** a full decompilation. Outputs live in the bench scratch tree
 (`zv900/gap_run/`; binaries and full listings are not committed).
 
 Tooling: external AGPL-3.0 SDK
-[`E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm`](https://github.com/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm)
+[`E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm`](https://github.com/E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm)
 (`cevax`/`cevadis.py`); no Ghidra processor exists for CEVA-X.
 
 ---
@@ -174,9 +174,11 @@ are recorded as **blocked coverage**, not as closed decompilation:
 
 ### 9.1 DSP unknown cells / decoder gaps
 
-The external SDK has 54 operand/instruction forms plus 85 exact fixed
-encodings (`data/ceva-x-forms.csv`, `data/ceva-x-fixed-encodings.csv`); every
-other cell decodes as `.cells XXXX`. Across all 14 unique Pigeon X-image sets
+The external SDK at the 2026-12-15 snapshot had 54 operand/instruction forms plus
+85 exact fixed encodings; the 2026-12-16 upstream update (`71dff17`) has **58 forms
+and 79 fixed encodings** (`data/ceva-x-forms.csv`, `data/ceva-x-fixed-encodings.csv`),
+adding general CPM input/output forms and G3 compatibility notes. Every other
+cell decodes as `.cells XXXX`. Across all 14 unique Pigeon X-image sets
 (42 images, 14 × X164/X450/X451), baseline decoding leaves:
 
 | Metric | X164 (active) | X450 (active) | X451 (active) | Slot1 old `wm169_unit` X164/X450/X451 | All 14 sets (42 images) |
@@ -205,6 +207,19 @@ missing vector forms and some `0x3Dxx`/`F4xx`/`FBxx`/`SQ.trap3` areas
 processor exists; TRACE32 requires a license for analysis/disassembly
 ([`tooling.md`](tooling.md) §8). Closing this requires an authoritative CEVA-X
 bit-level specification or upstream SDK extension, neither available here.
+
+### 9.1a Upstream SDK re-check (2026-12-16 commit `71dff17`, 2026-12-18)
+
+The upstream repository was renamed to `Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm` and updated
+with PR #3 (58 forms, 79 fixed encodings, G3/Sparrow2 compatibility docs, vector/CPM
+latency notes, simulator checks). Re-running the disassembler on the active G2 images
+with this snapshot changed only the two XC4500 images slightly: X164 unknown cells
+stay **248,928**; X450 drops **89,865 → 89,827** (−38 cells); X451 drops
+**46,552 → 46,476** (−76 cells). All newly decoded cells are general
+`SC.in/out{dw,cpm}` forms (e.g. `SC.in{dw,cpm} (r1),g1`, `SC.out{dw,cpm} r0,(r1)`).
+The 14-set aggregate remains ~5.37 M unknown cells, so the blocked-coverage conclusion
+below is unchanged; the updated SDK does not close the missing `F8xx`/`38xx`/vector
+forms.
 
 ### 9.2 Encrypted / opaque containers
 

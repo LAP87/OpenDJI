@@ -55,6 +55,33 @@ Bench copy: `~/dji-firmware/zv900/` (2.3 GiB) with `manifest.tsv`. The packages 
   [`zv900-device-images-and-partitions.md`](zv900-device-images-and-partitions.md).
 - The Pigeon sub-images (`normal.img`/`cp.img`/`info.img`) are inside the main AP package and are the layer decrypted offline in [`../sdr/pigeon-zv900-architecture.md`](../sdr/pigeon-zv900-architecture.md).
 
+### Online release and root status (2026-12-18)
+
+- **Latest public release is `01.14.0000` (2026-10-20)**, newer than the 11-package
+  downloaded catalog ending at `01.13.0000`. Third-party captures and the
+  `goggles-bridge` experiments report `ZV900_E3T` module **`10.00.81.97`** and
+  identity date `Aug 11 2026`; `01.12.0000` is reported as module
+  `10.00.81.84`, and an OpenG2 read-only probe on an `01.11` unit reported
+  `10.00.81.54` (build/version reporting, not local measurements).
+- **Package sealing:** an `o-gs/dji-firmware-tools` issue report on `01.14.0000`
+  records `E3T`, `auth_alg 0x40003`, `enc_key UFIE`, 384-byte signature, and
+  failure of all six public UFIE keys with `Decrypted chunks checksum
+  verification failed`. This matches the whole-catalog `PRAK`/`UFIE` result
+  above: the latest package is not offline-readable without a key or a rooted
+  unit's partition dump. The `01.14.0000` package is **not** in the local
+  bench archive; no update/flash was performed on the loaner.
+- **Root on V01.14:** `Twotoz/GxVRX` still gates the direct SSID exploit to
+  `V01.05` (`10.00.70.96`). [`unRealityWorks/OpenG2`](https://github.com/unRealityWorks/OpenG2)
+  carries root forward: plant `/data/enable_uvc` on V01.05, update with DJI
+  Assistant 2, and V01.14 boots with root ADB (`2ca3:0021`); reported end-to-end
+  2026-12-09 on one unit and independently confirmed in OpenG2 issue #5. The
+  marker lives on `/data`, which the official update preserves.
+- **HaloOS web installer:** its public page advertises a V01.05 preparation
+  image and a V01.14 target-firmware flash before installing HaloOS; the target
+  packages are server-backed/gated, and the public site states that Native
+  Analog is not in the public build yet (see
+  [`../sdr/third-party-sdr.md`](../sdr/third-party-sdr.md)).
+
 ## Downgrade / anti-rollback (2026-12-13)
 
 **Package level: no anti-rollback floor.** Every one of the 11 packages has

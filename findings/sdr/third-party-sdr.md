@@ -37,6 +37,26 @@ See the [N3 port notes](https://github.com/raven-analog/raven/pull/4).
 The comparison uses published measurements. No AGPL implementation code
 was imported into OpenDJI.
 
+## Goggles 2 (Pigeon) third-party analog work (checked 2026-12-18)
+
+The public G2 analog ecosystem is moving quickly. None of the following third-party
+projects is part of OpenDJI, and none has been live-tested here; treat all claims as
+third-party evidence until reproduced on our unit.
+
+| Project / source | What is public | G2 relevance and limits |
+|---|---|---|
+| **HaloOS** (`halo.racecopter.io`) | [Native Analog guide](https://halo.racecopter.io/analog.html) describes a test version **0.9.124** for Goggles 2 and Goggles Integra: all four receive antennas combined (maximal-ratio combining, 4,000 updates/s) in the radio's own processor core before video decode; 48 channels in six bands; band scan 5640–5950 MHz; 60 fps colour; ~30 s start; channel change without restart; 4:3 picture; PAL/NTSC; DVR; receive-only. The [public installer](https://halo.racecopter.io/installer.html) currently serves **v0.9.26.1**, whose manifest has no analog module; the site states Native Analog is not in the public build yet. | The implementation and source are not published; the installer is server-backed with tester access codes, and the [terms](https://halo.racecopter.io/terms.html) prohibit sharing/bypassing gated binaries. Public pages say the radio's own processor core performs the antenna combining; a user/community report attributes the demod to the DSP, but there is no public code or firmware to verify the exact CEVA-X/DSP split. Forum reports (IntoFPV, 2026-12-14) say a beta is planned before the end of 2026. |
+| **OpenG2** (`unRealityWorks/OpenG2`) | Root for G2 on V01.05 and carried through the official update to V01.14 (one unit 2026-12-09; confirmed in issue #5); `probe.py` read-only Integra/stock-G2 DUML sweep; `doom/` userspace GRAPH0 example. | Status says **Analog SDR is in progress, nothing to use yet**; no analog source in the repository. Root path is separate from OpenDJI's volatile Pigeon bring-up. |
+| **OpenG2 fork `350d/OpenG2`** | Post-root code on V01.14: SELinux permissive via one `devmem` word, `ptrace`+`dlopen` injection into `dji_glasses`, DisplayPort `attr` covert channel, `upgrade_test load_cmd` autostart, screenshot tool. | Not an analog receiver itself; useful for display/OSD injection and service-domain experiments. Addresses are build-specific; fork reports `10.00.81.84` while other V01.14 reports give `10.00.81.97`. |
+| **`devilcg/pigeon-view`** | AGPL-3.0 scaffold for fullscreen analog display via `test_disp`/display-plane 6 injection (Stage B), plus task backlog for internal Pigeon reception (Stage C). | Explicitly research/scaffold, not run on G2; Stage C is not solved there. Its `test_disp` grammar and `dji_glasses` injection notes overlap our display work. |
+| **`Twotoz/GxVRX`** | Browser WebUSB root-ADB tool for G2 V01.05, public source; README says G2 analog "Not yet", G3 not started. Last upstream push 2026-12-04. | Root vector source for OpenG2; no analog implementation published. |
+| **`neonlightzz/goggles-v2-analog-sdr`** | Working passive-RX analog PoC for the older **DJI FPV Goggles V2 (GP150, `gp150_01.00.0606`)**, not the ZV900 Goggles 2: reads `/dev/mem` ring `0xFAD76780`, ARM Cortex-A7 NEON FM/CVBS decode, RAM-only; detailed findings and firmware audit. | Adjacent Pigeon-family reference, not G2 firmware; documents 3–4 ms locked-DSP TDMa pauses and TrustZone restrictions. Do not confuse its Goggles V2 results with ZV900 G2. |
+| **`AndriiShramko/shramko-analog-fpv-link` issue #75** | G3/N3 analog stack; issue #75 collects G2 port status and confirms G2 radio is Pigeon/RTA7, not Sparrow2. | Decode side portable; G2 receive path is specific to Pigeon. |
+
+No public HaloOS code, analog DSP patch, or G2 rootfs dump of `01.14.0000` was found in
+GitHub code/repository searches on 2026-12-18. The public G2 record now covers root on
+V01.14 and display/OSD injection; native four-antenna analog remains closed/test-only.
+
 ## Gain and receiver transients
 
 The Tinkerglass analog mod pull requests were reviewed locally on 2026-12-12.

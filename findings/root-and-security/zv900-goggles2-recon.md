@@ -1,8 +1,9 @@
 # ZV900 (Goggles 2) Recon — Public Root Vector
 
 **Status: ✅ live on the bench ZV900 (2026-12-10): device identified, vector executed,
-marker planted — reboot to root ADB pending.** Static analysis came first (below), then
-the bench day confirmed it (§2b).
+marker planted, root ADB active.** Static analysis came first (below), then the bench
+day confirmed it (§2b). Public root was subsequently carried through the official
+update to **V01.14** by OpenG2 (§5, 2026-12-18).
 Everything below is verified against the public GxVRX source (`Twotoz/GxVRX`, MIT-free
 to *read*; their tooling is a WebUSB browser app) — mapped onto our DUML client so the
 ZV900 track can start the moment a Goggles 2 lands on the bench.
@@ -15,8 +16,9 @@ ZV900 track can start the moment a Goggles 2 lands on the bench.
   ZV300 (N3). Display pipeline references a `pigeon` channel name (`zv900_liveview_pigeon_chn`,
   `analog-cpu-re.md`) — a different display path than the goggles we cover.
 - Root ADB status per GxVRX: **fw V01.05 (build `10.00.70.96`) exploitable**, V01.14
-  (build `10.00.81.97`) not. Their firmware gate reads the version reply minor at
-  offset 19 (22-byte reply, command `00/01`).
+  (build `10.00.81.97`) not **directly**; OpenG2 carries root across the official
+  update by keeping the `/data/enable_uvc` marker (see §5). The GxVRX firmware gate reads
+  the version reply minor at offset 19 (22-byte reply, command `00/01`).
 
 ## 2. The root vector (DUML command injection, wireless module)
 
@@ -72,3 +74,42 @@ and `09:43` that must be ignored while waiting for replies.
   (SSID shell injection vs session-root).
 - GxVRX README: "Goggles3: Not started, no root" — our G3 surface map is directly
   shareable with them when a channel opens.
+
+## 5. Update 2026-12-18 — OpenG2 V01.14 root and post-root ecosystem
+
+- **OpenG2 (unRealityWorks/OpenG2):** public ZV900 root project. On V01.05 its
+  `host/enable_adb.py` performs the same SSID injection as GxVRX to create
+  `/data/enable_uvc`; the marker is preserved by the official update to V01.14
+  and the new firmware still launches `test_usb_property.sh 1`, giving root ADB
+  on PID `2ca3:0021`. Upstream reports one end-to-end unit on 2026-12-09 and
+  issue #5 has an independent tester confirmation on `V01.14.0000`. The project
+  explicitly labels Analog SDR as **in progress, nothing to use yet**. Its
+  `host/probe.py` is a read-only DUML sweep for Integra/stock G2; an issue #8
+  probe reported a Goggles 2 on `01.11` with module `10.00.81.54`.
+- **OpenG2 fork `350d/OpenG2` (post-root notes):** adds code not in upstream:
+  SELinux permissive by writing one mapped kernel word (`selinux_enforcing`,
+  physical `0x12c85b4` on the author's build) with `busybox devmem`; a
+  `ptrace` + remote-`dlopen` injector for the live `dji_glasses` process and a
+  `DisplayPortProcess` detour that exposes unused MSP `attr` bits 2–7; a
+  one-shot boot autostart via `upgrade_test load_cmd` in
+  `/cache/upgrade_test/`; and a display-plane screenshot tool. The fork README
+  says its V01.14 unit reports `ro.dji.build.version` `10.00.81.84`
+  (2025-02-26), whereas other V01.14 reports give `10.00.81.97`; treat all
+  hard-coded addresses (including `0x12c85b4`) as build-specific until
+  re-derived on the target image. None of this is a flashing/persistence patch;
+  `devmem` and injected code are volatile and revert on reboot.
+- **`devilcg/pigeon-view`:** an AGPL-3.0 scaffold for fullscreen G2 display-plane
+  injection (Stage B, external SDR → `dji_glasses`/plane 6) and a Stage C
+  research backlog for fully internal Pigeon radio reception. It is explicitly
+  untested on hardware and does not yet ship a working analog path; it is useful
+  as a display-plane/test_disp reference and task list.
+- **`AndriiShramko/shramko-analog-fpv-link` issue #75:** G2 owner `350d`
+  confirmed on a rooted V01.14 unit that the radio is Pigeon `2ca3:5002` / RTA7,
+  not Sparrow2; the decode side is portable, the receive path is G2-specific.
+  This matches our Pigeon map.
+
+Sources: <https://github.com/unRealityWorks/OpenG2>,
+<https://github.com/350d/OpenG2>,
+<https://github.com/devilcg/pigeon-view>,
+<https://github.com/AndriiShramko/shramko-analog-fpv-link/issues/75>,
+<https://github.com/Ammaar-Alam/goggles-bridge>.

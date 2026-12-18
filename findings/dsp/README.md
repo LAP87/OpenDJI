@@ -4,7 +4,7 @@ The DSP inside DJI's S2 radio chip (`dsp` / `BLLK` image) is a **CEVA-X family V
 This category records its instruction set, vector units, memory/DMA/interrupts, pitfalls,
 assembler/disassembler/simulator behaviour, and the live N3 image checks.
 
-Source: `E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm` (2026-12-15, AGPL-3.0). The author states
+Source: `E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm` (upstream snapshot 2026-12-15; renamed and updated 2026-12-16, commit `71dff17`, AGPL-3.0). The author states
 the core, memory map and CPM DMA interface are present on N3 and verified on G3.
 Our own verification: live N3 `01.00.0900` `dsp.img` pull and decrypted `BLLK` checksum,
 plus offline disassembly of the live N3 and G3 `dsp` images.
@@ -32,7 +32,7 @@ Data tables:
 |---|---|
 | [`data/ceva-x-instructions.csv`](data/ceva-x-instructions.csv) | Condensed instruction reference: syntax, cells, encoding formula, effect, evidence |
 | [`data/ceva-x-forms.csv`](data/ceva-x-forms.csv) | Every encoder form/variant with bit fields, cells, predicates and signed/same rules |
-| [`data/ceva-x-fixed-encodings.csv`](data/ceva-x-fixed-encodings.csv) | All 85 exact one-off encodings verified on device |
+| [`data/ceva-x-fixed-encodings.csv`](data/ceva-x-fixed-encodings.csv) | 85 exact one-off encodings in the 2026-12-15 snapshot (upstream 2026-12-16: 79 after 4 CPM families became general forms) |
 | [`data/ceva-x-latencies.csv`](data/ceva-x-latencies.csv) | Scalar and vector producer→consumer distances and early-read values |
 | [`data/ceva-x-vps0.csv`](data/ceva-x-vps0.csv) | `vps0` → `VA.vmpyxp` right-shift table (0..16) |
 | [`data/ceva-x-core-regs.csv`](data/ceva-x-core-regs.csv) | CPM core registers, reset values, busy bits and DMA controls |
@@ -94,7 +94,7 @@ shows code/constants across the whole `0x3BC40` payload, see
 
 ## Reference tree and licence
 
-[Upstream SDK by E420Z](https://github.com/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm).
+[Upstream SDK by E420Z](https://github.com/E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm).
 The tree is **AGPL-3.0**. OpenDJI is MIT; do not copy the reference Python into this tree.
 The facts, encodings and tables in this category are documentation extracted independently;
 the reference tree remains the runnable assembler/disassembler/simulator.

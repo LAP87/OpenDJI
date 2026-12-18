@@ -314,16 +314,16 @@ either processed into a documented format or explicitly marked opaque.
   remains the working decoder.
 - The OpenDJI reference SDK **is already checked out locally** in the main
   OpenDJI checkout at
-  a local `references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm` checkout
+  a local `references/repos/E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm` checkout
   (AGPL-3.0, Python 3.8+ standard library, latest local commit `4f6afae`), with
   `cevadis.py`, `cevasm.py`, `cevax/` and docs. **No new download is required
   to start.** It is N3/G3-verified, and the docs already note a G2 X164 spot
   check decodes into the same instruction vocabulary/reset-stub style. If it
   is missing on another machine:
-  `git clone https://github.com/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm.git`.
+  `git clone https://github.com/E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm.git`.
 - Keep the AGPL tool external in `references/` (or a separate checkout); do
   **not** copy its code into the MIT repo. If an update is wanted:
-  `git -C <local-checkout>/references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm pull --ff-only`
+  `git -C <local-checkout>/references/repos/E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm pull --ff-only`
   and re-run `python3 tests/test_sdk.py` (`simulated 10 examples / OK`).
 
 **Baseline already measured with the local tool (base 0, `show_nops=True`):**
