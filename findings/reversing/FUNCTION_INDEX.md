@@ -47,12 +47,13 @@ active-only `v19109_su`), the inactive slot-1 AP rootfs (951 files / 506 ELF;
 (40 changed rootfs ELFs = 55,234 rows, `pigeon_13472_vmlinux.bin` 23,502,
 `pigeon_13472_BLLK.bin` 431, old `pigeon_wm169_unit` RTOS 6,659), the 12 new
 active Pigeon RTOS variant images (80,356 rows), the K2 kernel `Image_k2.bin`
-(12,691 rows) and `ramdisk_k2_busybox` (3,142 rows). It has **7 documented empty
-hashes** (2 byte-identical busybox syscall wrappers, 1 `libsqlite` function,
-4 Pigeon RTOS-variant functions), after the residual pass recovered 7 of 14
-earlier empties (`astronotify` + `ubsan` `parse_type`/`parse_expression`,
-`pigeon_system__bin__simpleperf32` `DecodeIITType`, `sh` + `v13472_sh` `expand`;
-slot-1 Pigeon `adbd`/`libLLVM` were recovered by retries; see
+(12,691 rows) and `ramdisk_k2_busybox` (3,142 rows). It has **0 empty hashes**
+after the residual passes recovered all 14 earlier empties (`astronotify` +
+`ubsan` `parse_type`/`parse_expression`, `pigeon_system__bin__simpleperf32`
+`DecodeIITType`, `sh` + `v13472_sh` `expand`, 4 Pigeon RTOS variants via a
+semantically equivalent redundant-branch NOP, and the final 3—two busybox
+wrappers and `libsqlite` `sqlite3VdbeExec`—via patched Ghidra decompiler
+guards; slot-1 Pigeon `adbd`/`libLLVM` were recovered by retries; see
 [`residual-functions.md`](residual-functions.md) for per-function evidence and
 alternative r2/r2ghidra/manual analysis):
 `pigeon_system__xbin__busybox` `0x001228d0` `FUN_001228d0`; `busybox` `0x001292ec` `FUN_001292ec`;
@@ -1033,6 +1034,6 @@ zcat findings/reversing/index/*.csv.gz | awk -F, 'NR>1{print $5","$6}' | sort -u
 ## Notes
 
 - The matrix covers the 16 Tier-A binaries per version (root/upgrade/ADB/DUML/security surface). The full image contains 600+ ELFs; see the firmware matrix for what is extracted.
-- The `zv900-0105` baseline row is the extracted tree from the bench unit (148 programs, 117,761 functions). The `zv900-0105-plus` row is the closure/variant/slot-1 pass: 840 programs, 749,833 functions, 7 documented residual failures ([`residual-functions.md`](residual-functions.md)). Neither is a Tier-A subset.
+- The `zv900-0105` baseline row is the extracted tree from the bench unit (148 programs, 117,761 functions). The `zv900-0105-plus` row is the closure/variant/slot-1 pass: 840 programs, 749,833 functions, 0 empty hashes / 0 residual failures ([`residual-functions.md`](residual-functions.md)). Neither is a Tier-A subset.
 - Function bodies were decompiled, not executed; a matching hash means identical normalised decompiler output, which is strong but not cryptographic evidence of identical machine code.
 - Addresses shift between releases. Use the hash to follow a routine, then read the per-version address from the CSV.

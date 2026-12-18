@@ -3,7 +3,7 @@
 Category index for reversing artifacts under `findings/reversing/`.
 
 - [`FUNCTION_INDEX.md`](FUNCTION_INDEX.md) — cross-version decompile function matrix and searchable index.
-- [`residual-functions.md`](residual-functions.md) — recovery, alternative decompilation (r2/r2ghidra) and proven limits for the 14 G2 empty-hash functions (7 recovered, 7 explicit residual).
+- [`residual-functions.md`](residual-functions.md) — recovery and alternative analysis (r2/r2ghidra/manual) for the 14 former G2 empty-hash functions (all 14 recovered; 0 empty hashes).
 - `index/` — per-build CSV.GZ function indexes linked from `FUNCTION_INDEX.md`.
 
 Status badges follow [`findings/README.md`](../README.md).

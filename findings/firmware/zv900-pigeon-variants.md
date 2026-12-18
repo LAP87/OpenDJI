@@ -40,11 +40,14 @@ All 13 unique RTOS images were analyzed by Ghidra `ExportIndex` as raw ARMv7
 images at base `0x10020000` (active `pigeon` already indexed as `cp_RTOS.bin`, 6,659
 functions; `pigeon_wm169` is the same hash). The 12 new variant programs add
 **80,356 functions** to `zv900-0105-plus.csv.gz` (6,613–6,840 functions each).
-Four functions remain empty hashes with a deterministic Ghidra low-level error
+Four functions initially failed with a deterministic Ghidra low-level error
 ("Could not finish collapsing block structure") and an objdump fallback (all are
 the same 100-byte ARM pattern): `pigeon_rtos_pigeon_wa140.bin:0x100af840`,
 `pigeon_rtos_pigeon_wa233.bin:0x100af274`, `pigeon_rtos_pigeon_wa520.bin:0x100afaec`
-and `pigeon_rtos_pigeon_za530.bin:0x100afaec`. The X164/X450/X451 variant chunks are
+and `pigeon_rtos_pigeon_za530.bin:0x100afaec`. All four were later recovered
+with a semantically equivalent NOP of the redundant `cmp r5,#0` + `beq` pair
+in a Ghidra-only copy (`../reversing/residual-functions.md`); these programs now
+have 0 empty hashes. The X164/X450/X451 variant chunks are
 CEVA-X DSP code and were not Ghidra-decompiled; they are recorded by hash here.
 
 ### Inactive slot (10.00.79.45) Pigeon differences

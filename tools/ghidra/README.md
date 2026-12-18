@@ -72,8 +72,10 @@ ELFs, 7 pulled G2 AP display ELFs and, in a separate raw pass, 6 ARM raw images
 added the missing AP/display/priority/TA ELFs, the full 926-file AP
 `/system`+`/vendor` pull (486 unique ELFs), full index rows for the raw images
 and retried failures; published index:
-`findings/reversing/index/zv900-0105-plus.csv.gz` (641 programs, 542,190
-functions, 13 documented failures). The three custom DSP images (`X164`, `X450`,
-`X451`) have no Ghidra processor; see
+`findings/reversing/index/zv900-0105-plus.csv.gz` now covers both AP slots,
+both Pigeon builds, raw images, TA ELF, Pigeon RTOS variants and K2 images:
+**840 programs / 749,833 functions / 527,673 named / 0 empty hashes**
+(all 14 late failures recovered; see `findings/reversing/residual-functions.md`).
+The three custom DSP images (`X164`, `X450`, `X451`) have no Ghidra processor; see
 `findings/dsp/g2-ceva-x-images.md`. Full coverage and limitations:
 [`findings/firmware/zv900-ghidra-pass.md`](../../findings/firmware/zv900-ghidra-pass.md).

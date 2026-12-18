@@ -9,12 +9,12 @@ Pigeon die stock and use the existing read-only puller guards.
 **Execution result:** P0–P6, P8 and P9 completed (P4 ran read-only against the connected
 G2 `e3t_zv900`); P7 (Frida) was explicitly optional and not required for static
 closure. Output: [`../reversing/index/zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz)
-— **840 programs, 749,833 functions, 527,673 named, 7 documented failures**
+— **840 programs, 749,833 functions, 527,673 named, 0 failures**
 (including the active 926-file live AP `/system`+`/vendor` pull + raw slot 2
 recovery to 957 files/506 ELFs, inactive slot 1 951 files/506 ELFs, both Pigeon
 builds' changed ELFs/kernel/LK/RTOS, 12 new Pigeon RTOS variants, `Image_k2.bin`
 and `ramdisk_k2_busybox`, and all 14 unique CEVA-X X-image sets decoded; the
-late residual pass recovered 7 of 14 empties).
+late residual passes recovered all 14 empties).
 Bench evidence is under the bench scratch tree (`zv900/gap_run/`: `out/*_report.md`,
 `out/*.log`, `index/`, `listings/`, `scripts/`, `proj/`).
 
@@ -37,7 +37,10 @@ The workplan is complete when **all** of these are true:
       `media-launch-1.0`), **7 remain documented** (`busybox:0x001292ec`,
       `libsqlite.so:0x0003fccc`, `astronotify:0x0010d838`/`0x0011d2f8`,
       `libclang_rt.ubsan...:0x0012d458`/`0x0013cf18`, `sh:0x00111c78`) — total
-      **13 documented empty hashes** in the merged index (4 additional 100-byte Pigeon RTOS-variant functions: `wa140:0x100af840`, `wa233:0x100af274`, `wa520:0x100afaec`, `za530:0x100afaec`).
+      **13 documented empty hashes** at that checkpoint (4 additional 100-byte
+      Pigeon RTOS-variant functions: `wa140:0x100af840`, `wa233:0x100af274`,
+      `wa520:0x100afaec`, `za530:0x100afaec`); all 13 plus the Pigeon pair were
+      subsequently recovered in P10 (final 0 empty hashes).
 - [x] All pulled/known G2 AP display/OMX/mdc libraries are pulled (11 new ELFs
       pulled; `libdji_display.so`, `libwlm_liveview.so`, `app_liveview_pipe.json`
       explicitly missing on the unit) and indexed; AP `/system`+`/vendor` inventory
@@ -54,7 +57,7 @@ The workplan is complete when **all** of these are true:
       `PL*I`/`BDIF` documented.
 - [x] A merged, reproducible index exists alongside the baseline
       (`zv900-0105-plus.csv.gz`, **840 programs / 749,833 functions / 527,673 named /
-      7 documented failures**); docs/counts are corrected (`zv900-0105.csv.gz` is
+      0 failures**); docs/counts are corrected (`zv900-0105.csv.gz` is
       148 programs / 117,761 functions, not 147/139,550; bench build `10.00.81.84`)
       and no vendor blobs/keys enter the repo.
 - [x] P9 (2026-12-18 late): inactive slot 1 (`p13`/`p15`, build `10.00.79.45`)
@@ -468,8 +471,8 @@ Completed offline/read-only (bench reports in `zv900/gap_run/out/`):
    `p1` GPT pulled/analyzed; documented in
    [`zv900-device-images-and-partitions.md`](zv900-device-images-and-partitions.md).
 5. **Final QA:** merged index is **840 programs, 749,833 rows, 527,673 named,
-   7 documented empty hashes** after P10 (2 busybox, 1 `libsqlite`, 4 Pigeon
-   RTOS); baseline `zv900-0105.csv.gz` remains unchanged.
+   0 empty hashes** after P10 (all 14 recovered; final 3 via patched Ghidra
+   decompiler guards); baseline `zv900-0105.csv.gz` remains unchanged.
 
 ---
 
@@ -483,13 +486,18 @@ Completed for the 14 empty-hash functions (full details:
    `pigeon_system__bin__simpleperf32` `DecodeIITType` (Thumb TBH 37-case
    JumpTable override); `sh` + `v13472_sh` `expand` (mini-debug-stripped full
    body analysis). Updated index sizes for the previously truncated rows.
-2. **Remaining 7 proven Ghidra limits with alternative analysis:** 2 byte-identical
-   busybox syscall wrappers (r2 `pdc` + disassembly); `libsqlite` `sqlite3VdbeExec`
-   (Ghidra native SIGFPE in `OpBehaviorIntSdiv`; r2 `pdc` complete 19,561-line
-   pseudo-C; symbol size 55,152 vs Ghidra body 1,244); 4 Pigeon RTOS 100-byte
-   functions (Ghidra block-collapse failure; r2 `pdc` + manual reconstruction).
-   Alternative outputs: `gap_run/out/altdecomp/`.
-3. **CEVA-X gaps:** all 14 unique X-image sets decoded/segmented; remaining
+2. **Recovered 4 more Pigeon RTOS hashes:** NOP of two redundant branch
+   instructions (`cmp r5,#0` + `beq` whose branches both execute `r0=r5`) in a
+   Ghidra-only copy gives full decompilation (`scripts/RecoverRtos.java`).
+3. **Final 3 recovered with patched Ghidra decompiler guards:** the two
+   byte-identical busybox wrappers (out-of-range constant LOAD/STORE guard in
+   `RuleLoadVarnode`/`RuleStoreVarnode`, root cause ARM `swi` not clobbering
+   `r0`) and `libsqlite` `sqlite3VdbeExec` (`INT64_MIN / -1` SDIV/SREM guard
+   plus full 55,152-address body and three `JumpTable.BasicOverride`s at
+   `0x3ff78`/`0x43dfc`/`0x48f4c`). Index empty hashes **0**. Alternative r2
+   outputs remain in `gap_run/out/altdecomp/`; patched source diffs in
+   `gap_run/scripts/ghidra_decompiler_*.patch`.
+4. **CEVA-X gaps:** all 14 unique X-image sets decoded/segmented; remaining
    unknown-cell/decoder limits recorded as explicit blocked coverage in
    [`../dsp/g2-ceva-x-images.md`](../dsp/g2-ceva-x-images.md) §9; encrypted
    `p7`–`p12` and two TA containers remain opaque.

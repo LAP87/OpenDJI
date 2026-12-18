@@ -14,15 +14,17 @@ counted as full decompilation. The index stores hashes, not full C bodies; the
 > **Closure addendum (2026-12-17, updated 2026-12-18):** the gaps below were worked through by
 > [`zv900-decompilation-workplan.md`](zv900-decompilation-workplan.md). The merged
 > result is [`findings/reversing/index/zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz):
-> **840 programs, 749,833 function rows, 527,673 named, 7 documented empty hashes**
-> (2 busybox + 1 `libsqlite` + 4 Pigeon RTOS-variant residual failures; the
-> slot-1 Pigeon `adbd`/`libLLVM`, slot-1 `sh`, `simpleperf32` `DecodeIITType`,
-> and `astronotify`/`ubsan` `parse_type`/`parse_expression` empties were
-> recovered by retries, debug-stripped/minimal reanalysis and a Thumb TBH
-> JumpTable override; see
+> **840 programs, 749,833 function rows, 527,673 named, 0 empty hashes** (0
+> duplicates; every row has a valid Ghidra-normalized body hash). All 14 late
+> empty hashes were recovered: slot-1 Pigeon `adbd`/`libLLVM` and slot-1 `sh`
+> by retries/minimal reanalysis, `simpleperf32` `DecodeIITType` by a Thumb TBH
+> JumpTable override, `astronotify`/`ubsan` `parse_type`/`parse_expression` by
+> debug-stripped reanalysis, the 4 Pigeon RTOS variants by a semantically
+> equivalent redundant-branch NOP, and the last 3 (two busybox wrappers and
+> `libsqlite` `sqlite3VdbeExec`) with patched Ghidra decompiler guards; see
 > [`../reversing/residual-functions.md`](../reversing/residual-functions.md) for
-> per-function evidence and alternative r2/r2ghidra/manual analysis of the
-> remaining 7, and [`zv900-pigeon-variants.md`](zv900-pigeon-variants.md)).
+> per-function evidence and alternative r2/r2ghidra/manual analysis, and
+> [`zv900-pigeon-variants.md`](zv900-pigeon-variants.md).
 > Both AP slots were pulled as raw ext4 images and extracted: active slot 2
 > (`p14`/`p16`, build `10.00.81.84`) has **957 files / 506 ELF** (the live
 > `/system`+`/vendor` shell pull saw 926/486; 31 hidden files = 20 ELF + 11

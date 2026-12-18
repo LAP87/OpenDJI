@@ -220,8 +220,9 @@ bit-level specification or upstream SDK extension, neither available here.
 
 The `.ta` payloads and sealed partitions remain opaque; their bytes are not
 recoverable with the public key tables, so they are explicit blocked
-coverage. The 7 remaining Ghidra empty-hash functions are a separate explicit
-limit documented in [`../reversing/residual-functions.md`](../reversing/residual-functions.md).
+coverage. The Ghidra residual hashes are fully closed (0 empty hashes in the
+840-program index; all 14 recovered functions are documented in
+[`../reversing/residual-functions.md`](../reversing/residual-functions.md)).
 
 Related: [`tooling.md`](tooling.md), [`n3-live-verification.md`](n3-live-verification.md),
 [`../sdr/pigeon-zv900-architecture.md`](../sdr/pigeon-zv900-architecture.md).

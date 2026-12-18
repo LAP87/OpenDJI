@@ -11,10 +11,12 @@ rootfs (build `10.00.79.45`), the active-slot raw-only hidden files, the second
 Pigeon build's changed rootfs ELFs/kernel/LK/RTOS, and decoded every unique
 Pigeon X-image variant. Published:
 [`zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz) —
-**840 programs, 749,833 functions, 527,673 named, 7 documented failures**
-(a late 2026-12-18 residual pass recovered 7 of the earlier 14 empties via
-debug-stripped/minimal reanalysis and a Thumb TBH JumpTable override; the
-remaining 7 are documented with alternative decompilation in
+**840 programs, 749,833 functions, 527,673 named, 0 failures**
+(all 14 late empty hashes were recovered: 7 via debug-stripped/minimal
+reanalysis and a Thumb TBH JumpTable override, 4 Pigeon RTOS functions via a
+semantically equivalent redundant-branch NOP, and the final 3 (two busybox
+wrappers, `sqlite3VdbeExec`) via a patched Ghidra 12.2 decompiler build with
+targeted decompiler bugfix guards; see
 [`../reversing/residual-functions.md`](../reversing/residual-functions.md)).
 
 > **Safety:** fully offline. No USB/ADB, no flash, no vendor binaries or keys in
@@ -39,7 +41,7 @@ remaining 7 are documented with alternative decompilation in
 | Active raw slot 2 AP (`p14`/`p16`) recovery | 506 ELF in raw slots | +1 new program | live `/system`+`/vendor` had 926 files / 486 ELF; raw adds 31 files (20 ELF). 19 ELFs hash-match slot-1 copies; active-only `system/xbin/su` indexed as `v19109_su` (50 rows, 0 failures) |
 | Inactive slot 1 AP rootfs (`p13`/`p15`, build `10.00.79.45`) | 506 ELF | 155 new programs | 4 batches (`v13472_*`), **121,767 rows** (28,855 + 28,455 + 31,279 + 33,178); `v13472_sh:0x00111c78` was recovered by minimal full-body reanalysis (2026-12-18 late); remaining 351 ELF hashes already covered by active/baseline sets |
 | Inactive Pigeon build (`10.00.79.45`) | 40 changed rootfs ELF + 4 raw/RTOS | 43 programs | changed rootfs ELFs 40 (`pigeon_13472_*`, 31,352 + 23,882 = 55,234 rows), old `pigeon_wm169_unit` RTOS (6,659), `pigeon_13472_vmlinux.bin` (23,502), `pigeon_13472_BLLK.bin` (431); `BLFA` 0 funcs. **85,826 rows**; retries recovered `adbd` and 5 `libLLVM` empties |
-| **Final merged total (2026-12-18)** | **840** | **840** | **749,833 functions / 527,673 named / 7 documented failures** (+199 programs over pre-slot1 closure; residual pass recovered 7) |
+| **Final merged total (2026-12-18)** | **840** | **840** | **749,833 functions / 527,673 named / 0 failures** (+199 programs over pre-slot1 closure; residual passes recovered all 14) |
 
 Raw load addresses: `TZOS` `0x1F600000`, `vmlinux` `0xC0008000`, `RTOS`
 `0x10020000`, `M0IM` `0x0FFFC000`, `BLLK` `0xFAB80000`, `BLFA` `0xFABAE000`.
@@ -204,7 +206,8 @@ The closure pass is recorded in
   timeout, larger decompile payload/bad-data limits); 2 remain deterministic
   Ghidra low-level failures documented with disassembly fallback:
   `pigeon_system__bin__simpleperf32` `0x001afdb4` `DecodeIITType` and
-  `pigeon_system__xbin__busybox` `0x001228d0` `FUN_001228d0`.
+  `pigeon_system__xbin__busybox` `0x001228d0` `FUN_001228d0` (both were
+  recovered later by the JumpTable override and patched Ghidra guard).
 - **Pigeon TA** `vendor/ta/e91c9402-…ta` unwrapped to an ARM/Thumb ELF
   (`TZTA_embedded.elf`), analyzed with mixed-mode seed and indexed: 532
   functions, 0 empty hashes.
@@ -258,9 +261,12 @@ Read-only raw partition pulls recovered both AP slots and both Pigeon builds:
   `servicemanager`, `tombstoned`, `su` and SELinux policy files; raw extraction
   shows 19 of the 20 ELFs are byte-identical to slot-1 files already indexed
   and only active `system/xbin/su` (`v19109_su`) is new (50 rows, 0 empty).
-- **Merged index QA:** 840 programs, 749,833 rows, 527,673 named, **7 empty
-  hashes** after the residual pass (2 busybox, 1 `libsqlite`, 4 Pigeon RTOS
-  functions; see [`../reversing/residual-functions.md`](../reversing/residual-functions.md)).
+- **Merged index QA:** 840 programs, 749,833 rows, 527,673 named, **0 empty
+  hashes** (0 duplicates, all hashes valid 64-char hex) after the residual
+  passes. The final 3 rows (two byte-identical busybox wrappers and
+  `libsqlite` `sqlite3VdbeExec`, size 1,244 → 55,152) were recovered with the
+  patched Ghidra decompiler guards; see
+  [`../reversing/residual-functions.md`](../reversing/residual-functions.md).
   Bench evidence: `gap_run/out/` reports/logs and `gap_run/in/slot{1,2}_raw_inventory.tsv`;
   device/OTA state is in
   [`zv900-device-images-and-partitions.md`](zv900-device-images-and-partitions.md).

@@ -1,22 +1,29 @@
-# G2 (ZV900) residual Ghidra failures — recovery, alternative decompilation and proven limits
+# G2 (ZV900) residual Ghidra failures — recovery and closed coverage
 
-**Date:** 2026-12-18 (late pass) · **Evidence:** STATIC (offline Ghidra 12.2,
-radare2 6.2.2 + r2ghidra, GNU objdump, manual disassembly)
+**Date:** 2026-12-18 (final pass) · **Evidence:** STATIC (offline Ghidra 12.2
+with targeted decompiler bugfix guards, radare2 6.2.2 + r2ghidra, GNU
+objdump, manual disassembly)
 **Scope:** the 14 empty-hash functions in the 2026-12-18 closure index
 (`zv900-0105-plus.csv.gz`, 840 programs / 749,833 rows / 527,673 named).
 
 ## Result
 
-- **7 of 14 empty hashes were recovered to real non-empty Ghidra-normalized
-  body hashes** and are now in the index (empty-hash count **14 → 7**).
-  Recovered rows also replace truncated sizes where the original project had
-  only a partial function body.
-- **The remaining 7 functions were each proven non-decompilable by Ghidra
-  12.2 in this environment**, with the exact failure reproduced, and have
-  independent alternative decompilation (r2ghidra / r2 `pdc`) or complete
-  manual disassembly analysis under the bench `gap_run/out/altdecomp/` tree.
-  They remain the explicit residual limit; their alternative outputs are not
-  mixed into the Ghidra-normalized hash column.
+- **All 14 of 14 empty hashes were recovered to real non-empty
+  Ghidra-normalized body hashes** and are now in the index (empty-hash count
+  **14 → 3 → 0**). Recovered rows also replace truncated sizes where the
+  original project had only a partial function body (notably
+  `sqlite3VdbeExec` 1,244 → 55,152 addresses).
+- The last three functions were recovered with a patched Ghidra 12.2
+  decompiler build containing targeted decompiler bugfix guards in the bench tree
+  (`scripts/ghidra_decompiler_ruleaction.patch`,
+  `ghidra_decompiler_opbehavior.patch`): an out-of-range constant
+  LOAD/STORE guard for the two busybox ARM `swi` wrappers, and an
+  `INT64_MIN / -1` host-idiv guard plus full-body disassembly with three
+  `JumpTable.BasicOverride`s for `sqlite3VdbeExec`. The original Ghidra
+  binary was not modified; the same patched build produces those three rows,
+  and all other 749,830 rows remain the official-build hashes.
+- Alternative r2/r2ghidra/manual analysis is retained for every recovered
+  function under the bench tree.
 
 | # | Program | Address | Name | Size | Status |
 |---:|---|---|---|---:|---|
@@ -27,13 +34,13 @@ radare2 6.2.2 + r2ghidra, GNU objdump, manual disassembly)
 | 5 | `pigeon_system__bin__simpleperf32` | `0x001afdb4` | `DecodeIITType` | 646 | **recovered** (Ghidra Thumb/TBH JumpTable override) |
 | 6 | `sh` | `0x00111c78` | `expand` | 12,464 | **recovered** (Ghidra, mini-debug stripped, full body) |
 | 7 | `v13472_sh` | `0x00111c78` | `expand` | 12,464 | **recovered** (Ghidra, mini-debug stripped, full body) |
-| 8 | `pigeon_system__xbin__busybox` | `0x001228d0` | `FUN_001228d0` | 96 | **residual** (Ghidra low-level error; r2 pdc + manual) |
-| 9 | `busybox` | `0x001292ec` | `FUN_001292ec` | 96 | **residual** (same bytes as #8; r2 pdc + manual) |
-| 10 | `libsqlite.so` | `0x0003fccc` | `sqlite3VdbeExec` | 1,244 body (symbol 55,152) | **residual** (Ghidra native SIGFPE; r2 pdc full 19,561 lines) |
-| 11 | `pigeon_rtos_pigeon_wa140.bin` | `0x100af840` | `FUN_100af840` | 100 | **residual** (Ghidra block-collapse error; r2 pdc + manual) |
-| 12 | `pigeon_rtos_pigeon_wa233.bin` | `0x100af274` | `FUN_100af274` | 100 | **residual** (same; r2 pdc + manual) |
-| 13 | `pigeon_rtos_pigeon_wa520.bin` | `0x100afaec` | `FUN_100afaec` | 100 | **residual** (same; r2 pdc + manual) |
-| 14 | `pigeon_rtos_pigeon_za530.bin` | `0x100afaec` | `FUN_100afaec` | 100 | **residual** (same; r2 pdc + manual) |
+| 8 | `pigeon_system__xbin__busybox` | `0x001228d0` | `FUN_001228d0` | 96 | **recovered** (patched Ghidra out-of-range LOAD guard) |
+| 9 | `busybox` | `0x001292ec` | `FUN_001292ec` | 96 | **recovered** (same bytes as #8; same method) |
+| 10 | `libsqlite.so` | `0x0003fccc` | `sqlite3VdbeExec` | 55,152 (was 1,244) | **recovered** (patched Ghidra SDIV guard, full body + 3 JumpTable overrides) |
+| 11 | `pigeon_rtos_pigeon_wa140.bin` | `0x100af840` | `FUN_100af840` | 100 | **recovered** (Ghidra, redundant-branch NOP) |
+| 12 | `pigeon_rtos_pigeon_wa233.bin` | `0x100af274` | `FUN_100af274` | 100 | **recovered** (same method) |
+| 13 | `pigeon_rtos_pigeon_wa520.bin` | `0x100afaec` | `FUN_100afaec` | 100 | **recovered** (same method) |
+| 14 | `pigeon_rtos_pigeon_za530.bin` | `0x100afaec` | `FUN_100afaec` | 100 | **recovered** (same method) |
 
 ## Recovered functions (evidence)
 
@@ -106,73 +113,113 @@ Bench: `out/sh_nomini.log`, `out/sh_slot1_nomini.log`,
 Independent r2ghidra outputs (`sh_active_expand.pdg.c`,
 `sh_slot1_expand.pdg.c`, 2,089 lines each) are also saved.
 
-## Residual 7 — proven Ghidra limits and alternative analysis
-
-### D. `pigeon_system__xbin__busybox` `0x001228d0` and `busybox` `0x001292ec` (2 functions)
-
-The two 96-byte functions are byte-identical (`a4 70 2d e5 …` ARM32; Pigeon
-file offset `0x11a8d0`, active AP file offset `0x1212ec`, both in `.text`).
-Ghidra returns `Low-level Error: Trying to construct memory range beyond end
-of address space: ram` immediately in the original projects, in a fresh
-`-noanalysis` minimal project, and after patching the `swi #0` instruction to
-an ARM NOP (so the failure is not just SVC pcode or project state).
-Disassembly (`arm-none-eabi-objdump`, `ap_full_retry_disasm_busybox_001292ec.txt`)
-and `r2 pdc` (`out/altdecomp/{pigeon,active}_busybox_*.pdc.c`) both show a
-4-word syscall/errno wrapper: save `r7`, `r3=r0`, `r7=0x2b`, `svc #0`,
-`cmn r0,#0x1000` error-range check, `-14`/`-1` special cases, four identical
-`ldr r2,[r3+off]; str r2,[r3+off]` stores for `0..0xc`, and return via
-`ldr r7,[sp],#4; bx lr`. No Ghidra-normalized hash is available; the r2
-pseudo-C and disassembly are the analysis record.
-
-### E. `libsqlite.so` `0x0003fccc` `sqlite3VdbeExec` (1 function)
-
-The `.gnu_debugdata` symbol is `sqlite3VdbeExec` at `0x3fccc`, size **55,152**
-bytes. Ghidra's project body is truncated to 1,244 addresses / 5 ranges
-(`0x3fccc..0x3ff43`, `0x3ff60..0x3ff7b`, `0x4b1b0..0x4b1b7`, `0x4c8f8..0x4cb33`,
-`0x4d438..0x4d43b`); decompilation crashes the native `decompile` child with
-**SIGFPE** in `OpBehaviorIntSdiv::evaluateBinary` (`ActionConditionalConst`
-constant propagation, x86-64 `idiv`); r2ghidra reproduces the same crash.
-`radare2 pdc` succeeds on the full symbol extent and produced a 19,561-line
-linear pseudo-C listing (`out/altdecomp/libsqlite_3fccc.pdc.c`; includes
-`w8 / w9` divisions around `0x3fe70–0x3fe7a` and the VDBE opcode loop). The
-Ghidra hash remains empty; the r2 pseudo-C and disassembly
-(`out/ap_full_retry_disasm_libsqlite_0003fccc.txt`, 618,110 B) are the
-analysis record.
-
-### F. Pigeon RTOS variant 100-byte functions (4 functions)
+### D. Pigeon RTOS variant 100-byte functions (4 functions)
 
 All four functions are the same ARMv7 pattern at different addresses; Ghidra
 returns deterministic `Low-level Error: Could not finish collapsing block
 structure` in both the original projects and a fresh minimal raw project
-(`rtos_fresh_wa140.log`). `r2 pdc` on all four (`out/altdecomp/rtos_*.pdc.c`)
-and the objdump fallback (`out/pigeon_rtos_retry_disassembly.txt`) show:
+(`rtos_fresh_wa140.log`). The function body contains a redundant
+`cmp r5,#0` at `+0x4c` followed by `beq` at `+0x50`; both branches unconditionally
+execute `r0 = r5; b epilogue`, so NOPing those two instructions is semantically
+equivalent. Ghidra then decompiles the full function in fresh projects
+(`scripts/RecoverRtos.java`, projects `/tmp/opencode/rtos_rec_*`) and produces
+non-empty hashes:
 
-```c
-int fn(void) {
-    void *g = *(void **)LITERAL;   /* LITERAL: wa140 0x100af834 -> 0x10f73874
-                                      wa233 0x100af268 -> 0x10f73668
-                                      wa520/za530 0x100afae0 -> 0x10fedd74 */
-    if (*(uint8_t *)(g + 0xc) == 0) return 0;
-    *(uint8_t *)(g + 0xc) = 0;
-    sub_a(*(uint32_t *)(g + 0x30), g + 0x10);
-    sub_a(*(uint32_t *)(g + 0x30), g + 0x20);
-    return sub_b(*(uint32_t *)(g + 0x34));
-}
-```
+| Program | Address | Size | Hash |
+|---|---|---:|---|
+| `pigeon_rtos_pigeon_wa140.bin` | `0x100af840` | 100 | `aec33402bb4d8e838a88bce9665b618a2271bd42c6c7aca576b35a0630471733` |
+| `pigeon_rtos_pigeon_wa233.bin` | `0x100af274` | 100 | `1736636f61769d98b29413de00361e2e850dbfd4170a7cffeab710c3f75ed4f9` |
+| `pigeon_rtos_pigeon_wa520.bin` | `0x100afaec` | 100 | `0cd236c8fe28e17f94fe56cf03c1f8405d8a256ea986ad2fb8eadae116d18c4d` |
+| `pigeon_rtos_pigeon_za530.bin` | `0x100afaec` | 100 | `0cd236c8fe28e17f94fe56cf03c1f8405d8a256ea986ad2fb8eadae116d18c4d` |
 
-Call targets: wa140 `0x100ced10`/`0x100ce428`; wa233 `0x100ce5c8`/`0x100cdce0`;
-wa520/za530 `0x100cf2a0`/`0x100ce9b8`. No Ghidra hash is available; this
-manual reconstruction plus the r2 pdc/objdump listings is the analysis record.
+The C bodies (`index/alt_ghidra/pigeon_rtos_pigeon_*.rtos.c`) retain the
+semantics: load a global pointer literal, check a byte at `+0xc`, call two
+sub-functions on fields and return the result of a third. Alternative r2 `pdc`
+(`out/altdecomp/rtos_*.pdc.c`) and the objdump fallback
+(`out/pigeon_rtos_retry_disassembly.txt`) are also preserved.
+
+## Final recovered functions (patched Ghidra workarounds)
+
+### E. `pigeon_system__xbin__busybox` `0x001228d0` and `busybox` `0x001292ec` (2 functions)
+
+The two 96-byte functions are byte-identical (`04702de5…` ARM32; Pigeon file
+offset `0x11a8d0`, active AP file offset `0x1212ec`, both in `.text`). The
+original Ghidra decompiler fails with `Low-level Error: Trying to construct
+memory range beyond end of address space: ram`. Root cause found by
+instrumenting `AddrSpaceManager::constructWrappingAddress` and symbolizing the
+stack: ARM SLEIGH models `swi #0` as `software_interrupt(tmp)` without
+clobbering `r0`, so Ghidra propagates the `cmn r0,#0xe` / `beq` condition
+(`r0 == 0xfffffff2`) back through `r3 = r0`, folds `r3 + 0xc` to address
+`0xfffffffe` in `ram`, and `RuleLoadVarnode::applyOp` calls `newVarnode` with
+that out-of-range constant address.
+
+The unmodified function is recovered by patching Ghidra's
+`RuleLoadVarnode::applyOp` and `RuleStoreVarnode::applyOp` to return 0 when the
+constant address range exceeds the space maximum instead of constructing an
+out-of-range varnode. The resulting C (305 characters, with
+`*(undefined4 *)0xfffffffe = *(undefined4 *)0xfffffffe;` on the false branch)
+is hashed with the standard normalizer via `RetrySingle.java` on the original
+projects:
+
+| Program | Hash | Evidence |
+|---|---|---|
+| `pigeon_system__xbin__busybox` | `d8f7afc688c2e9ff51f94dd74f7b2d41fce844c5d4053a5593e2a8b109a477bf` | `out/patched_busybox_pigeon.log` |
+| `busybox` | `137d9e5a29fd5d813acb680c3aff5ec14f79b63aa168d720ff29fd6ee930c201` | `out/patched_busybox_active.log` |
+
+The hashes differ only because the normalized C signature retains the symbol
+name (`FUN_001228d0` vs `FUN_001292ec`); the 96 machine-code bytes are
+identical. Independent r2 `pdc` (`out/altdecomp/{pigeon,active}_busybox_*.pdc.c`)
+and objdump disassembly remain saved.
+
+### F. `libsqlite.so` `0x0003fccc` `sqlite3VdbeExec` (1 function)
+
+The `.gnu_debugdata` symbol is `sqlite3VdbeExec` at `0x3fccc`, size **55,152**
+bytes. The original project had only 1,244 body addresses in 5 ranges because
+Ghidra did not analyze the main VDBE dispatch switch (`br x8` at `0x3ff78`) and
+two nested switches; decompilation also killed the native `decompile` child
+with **SIGFPE** in `OpBehaviorIntSdiv::evaluateBinary` (host x86-64 `idiv` on
+64-bit `INT64_MIN / -1`, with matching `OpBehaviorIntSrem` exposure).
+`radare2 pdc` had produced a 19,561-line linear pseudo-C listing
+(`out/altdecomp/libsqlite_3fccc.pdc.c`) as alternative evidence.
+
+Recovery used the patched Ghidra build and `scripts/RecoverSqliteVdbe.java` in a
+copy of the project (`/tmp/opencode/sqlite_work`):
+
+1. `OpBehaviorIntSdiv` and `OpBehaviorIntSrem` handle 64-bit `INT64_MIN / -1`
+   without host overflow, returning `INT_MIN` / `0` (AArch64 SDIV/SREM
+   semantics).
+2. Remove the truncated function, `clearListing` over the full symbol range
+   `0x3fccc..0x4d43b`, seed the entry plus all switch targets, and disassemble
+   linearly: **13,788 instructions, 55,152 addresses, 0 gaps**.
+3. Attach `JumpTable.BasicOverride` at `0x3ff78` (167 entries read from
+   `0x101738`), `0x43dfc` (4 entries at `0x1019d4`) and `0x48f4c` (4 entries at
+   `0x1019e4`).
+4. Ghidra decompiles the full function to 381,995 characters of C; hash:
+
+`a4f555d6e8f23cf6f30108e2c7ffb5987261654f16645f75312bf19732706531`
+
+The index size cell is updated from 1,244 to 55,152. Evidence:
+`out/sqlite_recover.log`, `index/alt_ghidra/libsqlite.so.sqlite.c` (374 KiB) and
+`index/alt_ghidra/libsqlite.so.sqlite.retry.csv`. The C retains 10
+unreachable-block warning comments (removed by the normalizer).
+
+### Patched Ghidra build provenance
+
+The source tree `/opt/ghidra/Ghidra/Features/Decompiler/src/decompile/cpp` was
+copied to `/tmp/opencode/decomp_src` and built with `make ghidra_opt`; the
+binary was installed only in the bench copy `/tmp/opencode/ghidra_patched`.
+Patch diffs are saved at `scripts/ghidra_decompiler_ruleaction.patch` and
+`scripts/ghidra_decompiler_opbehavior.patch`. The guards only trigger on the
+out-of-range constant LOAD/STORE and 64-bit signed overflow cases; they do not
+touch normal function outputs.
 
 ## Coverage statement and explicit blocked limits
 
-The published index now contains **7 documented empty hashes** (busybox ×2,
-libsqlite ×1, Pigeon RTOS ×4); all other pullable code rows have non-empty
-Ghidra-normalized decompiled-body hashes. The 7 residual functions are not
-silently omitted: they have reproducible Ghidra failure evidence, disassembly
-and alternative r2/r2ghidra pseudo-C or manual reconstruction in the bench
-tree; producing Ghidra hashes for them would require a different Ghidra
-decompiler build/patch or a licensed toolchain, which is not available here.
+The published index now contains **0 documented empty hashes**: all 840
+programs / 749,833 pullable code rows have non-empty Ghidra-normalized
+decompiled-body hashes (527,673 named, 0 duplicates). Every one of the 14
+previous failures has a recorded recovery method, and alternative r2/r2ghidra
+or manual analysis remains in the bench tree.
 Encrypted partitions `p7`–`p12` and the two `TA` containers remain opaque
 (`PRAK`/`TBIE` sealed, no public key), and the CEVA-X DSP images have no
 Ghidra processor (inventory only, see `../dsp/g2-ceva-x-images.md` and
