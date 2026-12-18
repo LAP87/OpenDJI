@@ -24,6 +24,7 @@ Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / p
 | [`vector.md`](vector.md) | Two vector units (`vi`/`vo`), setup prologue, loads/stores/arithmetic/complex multiply, `vps0` shift table, vector latencies | ⚠️ device |
 | [`tooling.md`](tooling.md) | Source syntax, line/pack layouts, CLI, encoder coverage, Python API, simulator semantics and coverage | ⚠️ third-party |
 | [`examples.md`](examples.md) | All 35 device-verified example programs, grouped by property, with their checks | ⚠️ device |
+| [`capabilities.md`](capabilities.md) | Performance/feature summary: issue rate, 16-lane vector units, 16 complex products/instruction, DMA rates, stock OFDM features, limits and loader/IPC blockers | ⚠️ device + derived + static |
 | [`n3-live-verification.md`](n3-live-verification.md) | Our live N3 `dsp.img` pull, container/plaintext hashes, N3↔G3 image comparison, disassembly coverage and what was not executed | ✅ live (read-only) |
 | [`n3-observations.md`](n3-observations.md) | Seven N3 `dsp_BLLK` variants: typed record container, SDK `71dff17` raw vs true type-1 disassembly coverage, corrected PMEM vector table, N3/G3 device-observation status | ⚠️ static (offline) + external device notes |
 

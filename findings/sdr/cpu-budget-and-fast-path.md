@@ -31,7 +31,7 @@ on-device numbers are still unmeasured — §6 adds the instrumentation to get t
 | 12 | AP8 + M7 decimation to 7.68 MSPS (`bw=3` currently rejected) | 2× throughput, ~half A55 baseband; the only path to realtime NTSC | medium-high (M7) | investigate |
 | 13 | M7 sync-metadata at **3.84 MSPS only** (full rate is 5–8× over its read ceiling) | removes host sync search, not scanline work | high | investigate (narrow) |
 | 14 | Stop/renice DJI processes | unlikely to be the bottleneck; stop = USB/UI/radio breakage | high | **do not stop**; measure first |
-| 15 | S2 DSP core | none realistically | — | **no** (custom ISA, no toolchain) |
+| 15 | S2 DSP core | ISA/tooling now documented (CEVA-X, vector int16 complex multiply); still no N3 loader/start path | — | **investigate** ([dsp/capabilities](../dsp/capabilities.md)) |
 
 The changes that matter for the current PR #15/AP8 path are **#4**, **#7** and the
 canvas/`run_iq_capture` work, because that path already skips the discriminator and
@@ -329,10 +329,13 @@ code regression.
 - **M7 decimation of the phase stream:** a wash as a bandwidth trick (phase is already
   the minimum 1 B/sample), and at full rate the M7 cannot read the samples anyway.
   Useful only as part of dropping the hardware rate.
-- **S2 DSP:** `dsp.img` is a CEVA-X family VLIW DSP. The ISA is now documented
-  (see [`../dsp/README.md`](../dsp/README.md)); it still has no loader path in OpenDJI
-  and the radio image is boot-verified, so it remains **not a realistic target** for our
-  own code today.
+- **S2 DSP:** `dsp.img` is a CEVA-X family VLIW DSP. The ISA and vector/complex-multiply
+  tooling are now documented (see [`../dsp/README.md`](../dsp/README.md) and
+  [`../dsp/capabilities.md`](../dsp/capabilities.md)); it still has no loader/start path
+  in OpenDJI and the radio image is boot-verified, so it is **not usable for our own code
+  today**. If a volatile loader path is found, its 16-lane vector units and 16 complex
+  int16 products/instruction make it the natural candidate for continuous 15.36 MSPS
+  FM-CVBS demodulation/FFT offload.
 - **S2 L1C / CP:** fixed-function PHY/MAC controllers, no general-purpose DSP path.
 - **A55 NEON:** present, but A55 float32 throughput is ~2 lanes/cycle, not 4. The
   1-pole IIR is a serial recurrence and cannot be vectorised across samples. The pixel

@@ -133,8 +133,12 @@ Machine-readable copy: [`data/ceva-x-core-regs.csv`](data/ceva-x-core-regs.csv).
 
 ## 4. How the live N3 image uses this
 
-In the live N3 `0900` `BLLK` image the vector table at logical `0x20`…`0x2E0` consists of
-`SQ.brr` stubs. The IRQ entry at `0x80` jumps to `0x608`, matching the documented IRQ P
-`0x80` address. The `0x2C0` slot in this build is zero-filled and `0x2E0` is a self-branch
-(`SQ.brr{t} 0x2E0`), so the `SQ.trap3` entry is not present as a handler in the N3 `0900`
-image (verify per build). See [`n3-live-verification.md`](n3-live-verification.md).
+The N3 `dsp_BLLK` payload is a typed record container; after unpacking the type-1 code
+payload to true PMEM `0`, the 14 vector stubs sit at PMEM
+`0x0, 0x20, 0x40, 0x60, 0x80, 0xC0, 0x100, 0x140, 0x180, 0x1C0, 0x200, 0x240, 0x280, 0x2C0`.
+Reset `0x0` is `SQ.brr{t,ext} 0x2D0`; the IRQ entry at P `0x80` is `SQ.brr{t,ext} 0x6484`
+(target lands on a decoded entry start), matching the documented IRQ P `0x80` address.
+`SQ.trap3` at P `0x2C0` is a self-branch `SQ.brr{t} 0x2C0` in this build. Raw-file disassembly
+shows the same stubs at `+0x20` because the 32-byte record header is included. See
+[`n3-live-verification.md`](n3-live-verification.md) and
+[`n3-observations.md`](n3-observations.md).
