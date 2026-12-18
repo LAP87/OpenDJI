@@ -273,6 +273,8 @@ static void write_nf_req(const char *dir, u32 freq_mhz) {
     }
 }
 
+static u32 g_min_rows = 180U; /* analog.cmd "rows N" overrides (AMT partial fields) */
+
 static void poll_cmd_file(const char *dir, fm_cvbs_demod_t *demod, u32 *freq_mhz, int *stop_req) {
     char path[256], buf[256];
     path_join(path, sizeof(path), dir, "analog.cmd");
@@ -301,6 +303,12 @@ static void poll_cmd_file(const char *dir, fm_cvbs_demod_t *demod, u32 *freq_mhz
         fm_cvbs_set_std(demod, CVBS_STD_PAL);
     } else if (find_substr(buf, "std auto")) {
         fm_cvbs_set_std(demod, CVBS_STD_AUTO);
+    }
+    const char *rp = find_substr(buf, "rows ");
+    if (rp) {
+        u32 r = parse_u32(rp + 5);
+        if (r >= 32U && r <= 240U) g_min_rows = r;
+        log_str("[pigeon_sdr] cmd rows>="); log_u32(g_min_rows); log_str("\n");
     }
     if (find_substr(buf, "stop")) {
         *stop_req = 1;
@@ -507,7 +515,7 @@ int c_main(int argc, char **argv) {
                 fm_cvbs_push_phase_i8(&g_demod, (const i8 *)g_urb_buf[hslot], n, demod_seq++);
                 if (g_demod.frames_completed != last_completed) {
                     last_completed = g_demod.frames_completed;
-                    if (g_demod.hsync_locked && g_demod.rows_last_field >= 180U) {
+                    if (g_demod.hsync_locked && g_demod.rows_last_field >= g_min_rows) {
                         fm_cvbs_blit_640x360(&g_demod, g_canvas_px, ODJI_CANVAS_W);
                         odji_canvas_shm_publish(shm, 1U, freq_mhz,
                                                 (odji_i32)g_demod.est_snr_db, 0U,

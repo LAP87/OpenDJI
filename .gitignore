@@ -17,6 +17,7 @@ sdr/pigeon_rta7_hook.bin
 sdr/pigeon_iq_tx
 sdr/pigeon_adb
 sdr/pigeon_sdr_daemon
+sdr/pigeon_amt_rx
 sdr/die-usb/die_probe
 sdr/.build/
 

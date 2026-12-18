@@ -161,11 +161,24 @@ def patch_cp_x164(
             f"{buf[X164_BAND4_DESC_OFF : X164_BAND4_DESC_OFF + 8].hex()}"
         )
 
-    struct.pack_into("<HHI", buf, X164_BAND4_DESC_OFF, BAND4_NF_MIN, BAND4_NF_MAX, BAND4_BASE_KHZ)
-
-    for base in X164_BAND4_LIMIT_OFFS:
-        for i in range(X164_BAND4_LIMIT_PAIRS):
-            struct.pack_into("<HH", buf, base + 4 * i, BAND4_NF_MIN, BAND4_NF_MAX)
+    if lock_all_tables:
+        # Stock Band 4 spans 149 MHz (0x09EB..0x0A80 = 5725.5..5874.5 MHz).
+        # Center that same-width span on the target nf/base instead of the
+        # widened 499 MHz range: collapsing below ~150 MHz killed reception
+        # (PLL/VCO band span), while 499 MHz lets the X164 sweep the whole
+        # band.  base_khz is the frequency of min_nf.
+        lo = max(BAND4_NF_MIN, nf - 74)
+        hi = min(BAND4_NF_MAX, nf + 74)
+        base_khz = BAND4_BASE_KHZ + (lo - BAND4_NF_MIN) * 1000
+        struct.pack_into("<HHI", buf, X164_BAND4_DESC_OFF, lo, hi, base_khz)
+        for base in X164_BAND4_LIMIT_OFFS:
+            for i in range(X164_BAND4_LIMIT_PAIRS):
+                struct.pack_into("<HH", buf, base + 4 * i, BAND4_NF_MIN, BAND4_NF_MAX)
+    else:
+        struct.pack_into("<HHI", buf, X164_BAND4_DESC_OFF, BAND4_NF_MIN, BAND4_NF_MAX, BAND4_BASE_KHZ)
+        for base in X164_BAND4_LIMIT_OFFS:
+            for i in range(X164_BAND4_LIMIT_PAIRS):
+                struct.pack_into("<HH", buf, base + 4 * i, BAND4_NF_MIN, BAND4_NF_MAX)
 
     for off in X164_NF_SLOTS:
         struct.pack_into("<H", buf, off, nf)
