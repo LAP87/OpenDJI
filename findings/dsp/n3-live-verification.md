@@ -68,42 +68,53 @@ map are present on G3, while confirming that the two builds are distinct release
 
 ## 4. Live N3 image disassembly check
 
-Using the reference SDK (`cevax.disassemble` with memory-order cells, base 0):
+Using the reference SDK commit `71dff17` (`cevax.disassemble` with memory-order cells,
+base 0) on the **raw** `BLLK` (record headers and type-2 data included; this is the same
+raw-file method used for the G3 comparison table):
 
 | Metric | Value |
 |---|---|
 | Cells (16-bit) | 122,400 |
-| Decoded entries (`show_nops=True`) | 108,360 |
-| Recognized instructions | 44,270 |
-| Cells consumed by recognized instructions | 58,310 |
-| Unknown cells printed `.cells XXXX` | 64,090 |
+| Decoded entries (`show_nops=True`) | 108,344 |
+| Recognized instructions | 44,286 |
+| Cells consumed by recognized instructions | 58,342 |
+| Unknown cells printed `.cells XXXX` | 64,058 |
 | `nop` entries | 5,087 |
 | Raw zero cells `0x0000` (decoded as `SC.adds r0,#0,r0`) | 25,217 (23,003 decoded entries) |
-| Other recognized instruction entries | 16,180 |
+| Other recognized instruction entries | 16,196 |
 
-Most common non-zero recognized mnemonics: `SC.mov` 3,001 · `S.mov` 1,190 ·
-`SQ.brr{t,ext}` 1,118 · `LS0.st{dw}` 1,037 · `SQ.call{t,ds1}` 659 · `SQ.call{t}` 579 ·
-`LS0.ld{dw}` 448 · `S.shift{dw,ar}` 439 · `SQ.call{t,ds4}` 375 · `SQ.call{t,ds2}` 337 ·
-`LS0.push` 336 · `LS0.pop` 332 · `SQ.ret` 320 · `SQ.mov` 147 · `SQ.bkrep` 120 ·
-`VB.vlbf` 55. Vector load/store/ALU forms are present as well.
+The first run with SDK `4f6afae` on 2026-12-15 gave 108,360 decoded, 44,270 recognized,
+58,310 consumed and 64,090 unknown cells; the small differences come from later
+disassembler/PC-relative branch fixes, not from a changed image. The raw-file counts and
+the true type-1 code payload numbers are detailed in
+[`n3-observations.md`](n3-observations.md).
 
-The high `.cells` count is expected: the image mixes code with data/constants and the
-encoder deliberately prints unknown encodings as `.cells`; it is not a claim that 52% of
-instructions are undecodable. Zero-filled regions decode as a valid instruction
+Most common non-zero recognized mnemonics (including the `||` parallel prefix, prefix
+stripped here for counting): `SC.mov` 3,001 · `S.mov` 1,190 · `SQ.brr{t,ext}` 1,118 ·
+`LS0.st{dw}` 1,037 · `SQ.call{t,ds1}` 659 · `SQ.call{t}` 579 · `LS0.ld{dw}` 448 ·
+`S.shift{dw,ar}` 439 · `SQ.call{t,ds4}` 375 · `SQ.call{t,ds2}` 337 · `LS0.push` 336 ·
+`LS0.pop` 332 · `SQ.ret` 320 · `SC.mov{12}` 269 · `S.shift{dw,lg}` 264 · `S.and` 201 ·
+`SQ.mov` 147 · `SQ.bkrep` 120 · `VB.vlbf` 55. Vector load/store/ALU forms are present as
+well.
+
+The high `.cells` count is expected: the raw file mixes record headers, type-2 data and
+unknown encodings that the encoder deliberately prints as `.cells`; it is not a claim that
+52% of instructions are undecodable. Zero-filled regions decode as a valid instruction
 (`0x0000` = `SC.adds r0,#0,r0`) only because the opcode exists, and should not be read as
 real code.
 
-Checks that matched the documentation on the live N3 image:
+Checks on the true PMEM after unpacking the type-1 record payload (the raw file shifts
+every logical address by `+0x20` because of the 32-byte record header):
 
 | Check | Live N3 `0900` result |
 |---|---|
-| Reset/first stub | logical `0x20`: `SQ.brr{t,ext} 0x2F0` |
-| Vector-table layout | stubs at `0x20, 0x40, 0x60, 0x80, 0xA0, 0xE0, 0x120, 0x160, 0x1A0, 0x1E0, 0x220, 0x260, 0x2A0, 0x2E0` |
-| IRQ vector at P `0x80` | `SQ.brr{t,ext} 0x608` (matches CORE.md IRQ entry P `0x80`) |
-| `SQ.trap3` P `0x2C0` | zero-filled in this build; `0x2E0` is a self-branch stub |
-| Early entry code | `0x304 SQ.brr{t,ext} 0x342,?prg0`; `0x30C S.mov{u} #0x7FC,a4`; `0x314 S.mov #0x733F4800,a2`; `M0.add a4,a2,a4`; `SC.mov a4,sp`; calls 0x488E / 0x733403E2 / 0x46A4 / 0x4746 |
-| Segment re-encode | 18 decoded instructions in `0x300`–`0x35E` re-encode byte-identically; 0 mismatches |
-| SDK self-test | `python3 tests/test_sdk.py` → `simulated 10 examples / OK` |
+| Reset/first stub | PMEM `0x0`: `SQ.brr{t,ext} 0x2D0` (raw-file logical `0x20`) |
+| Vector-table layout | 14 stubs at PMEM `0x0, 0x20, 0x40, 0x60, 0x80, 0xC0, 0x100, 0x140, 0x180, 0x1C0, 0x200, 0x240, 0x280, 0x2C0` (self-branch placeholders `0x20, 0xC0, 0x100, 0x1C0, 0x2C0`) |
+| IRQ vector at P `0x80` | `SQ.brr{t,ext} 0x6484` (target is a decoded entry start; matches CORE.md IRQ entry P `0x80`) |
+| `SQ.trap3` P `0x2C0` | self-branch `SQ.brr{t} 0x2C0` (raw offset `0x2E0`; the raw `0x2C0` zeros are PMEM `0x2A0`) |
+| Early entry code | `0x2E4 SQ.brr{t,ext} 0x322,?prg0`; `0x2EC S.mov{u} #0x7FC,a4`; `0x2F4 S.mov #0x733F4800,a2`; `0x2FC M0.add a4,a2,a4`; `0x306 SC.mov a4,sp`; calls `0x486E` / `0x733403C2` / `0x4684` / `0x4726` |
+| Segment re-encode | 18 entries (12 decoded instructions + 6 NOPs) in PMEM `0x2E0`–`0x33E` re-encode byte-identically; 0 mismatches |
+| SDK self-test | `python3 tests/test_sdk.py` at `71dff17` → `simulated 10 examples / OK` |
 
 We also spot-checked the G2 Pigeon `work/fw/dsp_X164.bin` with the same disassembler: it
 decodes into the same instruction vocabulary and reset-stub style, but uses a different
@@ -117,12 +128,14 @@ container and address map. That is offline evidence only; no G2 live test was do
   ([`../FINDINGS_LOG.md`](../FINDINGS_LOG.md) "Internal DSP demod is not reachable").
 - The `[device]` tags in [`isa.md`](isa.md), [`pitfalls.md`](pitfalls.md),
   [`vector.md`](vector.md) and [`examples.md`](examples.md) are the reference author's
-  N3/G3 results, not re-run by us.
+  original N3 results; the 2026-12-15/16 additions in [`core.md`](core.md) and the latency
+  tables are explicitly G3-silicon results. None were re-run by us.
 - `0x4500131F` (version register) was not read live; it is from the source's device run.
-- The live N3 image's `.cells` regions and data/code boundary are not classified yet; that
-  is the next static step.
+- The live N3 image's record-container structure and type-1/type-2 split are classified in
+  [`n3-observations.md`](n3-observations.md); the remaining `.cells`/function boundaries
+  are still open (352,387 unknown code cells under SDK `71dff17`).
 - The G2 Pigeon X164/X450/X451 live test and the address reconciliation (`0x73200000` vs
-  `0x20730000`) remain open.
+  `0x20730000` / SDK `0x73340000`) remain open.
 
 ## 6. Reproduce the read-only checks
 
@@ -144,5 +157,5 @@ print(hex(pu._sum32(b)))   # expect 0xeb6d6606
 PY
 
 # assemble/disassemble self-test (reference tree)
-cd references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm && python3 tests/test_sdk.py
+cd references/repos/E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm && python3 tests/test_sdk.py
 ```

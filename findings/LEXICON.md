@@ -167,4 +167,5 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 | **Power/IO** | CPM `0x250` bits 1..0: never write `3` without wake source; `SC.in{dw}` without `cpm` stalls; bus reads during data DMA stall |
 | **Interrupts** | Vector table at P 0; IRQ P `0x80`, `SQ.trap3` P `0x2C0`; imask = `modp` bits 8..13; GIC-400 at `0x50080000` (dist `0x50081000`, CPU `0x50082000`), 288 IDs |
 | **Live N3 `dsp.img`** | `/vendor/modem_firmware/sparrow2/dsp.img` 245,408 B, SHA-256 `bcf07066…fcc748`; IM*H v2 PRAK/TBIE, one BLLK 244,800 B, entry/chunk address `0x73200000`, `plain_cksum 0xeb6d6606`; decrypted `BLLK` word sum matches |
+| **`dsp_BLLK` record container** | 32-byte record headers `{type,size,load_addr,rest=0}`: type 1 = code (main contiguous from load `0` + identical external record `0x73340000`/`0x520`), type 2 = data, type 0 = terminator; not flat program memory (7 N3 variants in `dsp/n3-observations.md`) |
 | **N3 vs G3 DSP** | N3 `0900` BLLK 244,800 B and G3 `1600` BLLK 255,040 B share first `0x300` bytes (vector table + entry stubs), first diff `0x361` |

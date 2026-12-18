@@ -12,7 +12,8 @@ scalar,"SC.mov aN,rN",SC.cmpzs / SC.adds,2,old value
 scalar,SC.cmpzs,store predicated on result,1,old predicate
 scalar,M0.add,LS0.st of that register,1,old value
 scalar,"S.mov rN,aN",LS0.st,1,old value
-scalar,pointer post-increment (rN)+,next use of rN,1,old pointer
+scalar,pointer post-increment (rN)+,next use of rN,1,old pointer (2 for SC.adds rN,#imm,rN; at distance 1 SC.adds reads rN - 4)
+scalar,SC.in{dw,cpm} (rP),gN,SC.tsts{bit} / reader,7,stale value (at distance 4 SC.tsts tests stale gN)
 scalar,any result,"SQ.mov aN,lci0",result distance + 3,old value
 vector,VB.vadd32 / vsub32 / vshift,VB,3,0 (not old value)
 vector,VB.vxor,VB,2,
@@ -23,4 +24,6 @@ vector,VB.vmovi,VB.vshift reading that vc,3,old vc
 vector,"VB.vmova{1op} a0,vc0",VB.vfill from vc0,2,old vc
 vector,VA.vadd32 / vsub32{8op},VB,4,old value
 vector,vector load,store,3,
+vector,VA.vmpyxp{8op,conj},LS0.vstdw,4,stale / wrong value
+vector,VA.vmpyxp{8op,conj},VB.vadd16 / vsub16,5,0 / stale value
 vector,in-flight VB destination vi,reader,0,0

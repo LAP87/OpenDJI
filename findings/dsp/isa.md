@@ -133,17 +133,18 @@ registers and `g` stores are in `data/ceva-x-forms.csv`.
 | Syntax | Cells | Encoding / effect | Status |
 |---|---|---|---|
 | `S.mov #imm16,modg` | 2 (`8DE2 imm`) | modg := imm. **`S.mov #0x1B,modg` turns store saturation off** (PITFALLS §1) | [device] 06 |
-| `SC.out{dw,cpm} gN,(rM)` / `SC.in{dw,cpm} (rM),gN` | 2 (`B3B9 pay` / `B3B8 pay`) | write/read a core register in CPM space at address rM ([`core.md`](core.md)) | [device] 30, 31 |
+| `SC.out{dw,cpm} rN\|gN,(rM)` / `SC.in{dw,cpm} (rM),rN\|gN` | 2 (`B3B9 pay` / `B3B8 pay`) | write/read a core register in CPM space at address rM ([`core.md`](core.md)); register-pair forms are generalized in the SDK encoder | [device] 30, 31 |
 | `SC.mov modp,rN` / `SC.mov modpb,rN` | 2 | read interrupt mask/pending registers | [device] |
 
 ### 3.6 System and vector setup encodings
 
 The encoder has exact one-off encodings that ran on hardware (full list:
 [`data/ceva-x-fixed-encodings.csv`](data/ceva-x-fixed-encodings.csv)):
-`SC.in/out{dw,cpm}`, `SC.tsts{bit}`, `SC.mov modp/modpb,rN`, `SQ.dint/eint`,
+`SC.tsts{bit}`, `SC.mov modp/modpb,rN`, `SQ.dint/eint`,
 `SQ.set #0x3F,imask`, `SQ.rst #0x0F,ipendt`, `SQ.ret`, `LS0.push/pop lr`,
 `SQ.modlci lci0<<1+1`, `SC.lbf #imm,{vux|stride0|stride1}`, `VB.vmova` forms,
 `VA.vmpy` forms, `LS0.vstdw{8dw,concat}` and the `VB.vlbf` field variants.
+`SC.in/out{dw,cpm}` use the generalized formula forms in `data/ceva-x-forms.csv`.
 Vector instruction encodings and semantics are in [`vector.md`](vector.md).
 
 ### 3.7 Other cells

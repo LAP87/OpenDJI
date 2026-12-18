@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-18
+
+| Finding | Status | Source |
+|---|---|---|
+| **N3 CEVA-X DSP observations across all seven `dsp` variants: the `dsp_BLLK` plaintext is a typed record container, not flat program memory.** Each file carries 32-byte `{type,size,load_addr,zeros}` headers (type 1 code, type 2 data, type 0 terminator); the seven N3 variants (`za530_lite`, `root`, `wa020`, `wa520`, `wa521`, `wa530`, `za530_pro`) contain 592,688 true type-1 code cells and all share an identical external type-1 record at `0x73340000` (`0x520`, SHA-256 `35eb2ce4…`). With SDK commit `71dff17`, true code decode is 142,553 recognized entries / 240,301 cells and 352,387 unknown `.cells` (+112/+224 vs SDK `4f6afae`); raw whole-file flat decode mixes headers/data and shifts PMEM addresses by `+0x20`. After unpack, the 14 vector stubs sit at PMEM `0x0..0x2C0`, reset `0x0 -> 0x2D0`, IRQ `P 0x80 -> 0x6484`, `SQ.trap3` `P 0x2C0` is a self-branch `0x2C0`, and all branch targets land on decoded entry starts in all seven variants; 12 instructions (+6 NOPs) in PMEM `0x2E0`–`0x33E` re-encode byte-identically. The updated SDK also adds G3-silicon cold-boot, `0x3Dxx` packet-header, DMEM-stack, DMA-wait, `VA.vmpyxp` latency and post-increment notes; N3 silicon agreement is only an external PR comment, and no DSP code was executed by us. | ⚠️ static (offline) + external device notes | [dsp/n3-observations](dsp/n3-observations.md), [dsp/n3-live-verification](dsp/n3-live-verification.md) |
+
 ## 2026-12-17
 
 | Finding | Status | Source |

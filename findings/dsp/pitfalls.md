@@ -49,7 +49,8 @@ table gives the first packet distance at which the consumer sees the new value; 
 | `SC.mov aN,rN` → `SC.cmpzs` / `SC.adds` | 2 |
 | `SC.cmpzs` → store predicated on its result | 1 (2 used as safe rule) |
 | `M0.add` → `LS0.st` of that register; `S.mov rN,aN` → `LS0.st` | 1 |
-| pointer post-increment `(rN)+` → next use of rN | 1 |
+| `SC.in{dw,cpm} (rP),gN` → `SC.tsts{bit}` / reader | 7 (6 NOPs; at distance 4 `SC.tsts` tests the stale value) |
+| pointer post-increment `(rN)+` → next use of rN | 1, **except `SC.adds rN,#imm,rN` which requires 2** (at distance 1 `SC.adds` reads pre-increment `rN - 4`) |
 | any result → `SQ.mov aN,lci0` | result's distance **+ 3** (sequencer reads early) |
 
 With only 2 packets between `S.mov #n,a12` and `SQ.mov a12,lci0`, the loop count was still

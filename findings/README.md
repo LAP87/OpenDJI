@@ -109,7 +109,7 @@ Third-party digital systems and the display paths that carry them. Category inde
 
 The DSP in the S2 radio chip (`dsp`/`BLLK`): CEVA-X family VLIW core, version register
 `0x4500131F`, scalar + two vector units, CPM DMA and GIC-400 interrupts. Category index:
-[`dsp/README.md`](dsp/README.md). Reference tree: `E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm`
+[`dsp/README.md`](dsp/README.md). Reference tree: `E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm`
 (AGPL; facts extracted, no code copied).
 
 | Document | Summary | Status |
@@ -121,3 +121,4 @@ The DSP in the S2 radio chip (`dsp`/`BLLK`): CEVA-X family VLIW core, version re
 | [`dsp/tooling.md`](dsp/tooling.md) | Assembler syntax, line/pack layouts, CLI, encoder coverage, Python API, simulator semantics/limits | ⚠️ third-party |
 | [`dsp/examples.md`](dsp/examples.md) | All 35 device-verified example programs and their headline results | ⚠️ device |
 | [`dsp/n3-live-verification.md`](dsp/n3-live-verification.md) | Our live N3 `0900` `dsp.img` pull (SHA-256, container, plaintext `plain_cksum`), N3↔G3 first `0x300` bytes identical, disassembly coverage, what was not executed | ✅ live read-only |
+| [`dsp/n3-observations.md`](dsp/n3-observations.md) | Seven N3 `dsp_BLLK` variants: typed record container (type-1 code / type-2 data), SDK `71dff17` raw vs true code disassembly coverage, corrected PMEM vector table, N3/G3 device-observation status | ⚠️ static + external device notes |
