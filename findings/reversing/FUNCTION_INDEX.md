@@ -22,15 +22,32 @@ Searchable index of the AArch64 user-space binaries in the ZV300 (Goggles N3), Z
 | `fw-1000` | Goggles N3 (ZV300) 01.00.1000 | 588 | 384,881 | 370,880 | [`fw-1000.csv.gz`](index/fw-1000.csv.gz) |
 | `fw-1400zv902` | Goggles 3 (ZV902) 01.00.1400 | 845 | 529,974 | 509,400 | [`fw-1400zv902.csv.gz`](index/fw-1400zv902.csv.gz) |
 | `zv300-0900` | Goggles N3 (ZV300) 01.00.0900 | 587 | 381,547 | 367,738 | [`zv300-0900.csv.gz`](index/zv300-0900.csv.gz) |
-| `zv900-0105` | Goggles 2 (ZV900) V01.05 / build 10.00.70.96 | 148 | 117,761 | 87,899 | [`zv900-0105.csv.gz`](index/zv900-0105.csv.gz) |
+| `zv900-0105` | Goggles 2 (ZV900) live unit build 10.00.81.84 (baseline) | 148 | 117,761 | 87,899 | [`zv900-0105.csv.gz`](index/zv900-0105.csv.gz) |
+| `zv900-0105-plus` | Goggles 2 (ZV900) live unit build 10.00.81.84 + gap/full-AP closure | 627 | 446,001 | 366,997 | [`zv900-0105-plus.csv.gz`](index/zv900-0105-plus.csv.gz) |
 
-The index covers **3,688,863 functions** in **5,690 binaries**.
+The index covers **4,134,864 function rows** in **6,317 binaries** across the two ZV900 index files.
 Across the N3 and G3 releases, **80,381** functions have matching normalized bodies.
 
-The ZV900 binaries come from one device build. The public packages examined
-were sealed with `UFIE`. With only one ZV900 build indexed, comparisons across
-G2 releases remain open. The same normalization supports comparison with
+The ZV900 binaries come from one device build (`10.00.81.84`). The public packages
+examined were sealed with `UFIE`; with only one ZV900 build indexed, comparisons
+across G2 releases remain open. The same normalization supports comparison with
 shared N3 and G3 libraries such as `libc`, `libduml_*` and `libcrypto`.
+
+`zv900-0105-plus.csv.gz` adds the 12 previously missing AP ELFs, 11 display/OMX/mdc
+libraries, 55 priority AP ELFs (7 services + 48 kernel modules), the Pigeon TA ELF,
+the 6 raw ARM images (5 with functions; `BLFA` has 0) and the full AP `/system` +
+`/vendor` rootfs (926 files; 486 unique ELFs = 91 already covered + 395 newly
+indexed in four batches, 234,403 new rows). It has **9 documented empty hashes**
+(2 Pigeon and 7 AP failures; see
+[`../firmware/zv900-decompilation-gaps.md`](../firmware/zv900-decompilation-gaps.md)):
+`pigeon_system__bin__simpleperf32` `0x001afdb4` `DecodeIITType`;
+`pigeon_system__xbin__busybox` `0x001228d0` `FUN_001228d0`; `busybox` `0x001292ec`;
+`libsqlite.so` `0x0003fccc` `sqlite3VdbeExec`; `astronotify` `0x0010d838`/`0x0011d2f8`;
+`libclang_rt.ubsan_standalone-aarch64-android.so` `0x0012d458`/`0x0013cf18`; `sh` `0x00111c78`.
+The eight AP block partitions (`boot0/1`, `scp` ×2, `tos` ×2, `normal` ×2) were
+pulled read-only but are `PRAK`/`TBIE`-sealed with no public key. The CEVA-X DSP
+images `X164`/`X450`/`X451` are not in the Ghidra index; see
+[`../dsp/g2-ceva-x-images.md`](../dsp/g2-ceva-x-images.md).
 
 ## Binaries covered
 
@@ -998,6 +1015,6 @@ zcat findings/reversing/index/*.csv.gz | awk -F, 'NR>1{print $5","$6}' | sort -u
 ## Notes
 
 - The matrix covers the 16 Tier-A binaries per version (root/upgrade/ADB/DUML/security surface). The full image contains 600+ ELFs; see the firmware matrix for what is extracted.
-- The ZV900 row is the full extracted tree from the bench unit, all 148 programs decompiled end to end (117,761 functions, no per-program cap). It is not a Tier-A subset.
+- The `zv900-0105` baseline row is the extracted tree from the bench unit (148 programs, 117,761 functions). The `zv900-0105-plus` row is the closure pass over the same build: 627 programs, 446,001 functions, 9 documented failures. Neither is a Tier-A subset.
 - Function bodies were decompiled, not executed; a matching hash means identical normalised decompiler output, which is strong but not cryptographic evidence of identical machine code.
 - Addresses shift between releases. Use the hash to follow a routine, then read the per-version address from the CSV.
