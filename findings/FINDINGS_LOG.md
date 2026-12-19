@@ -4,6 +4,10 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-19
+
+[N3 write risk and recovery limits](log/2026-12-19-n3-risk.md)
+
 ## 2026-12-16
 
 | Finding | Status | Source |
