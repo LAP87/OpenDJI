@@ -220,6 +220,13 @@ base), `0x733c6000`/`0x733c9610` (CP), `0x733e0000..0x733f4800` (DSP).
 * The only 512 KiB in the aperture that **no stock image addresses** is
   `0x73340000..0x733bffff`: above the `im read` bound and the L1C list terminator
   (`0x73340000`), below CP's `0x733c6000`, far below the DSP's `0x733e0000`.
+  **Variant scope (2026-12-19):** this holds for the image we run (`za530_lite`, fw `0900`)
+  and for `wa020`/`wa530`/`za530_pro`. It does **not** hold for `root`, `wa520` and
+  `wa521`: those DSP images declare external *data* records at `0x73371000..0x7338e000`
+  and `0x73380000..0x7339d000` respectively, i.e. inside this window — measured from the
+  record headers in [`../dsp/n3-load-path.md`](../dsp/n3-load-path.md) §1.3. The live
+  quiet measurement below is `za530_lite`, so the ring stays valid on our unit; the
+  justification, not the measurement, is what narrows.
 * `0x731d8000` is where the **dump engine** is expected to write (`shminfo` at
   `0x731b6850` holds `{1, 0x731d8000, 0x1e8000, …}`), so the *dump* destination is
   stock's own choice — but the two `HARQRAM0` blocks are written by a different engine

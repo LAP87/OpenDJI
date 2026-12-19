@@ -47,6 +47,7 @@ jobs:
         run: |
           python3 tools/gate_stats.py --selftest
           python3 sdr/quiet_window_probe.py --selftest
+          python3 tools/dsp/dsp_records.py selftest
       - name: pigeon and g2-video0 tests
         run: |
           python3 tools/pigeon/pigeon_unpack.py selftest
