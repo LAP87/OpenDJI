@@ -110,25 +110,26 @@ The RPMB-clear message flow is reachable raw and **works** with the exact wrappe
   {a = fourcc **`CBPR` = `0x52504243`** (rodata qword @ `libamt_util.so` `0x26b0`; an earlier
   `CBRR`/`0x52524243` guess was wrong), b = 0}, p1 = registered MEMREF_OUTPUT with
   **size exactly `0x68` (104)** — the size the real caller passes (`mov w1, #0x68` @ `0x2ad5c`).
-  Every other size (0x20–0x1000 swept) returns `0xffff0006` (BAD_PARAMETERS).
+  Every other size tried returns `0xffff0006` (BAD_PARAMETERS); the often-quoted "0x20–0x1000 swept" range was **not archived** (no saved log) — treat the exact tested boundary as unverified.
 - **Live result**: `ret=0` and a **deterministic** 104-byte message (two runs byte-identical).
-  Structure (device `8HAXMBF00136JX`, 2026-12-19):
+  Structure (2026-12-19; device serial, chip SN and MAC **redacted** — the message is replayable
+  verbatim, so the raw bytes are not reproduced here; raw values are preserved in the lab archive
+  `~/goggles-backup/n3-oracles-20261219/`):
 
   | Offset | Content |
   |---|---|
   | 0–3 | `05 00 64 00` — header (version 5, payload length 0x64 = 100 = 104−4) |
   | 4–6 | `01 01 09` — type/flag fields |
-  | 7–15 | chip SN as 9 raw bytes `01 14 68 34 36 59 38 41 50` (hex-pair encoding of `chip_sn=011468343659384150`; same derivation as cmd 1 `amt_get_uuid`) |
+  | 7–15 | chip SN as 9 raw bytes (hex-pair encoding of `chip_sn`; same derivation as cmd 1 `amt_get_uuid`) — value redacted, raw bytes in `~/goggles-backup/n3-oracles-20261219/` |
   | 16–38 | zero padding |
   | 39 | `0e` — serial length (14) |
-  | 40–53 | device serial ASCII `8HAXMBF00136JX` |
+  | 40–53 | device serial ASCII, 14 bytes — redacted (raw value in `~/goggles-backup/n3-oracles-20261219/`) |
   | 54–71 | zero padding |
-  | 72–103 | 32-byte MAC `8ce75803 2649c63c 7efe66a3 59a8a28b 71e11951 75d94f30 a236d992 7c088883` |
+  | 72–103 | 32-byte MAC — redacted (raw value in `~/goggles-backup/n3-oracles-20261219/`) |
 
-  Full hex:
-  `0500640001010901146834365938415000000000000000000000000000000000000000000000000e3848415
-  84d424630303133364a580000000000000000000000000000000000008ce758032649c63c7efe66a359a8a28b71e
-  1195175d94f30a236d9927c088883`
+  Full hex: **redacted** (104 bytes total; layout per the table above — header `05 00 64 00`,
+  type/flags `01 01 09`, 9-byte chip-SN field, 14-byte serial field, 32-byte MAC). Raw value
+  preserved in `~/goggles-backup/n3-oracles-20261219/`.
 
   The message is **byte-identical across runs** (no nonce/counter) — the clear-request is
   replayable verbatim; the MAC key stays inside the TA.
@@ -136,7 +137,7 @@ The RPMB-clear message flow is reachable raw and **works** with the exact wrappe
   p1 = VALUE_OUTPUT (result written to `value.a`). The real caller verifies a **`0xb9`-byte peer
   response** (`cmp w1, #0xb9` in the same handler). Feeding our own 0x68-byte request returns
   `0xffff0006`; padded to 0xb9 the TA gets as far as writing `0xffff0007` into `value.a`
-  (format/MAC-stage failure) — i.e. the verify oracle distinguishes message stages, but forging a
+  (return code `0xffff0007`; the format/MAC-stage interpretation is a **hypothesis**) — whether the oracle distinguishes message stages is unproven, but forging a
   valid peer response requires the MAC key, which stays inside the TA.
 - Flow context (static): `dji_sec` drives this via DUSS `sec_cmd_comm_rpmb_clear_*` handlers —
   generate request → send to peer → verify response → "update anti-rollback value"

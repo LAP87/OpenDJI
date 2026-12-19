@@ -1,7 +1,6 @@
-# N3 DUSS Raw Message-Bus Framing — Reversed Offline, Send Path SELinux-Blocked Live
+# N3 DUSS Raw Message-Bus Framing — Reversed Offline; Raw su:s0 Send Blocked, host→dji_sec Chain Live-Proven
 
-Status: ⚠️ static framing fully reversed + ✅ live host→dji_sec chain proven (2026-12-19) · ❌ live send from `su:s0` blocked by
-SELinux (EACCES) · next path identified (DUML `00/89` event shell in `dji_sys`).
+Status: ⚠️ static framing fully reversed + ✅ live host→dji_sec chain proven via the DUML `00/89` shell (2026-12-19, §6) · ❌ raw send from `su:s0` blocked by SELinux (EACCES, §5).
 
 The DUSS message bus on N3 uses **abstract unix datagram sockets** named
 `@/duss/mb/0x<host-id>` (e.g. `@/duss/mb/0x1c04` = `dji_sec`). This document records the raw
@@ -111,13 +110,14 @@ binary runs fine as su; only the sendto is denied.)
 **Scoped negative:** sending raw DUSS datagrams to DJI daemon sockets is denied **from `su:s0`**
 on fw 0900 by type enforcement; nothing here generalizes to other domains or firmwares.
 
-**Next path (identified, not yet executed):** the framework's built-in **`00/89` event shell**
+**Next path (identified at the time; since executed and proven — see §6):** the framework's built-in **`00/89` event shell**
 (command table key `0x00000089`, handler @ `libduml_frwk.so` `0x1a2570`) runs inside `dji_sys`
 and is reachable from the host over the DUML channel (raw DUML commands from the host are
  proven to reach dji_sys — prior `0x54/0x30` tests). `dji_sys` → `dji_sec` traffic is normal
 production traffic, so a `00/89 msg_send` targeting peer `0x1c04` should route where our raw
-socket could not. Payload layout RE for the shell is in progress; the DUML wrapping is exercised
-live via the Pi tooling (`/tmp/duml_tool/`).
+socket could not. Payload layout RE since completed and the path proven live — see §6; shell RE preserved at
+`~/goggles-backup/n3-oracles-20261219/trackA2-duss-shell.md`; DUML wrapping exercised live via
+the Pi tooling (`/tmp/duml_tool/`).
 
 ---
 
@@ -130,8 +130,8 @@ The `00/89` shell path works end-to-end from the host. Full shell RE preserved a
 Sub-commands incl. `msg_send` @ `0x1a46e0` (handler `msg_send_task` @ `0x1a8040`). Syntax:
 `msg_send target_machine=0x<T> host_id=0x<H> cmd_set=0x<S> cmd_id=0x<C> data=0x<hex>` —
 sends **synchronously (5 s timeout)** and reports back in an **async report msg_id `0x8a`**
-with a text report + hex-dumped response. **No sender validation** in shell, dispatcher
-(`duss_event_handle_one` @ `0x1902f0`) or lookup. Host id = `(machine_class<<8)|index`
+with a text report + hex-dumped response. **No sender validation** (⚠️ static RE) in shell,
+dispatcher (`duss_event_handle_one` @ `0x1902f0`) or lookup. Host id = `(machine_class<<8)|index`
 (machine table @ `0x26d408`); `glass`=0x1c → dji_sys=glass:1=0x1c01, dji_sec=glass:4=0x1c04.
 
 **DUML reachability (live)**: DUML `00/89` (cmd_set 0x00, cmd_id 0x89, type 0x40) answered by
@@ -151,15 +151,20 @@ DUML 00/89 → receiver 0x5D, payload:
    "msg_send end: ... failed count: 0/1"   ← delivered, dji_sec answered (default handler: e0)
 ```
 
-**cmd_id sweep (0x00–0xFF, safe subcmd-0 payload, via receiver 0x5D)** — non-default responses
-from dji_sec (baseline = 1-byte `e0`): `cid=0x00`→9 B, `0x01`→31 B, **`0x0e`→161 B**,
-`0x2a`→`c0`, `0x32`→2 B, **`0x36`→`c0` (sec_comm wrapper — log-confirmed)**, `0x51`→`e3`,
-`0x74`→5 B, `0x89`/`0x8e`→`e3` (built-in shell keys), `0xbe`/`0xbf`→`d6` (built-in keys),
-`0xe1`→39 B, `0xe0`/`0xe2`/`0xe5`→`e3`. Raw sweep log preserved at
-`~/goggles-backup/n3-oracles-20261219/duss-cid-sweep.log`.
+**cmd_id sweep (complete over the full 0x00–0xFF range**, safe subcmd-0 payload, via receiver
+0x5D) — the original run covered 0x00–0xe5; a follow-up on 2026-12-19 covered 0xe6–0xff with the
+terminator `SWEEP2 DONE` present, adding exactly one hit: `cid=0xfa`→5 B (data starts `00`).
+Non-default responses from dji_sec (baseline = 1-byte `e0`): `cid=0x00`→9 B, `0x01`→31 B,
+**`0x0e`→161 B**, `0x2a`→`c0`, `0x32`→2 B, **`0x36`→`c0` (sec_comm wrapper — log-confirmed)**,
+`0x51`→`e3`, `0x74`→5 B, `0x89`/`0x8e`→`e3` (built-in shell keys), `0xbe`/`0xbf`→`d6`
+(built-in keys), `0xe1`→39 B, `0xe0`/`0xe2`/`0xe5`→`e3`, **`0xfa`→5 B**. Raw sweep logs
+preserved at `~/goggles-backup/n3-oracles-20261219/duss-cid-sweep.log` (0x00–0xe5) and
+`~/goggles-backup/n3-oracles-20261219/duss/sweep3-cid-e6-ff.log` (0xe6–0xff, with terminator).
 
 **sec_comm wrapper reached live (log-confirmed)**: `cid=0x36` hits
-`sec_cmd_comm_event_handler` — dji_sec log (`/blackbox/system/system.log`, DUSS4A tag):
+`sec_cmd_comm_event_handler` — dji_sec log (`/blackbox/system/system.log`, DUSS4A tag; preserved
+excerpt: `~/goggles-backup/n3-oracles-20261219/duss/system-log-sec-excerpts.txt`, full log:
+`~/goggles-backup/n3-oracles-20261219/duss/system.log-20261219`):
 `[SEC comm] subcmd(0x00) received, seq_id=0x76` → `unsupport subcmd(0x00)` →
 `succeed with result 0xc0`. Subcmd **6 (network)** dispatches into
 `sec_cmd_comm_network_event_handler` @ `0x2a070` (live: `subcmd(0x06) received` →

@@ -21,7 +21,8 @@
  * ION (vendor ABI, from on-device libion.so disassembly + live ioctl sweep
  * 2026-12-19):
  *   new-ABI alloc ioctl 0xc0204900 (nr 0, 32-byte arg):
- *     { u64 len; u64 align; u32 heap_mask; u32 flags; s32 fd(out); u32 pad }
+ *     { u64 len; u64 align; u32 heap_mask; u32 flags; u32 handle(out); u32 pad }
+ *     (the fd is then derived from the handle via ION_IOC_SHARE 0xc0084904)
  *   nr8/size24 query 0xc0184908 returns u32 2 (heap count / ABI version)
  *   legacy probe ioctl 0xc0044901 (nr 1, 4-byte arg) answers EINVAL (case
  *   exists) — libion treats any non-ENOTTY probe result as "new ABI".
@@ -48,7 +49,14 @@
  *   M7:OFF:LEN   MEMREF inout        (ION fd-backed)
  *   I:PATH:MASK:FLAGS  allocate ION buffer with file PATH content (heap mask
  *                      and register flags in HEX), register the ion fd with
- *                      the TEE; subsequent M5/M6/M7 specs use this shm
+ *                      the TEE; subsequent M5/M6/M7 specs use this shm.
+ *                      NOTE: FLAGS is parsed but currently IGNORED — the
+ *                      REGISTER_FD call always passes flags=0 and the ION
+ *                      alloc flags are hardcoded 0 (as the device's own
+ *                      libion/libteec do); only MASK takes effect. If the
+ *                      ION path fails, the tool falls back to a plain TEE
+ *                      SHM_ALLOC — that fallback is UNTESTED (not
+ *                      live-verified on device).
  *   h:OFF:HEX    preload shm at OFF with hex bytes (before invoke)
  *   s:OFF:TEXT   preload shm at OFF with raw text bytes
  *   d:OFF:LEN    hexdump shm region after invoke
@@ -246,22 +254,23 @@ static i64  ion_fd = -1;
 static u8  *ion_buf = 0;
 static u64  ion_len = 0;
 static s32  ion_shm_id = -1;
-static i64  ion_mmap_fd = -1;   /* fd we mmap'd (ion fd or tee shm fd) */
+static i64  ion_mmap_fd __attribute__((unused)) = -1;   /* fd we mmap'd (ion fd or tee shm fd); write-only diagnostic state, no reader yet */
 
 /* Allocate a TEE shm of `size` bytes, mmap it, return shm id (or -errno).
- * Sets *out_buf / *out_fd. Vendor quirk: SHM_ALLOC returns a mappable fd. */
+ * Sets *out_buf / *out_fd. Vendor quirk: SHM_ALLOC returns a mappable fd.
+ * UNTESTED (scoped negative): reached only via the I: spec TEE-shm fallback
+ * (Path B in c_main); no on-device run has exercised it — the 2026-12-19
+ * live sessions on N3 e3t_zv300 (fw 01.00.0900) used the ION-fd Path A
+ * only. Treat any output from this path as unconfirmed. */
 static s32 tee_shm_alloc_map(u64 size, u8 **out_buf, i64 *out_fd) {
     struct { u64 size; u32 flags; s32 id; } al;
     u64 aligned = (size + 0xfff) & ~0xfffULL;
     al.size = aligned;
     al.flags = 0;
     al.id = 0;
-    out_str("  [fbg] SHM_ALLOC size="); out_dec((i64)aligned); out_str("\n");
     i64 rc = sc3(SYS_ioctl, tee_fd_global, (i64)TEE_IOC_SHM_ALLOC, (i64)&al);
-    out_str("  [fbg] SHM_ALLOC rc="); out_dec(rc); out_str(" id="); out_dec(al.id); out_str("\n");
     if (rc < 0) return (s32)rc;
     i64 m = sc6(SYS_mmap, 0, (i64)aligned, 3 /*PROT_RW*/, 1 /*MAP_SHARED*/, rc, 0);
-    out_str("  [fbg] mmap rc="); out_dec(m); out_str("\n");
     if (m < 0) { sc3(SYS_close, rc, 0, 0); return (s32)m; }
     *out_buf = (u8 *)m;
     *out_fd = rc;
@@ -293,6 +302,8 @@ static i64 read_file_into(const char *path, u8 *dst, u64 maxlen) {
  * chunks into the ion buffer directly (caller passes maxlen). */
 
 static i64 ion_alloc_fd(u64 len, u32 heap_mask, u32 flags) {
+    (void)flags;   /* currently ignored: alloc flags are hardcoded 0 below
+                     * (device libion ion_create_with_heap_mask passes 0) */
     i64 ifd = sc3(SYS_openat, (i64)AT_FDCWD, (i64)"/dev/ion", O_RDWR);
     if (ifd < 0) { out_str("open /dev/ion failed: "); out_dec(ifd); out_str("\n"); return ifd; }
     struct {
@@ -481,6 +492,8 @@ int c_main(int argc, char **argv) {
                     rflags = parse_hex(p);
                 }
             }
+            (void)rflags;   /* FLAGS parsed but currently IGNORED (see header
+                             * note); REGISTER_FD below always passes flags=0 */
             /* size via lseek — do not trash the shm preload buffer */
             i64 ffd = sc3(SYS_openat, (i64)AT_FDCWD, (i64)pathbuf, O_RDONLY);
             if (ffd < 0) { out_str("I: open failed "); out_dec(ffd); out_str("\n"); continue; }
@@ -500,17 +513,17 @@ int c_main(int argc, char **argv) {
                     ion_mmap_fd = ion_fd;
                 } else {
                     out_str("I: ion mmap failed (secure heap?) — falling back to TEE shm\n");
-                    out_str("  [fbg] before close fd="); out_dec(ion_fd); out_str("\n");
                     sc3(SYS_close, ion_fd, 0, 0);
-                    out_str("  [fbg] after close\n");
                     ion_fd = -1;
                 }
             }
-            out_str("  [fbg] pre-pathB ion_fd="); out_dec(ion_fd); out_str("\n");
-            /* Path B: plain TEE shared memory (TA sees only a shm id) */
+            /* Path B: plain TEE shared memory (TA sees only a shm id).
+             * UNTESTED (scoped negative): not live-verified — no on-device
+             * run has exercised this fallback (N3 e3t_zv300, fw 01.00.0900,
+             * 2026-12-19 sessions used the ION-fd Path A only). Treat any
+             * output produced via this path as unconfirmed. */
             if (ion_fd < 0) {
                 u8 *tb = 0; i64 tfd = -1;
-                out_str("  [fbg] calling tee_shm_alloc_map len="); out_dec((i64)ion_len); out_str("\n");
                 s32 tid = tee_shm_alloc_map(ion_len, &tb, &tfd);
                 out_str("I: TEE-shm fallback alloc id="); out_dec(tid); out_str("\n");
                 if (tid >= 0) {

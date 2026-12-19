@@ -1,7 +1,11 @@
 # Property-Gated Root Daemons & the `libdji_secure.so` Attack Surface (N3/e3t, pigeon/G2)
 
 **Status:** ✅ **live-verified on hardware** (N3 `e3t_zv300`, fw `01.00.0900`, 2026-12-19, adb root
-shell `u:r:su:s0`) for §1–§2 and §4 (e3t rows) · ⚠️ static RE for the remainder.
+shell `u:r:su:s0`) for the §0 results only — the `dji.sec_service` toggle and its DUSS socket side
+effect, the `ctl.start` rc=0 return, the baseline property survey, read-only `devmem` probes, I2C
+enumeration · ⚠️ **static RE** for §1–§5 (service/property tables, sepolicy rules, `sec_cmd_*`
+handler map, symbol counts, `upgrade.json` contents, §4 register-write table). The §4 `e3t`
+"no-op" row is static dispatch analysis, corroborated live only by the §0 `devmem` Bus-error reads.
 
 **Device / method:** N3 connected to Orange Pi 5 lab host. Live tests from the adb root shell
 (`setprop`, `/proc/net/unix` snapshots, `busybox devmem` reads, I2C enumeration); static RE of
@@ -22,16 +26,18 @@ shell `u:r:su:s0`) for §1–§2 and §4 (e3t rows) · ⚠️ static RE for the 
   0→1→0 toggle shows the abstract DUSS socket **`@/duss/mb/0x1c04` appearing on 0→1 and disappearing
   on 1→0** — i.e. `dji_sec` (re)registers its message-bus endpoint, matching
   `upgrade.json`'s `secure_access_peer: "0x1c04"`. (Process listing cannot confirm this directly:
-  `ps` from the `su` domain is domain-restricted and does not show `dji_services` processes —
-  verified by the fact that the RCE-spawned supplicant and the known-running `dji_blackbox` are
-  likewise invisible.)
-- **DUSS transport identified live**: abstract unix datagram sockets named
+  `ps` from the `su` domain does not show `dji_services` processes — the RCE-spawned supplicant
+  and the known-running `dji_blackbox` are likewise invisible. **Indirect evidence / inference:**
+  this is *consistent with* `ps` being domain-restricted from the `su` domain, but it does not
+  directly prove the restriction or its mechanism; the direct evidence is the socket
+  appearing/disappearing across the toggle.)
+- **DUSS message-bus endpoints observed live**: abstract unix datagram sockets named
   **`@/duss/mb/<peer-id>`** — observed peer IDs `0x1c00`–`0x1c07`, `0x1d02`, `0x1f00`, `0x500`,
   `0xe03`, `0xe04`, `0xe07`, `0x1704`, plus `@/duss/wlm_fmsg_forward` and `@/duss/mb/0x0`.
-  These are the DUSS message-bus endpoints; the peer IDs match the `*_peer` values in
-  `/system/etc/upgrade.json` (`secure_access_peer 0x1c04`, `motor_ctrl_peer 0x1204`,
-  `query_peer_id 0x1902`). Speaking DUSS to `dji_sec` = connecting to `@/duss/mb/0x1c04`
-  (message framing not yet reversed — next step).
+  These are DUSS message-bus endpoints (the live-observed instance of the transport family listed
+  in §2); the peer IDs match the `*_peer` values in `/system/etc/upgrade.json`
+  (`secure_access_peer 0x1c04`, `motor_ctrl_peer 0x1204`, `query_peer_id 0x1902`). Speaking DUSS
+  to `dji_sec` = connecting to `@/duss/mb/0x1c04` (message framing reversed offline and live host→dji_sec delivery proven via the DUML `00/89` path — see [n3-duss-raw-framing.md](n3-duss-raw-framing.md)).
 - **`ctl.start` also returns rc=0** from the `su` domain (whether the service starts via that path
   was not separately confirmed — the property-trigger path is the proven one).
 - **Baseline property survey**: many `dji.*` service properties are already `1` at boot
@@ -41,8 +47,8 @@ shell `u:r:su:s0`) for §1–§2 and §4 (e3t rows) · ⚠️ static RE for the 
 - **`dev_info_enable_uart` register block absent on e3t**: read-only `busybox devmem` of
   `0xf0a41080/84/88/c8/cc` returns **Bus error** (unmapped physical address) — consistent with the
   static no-op row for `e3t`; the UART-enable writes apply to pigeon/e1e/eagle SoCs only.
-- **I2C adapters present**: `i2c-0`, `i2c-11`, `i2c-12`, `i2c-13`, `i2c-15` (A1006 auth-chip
-  survey not yet performed).
+- **I2C adapters present**: `i2c-0`, `i2c-7`, `i2c-11`, `i2c-12`, `i2c-13`, `i2c-15` (`i2c-7`
+  observed in a later live recheck; A1006 auth-chip survey not yet performed).
 - `/cache/ota.zip` does not exist on the unit; `/system/etc/upgrade.json` present (14,298 B).
 
 ## 1. Property-gated root daemons (vector class, live-confirmed for dji_sec)
@@ -70,9 +76,10 @@ setting a property:
 
 So from the adb root shell, `setprop dji.sec_service 1` should make `init` start `dji_sec` as
 root (the `on property:` trigger path does not go through the `ctl.*` mac-permissions check).
-`setprop ctl.start <service>` may additionally work (`ctl.` → `ctl_default_prop`, also
-`su`-settable), but Android P's `CheckControlMacPerms` on the `ctl.*` path may refuse it —
-**untested live**. The `dji.*` trigger path is the clean one.
+`setprop ctl.start <service>` also returns rc=0 from the `su` domain (live, §0; `ctl.` →
+`ctl_default_prop`, also `su`-settable), but whether the service actually starts via that path was
+**not confirmed** — Android P's `CheckControlMacPerms` on the `ctl.*` path may refuse it
+silently. The `dji.*` trigger path is the proven one.
 
 ## 2. `dji_sec` command surface (DUSS message handlers)
 
@@ -90,15 +97,19 @@ FastDDS with UDPv4/v6, TCPv4/v6 and SharedMem transports) and registers a family
 | `sec_cmd_dc_clean_*` | `clean_request_command_handler`, `clean_request_pack_ack` | "DC clean" request flow |
 | `sec_cmd_anti_rs_*` | `anti_rs_get_info` | anti-rollback RS info |
 
-Transport (from `libduml_frwk.so` strings/symbols): Unix domain sockets with **virtual ports**
-(`Unix_Dsock_Create_By_VPort`, proc entry `/proc/net/unix_dji_extend`), UDP with multicast
-(`Udp_Add_Multicast`), and FastDDS. The client-side send primitive `duss_event_send_sync` is
-exported by `libdji_secure.so`. VPort numbering and message framing for the `sec_cmd_*` handlers
+Transport (static RE from `libduml_frwk.so` strings/symbols): Unix domain sockets with **virtual
+ports** (`Unix_Dsock_Create_By_VPort`, proc entry `/proc/net/unix_dji_extend`), UDP with multicast
+(`Udp_Add_Multicast`), and FastDDS. The abstract `@/duss/mb/<peer-id>` datagram sockets observed
+live (§0) are the message-bus endpoints seen on this unit; how they map onto the
+VPort/UDP/FastDDS transports is **not yet mapped**. The client-side send primitive
+`duss_event_send_sync` is exported by `libdji_secure.so`. VPort numbering and message framing for the `sec_cmd_*` handlers
 are **not yet mapped** — that is the next step for actually invoking them.
 
-## 3. `libdji_secure.so` — exported attack-surface map (723 symbols)
+## 3. `libdji_secure.so` — exported attack-surface map (555 defined exported symbols)
 
-The client library statically links mbedtls + ECC and exports, among others:
+Dynsym layout of the extracted `zv300-0900` library: **722 dynsym entries total = 555 defined
+exported symbols (540 FUNC + 15 OBJECT) + 167 undefined imports**. The client library statically
+links mbedtls + ECC and exports, among others:
 
 - **TA wrappers:** `sec_tee_*` (67) incl. `sec_tee_act_gen_rpmb_clear_msg` /
   `sec_tee_act_verify_rpmb_clear_msg` (tail-calls to AMT TA cmds 61/62 — see
@@ -139,8 +150,10 @@ These are **physical-address register writes in the `0xf0a41000` SoC register bl
 hardware-level peripheral enable (UART pinmux/clock), executed via `busybox devmem` from a root
 process. On the G2 (pigeon, which has adb root) the same writes can be issued directly from a
 root shell; whether a UART pad is bonded out on the PCB is a hardware question. On the N3 (e3t)
-the function is a no-op, but the register block may still be readable/writable manually
-(`busybox devmem 0xf0a41084` etc. — read-only survey planned, no writes without authorization).
+the function is a no-op, but the register block may still be readable/writable manually.
+**Read-only survey done** (see §0): `busybox devmem` reads of `0xf0a41080/84/88/c8/cc` all return
+**Bus error** — the block is unmapped on e3t. No writes were issued (no writes without
+authorization).
 
 Related helpers in the same library:
 

@@ -21,10 +21,19 @@
  *
  * Usage:
  *   duss_probe <peer_hex> <src_hex> <cmd_set_hex> <cmd_id_hex> <payload_hex|-> [seq_hex] [attr_hex]
- * Example (probe dji_sec 0x1c04, cmd_set 0, cmd_id 0x20, empty payload):
- *   duss_probe 1c04 9999 0 20 -
+ * Example (probe dji_sec 0x1c04, cmd_set 0, cmd_id 0x36 = sec_comm dispatcher, empty payload):
+ *   duss_probe 1c04 9999 0 36 -
  * Example (sec_comm subcmd 6 network, inner len 4):
- *   duss_probe 1c04 9999 0 20 0600040000000000
+ *   duss_probe 1c04 9999 0 36 0600040000000000
+ *
+ * NOTE (live 2026-12-19, N3 fw 0900): direct sendto from the adb root shell
+ * (u:r:su:s0) is denied with EACCES by sepolicy — there is no
+ * (allow su ... (unix_dgram_socket (sendto))) rule in plat_sepolicy.cil.
+ * The probe only works from a domain allowed to send to DJI daemon sockets,
+ * or indirectly via the DUML 00/89 msg_send shell path (see
+ * findings/root-and-security/n3-duss-raw-framing.md section 6).
+ * WARNING: sec_comm subcmd 3 (antirollback_write) and 4 (rpmb_clear) are
+ * state-changing — never send those.
  */
 
 typedef unsigned char u8;

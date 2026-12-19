@@ -5,7 +5,7 @@ Live results from raw `/dev/tee0` invokes (`tools/root/tee_probe.c`) against the
 `u:r:su:s0`, 2026-12-19. Command layouts were solved statically from `libamt_util.so` /
 `libfw_util_ca.so` disassembly (see [n3-tee-amt-ta.md](n3-tee-amt-ta.md) and the layout tables
 quoted below); every result below was executed on hardware. Raw logs preserved at
-`~/goggles-backup/n3-oracles-20261219/oracle-logs/`.
+`~/goggles-backup/n3-oracles-20261219/oracle-logs/device-full-20261219/`.
 
 ---
 
@@ -15,7 +15,11 @@ quoted below); every result below was executed on hardware. Raw logs preserved a
 **entire PKCS#12 file blob** (size = file `st_size`), p1 = OUTPUT memref (same size; actual length
 written back). **No password parameter exists** — the real caller `generate_verify_file` @ `0x11a40`
 invokes `pkcs12_parse("/factory_data/device.p12", "/tmp/device.der")`, i.e. the TA parses the
-device's password-protected PKCS#12 **using key material inside the TA**.
+device's password-protected PKCS#12 with **no password supplied from the normal world**.
+⚠️ **HYPOTHESIS (inference):** that the password/key material comes from inside the TA (rather
+than, e.g., MAC verification being skipped or the password being empty) is not directly proven —
+the live facts are the missing password parameter and the successful parse; proof would be
+recovering the password from the TA binary or observing MAC verification inside the TA.
 
 **Live probe** (device.p12 = 2479 B = `0x9af`):
 
@@ -24,14 +28,14 @@ device's password-protected PKCS#12 **using key material inside the TA**.
 → INVOKE ret=0, output = 885-byte DER X.509 certificate + zero padding
 ```
 
-**Extracted certificate** (raw DER preserved at `~/goggles-backup/n3-oracles-20261219/device_cert.der`):
+**Extracted certificate** (raw DER preserved at `~/goggles-backup/n3-oracles-20261219/live-survey/device_cert.der`):
 
 | Field | Value |
 |---|---|
 | Subject | `C=CN, ST=GuangDong, L=ShenZhen, O=zv300, CN=8EJXMBD0A108SP` (board id), `DC=8HAXMBF00136JX` (device serial as domainComponent) |
 | Issuer | `CN=WM CA, O=DJI WM, L=ShenZhen, ST=GuangDong, C=CN` (DJI WM certificate authority) |
 | Serial | `D59ACFB11B2CEF21CDCC57205C63A107` |
-| Validity | 2024-12-13 → 2074-11-06 (50 years) |
+| Validity | notBefore `1924-12-13 08:06:53 UTC` → notAfter `2074-11-06 08:06:53 UTC` (DER GeneralizedTime `19241213080653Z` / `20741106080653Z`) — 150-year validity |
 | Public key | RSA-2048, `sha256WithRSAEncryption` |
 | Extensions | Basic Constraints CA:FALSE |
 
@@ -41,11 +45,13 @@ device's password-protected PKCS#12 **using key material inside the TA**.
   open question ([n3-tee-amt-ta.md](n3-tee-amt-ta.md) §9) for the certificate half.
 - The private key was **not** returned by cmd 24 (output is the certificate only; the
   `[GEN VERIFY] pkcs12 cert pri key is not exist` string in `libamt_util.so` shows the production
-  flow checks private-key presence inside the p12). The private key remains usable only inside
-  the TA (signing oracles: cmd 25 `https_client_sign`, cmd 26 `https_check_private_key` — see §5).
+  flow checks private-key presence inside the p12). The private key is believed to remain usable
+  only inside the TA (⚠️ inference — no live signing oracle demonstrated yet: cmd 25
+  `https_client_sign` returned `0xffff0006` in §5 and cmd 26 `https_check_private_key` was
+  non-discriminating in §3).
 - `/tmp/device.der` (the runtime extract path) is exactly this certificate in DER form.
 
-## 2. Cmd 48 `cloud_get_device_secret` — live per-call derivative oracle
+## 2. Cmd 48 `cloud_get_device_secret` — live per-call oracle (fresh nonce + value every call)
 
 **Layout** (wrapper @ `0xcb60`, paramTypes `0xee1`): p0 = VALUE_INPUT `{a = type}`, p1 = OUTPUT
 16 B (nonce), p2 = OUTPUT 16 B ("device secret"). Real caller:
@@ -54,22 +60,31 @@ sizes 16/16; logs `"nonce in device secret is %s"` / `"device secret in device s
 
 **Live probe:** `./tee_probe 30 v1:<type>:0 m6:0:10 m6:20:10 d:0:10 d:20:10`
 
-| type | ret | nonce (p1) | secret (p2) |
+| type | ret | nonce (p1, 16 B) | secret (p2, 16 B) |
 |---|---|---|---|
-| 0 (run 1) | 0 | `9b9db7b7ceff48349048c62accd44b95` | `ae15aaa4806ca7386aae23e4b1619eda` |
-| 0 (run 2) | 0 | `9c0a4aca6628a735b330198e6b443ff4` | `8dd826533a30702cb7dbe07b01a67588` |
-| 1 | 0 | `b027f8ffbe27166e88854483ff1cfde3` | `436ca591af6e475f93f7f5e59f4078c4` |
-| 2 | 0 | `0d8d15da398296992743b4e0a55e85de` | `e3538bcea53e1fe46f5350cff6313b4e` |
-| 3 | 0 | `0440eb9eb7c8323f5ccf8dcf271d5259` | `5a3f24db5a333a4f8d2ccf6d9d28bc79` |
-| 4 | 0 | `3895c895de17f268369a1e9cb83cfb37` | `160d94e99c16fee4dd739f6724a81894` |
-| 0xff | 0 | `de7cf161fc40563bfcbb4f6687420075` | `9a3a05da0beb013592fc578df8c63951` |
+| 0 (run 1) | 0 | `<redacted>` | `<redacted>` |
+| 0 (run 2) | 0 | `<redacted>` | `<redacted>` |
+| 1 | 0 | `<redacted>` | `<redacted>` |
+| 2 | 0 | `<redacted>` | `<redacted>` |
+| 3 | 0 | `<redacted>` | `<redacted>` |
+| 4 | 0 | `<redacted>` | `<redacted>` |
+| 0xff | 0 | `<redacted>` | `<redacted>` |
+
+Raw hex values redacted in this document; structure unchanged (each nonce and each value is
+16 B = 32 hex chars, and every value is fresh per call — type 0 run 1 ≠ run 2). Raw pairs
+preserved in `~/goggles-backup/n3-oracles-20261219/oracle-logs/device-full-20261219/`
+(`t_c48_t0.log`, `u_c48_t0b.log`, `t_c48_t1.log`, `u_c48_t2.log`, `u_c48_t3.log`,
+`u_c48_t4.log`, `u_c48_tff.log`).
 
 **Verdict:** ret=0 for every type tried (0–4, 0xff — the TA does not filter the type at this
-layer), but **both outputs are fresh random values on every call** (type 0 run 1 ≠ run 2). Cmd 48
-is therefore a **per-call derivative/MAC oracle** (nonce + value derived inside the TA from device
-secret material), **not** a static secret dump. Captured (nonce, value) pairs are preserved as
-known-pair material for offline analysis if the derivation ever becomes known. Sensitive: treat
-as device-specific oracle output.
+layer), but **both outputs are fresh values on every call** (type 0 run 1 ≠ run 2). Cmd 48
+is therefore a **per-call oracle** (nonce + value produced inside the TA), **not** a static
+secret dump. ⚠️ **Inference:** that the values are *derived from device secret material* (i.e. a
+derivative/MAC oracle) rather than pure per-call randomness is unproven — the derivation is
+unknown; proof would be reproducing an output offline from known inputs and the device secret.
+Captured (nonce, value) pairs are preserved as known-pair material for offline analysis if the
+derivation ever becomes known (raw logs: `~/goggles-backup/n3-oracles-20261219/oracle-logs/device-full-20261219/`).
+Sensitive: treat as device-specific oracle output.
 
 ## 3. State reads that work live
 
@@ -85,12 +100,14 @@ as device-specific oracle output.
 | 2 (0x02) | `check_onetime_auth_msg` | `m5:0:b4` (180 B zeros) | ret=0, **verdict written to value.a = `0xffff0007`** — layout accepted, verdict oracle works (distinguishes validation stages) |
 | 26 (0x1a) | `https_check_private_key` | two INPUT memrefs + `v2` | ret=0, value.a=**1** for (cert,cert), (zeros,cert), (cert,zeros) — **non-discriminating in this form** (returns 1 for all inputs tried) |
 
-## 4. Controls — commands that likely do not exist
+## 4. Controls — commands almost certainly absent or unreachable
 
 Invalid command id `0xffff` answers `ret=0xffff0006 origin=4`. Commands **20 (0x14), 21 (0x15),
 22 (0x16)** answer **byte-identical** to that control with `v2` — combined with the static finding
 that no wrapper exists for ids 20/21/22/29/36/37/43/44/98/99/105–110/113 in any pulled binary,
-these command ids almost certainly **do not exist** (or are unreachable) on this TA build.
+these command ids are **almost certainly absent or unreachable** on this TA build: responses
+identical to invalid command id `0xffff` (`ffff0006`). This is a scoped negative (this unit, fw
+`01.00.0900`, `v2` layout, 2026-12-19), not a proof of non-existence.
 Always run an invalid-id control before concluding a command exists: `0xffff0006` is the TA's
 generic wrong-layout/unknown-command answer.
 
@@ -121,8 +138,8 @@ fixed sizes or provisioned state we have not matched. Cmd 11/54/63/25 remain the
   NONE-slot patch is documented in the layout tables (preserved at
   `~/goggles-backup/n3-oracles-20261219/trackB-ta-layouts.md`).
 - Sensitive material handling: the extracted certificate is public-key material (preserved raw in
-  the backup dir); cmd 48 outputs are ephemeral per-call derivatives. No private key material was
-  obtained in this session.
+  the backup dir); cmd 48 outputs are ephemeral per-call values (derivation unproven, see §2).
+  No private key material was obtained in this session.
 
 ## 7. Update — key-extraction track results (same session, later batches)
 
@@ -131,13 +148,23 @@ byte-exactly against openssl) tested 2,028 identity-derived candidates (serial `
 board id `8EJXMBD0A108SP`, chip_sn `011468343659384150` in all encodings, build strings,
 HMAC/MD5/SHA derivations), a 40.7M mutation dictionary, 111M numeric PINs (len 1–8) and 1.09B
 exhaustive `[A-Za-z0-9?!]` len 1–5 — **no match** against the SHA-1 MAC (iter 1, salt
-`550698b325ee8800`). A larger exhaustive search was still running at doc time. **Conclusion:
-the p12 password does not exist in the normal world** — the TA parses the p12 inside the secure
-world (cmd 24, §1), so the password is only needed for *offline* parsing. p12 provenance:
-reproduced exactly with `openssl pkcs12 -export -legacy -iter 2048 -nomaciter` (RC2-40 cert bag +
-3DES key bag, MAC sha1 iter 1, plaintext localKeyID) → produced by an OpenSSL-based factory
-script. **If the password is ever cracked, the 3DES key bag yields the device private key
-offline** — that remains the top offline prize.
+`550698b325ee8800`). A larger exhaustive search was still running at doc time. **Scoped negative
+(finite search — not a proof of absence):** everything listed above was searched offline on
+2026-12-19 against the SHA-1 MAC of the `/factory_data/device.p12` pulled from this unit (N3
+ZV300/e3t, fw `01.00.0900`); no match within those finite candidate spaces. Absence beyond the
+searched spaces — longer passwords, other charsets, or a password held only inside the secure
+world — was **not** proven, and no search of normal-world file locations for a stored password
+copy is documented in this session. Live-verified fact: the TA parses the p12 inside the secure
+world with no password parameter (cmd 24, §1), so the password is only needed for *offline*
+parsing. p12 provenance: the file's format fingerprint is reproduced exactly by
+`openssl pkcs12 -export -legacy -iter 2048 -nomaciter` (RC2-40 cert bag + 3DES key bag, MAC sha1
+iter 1, plaintext localKeyID). ⚠️
+**HYPOTHESIS (inference):** "produced by an OpenSSL-based factory script" — a format match is
+consistent with that provenance, not proof of it; proof would be recovering the actual factory
+script/tooling or its production logs. ⚠️ **HYPOTHESIS (conditional):** if the password is ever
+cracked, the 3DES key bag is expected to yield the device private key offline — the bag is still
+encrypted and its contents have not been seen; proof would be decrypting the bag and matching
+the key against the certificate's RSA-2048 public key. That remains the top offline prize.
 
 **Cmd 11 `dji_export_secondary_key` — additional live negative (scoped):** key-name inputs
 (`TBIE`, `UFIE`, `PRAK`, `device`, `zv300`, `e3t`, `teeta`, `djita`) NUL-padded to 14 B with the
@@ -173,5 +200,6 @@ kernel changes before trusting negative results.
 Search status at doc time: CPU had already cleared CS64 len≤5, [a-z0-9] len≤6, hex len≤8
 and numeric 9–10 (no match); the GPU driver then runs [a-z] len≤7, CS64 len=6 (~69G) and
 [a-z0-9] len=7 (~78G) — logs at `/tmp/zv900/gpu/gpu_jobs.log` on the lab host. If the
-password is found, the 3DES key bag yields the device private key offline
-(`openssl pkcs12 -legacy -in device.p12 -nodes -passin pass:<pw>`).
+password is found, the 3DES key bag should yield the device private key offline (same ⚠️
+hypothesis as §7 — bag contents unseen; proof = decryption + match to the certificate public
+key) via `openssl pkcs12 -legacy -in device.p12 -nodes -passin pass:<pw>`.

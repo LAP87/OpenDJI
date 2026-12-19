@@ -3,7 +3,9 @@
 Read-only survey of the N3 (ZV300/e3t) fw `01.00.0900` configuration surface from an adb root
 shell (`u:r:su:s0`), 2026-12-19. Goal: find software/config-locked features (picture profiles,
 RF modes, decode capabilities) that could be unlocked without firmware modification. Raw pulls
-preserved at `~/goggles-backup/n3-oracles-20261219/` and `/tmp/zv900/live-survey/`.
+preserved at `~/goggles-backup/n3-oracles-20261219/live-survey/` (copied from
+`/tmp/zv900/live-survey/` on 2026-12-19); device probe logs at
+`~/goggles-backup/n3-oracles-20261219/oracle-logs/device-full-20261219/`.
 
 ---
 
@@ -47,8 +49,11 @@ SQLite, single table `user_settings_kv(name TEXT PRIMARY KEY, value INTEGER)`:
   `lcd_brightness=4`, `novice_guidance=1`.
 - `us_uav.db`: `uav_current_product_type=140`.
 
-**`geo_country_code` (28 runtime vs 2 factory) is the RF-regulation selector** — country code
-drives CE/FCC-style band/power tables. ⚠️ **Not flipped live**: changing it alters radio
+**`geo_country_code` (28 runtime vs 2 factory) is *believed* to be the RF-regulation
+selector** — ⚠️ **inference/hypothesis, no source verified**: no code, config or document tying
+this key to CE/FCC-style band/power tables was found in this survey; that mapping is the
+expected role of a country code, not a verified fact. Proof would be tracing the key's consumer
+in the SDRS/radio binaries. ⚠️ **Not flipped live**: changing it is expected to alter radio
 transmission parameters, and this repository keeps RF work receive-only. Documented as a
 feature-unlock lever for a separately authorized RF session.
 
@@ -110,8 +115,8 @@ Format not yet parsed (candidate for the SDRS agent RE — power-management stat
 
 The config-locked feature surface on stock fw 0900 is thinner than expected: picture/liveview
 modes are plain JSON integers in `/data/ms_setting.json` (no signature), user settings are a
-plain SQLite KV store, and the RF-relevant selector (`geo_country_code`) sits in the same
-unprotected store. The heavy gating (secure debug, keyrepo, licenses, flyctrl filter) lives in
-the TA state, not in these files — see [n3-live-oracles-2026-12-19.md](n3-live-oracles-2026-12-19.md)
-for what the TA oracles actually returned (all license/lock state reads returned zeros =
-nothing provisioned on this unit).
+plain SQLite KV store, and the putative RF-relevant selector (`geo_country_code` — inference,
+see §3) sits in the same unprotected store. The heavy gating (secure debug, keyrepo, licenses,
+flyctrl filter) lives in the TA state, not in these files — see
+[n3-live-oracles-2026-12-19.md](n3-live-oracles-2026-12-19.md) for what the TA oracles actually
+returned (all license/lock state reads returned zeros = nothing provisioned on this unit).

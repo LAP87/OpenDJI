@@ -1,13 +1,26 @@
 #!/bin/bash
 # n3_reentry.sh — re-establish adb root on the N3 after a reboot.
 # Runs either on the lab host (ssh to Pi) or directly on the Pi.
+#
+# The target host is not hardcoded; provide it via the environment:
+#   SSH_PI  — full override, used verbatim as the remote-run prefix
+#             (e.g. "ssh -o BatchMode=yes root@<pi-host>"); skips probing.
+#   PI_HOST — hostname/IP of the Pi; probed with a short ssh and, if
+#             reachable, used as "ssh ... root@$PI_HOST". If the probe
+#             fails, the script runs locally (PI="").
+# Exits with an error if neither variable is set.
 set -u
 if [ -n "${SSH_PI:-}" ]; then
   PI="$SSH_PI"
-elif ssh -o BatchMode=yes -o ConnectTimeout=3 root@192.168.50.58 true 2>/dev/null; then
-  PI="ssh -o BatchMode=yes -o ConnectTimeout=5 root@192.168.50.58"
+elif [ -n "${PI_HOST:-}" ]; then
+  if ssh -o BatchMode=yes -o ConnectTimeout=3 "root@$PI_HOST" true 2>/dev/null; then
+    PI="ssh -o BatchMode=yes -o ConnectTimeout=5 root@$PI_HOST"
+  else
+    PI=""
+  fi
 else
-  PI=""
+  echo "n3_reentry.sh: ERROR: no target host set — export SSH_PI (full ssh prefix override) or PI_HOST (Pi hostname/IP)" >&2
+  exit 1
 fi
 DUML=/tmp/duml_tool
 
