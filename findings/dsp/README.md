@@ -24,6 +24,7 @@ Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / p
 | [`tooling.md`](tooling.md) | Source syntax, line/pack layouts, CLI, encoder coverage, Python API, simulator semantics and coverage | ⚠️ third-party |
 | [`examples.md`](examples.md) | All 35 device-verified example programs, grouped by property, with their checks | ⚠️ device |
 | [`n3-live-verification.md`](n3-live-verification.md) | Our live N3 `dsp.img` pull, container/plaintext hashes, N3↔G3 image comparison, disassembly coverage and what was not executed | ✅ live (read-only) |
+| [`n3-load-path.md`](n3-load-path.md) | Load path for our own code: the five candidate addresses resolved from the images (staging vs PMEM vs DSP-external vs `sp` vs the `0x20730000` non-address), the record container as the real address map, the nine primitives with live/static/open status, and the numbered N0–N6 plan with the exact commands per step | ⚠️ offline (static + host tools) |
 
 Data tables:
 
@@ -36,6 +37,7 @@ Data tables:
 | [`data/ceva-x-vps0.csv`](data/ceva-x-vps0.csv) | `vps0` → `VA.vmpyxp` right-shift table (0..16) |
 | [`data/ceva-x-core-regs.csv`](data/ceva-x-core-regs.csv) | CPM core registers, reset values, busy bits and DMA controls |
 | [`data/ceva-x-examples.csv`](data/ceva-x-examples.csv) | The 35 example files with area, layout, property and headline result |
+| [`data/n3-record-map.csv`](data/n3-record-map.csv) | The seven N3 `dsp_BLLK` plaintexts as measured by `tools/dsp/dsp_records.py map`: sizes, SHA-256, `plain_cksum`, record counts, PMEM end, the external code record and the external data range per variant |
 
 ---
 
@@ -88,8 +90,23 @@ shows code/constants across the whole `0x3BC40` payload, see
 - A loader path to put code into the DSP and start it. The SDK states this is out of scope,
   and our existing finding says the internal DSP is inside a boot-verified `TBIE`
   container with no path to run our own code ([`../FINDINGS_LOG.md`](../FINDINGS_LOG.md)).
+  [`n3-load-path.md`](n3-load-path.md) narrows this to two unknowns — who walks the record
+  container, and who can reset/release the core — and gives the read-only experiments that
+  settle them.
 - Complete coverage of every opcode; unknown cells print as `.cells XXXX`. See
   [`tooling.md`](tooling.md) for the exact encoder coverage.
+
+**Offline tooling in this repository:** `tools/dsp/dsp_records.py` parses and validates the
+`BLLK` record container (structure, PMEM/DMEM/external split, container-vs-plaintext
+checksum, and which bus addresses the image itself names). It is independent of the
+reference SDK and has a synthetic self-test that runs in CI:
+
+```sh
+python3 tools/dsp/dsp_records.py selftest
+python3 tools/dsp/dsp_records.py info dsp_BLLK.bin
+python3 tools/dsp/dsp_records.py verify dsp_BLLK.bin --container dsp.img
+python3 tools/dsp/dsp_records.py constants dsp_BLLK.bin
+```
 
 ## Reference tree and licence
 
