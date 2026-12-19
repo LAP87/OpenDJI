@@ -54,7 +54,7 @@ selector** — ⚠️ **inference/hypothesis, no source verified**: no code, con
 this key to CE/FCC-style band/power tables was found in this survey; that mapping is the
 expected role of a country code, not a verified fact. Proof would be tracing the key's consumer
 in the SDRS/radio binaries. ⚠️ **Not flipped live**: changing it is expected to alter radio
-transmission parameters, and this repository keeps RF work receive-only. Documented as a
+transmission parameters. Nothing was written to the databases. Documented as a
 feature-unlock lever for a separately authorized RF session.
 
 - `/data/nfz.db`: `nfz` table (uuid, source_type, area_id, level, shape, country, height,

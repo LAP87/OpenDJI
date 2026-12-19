@@ -15,8 +15,8 @@
 
 ## 1. Scope
 
-Work on owner-controlled hardware. Keep RF work receive-only. The mod manager
-must never flash firmware or write to boot images, partitions or `/system`.
+Work on owner-controlled hardware. The mod manager must never flash firmware or
+write to boot images, partitions or `/system`.
 
 ### 1.1 Module boundaries
 

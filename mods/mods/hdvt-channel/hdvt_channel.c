@@ -23,7 +23,7 @@
  *     (fw 0900, the only build whose offsets are known). On any other build
  *     the mod stays read-only.
  *   - Only the HdvtManager singleton's list area is written; no DUML frames,
- *     no TX, no /system, no partitions. The loader's crash guard + DISABLED
+ *     no /system, no partitions. The loader's crash guard + DISABLED
  *     kill switch still apply.
  *   - No setter is called from the mod thread; the user selects a channel in
  *     the stock UI, which calls hdvt_set_channel on the UI thread.

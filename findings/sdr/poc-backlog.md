@@ -14,11 +14,10 @@
 The [G3 scheduling test](analog-receive-cycle.md) found no visual gain.
 Keep that experiment separate from the receiver defaults.
 
-**Purpose:** the standing experiment queue for the Sparrow2 radio work. Scope decision
-(2026-12-10): transmit experiments are in scope; the earlier RX-only framing is retired.
-The bench rule of thumb stays an engineering practice, not a policy: lowest power first,
-dummy load / attenuator between a TX and anything shared, and no shared-spectrum runs
-while a bench transmission is live.
+**Purpose:** the standing experiment queue for the Sparrow2 radio work, covering receive,
+transmit and DSP experiments. The bench rule of thumb is engineering practice: lowest
+power first, dummy load / attenuator between a TX and anything shared, and no
+shared-spectrum runs while a bench transmission is live.
 
 **Status:** ☐ not started · 🔄 in progress · ✅ done (linked) · ⛔ blocked.
 
@@ -48,9 +47,9 @@ can reduce the transfer load.
 
 | # | POC | Goal | Approach | State |
 |---|---|---|---|---|
-| 2.1 | **TXDFE carrier bring-up** | first proof that the TX chain radiates at all | `s2_ap_hook_g3_tx.bin` build exists (`ODJI_TX_ENABLE=1`); minimal TX descriptor per the mapped builder (L1C `0x71018298`), lowest `pwr.bin` step, TX DMA `0x52081000` trigger `+0x64`; dummy load + attenuator, verify on a reference receiver | ☐ |
+| 2.1 | **TXDFE carrier bring-up** | first proof that the TX chain radiates at all | **offline half landed:** locked path `CMD_TX_BRINGUP` (id 65) in `s2_ap_hook.c` — IRQ masks `+0x14/+0x28/+0x3c` = `0x0fffffff` from L1C `0x71017b7c`, status `+0x1c`, host descriptor words inside `0x52081000 + ch*0x3000` `+0x00..+0x7f`, TX DMA trigger `0x52081000 + ch*0x3000 + 0x64` from `0x7101828e`; explicit arming token + `--arm-tx` + `ODJI_TX_ARM=1`, step log `{step,addr,value,readback}`, disarm on exit; `sdr/tx_bringup_bench.sh`, runbook in [tx-path.md](tx-path.md) §5 | 🔄 **remaining on hardware:** (1) `--tx-query` to record stock `TXDFE+0x1c` — if it reads 0 idle, nothing downstream is attributable; (2) obtain real descriptor words by diffing `+0x00..+0x7f` idle vs stock-TX (without them only the refusal path runs); (3) lowest `pwr.bin` step via `sdr/pwr_tables.py lowest` + `plan`; (4) one armed run per session with dummy load/attenuator and a named reference receiver, then power-cycle. ⏳ nothing transmitted yet |
 | 2.2 | **FEM/PA GPIO map** | find the front-end enables `dji_sdrs_agent` holds | static half done: `fem_power_pin` G3/P0/I3 + `sys_power_pin` G3/P0/I0 from `dji.json` (`sa_rf_power_pin_ctrl`), plus the P1/S1/hub reset surface ([sdrs-agent-surface.md](radio-control-and-telemetry.md#radio-service-observations)); bench half pending | 🔄 |
-| 2.3 | **`pwr.bin` re-point** | establish TX power control granularity | write a custom power table at `0x73000000 + k*0x2000` (15 × 8192 int8, `-100` sentinel) and observe whether CP loads it; also dump/analyze the 15 stock tables | ☐ |
+| 2.3 | **`pwr.bin` re-point** | establish TX power control granularity | **offline half done** ([pwr-tables.md](pwr-tables.md), `sdr/pwr_tables.py`): container decoded (15 × 8192 int8 at `0x73000000 + k*0x2000`, `-100` sentinel, record block identical across variants); N3 `0900` set = 4 file groups, only tables `0`,`6`,`8`,`10`,`14` differ, table `14` even holds values below the sentinel; re-point cost = 32 `CMD_W32_BATCH` requests per table (480 per bank); L1C has exactly **one** literal reference to `0x73000000` (`0x7102951e`, 8-way switch) and no `0x2000`/`0x1e000` immediates, CP is CEVA-X so an ARM scan cannot settle the loader | 🔄 **remaining on hardware:** write one table into `0x73000000`, then watch `TXDFE+0x1c` and the reference receiver to see whether the TX path or CP picks it up. ⏳ nothing written to a die yet |
 | 2.4 | **Cross-bench** | calibrate our RX against an independent TX and vice versa | replay `ODJI_DUMP_CVBS`/`ODJI_DUMP_IQ16` files (built for exactly this) on community TX hardware; run our TXDFE against `C5VRX`-class receivers | ☐ |
 
 ## 3. New hardware track

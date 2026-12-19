@@ -99,6 +99,7 @@ The [original analysis bundle](../reversing/raw/g3-maskrom/README.md) accompanie
 ## Related investigations
 
 - [Earlier receiver choices](third-party-sdr.md#earlier-receiver-choices) and [transmit research](tx-path.md)
+- Transmit power tables: [`pwr-tables.md`](pwr-tables.md) — `pwr.bin` format, per-variant diff and the `CMD_W32_BATCH` cost of a re-point (POC 2.3)
 - [Sparrow2 and Pigeon comparison](sparrow2-dsp-vs-pigeon-ceva.md) and [later DSP verification](../dsp/n3-live-verification.md)
 
 [ELRS research](elrs-tx-research.md) records the separate transmitter investigation.

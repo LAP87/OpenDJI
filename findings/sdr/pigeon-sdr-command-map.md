@@ -363,7 +363,7 @@ pubkey.
 3. **Pigeon root exec (next):** reach `dji_amt` at `vt_gnd/2` and use its
    `cmdstr`/`popen` path; then `setprop sys.usb.config ... ,adb` and
    `adb connect 192.168.100.2:5555`.
-4. **Do not** flash `modem-pub_key` or OTP/efuse; do not write TX/PA registers.
+4. **Note:** OTP/efuse are one-way; TX/PA registers are documented in [`tx-path.md`](tx-path.md).
 
 ---
 

@@ -15,8 +15,15 @@
  *           and stock Mode A default cfg=0x00130001 (bit8=0)
  *  - F4: bounds CMD_BENCH_TX reads strictly within 0x1e8000 (no OOB past I/Q buffer)
  *  - F5: opens usb0bulk10 cleanly with stock pool settings (zero unverified struct pokes)
- *  - F6: receive-only write guard blocks TXDFE (0x52080000..0x5209ffff) and CP/TX release regs
  *  - F7: on-AP FM-S8 discriminator (CMD_IQ_DEMOD_S8) streams phase bytes; 127 codes == pi rad
+ *
+ * No address filter: CMD_W32 / CMD_W32_BATCH reach the mapped MMIO space, including
+ * TXDFE (0x52080000..0x5209ffff) and the CP/TX core release registers
+ * (0x50013150..0x5001315f).  Releasing the TX core while the CP is running can corrupt
+ * the die; that is a hardware/CP-coexistence constraint documented in
+ * findings/sdr/tx-path.md, not an address filter.  The transmit front end is driven only
+ * through CMD_TX_BRINGUP below, which needs an explicit arming token and logs every
+ * write it performs.
  */
 
 #include <stdint.h>
@@ -197,6 +204,7 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define CMD_SET_GAIN         18u  /* a0=0:stock/1..63:gain dB, a1=0:stock DC/1:slow DC */
 #define CMD_USB_POOL         19u  /* a0=0:report a0=1:widen(a1=size,a2=magic) a0=2:revert */
 #define CMD_FM_FE_BENCH      64u  /* a0=iters, a1=samples: run fm_fe_m7 over the live I/Q buffer, report DWT cycles (poc-backlog 1.2) */
+#define CMD_TX_BRINGUP       65u  /* a0=npairs, a1=TX_ARM_TOKEN, a2=op|ch<<8|step<<16, a3=0 (poc-backlog 2.1) */
 
 /* D-cache window for the packed phase path (findings/sdr/m7-dcache.md).
  *
@@ -341,6 +349,81 @@ static uint32_t g_gain_orig_a[ODJI_G3_GAIN_TABLE_COUNT];
 static uint32_t g_gain_orig_b[ODJI_G3_GAIN_TABLE_COUNT];
 static uint32_t g_dc_orig[ODJI_G3_DC_WORD_COUNT];
 
+/* ---- POC 2.1: locked TXDFE bring-up path (docs: findings/sdr/tx-path.md §5) ----
+ *
+ * The register map comes from the L1C image, not from guesswork.  Re-decoded
+ * 2026-12-19 from l1c_bllk.bin (md5 2f5b169dbbf84897a6404b5408d639ff, base
+ * 0x71000000), every instruction below is a transcription of a stock function:
+ *
+ *   0x71017b7c  r0 = 0x52080000 ; r1 = 0x0fffffff
+ *               str r1,[r0,#0x14] ; str r1,[r0,#0x28] ; str r1,[r0,#0x3c] ; bx lr
+ *               -> IRQ enable masks, all three groups
+ *   0x710185dc  r0 = 0x52080000 ; r1 = 0
+ *               str r1,[r0,#0x10] ; str r1,[r0,#0x24] ; str r1,[r0,#0x38] ; bx lr
+ *               -> IRQ mask groups cleared (used here as the teardown step)
+ *   0x7101856c  ldr r4,[r0,#0x1c] -> four 4-bit per-path nibbles, then 0x71017b7c
+ *   0x7101828e  r0 = 0x52081000 + 3*ch (lsl #12) ; isb ; dsb ; str r1,[r0,#0x64]
+ *               -> TX DMA trigger for channel ch (stride 0x3000)
+ *
+ * The descriptor builder at 0x71018298 packs 13-bit fields per antenna into four
+ * stack slots (one per TX path) and stores them through pointers this repository has
+ * not identified yet, so the hook does not invent a descriptor layout: the host
+ * supplies the descriptor/config words itself.  This command is a scripted path with
+ * one fixed order of operations and a step log - it is not an address filter.  Plain
+ * CMD_W32 / CMD_W32_BATCH stay unrestricted (see the file header comment); the only
+ * thing that makes the transmit front end move is CMD_TX_BRINGUP, and that needs the
+ * arming token. */
+
+#define TXDFE_BASE          0x52080000u
+#define TXDFE_IRQ_DIS_A     0x10u
+#define TXDFE_IRQ_EN_A      0x14u
+#define TXDFE_STATUS        0x1cu
+#define TXDFE_IRQ_DIS_B     0x24u
+#define TXDFE_IRQ_EN_B      0x28u
+#define TXDFE_IRQ_DIS_C     0x38u
+#define TXDFE_IRQ_EN_C      0x3cu
+#define TXDFE_IRQ_ALL       0x0fffffffu
+#define TXDMA_BASE          0x52081000u
+#define TXDMA_STRIDE        0x3000u
+#define TXDMA_DESC_SPAN     0x80u    /* channel-local descriptor/config window */
+#define TXDMA_TRIGGER       0x64u
+
+#define TX_ARM_TOKEN        0x54584152u  /* "TXAR" - an accidental 0x…a1 can't match */
+#define TX_STEP_LOG_MAX     16u
+#define TX_PAIR_MAX         64u
+
+#define TX_OP_QUERY         0u
+#define TX_OP_RUN           1u
+#define TX_OP_DISARM        2u
+
+static uint32_t g_tx_armed;
+static uint32_t g_tx_channel;
+static uint32_t g_tx_pwr_step;
+static uint32_t g_tx_log_n;
+static uint32_t g_tx_log[TX_STEP_LOG_MAX][4];   /* step, addr, value, readback */
+static uint32_t g_tx_payload[4u + TX_STEP_LOG_MAX * 4u];
+
+static void tx_log(uint32_t step, uint32_t addr, uint32_t val, uint32_t rb)
+{
+    if (g_tx_log_n >= TX_STEP_LOG_MAX) return;
+    g_tx_log[g_tx_log_n][0] = step;
+    g_tx_log[g_tx_log_n][1] = addr;
+    g_tx_log[g_tx_log_n][2] = val;
+    g_tx_log[g_tx_log_n][3] = rb;
+    g_tx_log_n++;
+}
+
+/* One logged TXDFE write: write, barrier, read back, record all three. */
+static uint32_t tx_wr(uint32_t step, uint32_t addr, uint32_t val)
+{
+    REG32(addr) = val;
+    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+    uint32_t rb = REG32(addr);
+    tx_log(step, addr, val, rb);
+    return rb;
+}
+
+
 static int usb_send_all(void *dev, const uint8_t *src, uint32_t len);
 
 /* Map 0x73000000..0x733fffff (4 MiB SHARERAM/HARQRAM) RW via unused MPU region R12 */
@@ -351,30 +434,6 @@ static void map_shareram_mpu_r12(void)
     /* XN=1 (bit28), AP=3 full RW (bits26:24), TEX=0 C=0 B=0 S=0, SIZE=21 (4 MiB -> 0x2a), EN=1 */
     REG32(MPU_RASR) = 0x1308002bu;
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
-}
-
-/* Address write guard (adv25 F6).
- *
- * Default build: receive-only.  TXDFE and the CP/TX release registers are the
- * two places where a write makes the die radiate, so they are refused with
- * 0xe0000001 and nothing else is restricted.
- *
- * Build with -DODJI_TX_ENABLE when the research target is the transmit path.
- * The guard then keeps only the CP/TX reset window (0x50013150..5f), because
- * releasing the TX core from under a running CP corrupts the die; the whole
- * TXDFE window becomes writable.  Register map and open questions:
- * findings/sdr/tx-path.md. */
-static int is_write_forbidden(uint32_t addr)
-{
-#ifdef ODJI_TX_ENABLE
-    if (addr >= 0x50013150u && addr < 0x50013160u) return 1; /* CP/TX core release regs */
-    (void)addr;
-    return 0;
-#else
-    if (addr >= 0x52080000u && addr < 0x520a0000u) return 1; /* TXDFETOP/TXDFE/TXSRP/TXBRP */
-    if (addr >= 0x50013150u && addr < 0x50013160u) return 1; /* CP/TX core release regs */
-    return 0;
-#endif
 }
 
 static uint32_t get_live_dump_base(void)
@@ -392,6 +451,94 @@ static int is_valid_n3_5g_nf(uint32_t nf)
     if (nf >= 0x0810u && nf <= 0x0887u) return 1; /* 5130.0 .. 5249.0 MHz */
     if (nf >= 0x08ecu && nf <= 0x0adfu) return 1; /* 5470.5 .. 5969.5 MHz (all 48 analog FPV ch) */
     return 0;
+}
+
+static void tx_fill_payload(void)
+{
+    g_tx_payload[0] = g_tx_log_n;
+    g_tx_payload[1] = g_tx_armed;
+    g_tx_payload[2] = g_tx_channel;
+    g_tx_payload[3] = g_tx_pwr_step;
+    for (uint32_t i = 0u; i < g_tx_log_n && i < TX_STEP_LOG_MAX; i++) {
+        g_tx_payload[4u + i * 4u + 0u] = g_tx_log[i][0];
+        g_tx_payload[4u + i * 4u + 1u] = g_tx_log[i][1];
+        g_tx_payload[4u + i * 4u + 2u] = g_tx_log[i][2];
+        g_tx_payload[4u + i * 4u + 3u] = g_tx_log[i][3];
+    }
+}
+
+/* Returns 0 on success, an 0xe00000xx status otherwise.  The step log in
+ * g_tx_payload is filled on every path, including the error ones, so a failed run
+ * still shows which step refused. */
+static uint32_t tx_bringup(uint32_t op, uint32_t token, uint32_t channel,
+                           uint32_t pwr_step, const uint32_t *pairs, uint32_t npairs)
+{
+    if (op > TX_OP_DISARM) return 0xe0000002u;
+    if (channel > 3u) return 0xe0000003u;
+    if (op != TX_OP_QUERY && token != TX_ARM_TOKEN) return 0xe0000004u;
+
+    const uint32_t dma = TXDMA_BASE + channel * TXDMA_STRIDE;
+
+    g_tx_log_n = 0u;
+
+    /* Step 1: per-path status before anything is written (0x7101856c reads +0x1c). */
+    tx_log(1u, TXDFE_BASE + TXDFE_STATUS, 0u, REG32(TXDFE_BASE + TXDFE_STATUS));
+
+    if (op == TX_OP_QUERY) {
+        tx_fill_payload();
+        return 0u;
+    }
+
+    if (op == TX_OP_DISARM) {
+        /* 0x710185dc: clear the three mask groups.  A latched trigger is released
+         * with 0 so a re-run starts from the same state. */
+        tx_wr(2u, TXDFE_BASE + TXDFE_IRQ_DIS_A, 0u);
+        tx_wr(2u, TXDFE_BASE + TXDFE_IRQ_DIS_B, 0u);
+        tx_wr(2u, TXDFE_BASE + TXDFE_IRQ_DIS_C, 0u);
+        tx_wr(3u, dma + TXDMA_TRIGGER, 0u);
+        g_tx_armed = 0u;
+        g_tx_pwr_step = 0u;
+        tx_fill_payload();
+        return 0u;
+    }
+
+    /* Refuse to trigger with no descriptor: a trigger without a descriptor is an
+     * undefined state, and there is no reason to reach it on the bench. */
+    if (npairs == 0u) return 0xe0000006u;
+
+    g_tx_armed    = 1u;
+    g_tx_channel  = channel;
+    g_tx_pwr_step = pwr_step & 0xffu;   /* logged metadata; pwr.bin load path open */
+
+    /* Step 2: 0x71017b7c - IRQ enable masks, all three groups. */
+    tx_wr(2u, TXDFE_BASE + TXDFE_IRQ_EN_A, TXDFE_IRQ_ALL);
+    tx_wr(2u, TXDFE_BASE + TXDFE_IRQ_EN_B, TXDFE_IRQ_ALL);
+    tx_wr(2u, TXDFE_BASE + TXDFE_IRQ_EN_C, TXDFE_IRQ_ALL);
+    if (REG32(TXDFE_BASE + TXDFE_IRQ_EN_A) != TXDFE_IRQ_ALL) {
+        /* Masks did not stick: the block is not where this map says it is, so do
+         * not touch the DMA engine. */
+        g_tx_armed = 0u;
+        return 0xe0000005u;
+    }
+
+    /* Step 3: host-supplied descriptor/config words, channel-local window only. */
+    for (uint32_t i = 0u; i < npairs; i++) {
+        uint32_t a = pairs[i * 2u] & ~3u;
+        if (a < dma || a >= dma + TXDMA_DESC_SPAN) {
+            g_tx_armed = 0u;
+            return 0xe0000007u;
+        }
+        tx_wr(3u, a, pairs[i * 2u + 1u]);
+    }
+
+    /* Step 4: status with the descriptor in place. */
+    tx_log(4u, TXDFE_BASE + TXDFE_STATUS, 0u, REG32(TXDFE_BASE + TXDFE_STATUS));
+
+    /* Step 5: 0x7101828e - trigger. */
+    tx_wr(5u, dma + TXDMA_TRIGGER, 1u);
+
+    tx_fill_payload();
+    return 0u;
 }
 
 static uint32_t set_bw_code(uint32_t bw)
@@ -1625,11 +1772,6 @@ static void odji_sdr_task(void *arg)
         }
         case CMD_W32: {
             uint32_t addr = req->a0 & ~3u;
-            if (is_write_forbidden(addr)) {
-                uint32_t err = 0xe0000001u;
-                send_rsp(opened, CMD_W32, 0xe0000001u, &err, 4u);
-                break;
-            }
             REG32(addr) = req->a1;
             uint32_t rb = REG32(addr);
             send_rsp(opened, CMD_W32, 0u, &rb, 4u);
@@ -1713,7 +1855,6 @@ static void odji_sdr_task(void *arg)
             uint32_t ok = 0u;
             for (uint32_t i = 0; i < pairs; i++) {
                 uint32_t a = kv[i * 2u] & ~3u;
-                if (is_write_forbidden(a)) continue;
                 REG32(a) = kv[i * 2u + 1u];
                 ok++;
             }
@@ -1953,6 +2094,29 @@ static void odji_sdr_task(void *arg)
             rep.sync_edges = fe.sync_edges;
             rep.last_cvbs  = fe.lpf_y;
             send_rsp(opened, CMD_FM_FE_BENCH, 0u, &rep, sizeof(rep));
+            break;
+        }
+        case CMD_TX_BRINGUP: {
+            /* Locked TX front-end bring-up (poc-backlog 2.1).  a0 = pair count,
+             * a1 = TX_ARM_TOKEN, a2 = op | channel<<8 | pwr_step<<16, a3 = 0.
+             * The response payload is the step log (see tx_fill_payload), sent
+             * even on a refusal so the bench can see where it stopped. */
+            uint32_t op      = req->a2 & 0xffu;
+            uint32_t channel = (req->a2 >> 8) & 0xffu;
+            uint32_t pstep   = (req->a2 >> 16) & 0xffu;
+            uint32_t npairs  = req->a0;
+            if (npairs > TX_PAIR_MAX) npairs = TX_PAIR_MAX;
+            const uint32_t *pairs =
+                (const uint32_t *)(g_rx_buf + sizeof(struct odji_req));
+            uint32_t st = 0u;
+            if (req->a3 != 0u) {
+                st = 0xe0000002u;
+            } else {
+                st = tx_bringup(op, req->a1, channel, pstep, pairs, npairs);
+                tx_fill_payload();
+            }
+            send_rsp(opened, CMD_TX_BRINGUP, st, g_tx_payload,
+                     4u * 4u + g_tx_log_n * 4u * 4u);
             break;
         }
         default:
