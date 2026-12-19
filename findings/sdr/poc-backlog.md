@@ -5,6 +5,12 @@
 1. **N3-01H.** Explain three missing fields at synthetic DMA boundaries.
    Keep the unknown-gap control and require evidence of source continuity
    before carrying phase. Compare actual, repaired and held row counts.
+   ✅ [Explained 2026-12-19](n3-video-boundary-gap.md): the losses are the field
+   gate (`cur_line > 100`) firing on fields truncated by the daemon's own
+   unknown-gap marker, one per mid-field window boundary — not reception and not
+   publication. The unknown-gap control stays; the gate now counts its two
+   rejection reasons. Carrying phase remains rejected without a missing-sample
+   count.
 2. **N3-02.** Validate simultaneous, independently responsive lanes before
    comparing single, dual and four-way reception on the same samples.
 3. **Panel acceptance.** Measure unique presented fields, repeats and

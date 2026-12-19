@@ -23,7 +23,13 @@ offline decoder tests. The 59.943 fields/s average includes 212 missed deadlines
 in 1,799 attempts. The [four-input comparison](n3-quad.csv) uses synthetic data.
 Simultaneous reception on four independent N3 inputs remains unverified.
 
-[Regression script](../../sdr/test_n3_ap8.sh) · [Open experiments](poc-backlog.md) · [External designs](third-party-sdr.md)
+The 56-versus-59 window count is explained field by field in the [DMA boundary
+gap](n3-video-boundary-gap.md): the daemon's unknown-gap marker restarts the line
+counter, and the field that ends at the next V-sync is dropped when it is 100
+lines or shorter. Reception and publication are excluded by measurement, and the
+gate now counts its own rejections.
+
+[Regression script](../../sdr/test_n3_ap8.sh) · [Boundary test](../../sdr/test_fm_cvbs.c) · [Open experiments](poc-backlog.md) · [External designs](third-party-sdr.md)
 
 ## Capture and timing
 

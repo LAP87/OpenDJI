@@ -1170,9 +1170,20 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
                  * when the decision actually changes (once per standard switch). */
                 if (d->detected_std != was) fm_cvbs_apply_std(d);
             }
+            /* Field gate. A field only publishes when it is long enough to be a
+             * field (not a spurious early V-sync) and produced at least one
+             * picture row. Count the two rejection reasons separately: after a
+             * declared discontinuity `cur_line` restarts, so a field truncated
+             * by a mid-field capture window lands here instead of publishing.
+             * fields + rejected_short + rejected_empty == vsync_count is the
+             * invariant that keeps an unexplained loss visible. */
             if (d->cur_line > 100 && d->rows_last_field) {
                 d->frames_completed++;
                 field_done = 1;
+            } else if (!d->rows_last_field) {
+                d->fields_rejected_empty++;
+            } else {
+                d->fields_rejected_short++;
             }
             d->cur_line = 0;
             d->vsync_cooldown = 180;
