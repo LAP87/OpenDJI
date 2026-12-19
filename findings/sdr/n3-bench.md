@@ -795,3 +795,116 @@ python3 -B sdr/n3_budget.py quality "$out/quality.csv"
 python3 -B sdr/n3_budget.py fusion "$out/fusion.csv"
 python3 -B sdr/n3_budget.py margins findings/sdr/n3-03de/replay-*.csv
 ```
+
+## N3-07A to D · protected spatial processing and IQ8×4 replay
+
+**Offline data, 18–19 December 2026.** Measurements below are from an
+Orange Pi 5 running synthetic files in RAM. The N3 was not accessed.
+These are decoder publication times. No tuner, USB transfer, viewer,
+panel, flight footage or independent antenna feeds participated.
+
+### A and B · Protected profile and moving chart
+
+`ODJI_CVBS_FILTER=protected` is an opt-in daemon build setting.
+The default stays `raw`. Combine with `ODJI_CVBS_MODE=parallel` for
+the NEON worker. The [filter](../../sdr/cvbs_filter.h) runs after decode
+and before publication. It reuses vertically duplicated output rows,
+preserves center alpha and never feeds the filtered pixels back into
+the decoder. The HUD is excluded. No additional field is buffered.
+
+The [motion generator](../../sdr/test_n3_motion.h) pans a synthetic
+scene by 7 then 43 pixels per field, including wires, branches, an
+expanding gate and fixed OSD. [54 observations](n3-07/motion.csv)
+cover nine completed fields per case. Whole-crop PSNR compares against
+the source field without motion compensation. Interlacing and sync
+displacement affect absolute scores. Compare profiles on identical input.
+
+| Generator SNR | NTSC mean PSNR, raw → protected | PAL mean PSNR, raw → protected |
+|---|---:|---:|
+| 25 dB | 22.828 → 22.828 | 22.036 → 22.036 |
+| 12 dB | 21.860 → 22.113 | 21.428 → 21.606 |
+| 8 dB | 18.055 → 18.316 | 18.850 → 19.112 |
+
+All 36 weak fields improved on this chart. The strong-transition metric
+defined in N3-06 stayed zero. It cannot certify visibility of thin or
+low-contrast real objects. The PAL regression exposed a difference in
+alpha handling on unfilled rows. Both code paths now preserve alpha.
+AArch64 emulation matched the scalar protected output over all motion
+publications. Native timing below predates that small correction. The
+final build rechecked under QEMU matched the original native protected
+hashes on clean and noisy NTSC (3181742927056550983 and 5023148633037705932).
+
+### C · Differential fusion cost
+
+[Packed correlation](../../sdr/fusion_iq8.h) computes power, clipping and
+all eligible pair statistics in a single NEON pass on AArch64. Each
+interleaved I/Q pair must stay together when deinterleaving. The first
+byte-wise attempt failed reference comparison and was discarded.
+[Phase conversion](../../sdr/fusion_phase.h) uses four timestamps per
+vector, a slope bin and one Q46 boundary comparison. Its bounds are
+specific to signed IQ8 and at most four lanes. The [boundary test](../../sdr/test_n3_angles.c)
+checks both sides of each rounding threshold against atan2. The
+[ARM test](../../sdr/test_n3_arm.c) covers masks, clipped samples,
+block tails, filter gates and alpha.
+
+The table reports median CPU time per 256,256 samples for the balanced
+four-lane front end alone. Each file has five timed repetitions after a
+warm-up for each lane count and scenario. GCC 14.2.0, -O3, one allowed CPU.
+The two builds reproduced the original phase bytes and image scores for
+all five scenarios, including two silent inputs.
+
+| OPi5 CPU | Original selection + atan2 | NEON selection + integer phase | Reduction |
+|---|---:|---:|---:|
+| 4 | [16.454 ms](n3-07/4-cost.csv) | [3.426 ms](n3-07/4-simd.csv) | 79.2% |
+| 2 | [50.720 ms](n3-07/2-cost.csv) | [9.102 ms](n3-07/2-simd.csv) | 82.1% |
+
+### D · Paced producer and pixel worker
+
+The offline-only `ODJI_FUSION_REPLAY` build adds `--pace-pair` and
+`--pace-quad`. One second of AP8 is expanded before timing into four
+phase-offset IQ8 lanes with small deterministic perturbations. All lanes
+share source noise. This intentionally forces full fusion work and checks
+the eligibility mask on every block. It cannot measure diversity gain.
+Input is delivered in four-block slices of 15,360 samples. The producer
+performs selection, demodulation, sync and publication. The FIFO worker
+processes eligible color rows. The comparison AP8 path uses 16,384 samples.
+The OS scheduled these threads within the allowed CPU pair at nice +15.
+
+One 30.03 s run per combination, 1,799 consecutive color publications
+each. A deadline is missed above 16,683 µs from the detected source edge.
+The p99 and maximum refer to publication delay. Strict passes also require
+the expected source intervals and 240 original rows per field.
+
+| Input and profile | CPUs | Fields/s | Late | p99 ms | Maximum ms | Strict |
+|---|---|---:|---:|---:|---:|---|
+| [Clean AP8 protected](n3-07/clean.csv) | 4–5 | 59.941 | 0 | 1.761 | 3.297 | Pass |
+| [Clean pair protected](n3-07/pair.csv) | 4–5 | 59.940 | 5 | 8.033 | 22.421 | Fail |
+| [Clean quad protected](n3-07/quad.csv) | 4–5 | 59.940 | 0 | 1.465 | 2.936 | Pass |
+| [Clean quad protected](n3-07/quad-little.csv) | 2–3 | 55.355 | 1,789 | 2,466.467 | 2,488.843 | Fail |
+| [Noisy AP8 raw](n3-07/raw.csv) | 4–5 | 59.941 | 0 | 1.771 | 3.140 | Fail |
+| [Noisy AP8 protected](n3-07/protected.csv) | 4–5 | 59.941 | 0 | 2.396 | 3.699 | Fail |
+| [Noisy quad protected](n3-07/quad-noisy.csv) | 4–5 | 59.940 | 22 | 26.707 | 64.419 | Fail |
+
+The noisy runs required row repair. The paired run had a long tail, so
+these isolated samples cannot rank pair versus quad. CPUs 2–3 accumulated
+a backlog even on the clean quad fixture. For the N3, evaluate a separate
+front-end processor only if independent synchronized inputs, sustained
+250 µs block throughput and low-overhead phase transfer are demonstrated.
+The current comparison does not establish that N3 can spare another core,
+or that its radio processor supports this workload. Keep live selection
+unchanged pending hardware and display measurements.
+
+### Reproduction
+
+Run `bash sdr/test_n3_ap8.sh` and `python3 -B sdr/test_n3_pipeline.py`.
+Use the N3-06 host generator with `--n3-motion`, `--n3-fusion-cost` and
+`--n3-fusion-fast`. For native pacing, add `-DODJI_CVBS_PROTECTED
+-DODJI_FUSION_REPLAY` to the parallel build flags in the AP8 suite.
+Use the N3-05 clean and noisy fixtures. [Original file digests](n3-07/pi-files)
+identify the measured pre-correction binaries and inputs. Example on an
+isolated AArch64 host after staging files locally:
+
+```sh
+nice -n 15 taskset -c 4,5 ./pipeline --pace-quad <clean.s8 >quad.csv
+python3 sdr/n3_replay_summary.py --require-deadlines quad.csv
+```

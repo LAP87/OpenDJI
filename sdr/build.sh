@@ -132,6 +132,11 @@ if command -v clang >/dev/null 2>&1; then
                 if [[ $ODJI_CVBS_MODE == pinned ]]; then PROFILE_FLAG+=" -DODJI_CVBS_PIN"; fi ;;
             *) echo "Invalid ODJI_CVBS_MODE" >&2; exit 2 ;;
         esac
+        case "${ODJI_CVBS_FILTER:-raw}" in
+            raw) ;;
+            protected) PROFILE_FLAG+=" -DODJI_CVBS_PROTECTED" ;;
+            *) echo "Use ODJI_CVBS_FILTER=raw or protected" >&2; exit 2 ;;
+        esac
         if [[ $PROFILE_FLAG == *-DODJI_CVBS_WORKER* ]]; then
             case "${ODJI_CVBS_SLOTS:-3}:${ODJI_CVBS_ROWS:-4}" in
                 [23]:[48]) PROFILE_FLAG+=" -DODJI_CVBS_SLOTS=${ODJI_CVBS_SLOTS:-3} -DODJI_CVBS_ROWS=${ODJI_CVBS_ROWS:-4}" ;;

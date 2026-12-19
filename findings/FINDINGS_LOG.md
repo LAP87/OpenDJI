@@ -4,10 +4,6 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
-## 2026-12-19
-
-[N3 write risk and recovery limits](log/2026-12-19-n3-risk.md)
-
 ## 2026-12-16
 
 | Finding | Status | Source |
@@ -17,7 +13,7 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 | The earlier N3 RAM replay averaged 59.943 fields/s but missed 212 of 1,799 deadlines. Four simultaneous analog inputs remain unconfirmed. | ⚠️ Device replay and stored windows | [Cadence](sdr/n3-analog-cadence.md), [antenna evidence](sdr/antenna-paths-and-combos.md) |
 | The G3 scheduling experiment improved several counters without a visible picture gain. | ⚠️ External G3 test | [Receive cycle](sdr/analog-receive-cycle.md) |
 
-[N3 field audit, 18 December 2026](log/2026-12-18-n3.md)
+[N3 write risk and recovery limits, 19 December 2026](log/2026-12-19-n3-risk.md) · [N3 field audit, 18 December 2026](log/2026-12-18-n3.md)
 
 ## Earlier observations
 

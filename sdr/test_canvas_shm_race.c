@@ -44,7 +44,7 @@ int main(void)
             for (uint32_t i = 0; i < ODJI_CANVAS_PIXELS; i++) px[i] = tag;
             if (f & 1)
                 odji_canvas_shm_publish_rows(shm, 1u, 5805u + (f % 48u), -40, 8u, 90u,
-                                             px, f, f*100u, 1u, px, f & 2 ? 288 : 240, 24);
+                                             px, f, f*100u, 1u, px, f & 2 ? 288 : 240, 24, 0);
             else
                 odji_canvas_shm_publish_field(shm, 1u, 5805u + (f % 48u), -40, 8u, 90u, px, f, f*100u, 1u);
             nanosleep(&ts, NULL);

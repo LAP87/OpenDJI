@@ -158,7 +158,7 @@ static void make_ref_image(uint32_t *img)
  * burst_scale attenuates the whole subcarrier band (burst + active chroma), modelling
  * a radio chain that rolls off it.  interlaced alternates 262.5-line fields and a
  * one-line source offset.  pal selects 625i/50 with a swinging burst. */
-static int16_t *synthesize_fm_iq_std(const uint32_t *ref_img, uint32_t fs,
+static int16_t *synthesize_fields(const uint32_t *ref_img, unsigned stride, uint32_t fs,
                                      int n_fields, float snr_db, float lo_off_hz,
                                      float dev_hz, int fading, float burst_scale,
                                      int interlaced, int pal, uint32_t *out_count)
@@ -225,7 +225,7 @@ static int16_t *synthesize_fm_iq_std(const uint32_t *ref_img, uint32_t fs,
                         int px = (int)(((t_us - act_start) / act_dur) * 640.0);
                         if (px < 0) px = 0;
                         if (px >= 640) px = 639;
-                        uint32_t argb = ref_img[active_y * 640 + px];
+                        uint32_t argb = ref_img[fld * stride + active_y * 640 + px];
                         double r = ((argb >> 16) & 0xff) / 255.0;
                         double g = ((argb >>  8) & 0xff) / 255.0;
                         double b = ((argb >>  0) & 0xff) / 255.0;
@@ -270,6 +270,15 @@ static int16_t *synthesize_fm_iq_std(const uint32_t *ref_img, uint32_t fs,
 
     *out_count = n;
     return iq;
+}
+
+static int16_t *synthesize_fm_iq_std(const uint32_t *ref_img, uint32_t fs,
+                                     int n_fields, float snr_db, float lo_off_hz,
+                                     float dev_hz, int fading, float burst_scale,
+                                     int interlaced, int pal, uint32_t *out_count)
+{
+    return synthesize_fields(ref_img, 0, fs, n_fields, snr_db, lo_off_hz, dev_hz,
+                             fading, burst_scale, interlaced, pal, out_count);
 }
 
 static int16_t *synthesize_ntsc_fm_iq_opt(const uint32_t *ref_img, uint32_t fs,
@@ -1010,7 +1019,7 @@ static int run_n3_pairs(int quad, int bench)
                 }
             }
             if (bench) {
-                failures += bench_fusion(cases[test], x, n, phase, mode == QUAD ? 4 : 2, ref);
+                failures += bench_fusion(cases[test], x, n, phase, mode == QUAD ? 4 : 2, ref, bench == 2);
                 continue;
             }
             fm_cvbs_init(&d, FS, 1);
@@ -1180,16 +1189,28 @@ static int run_n3_sync(void)
 #endif
 
 #include "test_n3_quality.h"
+#include "test_n3_motion.h"
 
 int main(int argc, char **argv)
 {
 #ifdef ODJI_FM_CVBS_TEST
     if (argc == 2 && !strcmp(argv[1], "--n3-sync")) return run_n3_sync();
 #endif
+    if (argc == 2 && !strcmp(argv[1], "--ap8-motion")) return motion_test(0, 8, 1);
+    if (argc == 2 && !strcmp(argv[1], "--ap8-motion-pal")) return motion_test(1, 8, 1);
+    if (argc == 2 && !strcmp(argv[1], "--n3-motion")) {
+        puts("std,snr_db,field,pan_px,gate,raw_psnr,protected_psnr,edge_mae");
+        const int snr[] = {25,12,8};
+        for (int pal = 0; pal <= 1; ++pal)
+            for (int i = 0; i < 3; ++i)
+                if (motion_test(pal, snr[i], 0)) return 1;
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--n3-quality")) return run_n3_quality();
     if (argc == 2 && !strcmp(argv[1], "--n3-iq8")) return compare_iq8();
     if (argc == 2 && !strcmp(argv[1], "--n3-pairs")) return run_n3_pairs(0, 0);
     if (argc == 2 && !strcmp(argv[1], "--n3-quad")) return run_n3_pairs(1, 0);
+    if (argc == 2 && !strcmp(argv[1], "--n3-fusion-fast")) return run_n3_pairs(1, 2);
     if (argc == 2 && !strcmp(argv[1], "--n3-fusion-cost")) return run_n3_pairs(1, 1);
     if (argc == 2 && !strcmp(argv[1], "--transients")) return run_transients();
     if (argc == 2 && !strcmp(argv[1], "--timing")) return run_timing();

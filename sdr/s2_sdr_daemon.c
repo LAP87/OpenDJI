@@ -657,7 +657,7 @@ static uint64_t blit_ticks, publish_ticks;
 #endif
 
 enum { CVBS_HUD_ROWS = 24 };
-static int canvas_publish(int direct)
+static int canvas_publish(int direct, unsigned gate)
 {
     if (g_canvas_shm_mode) {
         if (!g_canvas_shm && canvas_shm_init() != 0) g_canvas_shm_mode = 0;
@@ -668,7 +668,7 @@ static int canvas_publish(int direct)
                                     g_canvas.pixels, g_canvas.hdr.reserved[1],
                                     g_canvas.hdr.reserved[2], g_canvas.hdr.reserved[3],
                                     direct ? g_demod.fb : 0, g_demod.out_h > 0 ? g_demod.out_h : 240,
-                                    CVBS_HUD_ROWS);
+                                    CVBS_HUD_ROWS, gate);
             g_canvas_seq += 2u;
             return 0;
         }
@@ -971,7 +971,18 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
         /* The first publish can still fall back to file I/O during mmap setup. */
         direct = g_canvas_shm_mode && g_canvas_shm;
 #endif
-        if (!direct) fm_cvbs_blit_640x360(&g_demod, g_canvas.pixels, (int)CANVAS_W);
+        unsigned gate = 0;
+#ifdef ODJI_CVBS_PROTECTED
+        gate = protected_gate(g_demod.est_snr_db);
+#endif
+        if (!direct) {
+#ifdef ODJI_CVBS_PROTECTED
+            if (gate) protected_blit(g_canvas.pixels, g_demod.fb,
+                                     g_demod.out_h > 0 ? g_demod.out_h : 240, CVBS_HUD_ROWS, gate);
+            else
+#endif
+                fm_cvbs_blit_640x360(&g_demod, g_canvas.pixels, (int)CANVAS_W);
+        }
 #ifdef ODJI_CVBS_PROFILE
         blit_ticks += cvbs_ticks() - begin;
 #endif
@@ -991,7 +1002,7 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
 #ifdef ODJI_CVBS_PROFILE
         begin = cvbs_ticks();
 #endif
-        if (canvas_publish(direct) != 0)
+        if (canvas_publish(direct, gate) != 0)
             odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
 #ifdef ODJI_CVBS_PROFILE
         publish_ticks += cvbs_ticks() - begin;
@@ -1076,7 +1087,7 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
         px_fill(538, y + 12u, bw, 10, bcol);
     }
 
-    if (canvas_publish(0) != 0)
+    if (canvas_publish(0, 0) != 0)
         odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
 }
 
@@ -1095,7 +1106,7 @@ static void render_fence_hud(u32 freq_mhz, u32 elapsed_ms)
     p = buf_u64(p, elapsed_ms);
     p = buf_str(p, "ms");
     px_text(8, 8, hud, 0xffe8f7ff);
-    if (canvas_publish(0) != 0)
+    if (canvas_publish(0, 0) != 0)
         odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
 }
 
@@ -1952,10 +1963,38 @@ static int bench_ap8(int color, int verify, enum replay_input input)
     return !check.errors && ap8_published && ap8_published == g_demod.frames_completed ? 0 : 1;
 }
 
+#ifdef ODJI_FUSION_REPLAY
+#include "fusion_iq8.h"
+/* Generate four simultaneous constant-envelope lanes from one AP8 stream
+ * before timing. Independent small integer perturbations prevent duplicates.
+ * This exercises compute cost only. It cannot model an RF channel. */
+static void expand_phase(n3_sample *iq, const int8_t *phase, unsigned n)
+{
+    int8_t wave[254][2];
+    double c = 96, s = 0;
+    for (int i = 0; i < 254; ++i) {
+        wave[i][0] = (int8_t)(c + (c < 0 ? -0.5 : 0.5));
+        wave[i][1] = (int8_t)(s + (s < 0 ? -0.5 : 0.5));
+        double next = c*0.9996940572530831 - s*0.02473442727999495;
+        s = s*0.9996940572530831 + c*0.02473442727999495;
+        c = next;
+    }
+    unsigned rng = 1234567, at = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        at = (at + 254 + phase[i]) % 254;
+        for (int k = 0; k < 4; ++k)
+            for (int q = 0; q < 2; ++q) {
+                rng = 1664525u*rng + 1013904223u;
+                iq[i][k][q] = wave[(at+41*k)%254][q] + (int)(rng>>30) - 2;
+            }
+    }
+}
+#endif
+
 /* One second of interlaced NTSC in anonymous RAM, replayed for 30.03 s.
  * Feed by sample time, timestamp in RAM, then write the local log at end.
  * A field gets one field period after its detected vertical edge. */
-static int paced_ap8(void)
+static int paced_ap8(unsigned lanes)
 {
     enum { SIZE = 15375360, LOOPS = 30, MAX_FIELDS = 2000 };
     static odji_canvas_shm_t ram;
@@ -1977,10 +2016,24 @@ static int paced_ap8(void)
     g_canvas_shm_mode = 1;
     u32 h = 0, records = 0;
     int live = 0;
+    unsigned slice = AP8_SLICE;
+#ifdef ODJI_FUSION_REPLAY
+    n3_sample *iq = 0;
+    unsigned full_masks = 0;
+    if (lanes) {
+        slice = 4*N3_BLOCK;
+        s64 mem = sc6(SYS_mmap, 0, SIZE*sizeof(n3_sample), PROT_READ|PROT_WRITE, 0x22, (u64)-1, 0);
+        if (mem < 0) return 2;
+        iq = (n3_sample *)mem;
+        expand_phase(iq, (const int8_t *)src, SIZE);
+    }
+#else
+    (void)lanes;
+#endif
     u64 t0 = now_us();
     for (u32 loop = 0; loop < LOOPS; loop++) {
         for (u32 pos = 0; pos < SIZE;) {
-            u32 n = SIZE-pos > AP8_SLICE ? AP8_SLICE : SIZE-pos;
+            u32 n = SIZE-pos > slice ? slice : SIZE-pos;
             u64 due = t0 + ((u64)loop*SIZE+pos+n)*100/1536;
             for (;;) {
                 u64 now = now_us();
@@ -1988,7 +2041,21 @@ static int paced_ap8(void)
                 struct timespec ts = {0, (s64)(due-now)*1000};
                 sc6(SYS_nanosleep, (u64)&ts, 0, 0, 0, 0, 0);
             }
-            for (u32 i = 0; i < n; ++i) g_iq_buf[i] = src[pos+i];
+#ifdef ODJI_FUSION_REPLAY
+            if (lanes) {
+                for (u32 j = 0; j < n; j += N3_BLOCK) {
+                    unsigned len = n-j < N3_BLOCK ? n-j : N3_BLOCK;
+                    unsigned mask = packed_mask(iq+pos+j, len, lanes, 1);
+                    full_masks += mask == ((1u << lanes)-1);
+                    /* The synthetic capture restarts each second. */
+                    unsigned skip = pos+j == 0;
+                    if (skip) g_iq_buf[j] = 0;
+                    fusion_block((const int8_t *)(iq+pos+j+skip-1), len-skip,
+                                 mask, (int8_t *)g_iq_buf+j+skip);
+                }
+            } else
+#endif
+                for (u32 i = 0; i < n; ++i) g_iq_buf[i] = src[pos+i];
             pos += n;
             u32 prev = ap8_published;
             consume_ap8(g_iq_buf, n, 5806, 4, 5, &h, &live, 0);
@@ -2005,6 +2072,12 @@ static int paced_ap8(void)
             }
         }
     }
+#ifdef ODJI_FUSION_REPLAY
+    if (lanes && full_masks != LOOPS * (SIZE/N3_BLOCK)) {
+        err_str("synthetic replay lost eligible lanes\n");
+        return 2;
+    }
+#endif
     out_str("field,edge_us,ready_us,color,rows,interpolated,held,blank\n");
     for (u32 i = 0; i < records; ++i) {
         char buf[128], *p = buf_u64(buf, trace[i].id);
@@ -2375,7 +2448,11 @@ int c_main(int argc, char **argv)
         if (streq(argv[i], "--verify-ap8-luma")) return argc == 2 ? bench_ap8(0, 1, SLICES) : 2;
         if (streq(argv[i], "--verify-ap8-buffered")) return argc == 2 ? bench_ap8(1, 1, BUFFERED) : 2;
         if (streq(argv[i], "--verify-ap8-windows")) return argc == 2 ? bench_ap8(1, 1, DMA_WINDOWS) : 2;
-        if (streq(argv[i], "--pace-ap8")) return argc == 2 ? paced_ap8() : 2;
+#ifdef ODJI_FUSION_REPLAY
+        if (streq(argv[i], "--pace-pair")) return argc == 2 ? paced_ap8(2) : 2;
+        if (streq(argv[i], "--pace-quad")) return argc == 2 ? paced_ap8(4) : 2;
+#endif
+        if (streq(argv[i], "--pace-ap8")) return argc == 2 ? paced_ap8(0) : 2;
         if (streq(argv[i], "--bench-ap8") || streq(argv[i], "--bench-ap8-luma") ||
             streq(argv[i], "--verify-ap8"))
             return argc == 2 ? bench_ap8(!streq(argv[i], "--bench-ap8-luma"),

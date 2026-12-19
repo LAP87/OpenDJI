@@ -162,3 +162,29 @@ for signal in noisy weak weak-pal; do
         fi
     done
 done
+
+python3 tools/gen_fusion_angles.py > "$tmp/angles.inc"
+cmp fusion_angles.inc "$tmp/angles.inc"
+gcc -O3 -Wall -Wextra -Werror test_n3_angles.c -lm -o "$tmp/angles"
+"$tmp/angles"
+clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -O3 -DODJI_CVBS_NEON \
+    -Wall -Wextra -Werror -ffreestanding -fno-stack-protector -fno-builtin \
+    -nostdlib -static -fuse-ld=lld test_n3_arm.c -o "$tmp/arm"
+timeout 60 qemu-aarch64 "$tmp/arm"
+echo "ARM mask, IQ8x4 and filter PASS"
+build_daemon filtered -DODJI_CVBS_PROTECTED
+build_daemon pipeline -DODJI_CVBS_NEON -DODJI_CVBS_WORKER -DODJI_CVBS_PROTECTED -DODJI_FUSION_REPLAY
+for signal in motion motion-pal; do
+    "$tmp/gen" --ap8-"$signal" > "$tmp/input"
+    reference=
+    for exe in filtered pipeline; do
+        result=$(timeout 90 qemu-aarch64 "$tmp/$exe" --verify-ap8 < "$tmp/input")
+        echo "$signal $exe $result"
+        [[ $result == *"fields=9 published=9 last_id=9 "* && $result == *" id_errors=0 hash="* ]]
+        sig="${result%% render_us=*} ${result##* colors=}"
+        if [[ -z $reference ]]; then reference=$sig; fi
+        [[ $sig == "$reference" ]]
+    done
+done
+"$tmp/gen" --n3-motion > "$tmp/motion.csv"
+N3_MOTION_CSV="$tmp/motion.csv" python3 -B test_n3_pipeline.py

@@ -10,7 +10,7 @@ static int check_pixels(void)
     for (unsigned i = 0; i < 288 * ODJI_CANVAS_W; ++i) video[i] = i + 1;
     for (unsigned i = 0; i < 24 * ODJI_CANVAS_W; ++i) hud[i] = ~i;
     for (unsigned h = 240; h <= 288; h += 48) {
-        odji_canvas_shm_publish_rows(&shared, 1, 5805, -40, 8, 90, hud, h, 11, 12, video, h, 24);
+        odji_canvas_shm_publish_rows(&shared, 1, 5805, -40, 8, 90, hud, h, 11, 12, video, h, 24, 0);
         if (odji_canvas_shm_read(&shared, &snapshot, 1) ||
             snapshot.hdr.reserved[1] != h || snapshot.hdr.reserved[2] != 11 ||
             snapshot.hdr.reserved[3] != 12 || snapshot.hdr.seq != (h == 240 ? 2u : 4u)) return 1;
