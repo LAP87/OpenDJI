@@ -1,6 +1,6 @@
 # N3 DUSS Raw Message-Bus Framing — Reversed Offline, Send Path SELinux-Blocked Live
 
-Status: ⚠️ static framing fully reversed (2026-12-19) · ❌ live send from `su:s0` blocked by
+Status: ⚠️ static framing fully reversed + ✅ live host→dji_sec chain proven (2026-12-19) · ❌ live send from `su:s0` blocked by
 SELinux (EACCES) · next path identified (DUML `00/89` event shell in `dji_sys`).
 
 The DUSS message bus on N3 uses **abstract unix datagram sockets** named
@@ -118,3 +118,59 @@ and is reachable from the host over the DUML channel (raw DUML commands from the
 production traffic, so a `00/89 msg_send` targeting peer `0x1c04` should route where our raw
 socket could not. Payload layout RE for the shell is in progress; the DUML wrapping is exercised
 live via the Pi tooling (`/tmp/duml_tool/`).
+
+---
+
+## 6. LIVE: host → dji_sec message chain proven (2026-12-19, later same day)
+
+The `00/89` shell path works end-to-end from the host. Full shell RE preserved at
+`~/goggles-backup/n3-oracles-20261219/trackA2-duss-shell.md`.
+
+**Shell**: `duss_event_shell` @ `0x1a2570`, payload = NUL-terminated ASCII, space-tokenized.
+Sub-commands incl. `msg_send` @ `0x1a46e0` (handler `msg_send_task` @ `0x1a8040`). Syntax:
+`msg_send target_machine=0x<T> host_id=0x<H> cmd_set=0x<S> cmd_id=0x<C> data=0x<hex>` —
+sends **synchronously (5 s timeout)** and reports back in an **async report msg_id `0x8a`**
+with a text report + hex-dumped response. **No sender validation** in shell, dispatcher
+(`duss_event_handle_one` @ `0x1902f0`) or lookup. Host id = `(machine_class<<8)|index`
+(machine table @ `0x26d408`); `glass`=0x1c → dji_sys=glass:1=0x1c01, dji_sec=glass:4=0x1c04.
+
+**DUML reachability (live)**: DUML `00/89` (cmd_set 0x00, cmd_id 0x89, type 0x40) answered by
+receivers **0x1F** (shell client host `0x1f00`) and **0x5D = dji_blackbox** (client host
+`0x1d02`); receivers 0xBC/0x1C/0x5C/0x9C do not answer 00/89. Reply payload begins
+`\x00\x00msg send uses host:0x... start!`.
+
+**Routing recipe (live-proven)**: `target_machine` must be **0x0** for local glass hosts
+(0x900 → `-1007` "no route"); `host_id` = destination host; `cmd_id` sweep shows the
+command id space is separate (dji_sec's own logs show it sending `msg_id=1` to host 0x801 and
+`msg_id=0x74` to host 0x200). Working send to dji_sec (dji_sec running, `dji.sec_service=1`):
+
+```
+DUML 00/89 → receiver 0x5D, payload:
+"msg_send target_machine=0x0 host_id=0x1c04 cmd_set=0x00 cmd_id=0x1c4 data=0x41424344\0"
+→ 0x8a report: "resp_msg: peer_host 0x1c04, resp_len 1, resp_data: e0"
+   "msg_send end: ... failed count: 0/1"   ← delivered, dji_sec answered (default handler: e0)
+```
+
+**cmd_id sweep (0x00–0xFF, safe subcmd-0 payload, via receiver 0x5D)** — non-default responses
+from dji_sec (baseline = 1-byte `e0`): `cid=0x00`→9 B, `0x01`→31 B, **`0x0e`→161 B**,
+`0x2a`→`c0`, `0x32`→2 B, **`0x36`→`c0` (sec_comm wrapper — log-confirmed)**, `0x51`→`e3`,
+`0x74`→5 B, `0x89`/`0x8e`→`e3` (built-in shell keys), `0xbe`/`0xbf`→`d6` (built-in keys),
+`0xe1`→39 B, `0xe0`/`0xe2`/`0xe5`→`e3`. Raw sweep log preserved at
+`~/goggles-backup/n3-oracles-20261219/duss-cid-sweep.log`.
+
+**sec_comm wrapper reached live (log-confirmed)**: `cid=0x36` hits
+`sec_cmd_comm_event_handler` — dji_sec log (`/blackbox/system/system.log`, DUSS4A tag):
+`[SEC comm] subcmd(0x00) received, seq_id=0x76` → `unsupport subcmd(0x00)` →
+`succeed with result 0xc0`. Subcmd **6 (network)** dispatches into
+`sec_cmd_comm_network_event_handler` @ `0x2a070` (live: `subcmd(0x06) received` →
+`failed with error code 0xe4`) — static RE shows it is a **certificate-operation dispatcher**:
+u16 selector at payload+4 (jump table @ `0x12147`, index must be ≤ 0x20), u32 argument at
+payload+6 (case 0 = `sec_cert_find_cert(id)` + `sec_cert_check`); the
+`cloud_get_device_secret` call site @ `0x2a630` lives in one of the other selector cases
+(exact selector not yet mapped). ⚠️ subcmd 3 = antirollback_write and 4 = rpmb_clear are
+state-changing — not fired.
+
+**Hazards confirmed**: do not use `route_control` / `00/8f` / `51/05` on a live USB session
+(drops RNDIS/adb). A reboot test during this session also showed
+**`persist.sys.usb.config=adb` alone does NOT bring up adbd at boot** on fw 0900 (scoped
+negative; re-entry via 19/31 RCE + USB config cycle re-verified working, ~15 s).
