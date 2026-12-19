@@ -15,6 +15,11 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 - `tools/duml/exp_blackbox_rce.py` — guarded N3 `fw 0900` `dji_blackbox` (`19/31`) root RCE client (`--probe` / `--marker` / `--cmd` / `--shell`, requires `--send --yes`).
 - `tools/duml/perma_root_fast.py` — arms the 4-directory `sys_perf` hook chain for session/restart root retention on N3 `fw 0900` (requires `--yes`).
 
+### `tools/crypto/` — Offline PKCS#12 MAC Password Recovery (HIP/GPU)
+- [`tools/crypto/README.md`](crypto/README.md) — build/run/validation notes for the GPU cracker.
+- `tools/crypto/p12gpu.cpp` — HIP GPU brute-forcer for PKCS#12 (RFC 7292) MAC password checks (AMD ROCm; ~29 M/s on RX 9070 XT, ~500x the CPU reference). Written for the N3 `device.p12` offline password search.
+- `tools/crypto/p12prep.py` — DER parser emitting the cracker config (salt/digest/iters/MAC input bytes).
+
 ### `tools/root/` — ADB Enable, Auto-Root, Recon & `/vendor` Push
 - `tools/root/adb_enable.py` — guarded DUML `0x1b` (`07/60..6f`) session ADB root enabler (verified on Goggles 3 `fw 1400`).
 - `tools/root/n3_auto_root.sh` — Linux host loop watching USB `2ca3:0020` for unrooted N3 (`fw 0900`) and triggering `exp_blackbox_rce.py` + `/data/dji/boot-adb.sh`.

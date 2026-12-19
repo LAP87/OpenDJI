@@ -156,3 +156,22 @@ are entropy-7.999+ sealed `IM*H` v2 (PRAK/TBIE); no public key opens them (consi
 [crypto-and-containers.md](crypto-and-containers.md)). Assessment: the keys live in the **TA
 keyrepo pack** (cmds 64–67; not provisioned on this unit) and/or derive from **efuse-fused
 material** inside the TZ — not from any normal-world file.
+
+## 8. Update — GPU password search (HIP, RX 9070 XT)
+
+The offline p12 password search was moved from CPU to GPU: `tools/crypto/p12gpu.cpp`
+(HIP kernel: RFC 7292 KDF ID=3 + HMAC-SHA1 over the authsafe octet content, candidate
+generation on-device, MAC input staged in shared memory) with `tools/crypto/p12prep.py`
+as the DER/config front-end. Validated end-to-end against openssl known-password files
+(`-legacy -iter 2048 -nomaciter`; found `ab12` and `zx9qwv7u`) and cross-checked against
+the CPU reference on non-matching spaces. Measured **~29 M candidates/s on the RX 9070 XT**
+(gfx1201, ROCm 10.2) vs ~57 k/s single-thread CPU (~500x). An optimization pass initially
+broke the SHA-1 length encoding (32-bit shift UB) — caught by the known-password
+validation, fixed by computing the length field in 64-bit; always re-validate after
+kernel changes before trusting negative results.
+
+Search status at doc time: CPU had already cleared CS64 len≤5, [a-z0-9] len≤6, hex len≤8
+and numeric 9–10 (no match); the GPU driver then runs [a-z] len≤7, CS64 len=6 (~69G) and
+[a-z0-9] len=7 (~78G) — logs at `/tmp/zv900/gpu/gpu_jobs.log` on the lab host. If the
+password is found, the 3DES key bag yields the device private key offline
+(`openssl pkcs12 -legacy -in device.p12 -nodes -passin pass:<pw>`).
