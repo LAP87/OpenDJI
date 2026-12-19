@@ -1,12 +1,11 @@
 # Property-Gated Root Daemons & the `libdji_secure.so` Attack Surface (N3/e3t, pigeon/G2)
 
-**Status:** ⚠️ static RE complete (archive `system.img`/`vendor.img` + pulled binaries,
-2026-12-19) · ❌ **no live test yet** — device powered off/charging at time of writing.
-SELinux property permissions and init triggers are verified from the shipped policy/rc files;
-whether `setprop` succeeds from the adb root shell on the live unit is untested.
+**Status:** ✅ **live-verified on hardware** (N3 `e3t_zv300`, fw `01.00.0900`, 2026-12-19, adb root
+shell `u:r:su:s0`) for §1–§2 and §4 (e3t rows) · ⚠️ static RE for the remainder.
 
-**Device / method:** N3 `e3t_zv300` fw `01.00.0900` (and pigeon = G2/ZV900 where noted). Static RE
-of `/system/etc/init/*.rc`, `/system/etc/selinux/plat_property_contexts`,
+**Device / method:** N3 connected to Orange Pi 5 lab host. Live tests from the adb root shell
+(`setprop`, `/proc/net/unix` snapshots, `busybox devmem` reads, I2C enumeration); static RE of
+`/system/etc/init/*.rc`, `/system/etc/selinux/plat_property_contexts`,
 `/system/etc/selinux/plat_sepolicy.cil`, `/system/etc/upgrade.json`, `/system/bin/dji_sec`,
 `/system/bin/dji_amt`, `/system/bin/dji_upgrade`, `/system/lib64/libdji_secure.so`,
 `/system/lib64/libduml_frwk.so`, `/system/lib64/libduml_fastrtps.so` (extracted with
@@ -15,7 +14,38 @@ of `/system/etc/init/*.rc`, `/system/etc/selinux/plat_property_contexts`,
 
 ---
 
-## 1. Property-gated root daemons (new vector class)
+## 0. LIVE RESULTS (2026-12-19)
+
+- **`setprop dji.sec_service 1` from the adb root shell works** (rc=0, property reads back 1) —
+  exactly as the shipped sepolicy predicts (`su` may set `system_prop`).
+- **The property genuinely starts/stops the daemon**: snapshotting `/proc/net/unix` across a
+  0→1→0 toggle shows the abstract DUSS socket **`@/duss/mb/0x1c04` appearing on 0→1 and disappearing
+  on 1→0** — i.e. `dji_sec` (re)registers its message-bus endpoint, matching
+  `upgrade.json`'s `secure_access_peer: "0x1c04"`. (Process listing cannot confirm this directly:
+  `ps` from the `su` domain is domain-restricted and does not show `dji_services` processes —
+  verified by the fact that the RCE-spawned supplicant and the known-running `dji_blackbox` are
+  likewise invisible.)
+- **DUSS transport identified live**: abstract unix datagram sockets named
+  **`@/duss/mb/<peer-id>`** — observed peer IDs `0x1c00`–`0x1c07`, `0x1d02`, `0x1f00`, `0x500`,
+  `0xe03`, `0xe04`, `0xe07`, `0x1704`, plus `@/duss/wlm_fmsg_forward` and `@/duss/mb/0x0`.
+  These are the DUSS message-bus endpoints; the peer IDs match the `*_peer` values in
+  `/system/etc/upgrade.json` (`secure_access_peer 0x1c04`, `motor_ctrl_peer 0x1204`,
+  `query_peer_id 0x1902`). Speaking DUSS to `dji_sec` = connecting to `@/duss/mb/0x1c04`
+  (message framing not yet reversed — next step).
+- **`ctl.start` also returns rc=0** from the `su` domain (whether the service starts via that path
+  was not separately confirmed — the property-trigger path is the proven one).
+- **Baseline property survey**: many `dji.*` service properties are already `1` at boot
+  (`dji.amt_service`, `dji.blackbox_service_v2`, `dji.charger_service`, `dji.config_store`,
+  `dji.ftpd_service`, `dji.glasses_service`, `dji.media_player`, `dji.media_server`, …) — most
+  DJI daemons run by default; `dji.sec_service` is among the ones that do not.
+- **`dev_info_enable_uart` register block absent on e3t**: read-only `busybox devmem` of
+  `0xf0a41080/84/88/c8/cc` returns **Bus error** (unmapped physical address) — consistent with the
+  static no-op row for `e3t`; the UART-enable writes apply to pigeon/e1e/eagle SoCs only.
+- **I2C adapters present**: `i2c-0`, `i2c-11`, `i2c-12`, `i2c-13`, `i2c-15` (A1006 auth-chip
+  survey not yet performed).
+- `/cache/ota.zip` does not exist on the unit; `/system/etc/upgrade.json` present (14,298 B).
+
+## 1. Property-gated root daemons (vector class, live-confirmed for dji_sec)
 
 `/system/etc/init/*.rc` defines a set of **`disabled` services running as `root`**, each started by
 setting a property:
@@ -136,12 +166,16 @@ Related helpers in the same library:
 
 ## 6. Limitations
 
-- All of §1–§5 is static RE of shipped files; **no live `setprop`, daemon start, DUSS message,
-  devmem write or sepolicy reload has been executed** on any unit.
-- Whether `setprop dji.*` succeeds from the adb root shell depends on the live property service
-  and SELinux state (enforcing mode on this unit is unconfirmed for the `su` domain).
-- `ctl.start` may be blocked by `CheckControlMacPerms` (Android P) — untested.
-- The `sec_cmd_*` message framing/VPort map is not yet reversed; handler names alone do not
-  imply reachability.
-- Single firmware (`0900`) / single unit; pigeon/G2 rows come from the same library binary
-  (product-string dispatch), not from G2-specific images.
+- Live-confirmed so far: the `dji.sec_service` property toggle and its DUSS socket side effect
+  (§0). The other gated daemons (`dji.amt_service`, `dji.upgrade_service`, …) were not individually
+  toggle-tested; several are already running at boot per the baseline property survey.
+- The `sec_cmd_*` message framing/VPort map is not yet reversed — the DUSS endpoints are known
+  (§0) but the message format to invoke handlers (e.g. `sec_cmd_comm_rpmb_clear_set_operations`)
+  is still open. `duss_event_send_sync` (exported by `libdji_secure.so`) is the client primitive
+  to replicate.
+- `ctl.start` returned rc=0 but service start via that path was not separately confirmed
+  (Android P `CheckControlMacPerms` may still block it silently).
+- The pigeon/G2 rows of §4 come from the same library binary (product-string dispatch), not from
+  G2-specific images; no devmem write has been issued on any unit (e3t reads return Bus error —
+  the block is unmapped there).
+- Single firmware (`0900`) / single unit.

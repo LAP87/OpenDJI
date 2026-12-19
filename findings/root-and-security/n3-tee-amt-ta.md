@@ -100,6 +100,49 @@ No master-key extraction is needed to obtain working derivative keys; e.g. log d
 can be derived for any captured log header (compare the G3 log-encryption notes in the archive).
 The derived values above are for an all-zero 68-byte input and are device-specific.
 
+### 3.3 Cmd 61/62 — RPMB-clear message chain LIVE (2026-12-19)
+
+The RPMB-clear message flow is reachable raw and **works** with the exact wrapper contract
+(static RE of `libamt_util.so` @ `d430`/`d5e0` + the real caller in `libdji_secure.so`
+`sec_cmd_comm_rpmb_clear_event_handler` @ `0x2ad58`):
+
+- **Cmd 61 `dji_generate_rpmb_clear_msg`**: paramTypes `0xe1` → p0 = VALUE_INPUT
+  {a = fourcc **`CBPR` = `0x52504243`** (rodata qword @ `libamt_util.so` `0x26b0`; an earlier
+  `CBRR`/`0x52524243` guess was wrong), b = 0}, p1 = registered MEMREF_OUTPUT with
+  **size exactly `0x68` (104)** — the size the real caller passes (`mov w1, #0x68` @ `0x2ad5c`).
+  Every other size (0x20–0x1000 swept) returns `0xffff0006` (BAD_PARAMETERS).
+- **Live result**: `ret=0` and a **deterministic** 104-byte message (two runs byte-identical).
+  Structure (device `8HAXMBF00136JX`, 2026-12-19):
+
+  | Offset | Content |
+  |---|---|
+  | 0–3 | `05 00 64 00` — header (version 5, payload length 0x64 = 100 = 104−4) |
+  | 4–6 | `01 01 09` — type/flag fields |
+  | 7–15 | chip SN as 9 raw bytes `01 14 68 34 36 59 38 41 50` (hex-pair encoding of `chip_sn=011468343659384150`; same derivation as cmd 1 `amt_get_uuid`) |
+  | 16–38 | zero padding |
+  | 39 | `0e` — serial length (14) |
+  | 40–53 | device serial ASCII `8HAXMBF00136JX` |
+  | 54–71 | zero padding |
+  | 72–103 | 32-byte MAC `8ce75803 2649c63c 7efe66a3 59a8a28b 71e11951 75d94f30 a236d992 7c088883` |
+
+  Full hex:
+  `0500640001010901146834365938415000000000000000000000000000000000000000000000000e3848415
+  84d424630303133364a580000000000000000000000000000000000008ce758032649c63c7efe66a359a8a28b71e
+  1195175d94f30a236d9927c088883`
+
+  The message is **byte-identical across runs** (no nonce/counter) — the clear-request is
+  replayable verbatim; the MAC key stays inside the TA.
+- **Cmd 62 `dji_verify_rpmb_clear_msg`**: paramTypes `0x2d` → p0 = registered MEMREF_INPUT (msg),
+  p1 = VALUE_OUTPUT (result written to `value.a`). The real caller verifies a **`0xb9`-byte peer
+  response** (`cmp w1, #0xb9` in the same handler). Feeding our own 0x68-byte request returns
+  `0xffff0006`; padded to 0xb9 the TA gets as far as writing `0xffff0007` into `value.a`
+  (format/MAC-stage failure) — i.e. the verify oracle distinguishes message stages, but forging a
+  valid peer response requires the MAC key, which stays inside the TA.
+- Flow context (static): `dji_sec` drives this via DUSS `sec_cmd_comm_rpmb_clear_*` handlers —
+  generate request → send to peer → verify response → "update anti-rollback value"
+  (item `firmware.antirollback`). See
+  [n3-property-gated-daemons.md](n3-property-gated-daemons.md) for the daemon reachability.
+
 ## 4. `amt_test_cmd` — full CLI (archive knew only `rpmb_rw`)
 
 Disassembly of `/system/bin/amt_test_cmd` (aarch64, stripped) shows a 7-command `strcmp` dispatch:

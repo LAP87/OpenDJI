@@ -1,18 +1,57 @@
-# N3 Firmware-Verify Trustlet (TA2) — Sealed-Container Verify/Decrypt Oracle Candidate
+# N3 Firmware-Verify Trustlet (TA2) — Sealed-Container Verify Oracle (LIVE)
 
-**Status:** ⚠️ static RE complete (archive `system.img`/`vendor.img` + pulled on-device binaries,
-2026-12-19) · ❌ **live invoke not yet executed** — device powered off/charging at time of writing;
-test tooling built, dry-run-verified and staged on the lab host.
+**Status:** ✅ **live-verified on hardware** (N3 `e3t_zv300`, fw `01.00.0900` "Ver.02", kernel
+`5.4.123-rt59`, 2026-12-19, adb root shell `u:r:su:s0`) · ⚠️ static RE of pulled binaries.
 
-**Device / method:** N3 `e3t_zv300`, fw `01.00.0900` "Ver.02", kernel `5.4.123-rt59`. Static RE of
-`/system/lib64/libfw_util.so`, `/system/lib64/libfw_util_ca.so`, `/system/lib64/libion.so`,
-`/system/lib64/libduml_frwk.so`, `/system/lib64/libapuapi.so`, `/bin/dsp_dma_test` (pulled from the
-live unit and/or extracted from archived `zv300-0900` images with `debugfs dump`; block→inode→path
-mapping via `debugfs icheck`/`ncheck`). Companion finding for the AMT trustlet:
-[n3-tee-amt-ta.md](n3-tee-amt-ta.md). Container crypto background:
-[crypto-and-containers.md](crypto-and-containers.md).
+**Device / method:** N3 connected to Orange Pi 5 lab host; raw TEE client
+[`tools/root/tee_probe2.c`](../../tools/root/tee_probe2.c) pushed to `/data/local/tmp/tee_probe2`.
+Static RE of `/system/lib64/libfw_util.so`, `/system/lib64/libfw_util_ca.so`,
+`/system/lib64/libion.so`, `/system/lib64/libteec.so`, `/system/lib64/libduml_frwk.so`,
+`/system/lib64/libapuapi.so`, `/bin/dsp_dma_test` (pulled from the live unit and/or extracted
+from archived `zv300-0900` images with `debugfs dump`). Companion findings:
+[n3-tee-amt-ta.md](n3-tee-amt-ta.md), [n3-property-gated-daemons.md](n3-property-gated-daemons.md).
+Container crypto background: [crypto-and-containers.md](crypto-and-containers.md).
 
 ---
+
+## 0. LIVE RESULTS (2026-12-19) — cmd 2 is a working verify oracle
+
+TA2 `09db16c0-873b-4fed-b87ea5d2b86293a2` answers `LOGIN_PUBLIC` sessions from the adb root
+shell. Cmd 2 `fw_util_verify_load2ion` was invoked with the exact contract of §3 (fd-registered
+ION shm holding the whole `IM*H` container, 32 B name shm, chunk fourcc, const 1):
+
+| Container (all 203,296 B unless noted) | Name param | Invoke ret | Meaning |
+|---|---|---|---|
+| `ta2.ta` (genuine TA2 container) | `djita` | **`0x00000000`** | verified OK |
+| `amt_ta.ta` (genuine TA1 container, 284,384 B) | `teeta` | **`0x00000000`** | verified OK |
+| `ta2.ta` with name `teeta` | `teeta` | `0xfffffffc` (-4) | name/container binding enforced |
+| `amt_ta.ta` with name `djita` | `djita` | `0xfffffffc` (-4) | name/container binding enforced |
+| `ta2.ta` with 1 payload byte flipped @0x1000 | `djita` | `0xfffffff3` (-13) | payload integrity enforced |
+| `ta2.ta` with `IM*H` magic zeroed | `djita` | `0xffffffff` (-1) | header parse failure |
+| `ta2.ta` with name field byte changed | `djita` | `0xfffffffc` (-4) | header name check |
+
+**Conclusions:**
+- The TA verifies sealed `IM*H`/`TBIE` containers and returns **distinct error codes per tamper
+  class** — a precise verification oracle reachable raw from the adb root shell.
+- **Integrity is enforced** (single-byte payload flip detected); the name param must match the
+  container's internal name field (header `+0x40`).
+- After a successful verify the shared buffer is **zeroed** — the TA consumes the container into
+  secure memory; the decrypt-in-place oracle hypothesis (plaintext readable from normal world) is
+  **disproven for this path**. What remains is the verify verdict oracle above.
+- Cmd 3 `fw_util_verify_init` with just the 32 B name shm also returns `ret=0` (accepts `djita`).
+
+### Vendor ION ABI — corrected live (supersedes the static guesses)
+
+| Step | Value | Live result |
+|---|---|---|
+| alloc ioctl | **`0xc0204900`** (`_IOWR('I',0,32B)`; nr 0 — an earlier `0xc0204901` guess was wrong, nr 1/size 32 is ENOTTY) | rc=0, returns **u32 handle** at arg offset 24 |
+| handle→fd | **`0xc0084904`** (`_IOWR('I',4,8B)` `{u32 handle; u32 fd(out)@4}`) — the classic ion SHARE step | rc=0, fd=6 |
+| mmap of the ion fd | works from the `su` domain (heap mask 4, align 0x10, flags 0) | buffer readable/writable |
+| `TEE_IOC_SHM_REGISTER_FD` `0xc018a408` | 24-byte arg with **only fd@0 set** (u64); kernel fills **size@8** (page-rounded from the dma-buf: 203,296→204,800) and **id@20**; passing size/flags at offsets 8/16 returns EINVAL | rc=**5** (positive = success in this vendor kernel; libteec only treats bit 31 as error), id=3 |
+| invoke with the registered shm as p0 (MEMREF_INOUT, offset 0, size = file size) | kernel accepts; TA runs | see table above |
+
+An ioctl sweep of `/dev/ion` (nr 0–15 × sizes 4–48) also showed `0xc0184908` (nr 8, 24 B) answers
+rc=0 with u32 `2` in word 0 (heap count / ABI version query).
 
 ## 1. Discovery: a second trustlet, mapped to its client library
 
@@ -123,30 +162,31 @@ Derived from the two `/vendor/ta/*.ta` files (identical in archive `vendor.img` 
   `{ s64 fd; u64 size; u32 flags; s32 id }`; flags mirror `TEEC_MEM_*`: `1` = input (cmd 1 path),
   `3` = inout (cmd 2 path).
 
-## 7. Tooling built for the live test (staged, not yet run on device)
+## 7. Tooling (live-verified)
 
 [`tools/root/tee_probe2.c`](../../tools/root/tee_probe2.c) — extends `tee_probe.c` with:
 
 - `ta2` first-arg selector (TA2 wire UUID),
-- `I:PATH:MASK:FLAGS` spec: open `/dev/ion`, new-ABI alloc, mmap, read file into the buffer,
-  `REGISTER_FD` with the TEE; prints a pre-invoke hexdump of the buffer head,
-- `M5/M6/M7:OFF:LEN` specs: memref params on the ION fd-backed shm,
-- `D:OFF:LEN` specs: post-invoke hexdump of the ION buffer.
+- `I:PATH:MASK:FLAGS` spec: open `/dev/ion`, new-ABI alloc (`0xc0204900`) → handle, SHARE
+  (`0xc0084904`) → fd, mmap, read file into the buffer, `REGISTER_FD` (fd-only arg); falls back to
+  a plain TEE `SHM_ALLOC` of the file size if the ion path fails; prints a pre-invoke hexdump,
+- `M5/M6/M7:OFF:LEN` specs: memref params on the ION fd-backed shm (kernel attrs 5/6/7, a=offset,
+  b=size, c=shm id — mapping confirmed against libteec's translation helper @0x24c0),
+- `D:OFF:LEN` specs: post-invoke hexdump of the buffer.
 
-Arg parsing dry-run-verified under `qemu-aarch64` (file sizing via `lseek`, mask/flags parsing,
-param ordering, dump specs after 4 params). Planned live batch (staged on lab host
-`/tmp/duml_tool/ta2_oracle.sh`): cmd 2 on both TA containers (names `djita`/`teeta`, chunk fourcc
-`0x41545a54`, mask 4, reg flags 3) with before/after dumps; cmd 1 load; heap-mask sweep
-1/2/8/0x10/0x20 if mask 4 fails at `ION_ALLOC`; AMT cmd 61 with the correct `CBRR` fourcc
-(`v1:52524243:0 m6:0:100`) followed by cmd 62 verify.
+All spec parsing dry-run-verified under `qemu-aarch64` before the live session; every ioctl
+sequence above then confirmed live on the unit.
 
 ## 8. Limitations
 
+- The verify oracle gives verdicts only; decrypted content lands in secure memory and the shared
+  buffer is zeroed afterwards (§0), so this path does not by itself expose plaintext.
 - TA2's binary is itself a sealed `IM*H`/`TBIE` container; all six public TBIE keys fail to decrypt
   it (see [crypto-and-containers.md](crypto-and-containers.md) §1 and
-  [n3-tee-amt-ta.md](n3-tee-amt-ta.md) §7), so TA-internal behavior (decrypt-in-place vs
-  verify-only, key storage, anti-rollback binding) is **unknown until the live invoke**.
-- Single unit, single firmware (`0900`). All command layouts above are static RE of the normal-world
-  client libraries; the TA may reject calls the clients never make.
-- No destructive commands were executed; cmd 1/2 on genuine containers are read-only with respect
-  to persistent state as far as the client contract shows (cmd 2 returns the buffer to the caller).
+  [n3-tee-amt-ta.md](n3-tee-amt-ta.md) §7), so TA-internal key storage remains unknown.
+- Single unit, single firmware (`0900`).
+- OP-TEE note: invokes that make the TA issue an RPC (e.g. malformed early experiments) block in
+  `optee_handle_rpc` (D state) when no `tee-supplicant` is running; `/system/bin/tee-supplicant`
+  exists (labeled `dji_services_exec`) but could not open `/dev/teepriv0` from the `su` domain, and
+  starting it from the `dji_services` RCE domain while bogus RPCs were pending coincided with a
+  device reboot — approach with care. Well-formed invokes (all §0 tests) complete without RPCs.

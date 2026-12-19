@@ -4,7 +4,13 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
-## 2026-12-19
+## 2026-12-19 (live session)
+
+| Finding | Status | Source |
+|---|---|---|
+| **TA2 cmd 2 `fw_util_verify_load2ion` is a live sealed-container verify oracle** (raw invokes from adb root, `LOGIN_PUBLIC`): genuine TA containers ret=0 (both `djita`/`teeta` name bindings), payload tamper ret=-13, name mismatch ret=-4, bad magic ret=-1; buffer zeroed after verify (decrypt lands in secure memory — in-place oracle disproven, verdict oracle stands). Vendor ION ABI solved live: ALLOC `0xc0204900`→handle, SHARE `0xc0084904`→fd, REGISTER_FD `0xc018a408` fd-only arg with positive-rc success. **AMT cmd 61/62 RPMB-clear chain live**: cmd 61 (fourcc `CBPR` `0x52504243`, output size exactly `0x68`) returns a **deterministic, replayable 104-byte clear-request** embedding chip SN + device serial + 32-byte MAC; cmd 62 verifies the 0xb9-byte peer response (MAC-stage failure code observed). **Property-gated root daemon live-confirmed**: `setprop dji.sec_service 1` starts `dji_sec` (DUSS socket `@/duss/mb/0x1c04` toggles with the property); DUSS = abstract unix sockets `@/duss/mb/<peer-id>`. adb root re-entry after reboot scripted (`tools/root/n3_reentry.sh`: RCE → setprop → USB config cycle → `adb root` = `u:r:su:s0`). OP-TEE RPC hazard: invokes needing a supplicant block in D-state `optee_handle_rpc`; starting `/system/bin/tee-supplicant` from the RCE domain with pending RPCs coincided with a device reboot. | ✅ live (N3 `fw 0900`, 2026-12-19) | [n3-tee-fw-verify-ta.md](root-and-security/n3-tee-fw-verify-ta.md), [n3-tee-amt-ta.md](root-and-security/n3-tee-amt-ta.md) §3.3, [n3-property-gated-daemons.md](root-and-security/n3-property-gated-daemons.md) §0, [log](log/2026-12-19.md) |
+
+## 2026-12-19 (offline RE)
 
 | Finding | Status | Source |
 |---|---|---|

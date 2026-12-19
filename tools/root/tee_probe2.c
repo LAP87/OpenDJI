@@ -18,10 +18,13 @@
  * The TAs require num_params=4 with unused slots ATTR_NONE; open buf_len=184,
  * invoke buf_len=152. All sessions use clnt_login=0 (LOGIN_PUBLIC).
  *
- * ION (vendor ABI, from on-device libion.so disassembly):
- *   new-ABI alloc ioctl 0xc0204901, arg struct (32 B):
+ * ION (vendor ABI, from on-device libion.so disassembly + live ioctl sweep
+ * 2026-12-19):
+ *   new-ABI alloc ioctl 0xc0204900 (nr 0, 32-byte arg):
  *     { u64 len; u64 align; u32 heap_mask; u32 flags; s32 fd(out); u32 pad }
- *   legacy probe ioctl 0xc0044901 returns ENOTTY on this kernel -> new ABI.
+ *   nr8/size24 query 0xc0184908 returns u32 2 (heap count / ABI version)
+ *   legacy probe ioctl 0xc0044901 (nr 1, 4-byte arg) answers EINVAL (case
+ *   exists) — libion treats any non-ENOTTY probe result as "new ABI".
  *
  * Build (same toolchain pattern as sdr/pigeon_dmi_cmd.c):
  *   clang --target=aarch64-linux-gnueabihf -O2 -Wall \
@@ -177,8 +180,15 @@ static u32 parse_hex(const char *s) {
 #define ATTR_MEMREF_OUTPUT 6
 #define ATTR_MEMREF_INOUT  7
 
-/* vendor ION new-ABI alloc (from on-device libion.so) */
-#define ION_IOC_ALLOC     0xc0204901u
+/* vendor ION new-ABI alloc (from on-device libion.so: mov w1,#0x4900; movk w1,#0xc020,lsl#16
+ * => 0xc0204900 = _IOWR('I', 0, 32B) — verified live by ioctl sweep 2026-12-19:
+ * nr0/size32 answers EINVAL for len=0 (case exists), nr1/size32 is ENOTTY.
+ * ALLOC returns a u32 HANDLE at arg offset 24; ion_share() then converts
+ * handle->fd via 0xc0084904 (_IOWR('I',4,8B) {u32 handle; u32 fd(out)@4}). */
+#define ION_IOC_ALLOC     0xc0204900u
+#define ION_IOC_SHARE     0xc0084904u
+/* nr8/size24 query — returns u32 2 in arg word 0 with zeroed input (live sweep) */
+#define ION_IOC_QUERY8    0xc0184908u
 
 struct tee_param {
     u64 attr;
@@ -229,12 +239,34 @@ static u8 shm_buf[SHM_SIZE] __attribute__((aligned(4096)));
 static struct open_session_arg open_arg;
 static struct invoke_arg invoke_arg_buf;
 static struct buf_data io_buf;
+static i64 tee_fd_global = -1;
 
 /* ION state (single I: spec supported) */
 static i64  ion_fd = -1;
 static u8  *ion_buf = 0;
 static u64  ion_len = 0;
 static s32  ion_shm_id = -1;
+static i64  ion_mmap_fd = -1;   /* fd we mmap'd (ion fd or tee shm fd) */
+
+/* Allocate a TEE shm of `size` bytes, mmap it, return shm id (or -errno).
+ * Sets *out_buf / *out_fd. Vendor quirk: SHM_ALLOC returns a mappable fd. */
+static s32 tee_shm_alloc_map(u64 size, u8 **out_buf, i64 *out_fd) {
+    struct { u64 size; u32 flags; s32 id; } al;
+    u64 aligned = (size + 0xfff) & ~0xfffULL;
+    al.size = aligned;
+    al.flags = 0;
+    al.id = 0;
+    out_str("  [fbg] SHM_ALLOC size="); out_dec((i64)aligned); out_str("\n");
+    i64 rc = sc3(SYS_ioctl, tee_fd_global, (i64)TEE_IOC_SHM_ALLOC, (i64)&al);
+    out_str("  [fbg] SHM_ALLOC rc="); out_dec(rc); out_str(" id="); out_dec(al.id); out_str("\n");
+    if (rc < 0) return (s32)rc;
+    i64 m = sc6(SYS_mmap, 0, (i64)aligned, 3 /*PROT_RW*/, 1 /*MAP_SHARED*/, rc, 0);
+    out_str("  [fbg] mmap rc="); out_dec(m); out_str("\n");
+    if (m < 0) { sc3(SYS_close, rc, 0, 0); return (s32)m; }
+    *out_buf = (u8 *)m;
+    *out_fd = rc;
+    return al.id;
+}
 
 static void dump_region(u8 *buf, u64 buflen, u32 off, u32 len, const char *tag) {
     if (off + len > buflen) len = (u32)(buflen - off);
@@ -268,21 +300,29 @@ static i64 ion_alloc_fd(u64 len, u32 heap_mask, u32 flags) {
         u64 align;
         u32 heap_mask;
         u32 flags;
-        s32 fd;
+        u32 handle;   /* out @24 */
         u32 pad;
     } al;
     al.len = len;
     al.align = 0x10;   /* device libfw_util passes align=0x10 */
     al.heap_mask = heap_mask;
     al.flags = 0;      /* device ion_create_with_heap_mask passes flags=0 */
-    al.fd = 0;
+    al.handle = 0;
     al.pad = 0;
     i64 rc = sc3(SYS_ioctl, ifd, (i64)ION_IOC_ALLOC, (i64)&al);
     out_str("ION_ALLOC mask="); out_hex32(heap_mask); out_str(" rc="); out_dec(rc);
-    out_str(" fd="); out_dec(al.fd); out_str("\n");
+    out_str(" handle="); out_dec(al.handle); out_str("\n");
     if (rc < 0) { sc3(SYS_close, ifd, 0, 0); return rc; }
+    /* handle -> fd via ION_IOC_SHARE {u32 handle; u32 fd(out)@4} */
+    struct { u32 handle; u32 fd; } sh;
+    sh.handle = al.handle;
+    sh.fd = 0;
+    rc = sc3(SYS_ioctl, ifd, (i64)ION_IOC_SHARE, (i64)&sh);
+    out_str("ION_SHARE rc="); out_dec(rc); out_str(" fd="); out_dec(sh.fd); out_str("\n");
     sc3(SYS_close, ifd, 0, 0);
-    return al.fd;
+    if (rc < 0) return rc;
+    if ((i64)(i32)sh.fd < 0) return (i64)(i32)sh.fd;
+    return (i64)sh.fd;
 }
 
 int c_main(int argc, char **argv) {
@@ -296,6 +336,7 @@ int c_main(int argc, char **argv) {
 
     /* 1. open /dev/tee0 */
     i64 fd = sc3(SYS_openat, (i64)AT_FDCWD, (i64)"/dev/tee0", O_RDWR);
+    tee_fd_global = fd;
     if (fd < 0) {
         out_str("open /dev/tee0 failed: "); out_dec(fd); out_str("\n");
         return 2;
@@ -448,28 +489,64 @@ int c_main(int argc, char **argv) {
             sc3(SYS_close, ffd, 0, 0);
             if (fsize <= 0) { out_str("I: bad size "); out_dec(fsize); out_str("\n"); continue; }
             out_str("I: file "); out_str(pathbuf); out_str(" size="); out_dec(fsize); out_str("\n");
-            ion_fd = ion_alloc_fd((u64)fsize, mask, 0);
-            if (ion_fd < 0) { out_str("I: ion_alloc failed\n"); continue; }
             ion_len = (u64)fsize;
-            i64 m = sc6(SYS_mmap, 0, (i64)ion_len, 3, 1, ion_fd, 0);
-            out_str("I: mmap rc="); out_dec(m); out_str("\n");
-            if (m < 0) { out_str("I: mmap failed\n"); continue; }
-            ion_buf = (u8 *)m;
+            /* Path A: vendor ION heap (what the device's own client uses) */
+            ion_fd = ion_alloc_fd((u64)fsize, mask, 0);
+            if (ion_fd >= 0) {
+                i64 m = sc6(SYS_mmap, 0, (i64)ion_len, 3, 1, ion_fd, 0);
+                out_str("I: ion mmap rc="); out_dec(m); out_str("\n");
+                if (m >= 0) {
+                    ion_buf = (u8 *)m;
+                    ion_mmap_fd = ion_fd;
+                } else {
+                    out_str("I: ion mmap failed (secure heap?) — falling back to TEE shm\n");
+                    out_str("  [fbg] before close fd="); out_dec(ion_fd); out_str("\n");
+                    sc3(SYS_close, ion_fd, 0, 0);
+                    out_str("  [fbg] after close\n");
+                    ion_fd = -1;
+                }
+            }
+            out_str("  [fbg] pre-pathB ion_fd="); out_dec(ion_fd); out_str("\n");
+            /* Path B: plain TEE shared memory (TA sees only a shm id) */
+            if (ion_fd < 0) {
+                u8 *tb = 0; i64 tfd = -1;
+                out_str("  [fbg] calling tee_shm_alloc_map len="); out_dec((i64)ion_len); out_str("\n");
+                s32 tid = tee_shm_alloc_map(ion_len, &tb, &tfd);
+                out_str("I: TEE-shm fallback alloc id="); out_dec(tid); out_str("\n");
+                if (tid >= 0) {
+                    ion_buf = tb;
+                    ion_mmap_fd = tfd;
+                    ion_shm_id = tid;
+                } else {
+                    out_str("I: TEE-shm fallback failed\n");
+                    continue;
+                }
+            }
             i64 rd = read_file_into(pathbuf, ion_buf, ion_len);
             out_str("I: read "); out_dec(rd); out_str(" bytes\n");
             out_str("I: pre-invoke head: ");
             for (u32 i = 0; i < 32 && i < ion_len; i++) out_hex_byte(ion_buf[i]);
             out_str("\n");
-            /* register the ion fd with the TEE */
-            struct { i64 fd; u64 size; u32 flags; s32 id; } reg;
-            reg.fd = ion_fd;
-            reg.size = ion_len;
-            reg.flags = rflags;
-            reg.id = 0;
-            rc = sc3(SYS_ioctl, fd, (i64)TEE_IOC_SHM_REGISTER_FD, (i64)&reg);
-            out_str("I: REGISTER_FD rc="); out_dec(rc); out_str(" id="); out_dec(reg.id);
-            out_str(" flags="); out_hex32(rflags); out_str("\n");
-            if (rc == 0) ion_shm_id = reg.id;
+            /* register with the TEE only for the ion-fd path (TEE shm already
+             * has an id). Kernel arg per on-device libteec.so
+             * TEEC_RegisterSharedMemoryFileDescriptor: 24-byte struct with
+             * ONLY fd@0 set (u64); kernel fills size@8 (from the dma-buf)
+             * and id@20. Passing flags/size at 8/16 => EINVAL (live). */
+            if (ion_fd >= 0) {
+                struct { i64 fd; u64 size; u32 flags; s32 id; } reg;
+                reg.fd = ion_fd;
+                reg.size = 0;
+                reg.flags = 0;
+                reg.id = 0;
+                rc = sc3(SYS_ioctl, fd, (i64)TEE_IOC_SHM_REGISTER_FD, (i64)&reg);
+                out_str("I: REGISTER_FD rc="); out_dec(rc);
+                out_str(" size="); out_dec((i64)reg.size);
+                out_str(" id="); out_dec(reg.id);
+                out_str("\n");
+                /* vendor kernel returns a positive value on success
+                 * (libteec only treats bit31 as error) */
+                if (rc >= 0) ion_shm_id = reg.id;
+            }
         } else if (sp[0] == 'h' && sp[1] == ':') {
             const char *p = sp + 2;
             u32 off = parse_hex(p);
