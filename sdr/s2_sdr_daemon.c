@@ -10,7 +10,7 @@
  *   - /data/local/tmp/odji/scan-results.txt (per-channel live RF RSSI/peak table)
  *   - /data/local/tmp/odji/sdr-canvas.bin (640x360 ARGB live RF spectrum + waterfall + scanner + FM scope)
  *
- * Strictly receive-only on own hardware. Instant <100 ms DIGITAL <-> ANALOG switching
+ * Instant <100 ms DIGITAL <-> ANALOG switching
  * without rebooting Sparrow2 (toggles L1C BW 20/10 MHz + scan slots).
  *
  * Build:
@@ -120,6 +120,8 @@ struct linux_dirent64 {
 #define BW_EX_MAGIC          0x0D1B0003u
 #define CMD_SEARCH_HOLD      17u
 #define CMD_SET_GAIN         18u
+#define CMD_TX_BRINGUP       65u  /* locked TXDFE bring-up, findings/sdr/tx-path.md §5 */
+#define TX_ARM_TOKEN         0x54584152u  /* "TXAR": must match s2_ap_hook.c */
 
 struct __attribute__((packed)) odji_req {
     u32 magic, cmd, a0, a1, a2, a3;
@@ -2336,8 +2338,127 @@ static void load_saved_scan_results(void)
 }
 
 /* ---- Main entry point ---- */
+/* ---- POC 2.1: locked TXDFE bring-up (CMD_TX_BRINGUP) -----------------------------
+ * The hook owns the sequence and the step log (sdr/s2_ap_hook.c, tx_bringup()); this
+ * command only arms it, forwards the descriptor words it is given and prints the log
+ * it gets back.  Nothing here decides register values: whatever is not passed on the
+ * command line is left exactly as stock left it.
+ *
+ * Arming is a flag on purpose.  There is no environment to read (freestanding, no
+ * libc), so the bench script's ODJI_TX_ARM gate lives there and this binary refuses
+ * to run the path without --arm-tx. */
+#define TX_PAIR_MAX_CLI 8u
+
+static int tx_bringup_cli(int argc, char **argv)
+{
+    int arm = 0, op = 1, channel = 0, pwr_step = 0, npairs = 0;
+    u32 pairs[TX_PAIR_MAX_CLI * 2u];
+
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (streq(a, "--tx-bringup")) continue;
+        else if (streq(a, "--arm-tx")) arm = 1;
+        else if (streq(a, "--tx-query")) op = 0;
+        else if (streq(a, "--tx-disarm")) op = 2;
+        else if (streq(a, "--tx-channel") && i + 1 < argc) channel = (int)parse_dec(argv[++i]);
+        else if (streq(a, "--tx-pwr-step") && i + 1 < argc) pwr_step = (int)parse_dec(argv[++i]);
+        else if (streq(a, "--tx-desc") && i + 1 < argc) {
+            if (npairs >= (int)TX_PAIR_MAX_CLI) { err_str("tx: at most 8 --tx-desc pairs\n"); return 2; }
+            const char *s = argv[++i];
+            const char *eq = s;
+            while (*eq && *eq != '=') eq++;
+            if (*eq != '=') { err_str("tx: --tx-desc wants ADDR=VALUE\n"); return 2; }
+            pairs[npairs * 2u]      = parse_hex(s);
+            pairs[npairs * 2u + 1u] = parse_hex(eq + 1);
+            npairs++;
+        }
+    }
+
+    if (op != 0 && !arm) {
+        err_str("tx: refusing to move the transmit front end without --arm-tx\n");
+        err_str("tx: bench practice: dummy load or attenuator, reference receiver listening\n");
+        return 3;
+    }
+    if (channel < 0 || channel > 3) { err_str("tx: --tx-channel must be 0..3\n"); return 2; }
+    if (pwr_step < 0 || pwr_step > 255) { err_str("tx: --tx-pwr-step must be 0..255\n"); return 2; }
+    if (op == 1 && npairs == 0) {
+        err_str("tx: a run needs at least one --tx-desc word; the hook refuses a bare trigger\n");
+        return 2;
+    }
+
+    int fd = open_sparrow2_bulk10();
+    if (fd < 0) { err_str("tx: cannot open Sparrow2 bulk10 interface\n"); return 2; }
+
+    struct odji_req req = {
+        ODJI_MAGIC, CMD_TX_BRINGUP, (u32)npairs, TX_ARM_TOKEN,
+        (u32)op | ((u32)channel << 8) | ((u32)pwr_step << 16), 0u
+    };
+    u8 out[sizeof(struct odji_req) + TX_PAIR_MAX_CLI * 8u];
+    mset(out, 0, sizeof(out));
+    for (u32 k = 0; k < sizeof(struct odji_req); k++) out[k] = ((const u8 *)&req)[k];
+    for (int k = 0; k < npairs * 2; k++) {
+        const u8 *w = (const u8 *)&pairs[k];
+        for (u32 b = 0; b < 4u; b++) out[sizeof(struct odji_req) + (u32)k * 4u + b] = w[b];
+    }
+
+    u32 out_len = (u32)sizeof(struct odji_req) + (u32)npairs * 8u;
+    if (bulk_xfer(fd, EP_OUT, out, out_len, 2000) != (s64)out_len) {
+        err_str("tx: request write failed\n");
+        return 2;
+    }
+
+    struct odji_rsp rsp;
+    if (bulk_read_exact(fd, (u8 *)&rsp, sizeof(rsp), 4000) != 0 ||
+        rsp.magic != ODJI_MAGIC || rsp.cmd != CMD_TX_BRINGUP) {
+        err_str("tx: no valid response\n");
+        return 2;
+    }
+
+    u32 log[4u + 16u * 4u];
+    mset(log, 0, sizeof(log));
+    u32 want = rsp.len > sizeof(log) ? (u32)sizeof(log) : rsp.len;
+    if (want != 0u && bulk_read_exact(fd, (u8 *)log, want, 4000) != 0) {
+        err_str("tx: step log read failed\n");
+        return 2;
+    }
+
+    char line[160];
+    char *p = line;
+    p = buf_str(p, "tx: status=0x"); p = buf_hex16(p, rsp.status);
+    p = buf_str(p, " armed=");       p = buf_u64(p, log[1]);
+    p = buf_str(p, " channel=");      p = buf_u64(p, log[2]);
+    p = buf_str(p, " pwr_step=");     p = buf_u64(p, log[3]);
+    p = buf_str(p, " steps=");        p = buf_u64(p, log[0]);
+    p = buf_str(p, "\n");
+    out_str(line);
+
+    u32 n = log[0] > 16u ? 16u : log[0];
+    for (u32 i = 0; i < n; i++) {
+        p = line;
+        p = buf_str(p, "  step=");   p = buf_u64(p, log[4u + i * 4u + 0u]);
+        p = buf_str(p, " addr=0x"); p = buf_hex16(p, log[4u + i * 4u + 1u]);
+        p = buf_str(p, " w=0x");    p = buf_hex16(p, log[4u + i * 4u + 2u]);
+        p = buf_str(p, " rb=0x");   p = buf_hex16(p, log[4u + i * 4u + 3u]);
+        p = buf_str(p, "\n");
+        out_str(line);
+    }
+
+    if (rsp.status != 0u) {
+        p = line;
+        p = buf_str(p, "tx: refused, status=0x"); p = buf_hex16(p, rsp.status);
+        p = buf_str(p, " (see findings/sdr/tx-path.md for the 0xe00000xx codes)\n");
+        out_str(line);
+        return 4;
+    }
+    out_str("tx: ok\n");
+    return 0;
+}
+
 int c_main(int argc, char **argv)
 {
+    for (int i = 1; i < argc; ++i) {
+        if (streq(argv[i], "--tx-bringup")) return tx_bringup_cli(argc, argv);
+    }
     for (int i = 1; i < argc; ++i) {
         if (streq(argv[i], "--verify-ap8-buffered")) return argc == 2 ? bench_ap8(1, 1, BUFFERED) : 2;
         if (streq(argv[i], "--verify-ap8-windows")) return argc == 2 ? bench_ap8(1, 1, DMA_WINDOWS) : 2;

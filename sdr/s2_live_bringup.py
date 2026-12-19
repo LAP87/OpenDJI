@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live bare-metal Sparrow2 SDR agent bringup & hardware probe on DJI Goggles N3.
 
-Boots Sparrow2 to LK, stages stock scp + nvram + dsp + l1c (receive-only, no cp/ap),
+Boots Sparrow2 to LK, stages stock scp + nvram + dsp + l1c (no cp/ap),
 loads s2_sdr_agent.bin into volatile AP ITCM (0x00010000), chains into it,
 verifies USB bulk `odji:` commands + high-speed readback, probes live L1C DTCM
 and RXDFE/RFC registers, and ALWAYS restores stock `dji.sdrs_agent_service=1`.
@@ -54,7 +54,7 @@ def main() -> int:
         console.sync_prompt()
         print("[+] LK console ']' synced", flush=True)
 
-        # Stage stock scp + nvram + dsp + l1c (strictly receive-only: no cp, no ap)
+        # Stage stock scp + nvram + dsp + l1c (no cp, no ap)
         stages = [
             ("modem-pub_key", "/vendor/modem_firmware/sparrow2/bootarea.img"),
             ("modem-sparrow-scp", "/vendor/modem_firmware/sparrow2/scp.img"),
@@ -76,7 +76,7 @@ def main() -> int:
             if "OKAY" not in out:
                 raise RuntimeError(f"fbflash {part} failed: {out}")
             console.drain(0.2)
-        print("[+] Stock scp + nvram + dsp + l1c staged (receive-only)", flush=True)
+        print("[+] Stock scp + nvram + dsp + l1c staged", flush=True)
         time.sleep(0.5)  # Give SCP + L1C time to finish init
 
         # Download bare-metal Cortex-M7 SDR agent into fastboot buffer (0x61128050)

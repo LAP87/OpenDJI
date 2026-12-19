@@ -4,8 +4,8 @@
 repository's findings (`findings/`, `sdr/`, `mods/`, `docs/`); each claim carries a path.
 Facts about ExpressLRS, CRSF, MSP, Betaflight and Semtech SX12xx silicon are **public
 protocol/datasheet knowledge, not repo findings**, and are marked **[external]**. Nothing was
-transmitted. The default hook build refuses TXDFE writes and `ODJI_TX_ENABLE=1` lifts that
-guard (`sdr/s2_ap_hook.c`); no transmit path has been shown to radiate.
+transmitted. TXDFE and CP/TX release registers are writable through the AP hook's
+MMIO write commands (`sdr/s2_ap_hook.c`); no transmit path has been shown to radiate.
 
 ---
 
@@ -41,24 +41,24 @@ chirps, and no decrypted Sparrow2 image contains a CSS/LoRa modulator. So:
 - **The 1403 cannot emit ELRS either.** GFSK ≠ CSS, and its framing is DJI-proprietary
   AES-CCM `v1` — an ELRS receiver would not parse it even if radiated (`radio-control-and-telemetry.md` §5).
 
-Second, even ignoring modulation, **no internal transmit path has ever been shown to
-radiate** in this repo: TXDFE (`0x52080000..0x5209ffff`) and the CP/TX release window
-(`0x50013150..0x5001315f`) are refused by `is_write_forbidden()` in `sdr/s2_ap_hook.c`
-(`0xe0000001`); an `ODJI_TX_ENABLE=1` build makes the TXDFE window writable but the CP/TX
-release stays guarded; the CP owns TDD framing/airtime; FEM/PA enables are GPIO pins held
-by `dji_sdrs_agent` and are not mapped to any public interface (`findings/sdr/tx-path.md`).
+Second, even ignoring modulation, **no internal transmit path has yet been shown to
+radiate** in this repo. TXDFE (`0x52080000..0x5209ffff`) and the CP/TX release window
+(`0x50013150..0x5001315f`) are writable through the AP hook's `CMD_W32`/`CMD_W32_BATCH`
+commands (`sdr/s2_ap_hook.c`); the CP still owns TDD framing/airtime, and FEM/PA enables
+are GPIO pins held by `dji_sdrs_agent` and are not mapped to any public interface
+(`findings/sdr/tx-path.md`).
 
 **What would be possible instead:**
 
 1. **A custom GFSK protocol between two goggles**, using the two 1403 modules. Both ends
    already have a 2.4 GHz PA/FEM/antenna (DJI uses this link for RC). Caveats: TX/DTM
-   functions are never exercised in this repo, the framing is DJI's, so this is a
+   functions have not been exercised in this repo yet, the framing is DJI's, so this is a
    from-scratch protocol effort, not ELRS; and the 1403's documented
    interface is framed SPI commands + DTM — whether it exposes raw PA/baseband control is
    unverified.
 2. **A custom OFDM link between two goggles on 5.8 GHz** via Sparrow2 TXDFE (4 TX paths
    mirror the 4 RX chains; descriptor builder at L1C `0x71018298`, TX DMA `0x52081000`).
-   Same unverified chain: guard, CP-owned TDD, unmapped FEM GPIOs, power-limit
+   Same unverified chain: CP-owned TDD, unmapped FEM GPIOs, power-limit
    `pwr.bin`. Wrong band and wrong modulation for ELRS regardless.
 3. **Reusing "the same PA" with a different baseband** only if the 1403 exposes raw
    PA/modulation control — unverified (see above).
@@ -96,7 +96,7 @@ exposes a UART bridge.
 
 | Chain element | 5.8 GHz (Sparrow2) — repo status | 2.4 GHz (1403 module) — repo status |
 |---|---|---|
-| PA / TX engine | TXDFE `0x52080000..0x5209ffff`, 4 TX paths (one per RX chain), TX DMA `0x52081000` (stride `0x3000`), descriptor builder L1C `0x71018298` (1,676 B, 13-bit fields × 4 antennas) — **static only**; writes refused by the default build guard (`0xe0000001`); nothing shown to radiate (`findings/sdr/tx-path.md` §2, `findings/sdr/sparrow2-firmware-map.md` §5) | Own PA inside the 1403 module (implied by DJI's own RC link); **DTM exists** (`DTM Fix Freq:%d`) but TX was never exercised; interface is framed SPI + AES-CCM (`radio-control-and-telemetry.md` §5) |
+| PA / TX engine | TXDFE `0x52080000..0x5209ffff`, 4 TX paths (one per RX chain), TX DMA `0x52081000` (stride `0x3000`), descriptor builder L1C `0x71018298` (1,676 B, 13-bit fields × 4 antennas) — **static only**; TXDFE/CP/TX release registers writable via AP hook; nothing shown to radiate (`findings/sdr/tx-path.md` §2, `findings/sdr/sparrow2-firmware-map.md` §5) | Own PA inside the 1403 module (implied by DJI's own RC link); **DTM exists** (`DTM Fix Freq:%d`) but TX was never exercised; interface is framed SPI + AES-CCM (`radio-control-and-telemetry.md` §5) |
 | FEM enable / antenna switch | GPIO pins held by `dji_sdrs_agent`; **not mapped to any public interface** (`tx-path.md` §2–3) | Inside the 1403 module; details not in repo — unverified |
 | TDD timing / airtime | Owned by the **CP** (protocol core schedules TDD framing, channel occupancy, PA-enable timing); TXDFE writes from an idle CP have "no defined effect" (`tx-path.md` §3) | Owned by the 1403 firmware / `dji_gfsk_agent`; DJI's own TDD scheme; not documented — unverified |
 | Per-unit calibration | `pwr.bin` = 15 × 8192 signed-int8 **EIRP limit** tables at `0x73000000` (5 distinct groups across 9 module variants — *not* per-unit; `firmware-map` §6). True per-unit cal lives in `amt.bin` (428,128 B) / `rf_nvram.bin` (10,336 B) / `cp_nvram.bin` in the `cali` partition, loaded by CP at boot; whether the AP can re-point the TX path at them without CP cooperation is **not established** (`tx-path.md` §3; g3-live-surface-scan §2, §4) | Per-unit cal inside the 1403's own NVRAM — not in repo, unverified |
@@ -211,7 +211,7 @@ no `/dev/iio:*` or DT sensor node appears in any finding. The "100 Hz IMU" is th
 | Sparrow2 PHY is OFDM; channel BW 3.84–122.88 MSPS (bw_code 0..7); no CSS/LoRa modulator in image census | ✅ live RX / ⚠️ static (strings) | `rxdfe-and-iq-streaming.md` §2; `sparrow2-firmware-map.md` §3.6 |
 | L1C band table has a 2.4 GHz row (2400.5–2599.5 MHz) | ⚠️ static (decoded table) | `sparrow2-firmware-map.md` §4 |
 | All verified antennas/RX chains are 5.8 GHz (ANT2/ANT3; G3 RX0..3) | ✅ live | `antenna-paths-and-combos.md` |
-| TXDFE exists (`0x52080000..0x5209ffff`, 4 paths, TX DMA `0x52081000`); writes guarded; nothing radiated | ⚠️ static + guard verified live | `tx-path.md`; `sdr/s2_ap_hook.c` |
+| TXDFE exists (`0x52080000..0x5209ffff`, 4 paths, TX DMA `0x52081000`); writable via AP hook; nothing shown to radiate | ⚠️ static | `tx-path.md`; `sdr/s2_ap_hook.c` |
 | CP owns TDD/airtime; FEM/PA enables are `dji_sdrs_agent` GPIOs, unmapped; `pwr.bin` = EIRP limit tables only; per-unit cal in `cali` (`amt.bin`/`rf_nvram.bin`) | ⚠️ static | `tx-path.md` §3; `sparrow2-firmware-map.md` §6; `sparrow2-g3-live-surface-scan.md` §2 |
 | 1403 = separate 2.4 GHz GFSK module, AES-CCM, DTM, SPI command interface, driven by `dji_gfsk_agent` `0x0e03` | ⚠️ static (fw RE) + live DUML id | `radio-control-and-telemetry.md` §5; `decompilation-map.md` |
 | Which chip is the SPI master of the 1403 (E3T vs die AP) | ❌ unverified | — |
@@ -237,7 +237,7 @@ no `/dev/iio:*` or DT sensor node appears in any finding. The "100 Hz IMU" is th
    `/dev/ttyS*`, `/dev/i2c-*`, `/dev/spidev*`. Settles A.2 (spare SPI/I2C/UART) and B.6
    (IMU node) in one pass.
 4. **SX1262 loopback, no PA (hours, ~$8 module):** wire an SX1262 module to any confirmed
-   spare SPI+UART/GPIO, read silicon-version reg `0x42`; no TX. Proves the attach point
+   spare SPI+UART/GPIO, read silicon-version reg `0x42`. Proves that attach point
    before any radio work.
 5. **CRSF bench loopback (hours, ~$15 ELRS module + USB-UART):** goggles-side script (or
    host script first) → USB-UART → ELRS module on the bench; confirm it accepts `0x16`
@@ -246,8 +246,8 @@ no `/dev/iio:*` or DT sensor node appears in any finding. The "100 Hz IMU" is th
 6. **IMU→channel bench validation (hours):** log the IMU at 100 Hz, run the
    scale/deadband/slew/failsafe mapping from B.6, feed CRSF into SITL in ANGLE mode, verify
    the craft follows head motion smoothly and fails safe on stream loss. No flight needed.
-7. **Internal-radio route (research only):** the repo already documents the
-   `ODJI_TX_ENABLE=1` build; the open links are CP cooperation for TDD, the FEM GPIO map
+7. **Internal-radio route (research only):** the default AP hook exposes TXDFE and
+   CP/TX release writes; the open links are CP cooperation for TDD, the FEM GPIO map
    in `dji_sdrs_agent`, and `pwr.bin` re-pointing (`tx-path.md` §3). Even if all were
    solved, the result is DJI-OFDM on 5.8 GHz or GFSK on 2.4 GHz — **not ELRS-compatible**
    (A.1), so this route cannot answer the ELRS question regardless.

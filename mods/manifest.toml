@@ -252,7 +252,7 @@ default = false
 needs_ui_restart = true
 host_helper = "mods/host/hdvt_channel.py"
 log = "hdvt-channel.log"
-description = "Reads HdvtManager's channel list and can seed the static 5.8 GHz plan on fw 0900 (incremental 29024). Read-only by default; no DUML, no TX."
+description = "Reads HdvtManager's channel list and can seed the static 5.8 GHz plan on fw 0900 (incremental 29024). Read-only by default; no DUML."
 
 [mods.menu-inject]
 id = "menu-inject"

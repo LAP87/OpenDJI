@@ -153,15 +153,27 @@ product uses those bands.
 
 ## 5. TX path — TXDFE register interface (L1C)
 
-Four L1C functions (addresses from the G3 1400 image, base `0x71000000`) touch the TXDFE
-block at `0x52080000`:
+Five L1C functions touch the TXDFE block at `0x52080000`. Two address sets are recorded
+because they disagree: the first column is what a full Thumb re-decode of the local
+plaintext L1C BLLK (md5 `2f5b169dbbf84897a6404b5408d639ff`, base `0x71000000`) returns
+as of 2026-12-19; the second is the set this section carried before that re-decode
+(attributed to "the G3 1400 image").
 
-| Function | Behaviour |
-|---|---|
-| `0x71018284` | writes `0x0FFFFFFF` to `TXDFE+0x14`, `+0x28`, `+0x3c` — **IRQ enable** masks (three groups) |
-| `0x71018984` | writes `+0x10`, `+0x24`, `+0x38` — **IRQ disable** masks (same three groups) |
-| `0x71018298` | 1,676-byte **TX descriptor builder** — bitfield-packs 13-bit fields per antenna into 4 stack slots = **4 TX paths** |
-| `0x71018dd0` | reads `TXDFE+0x1c` (per-path status), extracts 4 per-path nibbles, calls the mask writers |
+| Function (re-decoded) | Function (earlier map) | Behaviour |
+|---|---|---|
+| `0x71017b7c` | `0x71018284` | writes `0x0FFFFFFF` to `TXDFE+0x14`, `+0x28`, `+0x3c` — **IRQ enable** masks (three groups) |
+| `0x7101827c` | — | writes `0x0FFFFFFF` to `+0x10`, `+0x24`, `+0x38` (all-ones into the mask-group offsets) |
+| `0x710185dc` | `0x71018984` | writes `0` to `+0x10`, `+0x24`, `+0x38` — mask groups **cleared** |
+| `0x71018298` | `0x71018298` | 1,676-byte **TX descriptor builder** — bitfield-packs 13-bit fields per antenna into 4 stack slots = **4 TX paths** |
+| `0x7101856c` | `0x71018dd0` | reads `TXDFE+0x1c` (per-path status), extracts 4 per-path nibbles, calls `0x71017b7c` |
+
+The re-decode disagrees in both directions: the earlier map's function addresses do not
+land on these prologues (`0x71018984` is a `cmp r0,#0xe` in the middle of an unrelated
+function), and its enable/disable offset assignment is swapped relative to the two
+literal-pool writers. The offsets `+0x10/+0x24/+0x38` and `+0x14/+0x28/+0x3c` are
+confirmed; which side is "enable" follows the masks' own polarity (all-ones written by
+the function that then calls the status reader). The instruction transcriptions live in
+[`tx-path.md`](tx-path.md) §2.1.
 
 Register map established so far:
 
@@ -172,11 +184,14 @@ Register map established so far:
 | `+0x38 / +0x3c` | IRQ mask group C (disable / enable) |
 | `+0x1c` | per-path status (4 nibbles, one per TX path) |
 
-TX DMA engine at `0x52081000` (single reference site `0x71018b0c`). The descriptor builder's
-13-bit packed fields × 4 antenna paths is the TX-side equivalent of the RXDFE2/3 structures
-documented in `rxdfe-and-iq-streaming.md`. The default hook build refuses these writes; a TX-enabled build
-(`ODJI_TX_ENABLE=1`) lifts the guard, and the links that remain unverified are
-listed in tx-path.md.
+TX DMA engine at `0x52081000` — **one** literal reference in the image, at `0x71018290`
+(pool `0x710182a8`); the earlier map's `0x71018b0c` does not reference it. The sequence is
+`r0 = 3*ch` · `0x52081000 + r0<<12` (= base + `ch*0x3000`) · `isb` · `dsb` · `str r1,[r0,#0x64]`.
+The descriptor builder's 13-bit packed fields × 4 antenna paths is the TX-side equivalent
+of the RXDFE2/3 structures documented in `rxdfe-and-iq-streaming.md`. Writes to TXDFE and
+the CP/TX release registers are not filtered by the AP hook; the links that remain
+unverified are listed in tx-path.md, along with the scripted bring-up path
+(`CMD_TX_BRINGUP`) that replaced the old build-time guard.
 
 ## 6. TX power tables — `pwr.bin` decoded
 
@@ -186,8 +201,9 @@ records `{crc24=0x014a42, seq, dst, len=0x2000}`. Value `−100` (0x9c) is the
 *disabled* sentinel. These are the per-channel TX-power/EIRP limit tables that back the
 AP's `eirp_power_tab` (§3.1).
 
-Across the 9 module variants shipped with G3 `1400` there are only **5 distinct tables**
-(md5 groups) — i.e. regulatory-domain variants, not per-hardware calibration:
+Variant grouping is per firmware tree, and the two trees measured so far group
+differently. G3 `1400` (9 module variants) gives **5 distinct files** — regulatory-domain
+variants, not per-hardware calibration:
 
 | Group | Variants |
 |---|---|
@@ -196,6 +212,23 @@ Across the 9 module variants shipped with G3 `1400` there are only **5 distinct 
 | C | `wa520` |
 | D | `wa521` = `za530_lite` = `za530_pro` |
 | E | `wm1695` |
+
+N3 `01.00.0900` (7 files: default + `wa020`, `wa520`, `wa521`, `wa530`, `za530_lite`,
+`za530_pro`) gives **4 distinct files**, and `wa521` groups with `wa020`/`wa530` there
+instead of with the `za530` pair:
+
+| Group | Variants | md5 |
+|---|---|---|
+| default | `pwr.bin` | `02d8971c39a7bc55fab013272c79fed1` |
+| A | `wa020` = `wa521` = `wa530` | `00329298b325e19d5d820b1c877c1616` |
+| B | `wa520` | `b7032c1cb51d33a820e0c5bc1e9b2142` |
+| C | `za530_lite` = `za530_pro` | `7f26df5654b963fa43202a4cd6151a1e` |
+
+In the N3 tree the record block is byte-identical across all seven files, only five
+tables (`0`, `6`, `8`, `10`, `14`) carry the variant difference, and tables 1/2/3/5/7 are
+byte-identical inside one file. Full measurements, the caveat that table `14` also holds
+values below the `-100` sentinel, and the static search for the loading reference are in
+[`pwr-tables.md`](pwr-tables.md).
 
 ## 7. Interrupts & IPC
 
