@@ -30,7 +30,7 @@ Evidence labels: ✅ live-observed · ⚠️ static RE or session memory (proven
 | H11 | Sweep payload semantics | The 0x00–0xFF cmd_id sweep fired a fixed 8-byte payload at every cid — inert only for cid 0x36; other cids interpret the bytes with their own semantics | ✅ caveat documented ([n3-duss-raw-framing.md](n3-duss-raw-framing.md) §6) | n/a | ✅ cleared by track R8 — no state-changing op fired; all write paths gated behind bytes the payload does not select; only cid 0xe1 ran a real handler body (SN read + nonce query, read-only in normal world, LOW risk) |
 | H12 | RF transmission | Regulatory exposure; radio state changes (`geo_country_code` flip not performed) | Operator direction 2026-12-19: TX allowed; regulatory responsibility rests with the operator | n/a | No TX performed; `geo_country_code` not flipped |
 | H13 | Shared-hardware coordination | Interrupting other agents' captures/sessions on the same device | Rule: AGENTS.md (branches/worktrees — coordinate hardware access separately) | Serialize mutations; coordinate | In effect |
-| H14 | dji_sec in-process stall | Serving pid 2750 silent since 14:02:36.798 local while the 0x1c04 endpoint still answers correctly | ✅ track R9 (kmsg audit, rotations, no crash artifacts); an earlier 'PID gone' reading was wrong — SELinux denies /proc/2750 to the su domain | Do NOT toggle `dji.sec_service` (init SIGKILLs the instance; possible bind failure); inspect from RCE/console root shell | Ongoing — response-based verification unaffected |
+| H14 | dji_sec logging suppression | Serving pid 2750 emits zero log lines since 14:02:36.798 local while still owning the socket and answering probes correctly | ✅ track R9 + RCE inspection 2026-12-19: pid 2750 confirmed sole owner of socket inode 36567 (fd 7), 19 threads all in normal wait states (nanosleep/futex/epoll/skb), no D-state, no crash artifacts; an earlier 'PID gone' reading was wrong — SELinux denies /proc/2750 to the su domain | Do NOT toggle `dji.sec_service` (init SIGKILLs the instance; possible bind failure); response-based verification fully working | Ongoing — cause undetermined, operationally irrelevant |
 
 **Operator statement (2026-12-19):** anti-rollback is not enforced on DJI goggles — firmware
 can be freely upgraded and downgraded. Supporting evidence: the config survey found
@@ -90,7 +90,9 @@ Archived at `~/goggles-backup/n3-oracles-20261219/`:
   has no importer in any pulled binary → [INFER] NULL in the cid-0x36 process → selectors
   0x00/01/02/10 likely return 1 B `0xe3` live; RSA sign probably unreachable via this path.
   Harmless B0 reachability probe (sign_type=1, rejected pre-TA) can confirm: `0xe3`=stop,
-  `0xc1`=cert list present.
+  `0xc1`=cert list present. **B0 fired 2026-12-19 16:01 local: returned 1 B `0xe3` → cert
+  list NULL confirmed live; RSA sign via DUSS cid 0x36 is closed** (evidence:
+  `~/goggles-backup/n3-oracles-20261219/duss/round2-20261219/round2-probes.log`).
 - **R7** `trackR7-readonly.md` — reply framing = `[0x00 retcode]+data`; cid 0x01 = keyrepo pack
   version via TA cmd 0x41 (4 varying bytes, no state); cid 0x0e always zero; cid 0x51 needs
   payload[0]=0x02 (chip id) or 0x04 (product SN via /proc/cmdline) — identifier-disclosing;
