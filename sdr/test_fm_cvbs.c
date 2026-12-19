@@ -1120,10 +1120,184 @@ static int run_n3_sync(void)
 }
 #endif
 
+#ifdef ODJI_FM_CVBS_TEST
+/* N3-01H. Attribute the fields that never qualify when the intake is cut into
+ * DMA windows.
+ *
+ * The AP8 route reads one 1.5 MB window per command and the daemon declares an
+ * unknown discontinuity at every command (`begin_ap8_window()` bumps the push
+ * sequence without delivering samples).  The decoder answers with
+ * `fm_cvbs_reset_line()`: row coverage is dropped and the field phase restarts,
+ * so the field that ends at the next V-sync is only as long as the samples left
+ * in that window.  The field gate (`cur_line > 100 && rows_last_field`) then
+ * drops such a field without recording why.
+ *
+ * Replay one deterministic fixture three ways and require that every field that
+ * does not qualify is *attributed* to a window boundary inside its own field
+ * interval, and that its decoded rows plus interpolated, blank and held rows
+ * still partition the field height.  A field that is lost with no boundary to
+ * explain it means the stream lost samples without declaring them — the one
+ * thing a byte-count-only intake cannot see. */
+#define N3B_VS_MAX   80
+#define N3B_BND_MAX  32
+
+typedef struct {
+    uint64_t edge;
+    uint16_t lines, rows, interp, blank, held;
+    uint8_t  qualified;
+} n3b_field;
+
+static n3b_field n3b_rec[N3B_VS_MAX];
+static uint64_t  n3b_bnd[N3B_BND_MAX];
+static int       n3b_nvs, n3b_nbnd;
+
+/* `block` is the read size handed to the decoder; `bump` adds one sequence
+ * number per block without samples, exactly as `begin_ap8_window()` does per
+ * AP8 command. 16 KiB slices inside a block are contiguous in both cases. */
+static void n3b_replay(fm_cvbs_demod_t *d, const int8_t *ph, size_t len,
+                       uint32_t block, int bump)
+{
+    uint32_t seq = 0, seen = 0, frames = 0;
+    n3b_nvs = n3b_nbnd = 0;
+    for (size_t pos = 0; pos < len; ) {
+        size_t blk = (len - pos) < block ? (len - pos) : block;
+        if (bump) {
+            ++seq;
+            if (pos && n3b_nbnd < N3B_BND_MAX) n3b_bnd[n3b_nbnd++] = pos;
+        }
+        for (size_t off = 0; off < blk; ) {
+            uint32_t n = (blk - off) < 16384u ? (uint32_t)(blk - off) : 16384u;
+            fm_cvbs_push_phase_i8(d, ph + pos + off, n, ++seq);
+            off += n;
+            while (d->vsync_count != seen) {
+                ++seen;
+                if (n3b_nvs >= N3B_VS_MAX) continue;
+                n3b_field *r = &n3b_rec[n3b_nvs++];
+                r->edge      = d->last_vsync_pos;
+                r->lines     = d->lines_last_field;
+                r->rows      = d->rows_last_field;
+                r->interp    = d->rows_interp;
+                r->blank     = d->rows_blank;
+                r->held      = d->rows_held;
+                r->qualified = (uint8_t)(d->frames_completed != frames);
+                frames = d->frames_completed;
+            }
+        }
+        pos += blk;
+    }
+}
+
+static int run_n3_boundary(void)
+{
+    enum { FS = 15360000, W = CVBS_OUT_W, H = 240, DMA_WINDOW = 0x00180000u };
+    static fm_cvbs_demod_t d;
+    static uint32_t pattern[288 * W];
+    static uint64_t cont_edge[N3B_VS_MAX];
+    static uint32_t cont_n, win_n;
+    int failures = 0;
+#define REQUIRE(expr) do { if (!(expr)) { \
+    fprintf(stderr, "FAIL N3 boundary line %d: %s\n", __LINE__, #expr); failures++; \
+} } while (0)
+
+    /* The same bytes the daemon suite replays from `--ap8-fixture`. */
+    make_ref_image(pattern);
+    for (int y = 0; y < 288; ++y)
+        memcpy(pattern + y * W, pattern + (y % H) * W, W * sizeof(*pattern));
+    uint32_t n = 0;
+    int16_t *iq = synthesize_fm_iq_std(pattern, FS, 60, 25, 180000, 4000000,
+                                       1, 1, 1, 0, &n);
+    if (!iq) return 1;
+    int8_t *ph = iq_to_fm_s8(iq, n);
+    free(iq);
+    if (!ph) return 1;
+    REQUIRE(n == 15375360u);   /* 60 fields x 256,256 samples */
+
+    /* Control: contiguous 16 KiB intake. */
+    fm_cvbs_init(&d, FS, 1);
+    n3b_replay(&d, ph, n, 16384u, 0);
+    cont_n = (uint32_t)((d.frames_completed));
+    REQUIRE(d.vsync_count == 60 && n3b_nvs == 60 && cont_n == 59);
+    REQUIRE(d.fields_rejected_short == 0 && d.fields_rejected_empty == 1);
+    REQUIRE(cont_n + d.fields_rejected_short + d.fields_rejected_empty == d.vsync_count);
+    for (int i = 0; i < n3b_nvs; ++i) cont_edge[i] = n3b_rec[i].edge;
+    for (int i = 1; i < n3b_nvs; ++i) {
+        REQUIRE(n3b_rec[i].qualified && n3b_rec[i].rows == H);
+        REQUIRE(n3b_rec[i].held == 0 && n3b_rec[i].interp == 0);
+        REQUIRE(n3b_rec[i].rows + n3b_rec[i].interp + n3b_rec[i].blank +
+                n3b_rec[i].held == H);
+    }
+
+    /* Same bytes, cut at every 1.5 MB AP8 DMA window. */
+    fm_cvbs_init(&d, FS, 1);
+    n3b_replay(&d, ph, n, DMA_WINDOW, 1);
+    win_n = (uint32_t)(d.frames_completed);
+    const double line = d.line_avg_x100 > 0u ? d.line_avg_x100 / 100.0 : 976.21;
+    REQUIRE(d.vsync_count == 60 && n3b_nvs == 60);
+    REQUIRE(n3b_nbnd == 9);
+    for (int i = 0; i < n3b_nbnd; ++i)
+        REQUIRE(n3b_bnd[i] == (uint64_t)(DMA_WINDOW) * (uint64_t)(i + 1));
+
+    /* The window cut may not move a single vertical edge: the samples are the
+     * same bytes and every edge is still detected at the same sample. */
+    for (int i = 0; i < n3b_nvs; ++i) REQUIRE(n3b_rec[i].edge == cont_edge[i]);
+
+    int rejected = 0, affected = 0;
+    for (int i = 1; i < n3b_nvs; ++i) {
+        const n3b_field *r = &n3b_rec[i];
+        uint64_t lo = n3b_rec[i - 1].edge, hi = r->edge;
+        int bnd = -1;
+        for (int b = 0; b < n3b_nbnd; ++b)
+            if (n3b_bnd[b] > lo && n3b_bnd[b] < hi) bnd = b;
+        REQUIRE(r->rows + r->interp + r->blank + r->held == H);
+        if (bnd < 0) {
+            /* No window boundary in this field: nothing excuse a short field. */
+            REQUIRE(r->qualified && r->rows == H);
+            continue;
+        }
+        ++affected;
+        /* Rows decoded after the boundary are placed from the next V-sync
+         * backwards, so the field keeps its lower part and holds the rest. */
+        double to_end = (double)(hi - n3b_bnd[bnd]) / line;
+        if ((double)r->lines + 2.0 < to_end || (double)r->lines > to_end + 2.0) {
+            fprintf(stderr, "FAIL N3 boundary field %d lines=%u expected %.1f\n",
+                    i + 1, (unsigned)r->lines, to_end);
+            failures++;
+        }
+        printf("N3 boundary: field %2d edge=%llu lines=%3u rows=%3u held=%3u "
+               "window=%llu lines_to_end=%.1f %s\n", i + 1,
+               (unsigned long long)r->edge, (unsigned)r->lines,
+               (unsigned)r->rows, (unsigned)r->held,
+               (unsigned long long)n3b_bnd[bnd], to_end,
+               r->qualified ? "published" : "REJECTED (cur_line <= 100)");
+        if (!r->qualified) {
+            ++rejected;
+            REQUIRE(r->lines <= 100 && r->rows > 0);
+        }
+    }
+    /* Every internal window boundary landed in one field, nine in total: three
+     * of them left too few lines for the field gate, six published a field whose
+     * top rows hold the previous field.  Both numbers are the current placement
+     * policy, not a radio measurement. */
+    REQUIRE(affected == 9 && rejected == 3 && win_n == 56);
+    /* The gate counts its own rejections, so a live run can tell "the window cut
+     * the field short" from "the stream lost samples without saying so". */
+    REQUIRE(d.fields_rejected_short == 3 && d.fields_rejected_empty == 1);
+    REQUIRE(win_n + d.fields_rejected_short + d.fields_rejected_empty == d.vsync_count);
+    REQUIRE(rejected == (int)d.fields_rejected_short);
+    printf("N3 boundary: contiguous fields=%u; DMA windows fields=%u, "
+           "boundaries=%d affected=%d rejected=%d\n", cont_n, win_n,
+           n3b_nbnd, affected, rejected);
+    free(ph);
+#undef REQUIRE
+    return failures != 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
 #ifdef ODJI_FM_CVBS_TEST
     if (argc == 2 && !strcmp(argv[1], "--n3-sync")) return run_n3_sync();
+    if (argc == 2 && !strcmp(argv[1], "--n3-boundary")) return run_n3_boundary();
 #endif
     if (argc == 2 && !strcmp(argv[1], "--n3-pairs")) return run_n3_pairs(0);
     if (argc == 2 && !strcmp(argv[1], "--n3-quad")) return run_n3_pairs(1);

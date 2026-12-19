@@ -1214,6 +1214,12 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "ap8_published="); p = buf_u64(p, ap8_published); p = buf_str(p, "\n");
     p = buf_str(p, "ap8_max_gap_us="); p = buf_u64(p, ap8_max_gap_us); p = buf_str(p, "\n");
     p = buf_str(p, "fields="); p = buf_u64(p, g_demod.frames_completed); p = buf_str(p, "\n");
+    /* Why the remaining V-syncs produced no field: a capture window ended
+     * mid-field (`short`), or the field had no picture rows at all (`empty`).
+     * fields + fields_rejected_short + fields_rejected_empty == vsync_count
+     * unless samples were lost without a declaration. */
+    p = buf_str(p, "fields_rejected_short="); p = buf_u64(p, g_demod.fields_rejected_short); p = buf_str(p, "\n");
+    p = buf_str(p, "fields_rejected_empty="); p = buf_u64(p, g_demod.fields_rejected_empty); p = buf_str(p, "\n");
     p = buf_str(p, "snr_db="); p = buf_s64(p, (s64)(g_demod.est_snr_db + 0.5f)); p = buf_str(p, "\n");
     p = buf_str(p, "hsync="); p = buf_u64(p, g_last_hsync); p = buf_str(p, "\n");
     p = buf_str(p, "cvbs="); p = buf_u64(p, g_last_cvbs); p = buf_str(p, "\n");
@@ -1901,6 +1907,10 @@ static int bench_ap8(int color, int verify, enum replay_input input)
         p = buf_str(p, " id_errors="); p = buf_u64(p, check.errors);
         p = buf_str(p, " hash="); p = buf_u64(p, check.hash);
     }
+    /* fields + rejected_short + rejected_empty == vsync. Appended last so the
+     * published/ID assertions above cannot be perturbed. */
+    p = buf_str(p, " rejected_short="); p = buf_u64(p, g_demod.fields_rejected_short);
+    p = buf_str(p, " rejected_empty="); p = buf_u64(p, g_demod.fields_rejected_empty);
 #ifdef ODJI_CVBS_PROFILE
     p = buf_str(p, " lines="); p = buf_u64(p, cvbs_lines);
     p = buf_str(p, " fast="); p = buf_u64(p, cvbs_fast);

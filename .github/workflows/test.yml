@@ -30,6 +30,7 @@ jobs:
           /tmp/t_cvbs --n3-pairs
           /tmp/t_cvbs --n3-quad
           /tmp/t_cvbs --n3-sync
+          /tmp/t_cvbs --n3-boundary
           /tmp/t_cvbs --timing
           bash ../mods/mods/sdr-view/test_host.sh
           gcc -O2 -Wall test_canvas_shm_race.c -o /tmp/t_canvas && /tmp/t_canvas

@@ -210,6 +210,12 @@ typedef struct {
     uint16_t height_last, rows_interp, rows_held, rows_blank;
     uint16_t black_rows, black_bands;
     uint32_t reacquired_levels, rejected_vsync, free_wraps;
+    /* Field-gate rejections, counted by reason so a gap in the published stream
+     * can be attributed: `short` = rows decoded but cur_line <= 100 (a capture
+     * window ended mid-field), `empty` = no picture rows at all. The first
+     * V-sync of a stream lands in `empty`. Any V-sync not explained by
+     * frames_completed + these two counters is an undeclared sample loss. */
+    uint32_t fields_rejected_short, fields_rejected_empty;
     uint8_t  stage_blank[CVBS_STAGE_LINES];
     uint8_t  row_blank[CVBS_OUT_H_MAX];
     uint8_t  row_written[CVBS_OUT_H_MAX];  /* rows written in the current field */
