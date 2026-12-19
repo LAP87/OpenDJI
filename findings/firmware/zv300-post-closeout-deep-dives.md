@@ -170,12 +170,14 @@ Offline decompilation (`libfw_util_ca.so`, `libfw_util.so`, `dji_fw_verify`,
 - **156 unique 16-byte key candidates × 4 N3 targets = 624 tests, 0 PASS**
   (`ss_dsp0.fw`, `ss_dsp1.fw`, `djita.ta`, `teeta.ta`), including all local public
   symmetric keys and broad literal sweep.
-- **Expanded search (2026-12-18):** 164 new 16-byte candidates × 4 targets = **656
-  additional tests, 0 PASS**; cumulative **320 unique candidates / 1,280 attempts /
-  0 PASS**. Broad local scan processed 5,340 keyword-hit files, 1,489 keyish-named
-  files, 17,463 text snippets, 1,220 binary hits and 634 raw `IM*H` hits (408 parsed
-  rows / 292 unique containers) with **no keyrepo image, `KRKE` keyrepo blob, encrypted
-  JSON `IM*H` container, or new N3 container/keyrepo pack** found.
+- **Expanded search (2026-12-18; late scan completed 2026-12-19):** 164 new 16-byte
+  candidates × 4 targets = **656 additional tests, 0 PASS**; cumulative **320 unique
+  candidates / 1,280 attempts / 0 PASS**. The broad local scan covered **6,152,634
+  files** and found **1,249 raw `IM*H` hits** (307 text/parse false positives; 942
+  valid rows / 697 unique valid containers), with **0 JSON `IM*H` containers, 0
+  keyrepo-named files and no keyrepo image/pack**. Only 43 valid rows were outside
+  known roots, all already-known scratch/archive material; the lone `UNUSUAL-NAME`
+  hit is the known N3 `1300` `2805`/`ZV30` UFIE cache module.
 - Public check: `o-gs/dji-firmware-tools` still has only 6 TBIE keys (`2018-07`–`2021-08`),
   2 TKIE, 6 UFIE and zero FCIE; 546 forks enumerated, 469 `dji_imah_fwsig.py` files
   parsed with 0 new 16-byte keys; `UFIE-RAPTOR` remains censored; public N3 firmware

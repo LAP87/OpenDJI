@@ -4,6 +4,10 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-19
+
+- [19 December 2026](log/2026-12-19.md) — final late keysearch2 scan completed (6,152,634 files; 1,249 raw IM*H hits / 942 valid rows / 697 unique containers; 0 keyrepo pack, 0 JSON IM*H, no new key).
+
 ## 2026-12-18
 
 - [18 December 2026](log/2026-12-18.md) — N3 Sparrow2 P5 checksum caveat resolved by clean LK kickoff-skip capture (35/35 containers, 48/48 chunks verified) and clean CP2/SCP reindex.
