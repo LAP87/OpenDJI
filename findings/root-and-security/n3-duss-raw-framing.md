@@ -62,8 +62,12 @@ struct mb_msg_head {                 /* offset  size  meaning */
 - Receive wrapper `sec_comm_command_handler` @ dji_sec `0xb4f0` (`.data` slot `0x19ff0`) calls
   `sec_cmd_comm_event_handler` @ `libdji_secure.so` `0x28980`, which requires
   `payload_len >= (u16 @ payload+2) + 4` and dispatches on `payload[0]` (subcmd):
-  **3 → antirollback_write @ `0x2b050`, 4 → rpmb_clear @ `0x2ac10`, 5 → license_auth @ `0x28b30`,
-  6 → network @ `0x2a070`** (the cmd 48 `cloud_get_device_secret` caller lives here).
+  **3 → antirollback_write @ `0x2b050`, 4 → network (cert ops) @ `0x2a070`, 5 → rpmb_clear @ `0x2ac10`,
+  6 → license_auth @ `0x28b30`** (the cmd 48 `cloud_get_device_secret` caller lives in the subcmd-4
+  network handler, selector 0x20). Numbering verified against the binary 2026-12-19 (byte-indexed
+  jump table @ `0x12143` = `00 12 06 0c`, GOT/PLT symbol resolution, case blocks @ `0x28a68`–`0x28ab0`;
+  full map: `~/goggles-backup/n3-oracles-20261219/trackR4-djisec-cmdmap.md` §4). ⚠️ earlier revisions
+  of this document misassigned 4/5/6 (4=rpmb_clear, 5=license_auth, 6=network) — corrected.
   Log format: `"[SEC comm] subcmd(0x%02x) received, seq_id=0x%x"` (dji_sec @ `0x4c36`, android_log).
 - The msg_id (cmd_set/cmd_id) → wrapper binding is established at runtime and could not be
   determined statically; the `sec_service/mb_route_table/SEC` keys in `n3_dji.json`
@@ -160,20 +164,27 @@ Non-default responses from dji_sec (baseline = 1-byte `e0`): `cid=0x00`→9 B, `
 (built-in keys), `0xe1`→39 B, `0xe0`/`0xe2`/`0xe5`→`e3`, **`0xfa`→5 B**. Raw sweep logs
 preserved at `~/goggles-backup/n3-oracles-20261219/duss-cid-sweep.log` (0x00–0xe5) and
 `~/goggles-backup/n3-oracles-20261219/duss/sweep3-cid-e6-ff.log` (0xe6–0xff, with terminator).
+⚠️ caveat: the subcmd-0 payload is only meaningfully inert for cid 0x36; other cids interpret
+payload bytes with their own semantics, so handler-specific side effects of the sweep on
+non-0x36 cids were not fully assessed.
 
 **sec_comm wrapper reached live (log-confirmed)**: `cid=0x36` hits
 `sec_cmd_comm_event_handler` — dji_sec log (`/blackbox/system/system.log`, DUSS4A tag; preserved
 excerpt: `~/goggles-backup/n3-oracles-20261219/duss/system-log-sec-excerpts.txt`, full log:
 `~/goggles-backup/n3-oracles-20261219/duss/system.log-20261219`):
 `[SEC comm] subcmd(0x00) received, seq_id=0x76` → `unsupport subcmd(0x00)` →
-`succeed with result 0xc0`. Subcmd **6 (network)** dispatches into
-`sec_cmd_comm_network_event_handler` @ `0x2a070` (live: `subcmd(0x06) received` →
-`failed with error code 0xe4`) — static RE shows it is a **certificate-operation dispatcher**:
+`succeed with result 0xc0`. Subcmd **4 (network)** dispatches into
+`sec_cmd_comm_network_event_handler` @ `0x2a070` — a **certificate-operation dispatcher**:
 u16 selector at payload+4 (jump table @ `0x12147`, index must be ≤ 0x20), u32 argument at
-payload+6 (case 0 = `sec_cert_find_cert(id)` + `sec_cert_check`); the
-`cloud_get_device_secret` call site @ `0x2a630` lives in one of the other selector cases
-(exact selector not yet mapped). ⚠️ subcmd 3 = antirollback_write and 4 = rpmb_clear are
-state-changing — not fired.
+payload+6. Selector map (static, trackR4 §5): 0x00 = check_cert (`sec_cert_find_cert` +
+`sec_cert_check`), 0x01 = cert_md5, 0x02 = cert_path, 0x10 = RSA sign (`sec_cert_req_rsa_sign`),
+0x20 = device secret (call site @ `0x2a630` → `cloud_get_device_secret`).
+
+**Live-confirmed 2026-12-19 (later the same day):** subcmd 4 + selector 0x20 returned a **167-byte** structured response embedding the device serial plus two length-prefixed (0x20) 16-byte values ASCII-hex encoded — **fresh per call** (two runs differ), the same derivative-oracle behavior as TA cmd 48, now reachable via the DUSS path. This also live-confirms the corrected subcmd numbering (under the old misnumbering, subcmd 4 = rpmb_clear would have returned a 1-byte illegal-type error). Evidence: `~/goggles-backup/n3-oracles-20261219/duss/duss-s4secret-dump-20261219.txt`. Endpoint liveness cross-check after `[SEC comm]` logging stopped (serving PID changed): cid 0x01→31 B, 0x0e→161 B, 0x74→5 B — the handler table is fully functional; only log-based verification is currently unavailable. ⚠️ an earlier live probe
+sent subcmd 6 expecting the network handler (old misnumbering) — it actually reached license_auth
+(payload[4]=0 → illegal type); the observed 0xe4 is consistent with both paths and was
+misinterpreted at the time. ⚠️ subcmd 3 (antirollback_write), 5 (rpmb_clear) and 6 (license_auth)
+are state-changing — not fired.
 
 **Hazards confirmed**: do not use `route_control` / `00/8f` / `51/05` on a live USB session
 (drops RNDIS/adb). A reboot test during this session also showed

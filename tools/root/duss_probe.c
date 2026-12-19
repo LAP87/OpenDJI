@@ -32,8 +32,11 @@
  * The probe only works from a domain allowed to send to DJI daemon sockets,
  * or indirectly via the DUML 00/89 msg_send shell path (see
  * findings/root-and-security/n3-duss-raw-framing.md section 6).
- * WARNING: sec_comm subcmd 3 (antirollback_write) and 4 (rpmb_clear) are
- * state-changing — never send those.
+ * WARNING: sec_comm subcmd 3 (antirollback_write), 5 (rpmb_clear) and 6 (license_auth)
+ * are state-changing — never send those. Subcmd 4 = network/cert ops (read-only
+ * selectors: 0x00 check_cert, 0x01 cert_md5, 0x02 cert_path; 0x10 RSA sign and
+ * 0x20 device secret are sensitive). Numbering verified 2026-12-19 (jump table
+ * @ 0x12143 + GOT/PLT) — see findings/root-and-security/n3-duss-raw-framing.md.
  */
 
 typedef unsigned char u8;
