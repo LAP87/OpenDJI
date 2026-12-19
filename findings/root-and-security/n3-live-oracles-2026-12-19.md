@@ -148,7 +148,9 @@ byte-exactly against openssl) tested 2,028 identity-derived candidates (serial `
 board id `8EJXMBD0A108SP`, chip_sn `011468343659384150` in all encodings, build strings,
 HMAC/MD5/SHA derivations), a 40.7M mutation dictionary, 111M numeric PINs (len 1–8) and 1.09B
 exhaustive `[A-Za-z0-9?!]` len 1–5 — **no match** against the SHA-1 MAC (iter 1, salt
-`550698b325ee8800`). A larger exhaustive search was still running at doc time. **Scoped negative
+`550698b325ee8800`). The exhaustive search completed 2026-12-19 with no match: the GPU cleared [a-z] len 1–7
+(8.03 G), CS64 len 6 (68.7 G) and [a-z0-9] len 7 (78.4 G) — ~155 G candidates total, all
+jobs ended rc=2 (no match; host log `/tmp/zv900/gpu/gpu_jobs.log`). **Scoped negative
 (finite search — not a proof of absence):** everything listed above was searched offline on
 2026-12-19 against the SHA-1 MAC of the `/factory_data/device.p12` pulled from this unit (N3
 ZV300/e3t, fw `01.00.0900`); no match within those finite candidate spaces. Absence beyond the
