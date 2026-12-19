@@ -39,6 +39,37 @@ For Goggles 2, see the [ZV900 observations](zv900-goggles2-recon.md).
 | [`root-and-security/n3-config-survey-2026-12-19.md`](n3-config-survey-2026-12-19.md) | Read-only config/feature survey: picture/liveview modes = plain JSON in `/data/ms_setting.json` (`lv_is_enable_mctf`, decode ability, encode types); `us*.db` = plain SQLite KV incl. **`geo_country_code` — believed RF-regulation selector (inference, not flipped)**; `zv300.cfg.sig` = `IM*H` v2 (header 0xE0 + 0x180 sig + plaintext XML @ 0x260) with upgrade peers 0x1c01/0xe03; SDRS pm binary format; unit verified clean stock (no persistence planted) | ✅ live (read-only, 2026-12-19) |
 | [`root-and-security/n3-operational-hazards.md`](n3-operational-hazards.md) | Operational hazard register & brick-risk evaluation (gates write experiments per AGENTS.md §1): RPMB/anti-rollback/license/efuse/boot-write hazards with evidence and recovery paths, observed transport incidents + RCE re-entry recovery, standing rules, recovery capability summary | ⚠️ working document (tracks R5–R9 pending) |
 
+## Exploration sweep — 24 tracks (2026-12-19)
+
+Offline/static and read-only live mapping pass over the remaining open surfaces. Reports are scoped and labelled per [reading the evidence](../README.md#reading-the-evidence); no device mutations were made.
+
+| Document | Summary | Status |
+|---|---|---|
+| [`root-and-security/n3-explore-duss-shell-subcommands.md`](n3-explore-duss-shell-subcommands.md) | T01: all nine `00/89` shell subcommands (`dump`, `ping`, `log`, `stat`, `capture`, `asym_ping`, `trans_heartbeat`, `async_ping`, `route_control`); read-only vs state-changing/hazardous; static bugs (`log --v1` stack free, `capture --add` overflow) | ⚠️ static + preserved live |
+| [`root-and-security/n3-explore-duss-peers.md`](n3-explore-duss-peers.md) | T02: all local DUSS peers/owners, handler tables for 11 peer binaries, `00/89` reachability, `0x1d02→0x0000→0x1c01` pivot hypothesis | ⚠️ static + live inventory |
+| [`root-and-security/n3-explore-duss-cert-handlers.md`](n3-explore-duss-cert-handlers.md) | T03: cert dispatcher `0x2a070` selector map/layouts, cert store/IDs, read-only enumeration recipes, RSA-sign risk, read-only cmd map, `dji_amt` `0x1c02` cmd `0x36` | ⚠️ static + replay |
+| [`root-and-security/n3-explore-duss-state-audit.md`](n3-explore-duss-state-audit.md) | T04/R8/R9: sweep left no state-changing path hit; `[SEC comm]` log stoppage root cause is `cid=0xfa` `duss_event_log_control` clearing the DUSS log flag | ✅ live/static |
+| [`root-and-security/n3-explore-recovery-gaps.md`](n3-explore-recovery-gaps.md) | T05/R5: no verified AP brick recovery; `safe_restore` G5/G9/G6 gate defects and 13/16 test failures; `n3_rescue` broken hooks; recovery runbook | ⚠️/❌ live checks |
+| [`root-and-security/n3-explore-ta-remaining.md`](n3-explore-ta-remaining.md) | T06: TA2 cmd 1/4/5/6 contracts, TA1 unresolved layouts/sizes, cmd 48/DUSS-selector-20 analysis, probe patch needs | ⚠️ static |
+| [`root-and-security/n3-explore-optee-supplicant.md`](n3-explore-optee-supplicant.md) | T07: tee-supplicant RPC services, device/SELinux labels, kernel TEE ioctls, CVE applicability (incl. CVE-2025-21871/H9), clean-start plan | ⚠️ static + live inventory |
+| [`root-and-security/n3-explore-ota-1000.md`](n3-explore-ota-1000.md) | T08: slot_1/fw-1000 verification, 0900 vs 1000 security deltas, rndis IP trap, NO-GO G0–G7 rehearsal/rollback runbook | ✅/⚠️ offline only |
+| [`root-and-security/n3-explore-permaroot-writepaths.md`](n3-explore-permaroot-writepaths.md) | T09: permaroot/writable-path plan and risk analysis, init_rc hook separation, `mod_sounds`/upgrade_test/vendor paths, P0–P8 gates | ⚠️ static + live baseline |
+| [`root-and-security/n3-explore-selfhelper-bootrestore.md`](n3-explore-selfhelper-bootrestore.md) | T10: `odji_patch_bl` target correction (00/8a report send), two-hop `00/89` pivot plan, boot0/1 restore gaps, recovery-L2 `/res/keys` identified | ⚠️ static |
+| [`root-and-security/n3-explore-fw1300-ufie.md`](n3-explore-fw1300-ufie.md) | T11: fw1300 readable vs sealed inventory, offline key verifier, GPU p12 search negative, ZV900 anti-rollback static correction | ⚠️ static/offline |
+| [`root-and-security/n3-explore-o4-airunit.md`](n3-explore-o4-airunit.md) | T12: O4 Air Unit/Pro offline inventory, module/host IDs and routing, tooling audit, `l1c_bllk.bin`/bw_code 7 correction, first-bench plan | ⚠️ static plan |
+| [`root-and-security/n3-explore-g3-g2-port.md`](n3-explore-g3-g2-port.md) | T13: G3/ZV902 firmware-matrix gap and static N3 porting map; G2 build correction (19109/10.00.81.84), `dev_info_enable_uart` gating | ⚠️ static |
+| [`root-and-security/n3-explore-sdr-bench.md`](n3-explore-sdr-bench.md) | T14: 13 SDR/radio bench tracks consolidated with status corrections and receive-only prioritized queue | ⚠️ plan/host tests |
+| [`root-and-security/n3-explore-display-dvr.md`](n3-explore-display-dvr.md) | T15: DVR design-only gap, shm-canvas live G3, display-hook/DISABLED paths, UI mods, G2 media/gallery/cadence | ✅/⚠️ |
+| [`root-and-security/n3-explore-dsp-loader.md`](n3-explore-dsp-loader.md) | T16: DSP `.cells` count, stock loader record at `0x73340000`, address-map reconciliation, quiet-ring overwrite warning, IPC/ABI gaps | ⚠️ static |
+| [`root-and-security/n3-explore-tx-emissions.md`](n3-explore-tx-emissions.md) | T17: TXDFE bring-up/2.4 GHz/emissions-audit plan, L1C TXDMA/descriptor/band-table analysis, P0–P4 gates (planning only; receive-only policy) | ⚠️ static/plan |
+| [`root-and-security/n3-explore-a1006.md`](n3-explore-a1006.md) | T18: A1006/A100x I2C driver/chip-object map (addr `0x50`, cert `0x0200`, ID `0x0310`), SSD-bind role, product gating and N3 absence survey | ⚠️ static + live |
+| [`root-and-security/n3-explore-tee-clients.md`](n3-explore-tee-clients.md) | T19: new trustlets TA3 (`ad09a153-…` ADS-B/AES-CCM in `libadsb_util.so`) and TA4 (`b1183fe7-…` passcode in `libsec_util.so`); Keymaster/Gatekeeper/DRM gap map | ⚠️ static |
+| [`root-and-security/n3-explore-local-ipc.md`](n3-explore-local-ipc.md) | T20: Unix sockets, SysV shm `0xDA000000`/`0xDA000101`, `/dev/wlm_shm*` `0xbeef` protocol, `/tmp/ewplatform-cmd-*`, binder, dbus status, SELinux asymmetry | ✅ live/static |
+| [`root-and-security/n3-explore-config-parsers.md`](n3-explore-config-parsers.md) | T21: config/parser attack surface: `dji_network` unbounded `memcpy`, `libduml_frwk` config stack overflow, `dji_config_store` tar traversal, `dji_amt` `/tmp` symlink/TOCTOU, upgrade shell paths | ⚠️ static |
+| [`root-and-security/n3-explore-kernel-surface.md`](n3-explore-kernel-surface.md) | T22: kernel config from `kheaders.ko`, `/dev` label collapse to `device:s0` with broad `su` rw/ioctl, UAPI ioctl inventory, CVE candidates | ✅ live/static |
+| [`root-and-security/n3-explore-hardware-faults.md`](n3-explore-hardware-faults.md) | T23: AP UART/tty mapping, CoreSight/debug status, eMMC/boot partitions/RPMB, TZASC 70 MiB carve-outs, workbench-only list | ✅ live/static |
+| [`root-and-security/n3-explore-bench-book.md`](n3-explore-bench-book.md) | T24: evidence-label/process audit, 16 stale/superseded items, missing raw logs, hygiene and flow-index drift, 35-row claim→evidence matrix, manifest/validator proposal | ⚠️ audit |
+
 ## Research plans
 
 | Document | Summary | Status |

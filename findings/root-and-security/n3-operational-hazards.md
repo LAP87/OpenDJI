@@ -63,13 +63,18 @@ Evidence labels: ✅ live-observed · ⚠️ static RE or session memory (proven
   footholds are the USB RCE `19/31` and the permaroot vectors
   (`~/goggles-backup/n3-oracles-20261219/trackD-permaroot.md`).
 
-## 4. Open items
+## 4. Track reports (delivered 2026-12-19)
 
-Track reports pending 2026-12-19, to be merged into this document as they land:
-- **R5** recovery capability matrix + gap list (`/tmp/zv900/trackR5-recovery.md`)
-- **R6** cert dispatcher full selector table + RSA-sign layout + probe recipes
-  (`/tmp/zv900/trackR6-certdispatcher.md`)
-- **R7** read-only handler data layouts + dump recipes (`/tmp/zv900/trackR7-readonly.md`)
-- **R8** state-changing risk map + retroactive sweep assessment
-  (`/tmp/zv900/trackR8-statechange.md`)
-- **R9** `[SEC comm]` logging stoppage investigation (`/tmp/zv900/trackR9-logging.md`)
+- **R5** recovery capability matrix + gap list → [n3-explore-recovery-gaps.md](n3-explore-recovery-gaps.md)
+- **R6** cert dispatcher full selector table + RSA-sign layout + probe recipes →
+  [n3-explore-duss-cert-handlers.md](n3-explore-duss-cert-handlers.md) §2–§5
+- **R7** read-only handler data layouts + dump recipes →
+  [n3-explore-duss-cert-handlers.md](n3-explore-duss-cert-handlers.md) §4–§5 and
+  [n3-explore-duss-shell-subcommands.md](n3-explore-duss-shell-subcommands.md)
+- **R8** state-changing risk map + retroactive sweep assessment →
+  [n3-explore-duss-state-audit.md](n3-explore-duss-state-audit.md) §3
+- **R9** `[SEC comm]` logging stoppage investigation →
+  [n3-explore-duss-state-audit.md](n3-explore-duss-state-audit.md) §4 (root cause: `cid=0xfa` log-control clear)
+
+Remaining live/write items stay behind the hazard gates above; these reports are static/read-only
+analysis unless explicitly marked LIVE.
