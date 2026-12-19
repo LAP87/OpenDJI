@@ -1,5 +1,10 @@
 # N3 Live TA Oracles — 2026-12-19 (cmd 24 certificate extraction, cmd 48 secret oracle, state reads)
 
+> **Update 2026-12-19 (later the same day):** full oracle exhaustion campaign — see
+> [n3-oracle-exhaustion-2026-12-19.md](n3-oracle-exhaustion-2026-12-19.md): 152 derivative-oracle
+> pairs analyzed (no derivation hit), cmd 24 window exhaustion, cmd 25 signing campaign with the
+> priming discovery, cmd 26, and state-gating evidence (keyrepo ver 0, cert list NULL).
+
 Live results from raw `/dev/tee0` invokes (`tools/root/tee_probe.c`) against the AMT trustlet
 `e91c9402-64a0-470f-88e7-bf5d3c606b6a` on N3 (ZV300/e3t) fw `01.00.0900`, adb root shell
 `u:r:su:s0`, 2026-12-19. Command layouts were solved statically from `libamt_util.so` /
