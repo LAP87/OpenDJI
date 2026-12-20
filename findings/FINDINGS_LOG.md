@@ -4,6 +4,10 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-20
+
+- [20 December 2026](log/2026-12-20.md) — SELinux-permissive SD-card OS booted and evaluated; AP proc/debugfs/files/capabilities exposed but no reduction of remaining AP boot-chain, TBIE key/keyrepo, Sparrow2 SWD/JTAG or CEVA-X blockers.
+
 ## 2026-12-19
 
 - [19 December 2026](log/2026-12-19.md) — final late keysearch2 scan completed (6,152,634 files; 1,249 raw IM*H hits / 942 valid rows / 697 unique containers; 0 keyrepo pack, 0 JSON IM*H, no new key).

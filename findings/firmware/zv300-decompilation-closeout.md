@@ -30,7 +30,10 @@ reported separately as corrected record-container listings/CFG/masks (Ghidra has
 **Post-closeout deep dives (2026-12-17):** see
 [`zv300-post-closeout-deep-dives.md`](zv300-post-closeout-deep-dives.md) for residual
 function recovery, the Sparrow2 checksum analysis, live OP-TEE TA/keyrepo/key-search
-testing, and the corrected CEVA-X record-container analysis.
+testing, and the corrected CEVA-X record-container analysis. A 2026-12-20 LIVE
+evaluation of the SELinux-permissive SD-card OS is in
+[`n3-sd-os-selinux-permissive.md`](n3-sd-os-selinux-permissive.md): it exposes more
+AP-side proc/debugfs/files but does not reduce the external blockers below.
 
 Workplan phase status: **P0 ✅ · P1 ✅ · P2 ✅ · P3 ✅ (encrypted AP boot chain blocked) ·
 P4 ✅ (encrypted DSP/TAs blocked) · P5 ✅ (BootROM/mask-ROM blocked) · P6 ✅ ·

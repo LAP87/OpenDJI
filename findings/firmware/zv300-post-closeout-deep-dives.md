@@ -266,3 +266,8 @@ Evidence: `out/p6_deep2_report.md`, `out/p6_retry2/p6_retry2_summary.tsv`,
 5. **CEVA-X:** 333,554 `.cells` remain after conservative extensions and metadata
    classification (344,561 instruction-unrecognized cells); TRACE32/licence blocked.
 6. **Frida/dynamic:** out of scope; no N3 Frida artifacts.
+
+A 2026-12-20 LIVE evaluation of the permissive SD-card OS (`androidboot.selinux=permissive`,
+`enforce=0`) found that SELinux permissive mode exposes more AP-side proc/debugfs/files
+and lifts capability restrictions, but does not reduce blockers 1–4 or 6; see
+[SD-card OS SELinux permissive evaluation](n3-sd-os-selinux-permissive.md).
