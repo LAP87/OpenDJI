@@ -234,6 +234,45 @@ force-re-arm path permanent and the state machine may never return to idle
 LK/bring-up, not runtime; test analog-only with the stock agent stopped; one word
 per test; a full bring-up (~45 s) restores stock.
 
+### Live patch test (POC 1.4, 2026-12-15)
+
+> **Superseded addresses:** on the live unit (`e3t_zv902`, fw `01.00.1600` /
+> build `38460`, `za530_pro`) the counter block is **not** at the static-RE
+> addresses above. It was located at `0x7302af16`..`0x7302af26` (the `cmp #10`
+> site at `0x7302af1e`, the `cmp #50` site at `0x7302af24`), consistent with the
+> resolution note above (live L1C2 layout differs from the static image).
+
+The current bring-up script restricts `ODJI_L1C2_PATCH` to the exact pair
+below, in the recorded order, with explicit `za530_pro`. It rejects size
+overrides and checks the G3 build fingerprint and both image identities.
+It checks both original instructions before the first trial write and verifies
+each aligned word afterwards. Failure stops the trial without rollback.
+Power cycle after a partial change. These safeguards are host-tested only.
+
+The run used a P1+P3-style variant — **both** immediates
+set to `0xff` (`0x7302af1e:0xff,0x7302af24:0xff`), verified by `r32` readback
+(`0x28ff` pattern at both sites).
+
+Observed with `gate-scan` (300 samples, ~53–80 ms spacing) and the live daemon,
+stock agent stopped, analog-only:
+
+| Item | Stock (base) | L1C2 P1+P3-style (patched) |
+|---|---|---|
+| Receive-cycle period | ~343 ms | ~514 ms |
+| Strong-phase duty | ~18.7 % | ~24 % |
+| Chain lockstep (4 chains in phase) | 43/300 | 290/300 |
+| Fields completed/s (live VTX) | ~1.7 | ~4 |
+| Operator visual verdict | — | **unchanged** |
+
+**Verdict.** Synchronization and field rate improved on this G3, but the
+operator saw no improvement. This trial does not isolate a single limiting
+factor. Field assembly and V-sync placement are candidates for follow-up
+([no-skip intake](analog-intake-chroma-snr.md) §17.1). The original
+"<100 ms cycle" target was **not** met (both immediates to `0xff` make the
+periodic re-arm rarer and the observed cycle lengthens instead); the L1C2 rewrite
+stays open as a cycle-shortening lever but is deprioritised for video quality.
+The patch is volatile: a full bring-up or power cycle restores stock.
+
 ---
 
 ## What OpenDJI does about it

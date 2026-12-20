@@ -349,9 +349,49 @@ def wait_usb_pid(transport: str, pid: str, timeout: float = 12.0) -> str | None:
     return None
 
 
+# Only the paired G3 trial recorded in analog-receive-cycle.md §5 is eligible.
+# Never pass environment text through to the console.
+L1C2_TRIAL = ((0x7302AF1E, 10), (0x7302AF24, 50))
+L1C2_REQUEST = ",".join(f"{address:#x}:0xff" for address, _ in L1C2_TRIAL)
+G3_BUILD = "e3t/e3t_zv902/e3t_zv902:9/PD1A.180720.031/38460:userdebug/test-keys"
+
+
+def check_l1c2_request(request: str, variant: str | None, force: bool) -> None:
+    if request and (request != L1C2_REQUEST or variant != "za530_pro" or force):
+        raise ValueError("L1C2 requires the exact paired G3 trial, explicit za530_pro and strict preflight")
+
+
+def check_l1c2_target(product, fingerprint, ap, l1c) -> None:
+    # Image identifiers from sparrow2-g3-1600-variants-and-selinux.md §1.
+    if (product != "e3t_zv902" or fingerprint != G3_BUILD
+            or ap != (317344, "a55db1ccf6da3f57ec245cc937342bc3")
+            or l1c != (644736, "085e410a3ebd1b493c2de12c7b1fc996")):
+        raise ValueError("Unverified L1C2 target or image set")
+
+
+def run_l1c2_trial(console: s2.LkConsole, lk_cmd) -> None:
+    # Check both stock instructions before either write. Compare the entire
+    # aligned word after each change, including the untouched neighbor.
+    expected = {}
+    for address, stock in L1C2_TRIAL:
+        offset = address % 4
+        word = console.dump_chunk(address - offset, 4)
+        if not word or len(word) != 4 or word[offset:offset+2] != bytes((stock, 0x28)):
+            raise RuntimeError(f"L1C2 stock check failed at {address:#x}")
+        expected[address] = word[:offset] + b"\xff" + word[offset+1:]
+
+    for address, _ in L1C2_TRIAL:
+        lk_cmd(f"mb {address:#x} 0xff", wait=0.05)
+        if console.dump_chunk(address - address % 4, 4) != expected[address]:
+            raise RuntimeError(f"L1C2 readback failed at {address:#x}. Stop and power cycle.")
+        print(f"[+] L1C2 verified at {address:#x}", flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    trial = os.environ.get("ODJI_L1C2_PATCH", "")
     try:
+        check_l1c2_request(trial, args.variant, args.allow_size_mismatch)
         stages = build_stages(args.variant)
         stage_paths = build_stage_paths(args.stage_dir)
     except ValueError as e:
@@ -397,6 +437,14 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[*] Modem preflight: {preflight_msg}", flush=True)
     if not ok:
         return 1
+
+    if trial:
+        try:
+            fingerprint = s2.run_adb(transport, "getprop ro.build.fingerprint", timeout=5.0)
+            check_l1c2_target(product, fingerprint.strip(), (ap_size, ap_md5), (l1c_size, l1c_md5))
+        except (ValueError, RuntimeError, subprocess.SubprocessError) as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 1
 
     if args.dry_run:
         print(f"[*] Dry-run device stage dir: {stage_paths['dir']}")
@@ -496,6 +544,9 @@ def main(argv: list[str] | None = None) -> int:
             print("[+] L1C Band 4 expanded to full 5470.5..5969.5 MHz (NF 0x08ec..0x0adf)", flush=True)
         else:
             print(f"[!] L1C 0x{l1c_check:x} mismatch (skipping band expansion): {pre_l1c}", flush=True)
+
+        if trial:
+            run_l1c2_trial(console, lk_cmd)
 
         # Redirect data-partition tbb entries (r5 in {2,3,4,5,6,8,9}) to 0x06 (stock AP boot path
         # at 0x6110bcd4: fastboot_okay + "ghs" + lk_init_level USB teardown + arch_chain_load(0x400))!

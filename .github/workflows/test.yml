@@ -18,6 +18,7 @@ jobs:
       - name: sdr host tests
         run: |
           cd sdr
+          python3 -B -m unittest test_s2_ap_bringup test_s2_ap_bringup_wm1695 test_l1c2_trial
           gcc -O2 -Wall analog_routes.c test_analog_routes.c -o /tmp/t_ar && /tmp/t_ar
           gcc -O2 -Wall rx_diversity.c test_rx_diversity.c -o /tmp/t_div && /tmp/t_div
           gcc -O2 -Wall usb_bulk.c test_usb_bulk.c -o /tmp/t_ub && /tmp/t_ub
