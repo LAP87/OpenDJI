@@ -107,13 +107,25 @@ static void logline(const char *fmt, ...)
 static const char *conf_path(void)
 {
     const char *p = getenv("ODJI_REDIRECT_CONF");
-    return (p && *p) ? p : "/vendor/odji/resources/redirect.conf";
+    static char buf[MAX_PATH];
+    if (p && *p) return p;
+    /* N3 keeps /vendor/odji/resources; G3 stages under the state dir. */
+    const char *sd = odji_state_dir();
+    if (!strcmp(sd, ODJI_LEGACY_STATE_DIR))
+        return "/vendor/odji/resources/redirect.conf";
+    if (odji_state_path(buf, sizeof buf, "resources/redirect.conf") != 0)
+        return "/vendor/odji/resources/redirect.conf";
+    return buf;
 }
 
 static const char *log_path(void)
 {
     const char *p = getenv("ODJI_REDIRECT_LOG");
-    return (p && *p) ? p : "/data/local/tmp/odji/resource-redirect.log";
+    static char buf[MAX_PATH];
+    if (p && *p) return p;
+    if (odji_state_path(buf, sizeof buf, "resource-redirect.log") != 0)
+        return "/data/local/tmp/odji/resource-redirect.log";
+    return buf;
 }
 
 /* Returns the replacement path, or NULL to keep the stock path. */
@@ -217,6 +229,15 @@ RR_EXPORT int open64(const char *path, int flags, ...)
     return real_open(path, flags, mode);
 }
 #endif
+
+RR_EXPORT int __open_2(const char *path, int flags)
+{
+    const char *r;
+    if (!real_open) real_open = dlsym(RTLD_NEXT, "open");
+    r = is_read_only(flags) ? map_path(path) : NULL;
+    if (r) return real_open(r, flags, 0);
+    return real_open(path, flags, 0);
+}
 
 RR_EXPORT FILE *fopen(const char *path, const char *mode)
 {

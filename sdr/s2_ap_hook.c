@@ -2,7 +2,9 @@
  * s2_ap_hook.c — Volatile Sparrow2 AP Cortex-M7 SDR hook for DJI Goggles N3 (fw 01.00.0900).
  *
  * Installed strictly in volatile AP ITCM at 0x00051000 (MPU R0 RX) by patching 1 word
- * in AP's do_system_init table (0x00000890: omc_init 0x00028781 -> 0x00051001).
+ * in AP's do_system_init table (N3 0x00000890: omc_init 0x00028781 -> 0x00051001;
+ * G3 1400/1600 za530_pro 0x00000898: bsp_version_init 0x0000a625 -> 0x00051001;
+ * G3 wm1695/new 1600 variants patch their actual omc_init row; see STOCK_OMC_INIT).
  * Writable .bss lives at 0x61180000 (former LK SRAM, already RW in stock AP MPU R4).
  *
  * Programs unused MPU region R12 to map 0x73000000..0x733fffff (4 MiB SHARERAM/HARQRAM)
@@ -37,7 +39,47 @@ typedef void    *(*dev_open_id_fn)(uint32_t dev_id, uint16_t flags);
 typedef int      (*dev_read_fn)(void *dev, uint32_t off, void *buf, uint32_t len);
 typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint32_t len);
 
-#if defined(TARGET_G3_WM1695)
+#if defined(TARGET_G3_WM1695) || defined(TARGET_G3_1600_UNIVERSAL) || \
+    defined(TARGET_G3_1600_WA030) || defined(TARGET_G3_1600_WA530)
+#define ODJI_TARGET_G3_1600 1
+#else
+#define ODJI_TARGET_G3_1600 0
+#endif
+
+#if defined(TARGET_G3_1600_UNIVERSAL)
+/* ---- G3 1600 universal (e3t_zv902, fw 01.00.1600) AP Thumb-2 symbols, STATIC ---- */
+#define STOCK_OMC_INIT   ((omc_init_fn)0x0002a4d5u)
+#define AP_LOG           ((ap_log_fn)0x00006811u)
+#define KAL_TASK_CREATE  ((kal_task_create_fn)0x000247f1u)
+#define VTASK_DELAY      ((vtask_delay_fn)0x0003b9edu)
+#define XTASK_GET_TICK   ((xtask_tick_fn)0x0003f871u)
+#define DEV_FIND_NAME    ((dev_find_name_fn)0x00011255u)
+#define DEV_OPEN_ID      ((dev_open_id_fn)0x000112b1u)
+#define DEV_READ         ((dev_read_fn)0x000112ddu)
+#define DEV_WRITE        ((dev_write_fn)0x00011369u)
+#elif defined(TARGET_G3_1600_WA030)
+/* ---- G3 1600 wa030 (e3t_zv902, fw 01.00.1600) AP Thumb-2 symbols, STATIC ---- */
+#define STOCK_OMC_INIT   ((omc_init_fn)0x000260f5u)
+#define AP_LOG           ((ap_log_fn)0x000064f9u)
+#define KAL_TASK_CREATE  ((kal_task_create_fn)0x000211f5u)
+#define VTASK_DELAY      ((vtask_delay_fn)0x000356edu)
+#define XTASK_GET_TICK   ((xtask_tick_fn)0x00039469u)
+#define DEV_FIND_NAME    ((dev_find_name_fn)0x0000f5bdu)
+#define DEV_OPEN_ID      ((dev_open_id_fn)0x0000f619u)
+#define DEV_READ         ((dev_read_fn)0x0000f645u)
+#define DEV_WRITE        ((dev_write_fn)0x0000f6d1u)
+#elif defined(TARGET_G3_1600_WA530)
+/* ---- G3 1600 wa530 (e3t_zv902, fw 01.00.1600) AP Thumb-2 symbols, STATIC ---- */
+#define STOCK_OMC_INIT   ((omc_init_fn)0x0002a431u)
+#define AP_LOG           ((ap_log_fn)0x00006811u)
+#define KAL_TASK_CREATE  ((kal_task_create_fn)0x00024791u)
+#define VTASK_DELAY      ((vtask_delay_fn)0x0003b701u)
+#define XTASK_GET_TICK   ((xtask_tick_fn)0x0003f585u)
+#define DEV_FIND_NAME    ((dev_find_name_fn)0x00011255u)
+#define DEV_OPEN_ID      ((dev_open_id_fn)0x000112b1u)
+#define DEV_READ         ((dev_read_fn)0x000112ddu)
+#define DEV_WRITE        ((dev_write_fn)0x00011369u)
+#elif defined(TARGET_G3_WM1695)
 /* ---- Verified G3 wm1695 (e3t_zv902, fw 01.00.1600) AP Thumb-2 symbols (bit0 = 1) ---- */
 #define STOCK_OMC_INIT   ((omc_init_fn)0x00027a21u)
 #define AP_LOG           ((ap_log_fn)0x000058d5u)
@@ -49,7 +91,12 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define DEV_READ         ((dev_read_fn)0x0000f9a1u)
 #define DEV_WRITE        ((dev_write_fn)0x0000fa2du)
 #elif defined(TARGET_G3_1400)
-/* ---- Verified G3 (e3t_zv902, fw 01.00.1400) AP Thumb-2 symbols (bit0 = 1) ---- */
+/* ---- Verified G3 (e3t_zv902, fw 01.00.1400 / 01.00.1600 za530_pro) AP symbols ----
+ * Naming note: STOCK_OMC_INIT is the historical macro name for the stock function
+ * called by the hook.  On this target the live-proven do_system_init row is
+ * `bsp_version_init` (check 0x894 / slot 0x898, stock 0x0000a625), which is
+ * intentionally kept unchanged for live compatibility.  The true `omc_init`
+ * row is name 0x89c / func slot 0x8a0 = 0x00022d91 and is NOT patched. */
 #define STOCK_OMC_INIT   ((omc_init_fn)0x0000a625u)
 #define AP_LOG           ((ap_log_fn)0x00006409u)
 #define KAL_TASK_CREATE  ((kal_task_create_fn)0x0001e3d1u)
@@ -83,6 +130,13 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 /* Live L1C dump base pointer (AP view of L1C DTCM 0x20001ec8), RXDFE_DUMP_CTRL & I/Q DMA buffer */
 #define L1C_DUMP_BASE_PTR  0x71201ec8u
 #define L1C_RXDFE_DUMP_CTL 0x71202eacu
+#elif defined(TARGET_G3_1600_UNIVERSAL) || defined(TARGET_G3_1600_WA030) || defined(TARGET_G3_1600_WA530)
+/* Static L1C2 map for the new 1600 variants: the dump-base accessor loads the
+ * DTCM pointer at local 0x2000183c (AP 0x7120183c) and the RXDFE dump-control
+ * accessor loads local 0x20001edc (AP 0x71201edc); same addresses in all three
+ * variants, derived from their decrypted l1c_L1C2 plaintexts. */
+#define L1C_DUMP_BASE_PTR  0x7120183cu
+#define L1C_RXDFE_DUMP_CTL 0x71201edcu
 #elif defined(TARGET_G3_1400)
 /* Live L1C dump base pointer (AP view of L1C DTCM 0x20002780), RXDFE_DUMP_CTRL & I/Q DMA buffer */
 #define L1C_DUMP_BASE_PTR  0x71202780u
@@ -137,7 +191,7 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
  * the ring inside the cacheable window anyway.  Without ODJI_M7_DCACHE the old
  * hard override stands: stock's dump destination, and m7c_on() refuses the cache
  * switch at run time. */
-#if defined(TARGET_G3_1400) || (defined(TARGET_G3_WM1695) && !ODJI_M7_DCACHE)
+#if defined(TARGET_G3_1400) || (ODJI_TARGET_G3_1600 && !ODJI_M7_DCACHE)
 #undef  ODJI_RING_QUIET
 #define ODJI_RING_QUIET 0
 #endif
@@ -219,13 +273,13 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 
 #if defined(TARGET_G3_1400)
 #define ODJI_M7C_TARGET M7C_TARGET_G3_1400
-#elif defined(TARGET_G3_WM1695)
+#elif ODJI_TARGET_G3_1600
 #define ODJI_M7C_TARGET M7C_TARGET_G3_1600
 #else
 #define ODJI_M7C_TARGET M7C_TARGET_N3_0900
 #endif
 
-#if !ODJI_RING_QUIET && !defined(TARGET_G3_1400) && !defined(TARGET_G3_WM1695)
+#if !ODJI_RING_QUIET && !defined(TARGET_G3_1400) && !ODJI_TARGET_G3_1600
 #error "ODJI_M7_DCACHE needs ODJI_RING_QUIET: the old ring overlaps stock's HARQRAM0"
 #endif
 #if ODJI_RING_QUIET && ((IQ_DUMP_DST != M7C_QUIET_BASE) || (IQ_WINDOW_BYTES != M7C_QUIET_LEN))
@@ -280,7 +334,22 @@ static const struct m7_cache_hw g_m7c_hw = {
 #define ODJI_USB_POOL_NODE 16384u
 #endif
 
-#if defined(TARGET_G3_WM1695)
+/* The new 1600 variants (universal/wa030/wa530) changed the L1C struct layout
+ * and build; their scan-slot and current-NF DTCM addresses could not be derived
+ * statically with confidence.  Fail closed: do not write guessed scan/NF state.
+ * PING, USB enumeration, dump-engine capture/streaming (with bw=0) and the
+ * Band-4 L1C patch installed by the host bringup remain usable; commands that
+ * depend on the scan/NF layout return ODJI_ERR_UNSUPPORTED_LAYOUT until live
+ * DTCM validation fills those addresses in. */
+#if defined(TARGET_G3_1600_UNIVERSAL) || defined(TARGET_G3_1600_WA030) || defined(TARGET_G3_1600_WA530)
+#define ODJI_SCAN_LAYOUT_UNSUPPORTED 1
+#else
+#define ODJI_SCAN_LAYOUT_UNSUPPORTED 0
+#endif
+
+#if ODJI_SCAN_LAYOUT_UNSUPPORTED
+/* No verified scan-state addresses yet. */
+#elif defined(TARGET_G3_WM1695)
 #define L1C_SCAN_BW          0x71254c54u  /* bits[23:16]=bw (stock 0x00040402) */
 #define L1C_SCAN_SLOT0       0x71254c5cu  /* nf0 << 16 | ... (stock 0x03fc0200) */
 #define L1C_SCAN_SLOT1       0x71254c60u  /* flag << 16 | nf1 (stock 0x00010a00) */
@@ -371,6 +440,10 @@ static int is_valid_n3_5g_nf(uint32_t nf)
 
 static uint32_t set_bw_code(uint32_t bw)
 {
+#if ODJI_SCAN_LAYOUT_UNSUPPORTED
+    (void)bw;
+    return 0u;
+#else
 #ifdef TARGET_G3_1400
     uint32_t w_ab0 = (REG32(G3_SCAN_SLOT0_A) & 0x0000ffffu) | (bw << 16);
     uint32_t w_ac4 = (REG32(G3_SCAN_SLOT0_B) & 0x0000ffffu) | (bw << 16);
@@ -385,11 +458,14 @@ static uint32_t set_bw_code(uint32_t bw)
 #endif
     __asm__ volatile("dsb sy\n\t" ::: "memory");
     return REG32(L1C_SCAN_BW);
+#endif
 }
 
-static uint32_t read_cur_nf(void)
+static uint32_t __attribute__((unused)) read_cur_nf(void)
 {
-#if defined(TARGET_G3_1400) || defined(TARGET_G3_WM1695)
+#if ODJI_SCAN_LAYOUT_UNSUPPORTED
+    return 0u;
+#elif defined(TARGET_G3_1400) || defined(TARGET_G3_WM1695)
     return REG32(L1C_RF_CUR_NF) & 0xffffu;
 #else
     return (REG32(L1C_RF_CUR_NF) >> 16) & 0xffffu;
@@ -426,7 +502,7 @@ static void gain_dc_restore_orig(void)
     g_gain_patched = 0u;
 }
 
-static uint32_t search_hold_apply(uint32_t mode, uint32_t flags, uint32_t out[4])
+static uint32_t __attribute__((unused)) search_hold_apply(uint32_t mode, uint32_t flags, uint32_t out[4])
 {
     uint32_t bw = REG32(ODJI_G3_HOLD_BRANCH_ADDR);
     uint32_t cw = REG32(ODJI_G3_ANT_CLAMP_ADDR);
@@ -473,7 +549,7 @@ static uint32_t search_hold_apply(uint32_t mode, uint32_t flags, uint32_t out[4]
     return 0u;
 }
 
-static uint32_t gain_dc_apply(uint32_t gain_db, uint32_t slow_dc, uint32_t out[4])
+static uint32_t __attribute__((unused)) gain_dc_apply(uint32_t gain_db, uint32_t slow_dc, uint32_t out[4])
 {
     if (!odji_gain_db_valid(gain_db) || slow_dc > 1u) {
         out[0] = out[1] = out[2] = out[3] = 0u;
@@ -545,7 +621,7 @@ static uint32_t gain_dc_apply(uint32_t gain_db, uint32_t slow_dc, uint32_t out[4
     return 0u;
 }
 
-static void restore_digital_stock(void)
+static void __attribute__((unused)) restore_digital_stock(void)
 {
     if (g_gain_patched && g_gain_saved) {
         gain_dc_restore_orig();
@@ -553,7 +629,9 @@ static void restore_digital_stock(void)
     if (g_search_held) {
         hold_write_stock();
     }
-#if defined(TARGET_G3_WM1695)
+#if ODJI_SCAN_LAYOUT_UNSUPPORTED
+    /* Fail closed: scan-state addresses are not verified for this variant. */
+#elif defined(TARGET_G3_WM1695)
     set_bw_code(4u);
     REG32(L1C_SCAN_SLOT0) = 0x03fc0200u;
     REG32(L1C_SCAN_SLOT1) = 0x00010a00u;
@@ -573,6 +651,11 @@ static void restore_digital_stock(void)
 
 static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
 {
+#if ODJI_SCAN_LAYOUT_UNSUPPORTED
+    (void)nf;
+    if (out_ms) *out_ms = 0u;
+    return 0u;
+#else
     int rehold = 0;
     if (g_search_held && read_cur_nf() != nf) {
         REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_STOCK;
@@ -611,6 +694,7 @@ static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
     }
     if (out_ms) *out_ms = ms;
     return cur;
+#endif
 }
 
 /* Fast 32-bit integer sqrt (no libgcc 64-bit helpers needed in -nostdlib Cortex-M7) */
@@ -1690,6 +1774,11 @@ static void odji_sdr_task(void *arg)
             break;
         }
         case CMD_TUNE_5G: {
+#if ODJI_SCAN_LAYOUT_UNSUPPORTED
+            uint32_t err = ODJI_ERR_UNSUPPORTED_LAYOUT;
+            send_rsp(opened, CMD_TUNE_5G, err, &err, 4u);
+            break;
+#endif
             uint32_t nf = req->a0 & 0xffffu;
             if (!is_valid_n3_5g_nf(nf)) {
                 uint32_t err = 0xe0000002u;
@@ -1703,6 +1792,11 @@ static void odji_sdr_task(void *arg)
             break;
         }
         case CMD_SET_BW: {
+#if ODJI_SCAN_LAYOUT_UNSUPPORTED
+            uint32_t err = ODJI_ERR_UNSUPPORTED_LAYOUT;
+            send_rsp(opened, CMD_SET_BW, err, &err, 4u);
+            break;
+#endif
             uint32_t bw = req->a0 & 0xffffu;
             if (bw != 4u && bw != 5u) {
                 uint32_t err = 0xe0000004u;
@@ -1714,6 +1808,11 @@ static void odji_sdr_task(void *arg)
             break;
         }
         case CMD_SET_BW_EX: {
+#if ODJI_SCAN_LAYOUT_UNSUPPORTED
+            uint32_t err = ODJI_ERR_UNSUPPORTED_LAYOUT;
+            send_rsp(opened, CMD_SET_BW_EX, err, &err, 4u);
+            break;
+#endif
             /* Magic-gated bandwidth change for bw=3 (7.68 MSPS).  The stock
              * guard on CMD_SET_BW stays {4,5}; this path stops the dump first
              * because a bw change alters the subframe size. */
@@ -1733,6 +1832,11 @@ static void odji_sdr_task(void *arg)
             break;
         }
         case CMD_SCAN_CH: {
+#if ODJI_SCAN_LAYOUT_UNSUPPORTED
+            uint32_t err = ODJI_ERR_UNSUPPORTED_LAYOUT;
+            send_rsp(opened, CMD_SCAN_CH, err, &err, 4u);
+            break;
+#endif
             /* Fast on-die channel power scan: tune nf (a0) -> capture 2 ms -> compute ANT2 & ANT3 RMS/Peak */
             uint32_t nf = req->a0 & 0xffffu;
             if (!is_valid_n3_5g_nf(nf)) {
@@ -1810,10 +1914,16 @@ static void odji_sdr_task(void *arg)
              * the cache are back to stock before the digital path resumes. */
             m7c_off(&g_m7c_hw);
 #endif
+#if ODJI_SCAN_LAYOUT_UNSUPPORTED
+            uint32_t err = ODJI_ERR_UNSUPPORTED_LAYOUT;
+            send_rsp(opened, CMD_RESTORE_DIGITAL, err, &err, 4u);
+            break;
+#else
             restore_digital_stock();
             uint32_t ok = REG32(L1C_SCAN_BW);
             send_rsp(opened, CMD_RESTORE_DIGITAL, 0u, &ok, 4u);
             break;
+#endif
         }
         case CMD_IQ_DEMOD_S8: {
             run_iq_demod_s8(opened, req->a0, req->a1, req->a2, req->a3);
@@ -1822,14 +1932,22 @@ static void odji_sdr_task(void *arg)
         case CMD_SEARCH_HOLD: {
             uint32_t res[4];
             res[0] = res[1] = res[2] = res[3] = 0u;
+#if ODJI_SCAN_LAYOUT_UNSUPPORTED
+            uint32_t st = ODJI_ERR_UNSUPPORTED_LAYOUT;
+#else
             uint32_t st = search_hold_apply(req->a0, req->a1, res);
+#endif
             send_rsp(opened, CMD_SEARCH_HOLD, st, res, sizeof(res));
             break;
         }
         case CMD_SET_GAIN: {
             uint32_t res[4];
             res[0] = res[1] = res[2] = res[3] = 0u;
+#if ODJI_SCAN_LAYOUT_UNSUPPORTED
+            uint32_t st = ODJI_ERR_UNSUPPORTED_LAYOUT;
+#else
             uint32_t st = gain_dc_apply(req->a0, req->a1, res);
+#endif
             send_rsp(opened, CMD_SET_GAIN, st, res, sizeof(res));
             break;
         }

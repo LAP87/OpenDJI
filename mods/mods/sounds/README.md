@@ -5,7 +5,11 @@ opt-in mode that keeps safety tones audible. It is a regular `odji-mods` mod
 (`mod_sounds.so`) and must be in `LD_PRELOAD` because it interposes symbols.
 
 Status: **v0.1.0, host-tested**; interposition points verified against
-`/system/lib64/libapp_util.so` from N3 `fw 0900` build `29024`.
+`/system/lib64/libapp_util.so` from N3 `fw 0900` build `29024` and statically
+re-checked on G3 `fw 1600` build `38460` (`buzzer_play`/`buzzer_stop` imports
+in `dji_glasses`; all `gs_buzzer_*` exports + JUMP_SLOT entries in
+`libapp_util.so`; see `findings/mods-and-ui/g3-1600-mods-audit.md`). State
+paths honor `ODJI_STATE_DIR` (G3 1600: `/data/local/odji`).
 
 ## Modes
 
@@ -57,11 +61,11 @@ future warning is never silenced by `UI`.
 
 ## Files
 
-| Path | Meaning |
+| Path (`<state>` = `$ODJI_STATE_DIR`, `/data/local/odji` on G3 1600, `/data/local/tmp/odji` on N3) | Meaning |
 |---|---|
-| `/data/local/tmp/odji/sounds.mode` | `off` / `ui` / `all` (menu-owned) |
-| `/data/local/tmp/odji/sounds.log` | first decisions + mode changes |
-| `/data/local/tmp/odji/sounds.state` | muted/forwarded counters on clean exit |
+| `<state>/sounds.mode` | `off` / `ui` / `all` (menu-owned) |
+| `<state>/sounds.log` | first decisions + mode changes |
+| `<state>/sounds.state` | muted/forwarded counters on clean exit |
 
 ## Build & test
 

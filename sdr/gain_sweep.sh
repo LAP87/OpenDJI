@@ -19,6 +19,12 @@
 #     transients. Real gain control needs the L1C decomp (write sites
 #     0x2c57e/0x2c5fc in artifacts/sparrow2-plaintext).
 #   - s2_usb3_ctl requires the daemon STOPPED (it owns the USB interface).
+#   - The addresses below are the G3 1400 / 1600 za530_pro g_link_ctx layout
+#     (base 0x712861a4 candidate, scan slots 0x71286ab0, sweep word 0x712861b4).
+#     They do NOT apply to wm1695 or the new 1600 variants universal/wa030/wa530
+#     (different L1C maps; wm1695 g_link_ctx base is 0x71254358, scan slots
+#     0x71254c54..c60).  Pass ODJI_MODEM_VARIANT=za530_pro (or leave unset) only
+#     for the 1400/za530_pro layout; other variants are refused below.
 #
 # Usage: bash gain_sweep.sh [freq_mhz] [nf_hex]
 #   freq_mhz  default 5866 (B8)
@@ -26,8 +32,17 @@
 set -u
 FREQ="${1:-5866}"
 ADB="adb"
-CTL="/data/local/tmp/s2_usb3_ctl"
-BASE=0x712861a4            # G3 g_link_ctx candidate base (scan slots 0x71286ab0 - 0x90c)
+case "${ODJI_MODEM_VARIANT:-}" in
+    ""|za530_pro) ;;
+    *)
+        echo "gain_sweep.sh: hardcoded g_link_ctx addresses (0x712861a4/0x71286ab0/0x712861b4) are G3 1400/za530_pro only; variant '${ODJI_MODEM_VARIANT}' (wm1695 or new 1600) has a different L1C map." >&2
+        exit 2
+        ;;
+esac
+# Default matches the historical G3 1400 stage; on G3 1600 pass
+# ODJI_DIR=/data/local/odji (or ODJI_USB3_CTL=/data/local/odji/s2_usb3_ctl).
+CTL="${ODJI_USB3_CTL:-${ODJI_DIR:-/data/local/tmp}/s2_usb3_ctl}"
+BASE=0x712861a4            # G3 1400/za530_pro g_link_ctx candidate base (scan slots 0x71286ab0 - 0x90c)
 LOG=/tmp/gain_sweep.log
 
 nf() { python3 -c "print(hex(0x08ec + ($FREQ - 5470) * 2))"; }

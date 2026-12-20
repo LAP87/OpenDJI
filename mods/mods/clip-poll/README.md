@@ -27,6 +27,22 @@ G3 01.00.1600: `dji_media_server` 9.2–9.4 % → 2.6–2.7 % of all four cores,
 | `MediaBackgroundRecorderObj::getPlayBackUrl` @ `0x2d200` | `opendir("/mnt/media_rw/emulated")`, skip dirs and `*.trinf`, per `.mov` → `getVideoFileDuriation` |
 | `getVideoFileDuriation` @ `0x2cd60` | `avformat_open_input` + `avformat_find_stream_info` + `avformat_close_input` |
 
+## Firmware G3 1600 evidence (static)
+
+- `libMediaRecorderClient.so` (134,800 B) and `libMediaRecorderServer.so`
+  (267,616 B) are **byte-identical** between G3 1400 and G3 1600, so the
+  `+0x54`/`0x100` reply layout and the `media_recorder_get_param` export are
+  unchanged.
+- `libapp_util.so` 1600 still imports `media_recorder_get_param` via
+  `R_AARCH64_JUMP_SLOT` (`@0x37e8a0`), and `RecordManager::bgRecTask`
+  (`@0x23eefc` on 1600; `@0x19c2f0` on 1400) initializes the query struct
+  from vaddr `0x316b50` (`DAT_00316b50`) = `0x0000000100000010`
+  (`mask=0x10`, recorder id `1`) and calls the PLT with handle
+  `RecordManager+0x18` (Ghidra `libapp_util.so` artifacts; 1400 literal was
+  `.rodata 0x1241d0`).
+- State paths honor `ODJI_STATE_DIR` and auto-detect G3
+  `/data/local/odji`; manifest lists `devices = ["n3", "g3"]`.
+
 ## Safety rules
 
 The kept answer is dropped and the service asked again when:

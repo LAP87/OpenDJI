@@ -19,6 +19,7 @@ class TestWm1695Bringup(unittest.TestCase):
         prof = bringup.PROFILES["e3t_zv902_wm1695"]
         self.assertEqual(prof["label"], "Goggles 3 (e3t_zv902, fw 01.00.1600, wm1695)")
         self.assertEqual(prof["hook_bin"], SDR_DIR / "s2_ap_hook_g3_wm1695.bin")
+        self.assertEqual(prof["slot_symbol"], "omc_init")
         self.assertEqual(prof["omc_check_addr"], 0x88C)
         self.assertEqual(prof["omc_slot"], 0x890)
         self.assertEqual(prof["expected_omc"], "00027a21")

@@ -45,7 +45,7 @@
 
 #define DUML_EXPORT __attribute__((visibility("default")))
 
-#define LOG_DEFAULT "/data/local/tmp/odji/duml-probe.log"
+#define LOG_DEFAULT "duml-probe.log"
 #define LOG_CAP     4000     /* hard line cap per session */
 #define FD_MAX      4096
 #define ROUTES_MAX  64
@@ -79,7 +79,10 @@ static uint8_t g_fd_watch[FD_MAX / 8];
 static const char *log_path(void)
 {
     const char *p = getenv("ODJI_DUML_LOG");
-    return (p && *p) ? p : LOG_DEFAULT;
+    static __thread char buf[512];
+    if (p && *p) return p;
+    if (odji_state_path(buf, sizeof buf, LOG_DEFAULT) != 0) return LOG_DEFAULT;
+    return buf;
 }
 
 /* ── minimal formatting + raw-fd logging (NO stdio) ────────────────────── */

@@ -17,7 +17,7 @@
 
 #include "../../api.h"
 
-#define LOGFILE "/data/local/tmp/odji/usb-adb-toggle.log"
+#define LOGFILE odji_state_file("usb-adb-toggle.log")
 
 static void logline(const char *msg)
 {

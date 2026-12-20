@@ -31,6 +31,13 @@ Safety notes carried over from the findings:
   * /system is dm-verity (restart_on_corruption) — nothing here writes it.
   * boot0/boot1 + env are the brick vectors; only safe_restore.py touches
     them, behind its gates (G6/G7). This tool never writes them.
+  * G3 1600 notes: root ADB via adb_enable.py (uid=0 su:s0); safe_restore
+    backup/verify --live reads work, but partition restore writes are refused
+    under enforcing SELinux (su has block_device read only, dji_services has
+    no block_device allow rules, and dji_blackbox 19/31 is closed on G3).
+    rearm/persist are N3 fw 0900 boot-adb.sh hooks only (not for G3).
+  * Device selection is explicit when multiple devices are attached (they can
+    share the same adb serial): --transport/--usb-port/--product/--serial.
 """
 from __future__ import annotations
 
@@ -44,6 +51,11 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 ASSETS = Path(__file__).resolve().parent / "assets"
+sys.path.insert(0, str(REPO / "tools" / "common"))
+import adb_select  # noqa: E402
+
+_ADB_PREFIX = ["adb"]
+_USB_FILTERS: dict = {}
 
 VID_DJI = 0x2CA3
 PIDS = {
@@ -88,7 +100,43 @@ def run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
 
 
 def adb(*args: str, timeout: int = 30) -> tuple[int, str, str]:
-    return run(["adb", *args], timeout=timeout)
+    return run([*_ADB_PREFIX, *args], timeout=timeout)
+
+
+def configure_device(args) -> None:
+    """Resolve deterministic adb/USB selection for all subcommands."""
+    global _ADB_PREFIX, _USB_FILTERS
+    if getattr(args, "cmd", None) == "matrix":
+        return
+    try:
+        sel = adb_select.select_adb(
+            ["adb"], serial=getattr(args, "serial", None),
+            transport=getattr(args, "transport", None),
+            usb_port=getattr(args, "usb_port", None),
+            product=getattr(args, "product", None))
+    except adb_select.SelectionError as exc:
+        msg = str(exc)
+        if getattr(args, "cmd", None) == "detect" and (
+                "no adb device" in msg or "no adb devices" in msg
+                or "adb not found" in msg):
+            _ADB_PREFIX = ["adb"]
+            _USB_FILTERS = {}
+            return
+        raise SystemExit(f"n3_rescue: device selection: {exc}")
+    _ADB_PREFIX = sel.prefix
+    filters = {}
+    if sel.entry.usb:
+        filters["usb_port"] = sel.entry.usb
+    elif getattr(args, "usb_port", None):
+        filters["usb_port"] = args.usb_port
+    elif getattr(args, "product", None):
+        filters["product"] = args.product
+    elif sel.entry.product:
+        filters["product"] = sel.entry.product
+    elif getattr(args, "serial", None):
+        filters["serial_number"] = args.serial
+    _USB_FILTERS = filters
+    print(f"selected: {sel.describe()}", file=sys.stderr)
 
 
 def adb_shell(cmd: str, timeout: int = 30) -> tuple[int, str]:
@@ -170,7 +218,7 @@ def duml_probe() -> dict:
         out["error"] = "pyusb/duml import failed (probe skipped)"
         return out
     try:
-        t = UsbTransport.find()
+        t = UsbTransport.find(require_unique=True, **_USB_FILTERS)
         c = DumlClient(t)
         ver, _raw = c.get_version(0xBC, timeout=2.0)
         if ver.ok:
@@ -215,7 +263,9 @@ def classify(usb: list[str], a: dict, d: dict) -> tuple[str, list[str]]:
             "adb present but not root; DUML alive.",
             "N3 fw 0900: python3 tools/duml/exp_blackbox_rce.py --cmd 'foo;sh /data/dji/boot-adb.sh' --send --yes",
             "N3 fw 1000+: handler may still reply 0xe8/0x00 (probe with --probe first).",
-            "G3 fw 1400: python3 tools/root/adb_enable.py --send --yes",
+            "G3 fw 1400/1600: python3 tools/root/adb_enable.py --send --yes --transport <id> "
+            "(scans 0x60..0x6f; 0x64 on 1600 per toolya contract, 0x65 disconnect observed earlier; "
+            "root shell is uid=0 context=u:r:su:s0)",
         ]
     if goggle and d["duml"]:
         return "DUML-ONLY (no adb)", [
@@ -307,6 +357,12 @@ def cmd_backup(args) -> int:
         cmd.append("--snapshot-live")
     if args.resume:
         cmd.append("--resume")
+    for flag, val in (("--serial", getattr(args, "serial", None)),
+                      ("--transport", getattr(args, "transport", None)),
+                      ("--usb-port", getattr(args, "usb_port", None)),
+                      ("--product", getattr(args, "product", None))):
+        if val:
+            cmd += [flag, val]
     # A full 7.4 GiB kit is ~15 min at the N3's ~10 MiB/s USB read rate.
     rc, out, _err = run(cmd, timeout=7200)
     print(out)
@@ -334,6 +390,13 @@ def cmd_rearm(args) -> int:
     if "uid=0" not in out:
         print("refusing: no root adb session (run detect first); rearm writes "
               "/data/dji + /blackbox/system/sys_perf hooks")
+        return 2
+    _, prod = adb_shell("getprop ro.product.device")
+    if "zv902" in prod.lower():
+        print("refusing: rearm installs the N3 fw 0900 boot-adb.sh/sys_perf hook "
+              "chain; it is not supported on G3 (use the toolya session root "
+              "and /data/local/odji staging). See findings/mods-and-ui/"
+              "g3-1600-mods-audit.md")
         return 2
     if not args.yes:
         print("DRY-RUN — would (add --yes to execute):")
@@ -580,10 +643,19 @@ def cmd_matrix(_args) -> int:
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sel = argparse.ArgumentParser(add_help=False)
+    sel.add_argument("--serial", default=None,
+                     help="adb serial (must be unique; use --transport when N3+G3 "
+                          "share the same serial)")
+    sel.add_argument("--transport", default=None, help="adb transport_id (27=G3, 34=N3)")
+    sel.add_argument("--usb-port", default=None, help="USB bus-port, e.g. 3-2")
+    sel.add_argument("--product", default=None, help="product filter (g3/zv902, n3/zv300)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("detect", help="classify unit state (read-only)")
-    b = sub.add_parser("backup", help="pre-flight backup via safe_restore.py")
+    sub.add_parser("detect", parents=[sel],
+                   help="classify unit state (read-only)")
+    b = sub.add_parser("backup", parents=[sel],
+                       help="pre-flight backup via safe_restore.py")
     b.add_argument("--out", required=True)
     b.add_argument("--full", action="store_true")
     b.add_argument("--with-data", action="store_true")
@@ -594,22 +666,28 @@ def main() -> int:
     b.add_argument("--snapshot-live", action="store_true",
                    help="best-effort single-read snapshots for rw data")
     b.add_argument("--resume", action="store_true")
-    r = sub.add_parser("rearm", help="re-arm boot hooks from root adb (--yes)")
+    r = sub.add_parser("rearm", parents=[sel],
+                       help="re-arm boot hooks from root adb (--yes)")
     r.add_argument("--yes", action="store_true")
-    v = sub.add_parser("verify", help="post-recovery health check")
+    v = sub.add_parser("verify", parents=[sel],
+                       help="post-recovery health check")
     v.add_argument("--against", help="backup dir to freshness-check")
     s = sub.add_parser("slot", help="A/B slot state / switch")
     ssub = s.add_subparsers(dest="what", required=True)
-    ssub.add_parser("show", help="read slot state (read-only)")
-    sw = ssub.add_parser("switch", help="WRITE slot state (env keys + EXT_CSD)")
+    ssub.add_parser("show", parents=[sel], help="read slot state (read-only)")
+    sw = ssub.add_parser("switch", parents=[sel],
+                         help="WRITE slot state (env keys + EXT_CSD)")
     sw.add_argument("--slot", required=True, choices=["1", "2"])
     sw.add_argument("--yes", action="store_true")
-    rec = sub.add_parser("recovery", help="arm boot.mode=recovery + reboot into it")
+    rec = sub.add_parser("recovery", parents=[sel],
+                         help="arm boot.mode=recovery + reboot into it")
     rec.add_argument("--yes", action="store_true")
-    sub.add_parser("lk-logs", help="recover LK boot logs from env (read-only)")
+    sub.add_parser("lk-logs", parents=[sel],
+                   help="recover LK boot logs from env (read-only)")
     sub.add_parser("matrix", help="print the failure-mode matrix")
 
     args = p.parse_args()
+    configure_device(args)
     if args.cmd == "slot":
         return cmd_slot_switch(args) if args.what == "switch" else cmd_slot_show(args)
     return {"detect": cmd_detect, "backup": cmd_backup, "rearm": cmd_rearm,

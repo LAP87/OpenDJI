@@ -16,11 +16,17 @@ The viewer polls at **60 Hz** (16 ms) and the daemon's canvas floor is now
 
 ## Zero-Collision Coexistence with `analog-menu` & `menu-inject`
 - Never calls `odji_display_hook_set_pre_push` (owned exclusively by `mod_analog_menu.so`).
-- Automatically pauses whenever `/data/local/tmp/odji/analog-on` is present so the
-  ODJI Analog settings menu draws cleanly with zero flicker.
+- Automatically pauses whenever `<state>/analog-on` is present so the ODJI
+  Analog settings menu draws cleanly with zero flicker.
 - Monitors `/dev/input/event0` and `event3`: holding **BACK (>1.2 s)** toggles
-  `/data/local/tmp/odji/analog-on` directly from the goggles buttons (in addition to
-  clicking the native **"ODJI"** sidebar row injected by `mod_menu_inject.so`).
+  `<state>/analog-on` directly from the goggles buttons (in addition to a
+  native sidebar row when `menu-inject` is available on N3 fw 0900).
+
+`<state>` is `$ODJI_STATE_DIR`; on G3 1600 it defaults to `/data/local/odji`
+(autodetected when `/data/local/odji` exists and `/data/local/tmp/odji` is
+absent/inaccessible), on N3 `/data/local/tmp/odji`. The 1600 display config
+uses 1920×1080 timings (`display_frame_rate_map.json`) and G3
+`zv902_gui_input.json` keeps the same 5 input devices/6 key mappings.
 
 ## Build & Host Test
 ```sh

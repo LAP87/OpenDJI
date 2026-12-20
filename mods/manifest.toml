@@ -5,9 +5,10 @@
 # /data/local/tmp/odji/mods.enabled and can be changed with `odji_ctl enable`
 # / `disable`. `apply` reconciles the device markers + preload list to intent.
 #
-# Layout (authoritative 2026-12-06): loader and mods are flat files in /vendor
-# (dji_services can map vendor_file; /data .so files fail with CANNOT LINK in
-# that domain). State/logs/kill switch live in /data/local/tmp/odji.
+# Layout: N3 fw 0900 uses flat loader+mods in /vendor (dji_services can map
+# vendor_file) and state/logs/kill switch in /data/local/tmp/odji. G3
+# 1400/1600 stages flat loader+mods AND state/logs under /data/local/odji
+# (system_data_file; see [devices.g3] and findings/mods-and-ui/g3-1600-mods-audit.md).
 #
 # `so` is the DEVICE filename (dashes, as install_mods.py pushes it); `build`
 # is the local build artifact name (underscores, mods/build/).
@@ -31,9 +32,13 @@ index_file = "/data/local/tmp/odji/mods.index"
 [capabilities]
 # N3 is the first target: root on fw 0900 via the E420Z chain.
 n3 = true
-# Goggles 3 is behind an explicit capability flag. Set ODJI_ALLOW_G3=1 (or pass
-# --allow-g3) only after the G3 bench session in README-manager.md.
+# Goggles 3 is behind an explicit capability flag. The G3 1600 port paths
+# (/data/local/odji, base64 shell push fallback, 1600 symbol audit) are
+# host-tested and port-ready, but g3 stays false until the live bench session
+# in README-manager.md. Set ODJI_ALLOW_G3=1 (or pass --allow-g3) to bench.
 g3 = false
+g3_1600 = "port-ready (host-tested; live bench pending)"
+g3_selinux = "su: /data/local/odji (system_data_file); no shell_data_file"
 # How the boot hook is installed: opt-in append to the proven boot primitive.
 persist = "boot-adb.sh (opt-in, removable)"
 persist_status = "unverified"
@@ -53,10 +58,17 @@ name = "DJI Goggles 3"
 model = "ZV902"
 product = ["e3t_zv902", "zv902"]
 root = "toolya"
-firmware_seen = "01.00.1400 / build 32055"
-mods_dir = "/vendor"
-state_dir = "/data/local/tmp/odji"
-domain_preserving_start = "unverified on G3"
+firmware_seen = "01.00.1400 / build 32055; 01.00.1600 / build 38460"
+# G3 1600 SELinux: adbd cannot write system_data_file and su/dji_services
+# cannot reach shell_data_file (/data/local/tmp). Stage loader/mods/state
+# under /data/local/odji via root-shell base64 streaming (install_mods.py).
+mods_dir = "/data/local/odji"
+state_dir = "/data/local/odji"
+loader = "/data/local/odji/libodji_loader.so"
+preload_file = "/data/local/odji/preload.list"
+intent_file = "/data/local/odji/mods.enabled"
+index_file = "/data/local/odji/mods.index"
+domain_preserving_start = "unverified on G3 (session su:s0 injection)"
 
 # ---------------------------------------------------------------------------
 # Mod entries. Keys are stable ids; the id field must match the table key.
@@ -85,7 +97,7 @@ path = "mods/mods/duml-probe"
 so = "mod_duml-probe.so"
 build = "mod_duml_probe.so"
 type = "preload"
-devices = ["n3"]
+devices = ["n3", "g3"]
 deps = []
 risk = "low"
 default = true
@@ -101,7 +113,7 @@ path = "mods/mods/sdr-status"
 so = "mod_sdr-status.so"
 build = "mod_sdr_status.so"
 type = "hook"
-devices = ["n3"]
+devices = ["n3", "g3"]
 deps = []
 risk = "low"
 default = true
@@ -124,7 +136,7 @@ default = false
 needs_ui_restart = true
 host_helper = ""
 log = "buzzer-mute.log"
-description = "Interposes buzzer_play/buzzer_stop from libapp_util.so and mutes button beeps (warnings included). Owner-confirmed silent on N3 2026-12-04."
+description = "Interposes buzzer_play/buzzer_stop from libapp_util.so and mutes button beeps (warnings included). Owner-confirmed silent on N3 2026-12-04. N3-only: 1600 G3 has packed 8/12-byte SoundWithBuzzerPolicy thunks that the 16-byte inline patch would overwrite; runtime guard refuses G3 builds."
 
 [mods.clip-poll]
 id = "clip-poll"
@@ -133,14 +145,14 @@ path = "mods/mods/clip-poll"
 so = "mod_clip-poll.so"
 build = "mod_clip_poll.so"
 type = "preload"
-devices = ["n3"]
+devices = ["n3", "g3"]
 deps = []
 risk = "low"
 default = false
 needs_ui_restart = true
 host_helper = ""
 log = "clip-poll.log"
-description = "LD_PRELOAD interposition of media_recorder_get_param (libMediaRecorderClient.so, via libapp_util.so's PLT). While analog.conf says mode=1, DJI's single query for the last O4 background clip (mask 0x10, recorder 1) is answered from the first successful reply; everything else forwards. Cache dropped after a 10 s pause, at 10 s age, on another handle, on failure and outside analog. No file of DJI's is touched."
+description = "LD_PRELOAD interposition of media_recorder_get_param (libMediaRecorderClient.so, via libapp_util.so's PLT). While analog.conf says mode=1, DJI's single query for the last O4 background clip (mask 0x10, recorder 1) is answered from the first successful reply; everything else forwards. Cache dropped after a 10 s pause, at 10 s age, on another handle, on failure and outside analog. No file of DJI's is touched. G3 1600: libMediaRecorderClient/Server are byte-identical to 1400 and libapp_util bgRecTask still passes {mask=0x10, recorder=1} via its PLT; state dir is G3-aware."
 
 [mods.display-hook]
 id = "display-hook"
@@ -149,14 +161,14 @@ path = "mods/mods/display-hook"
 so = "mod_display-hook.so"
 build = "mod_display_hook.so"
 type = "preload"
-devices = ["n3"]
+devices = ["n3", "g3"]
 deps = []
 risk = "med"
 default = false
 needs_ui_restart = true
 host_helper = ""
 log = "display-hook.log"
-description = "Exports duss_hal_display_push_frame and forwards to the real symbol via dlsym(RTLD_NEXT); never suppresses a frame. Required by pc-display."
+description = "Exports duss_hal_display_push_frame and forwards to the real symbol via dlsym(RTLD_NEXT); never suppresses a frame. Symbol exported by libduml_hal.so and imported via PLT by libdisp_eng.so on both N3 0900 and G3 1600. Required by pc-display/analog-menu/sdr-view."
 
 [mods.capture]
 id = "capture"
@@ -165,7 +177,7 @@ path = "mods/mods/capture"
 so = "mod_capture.so"
 build = "mod_capture.so"
 type = "hook"
-devices = ["n3"]
+devices = ["n3", "g3"]
 deps = []
 risk = "low"
 default = false
@@ -181,7 +193,7 @@ path = "mods/mods/overlay-panel"
 so = "mod_overlay-panel.so"
 build = "mod_overlay_panel.so"
 type = "ui"
-devices = ["n3"]
+devices = ["n3", "g3"]
 deps = []
 risk = "med"
 default = false
@@ -196,15 +208,15 @@ name = "EW input suppression while overlay is open"
 path = "mods/mods/input-guard"
 so = "mod_input-guard.so"
 build = "mod_input_guard.so"
-type = "hook"
-devices = ["n3"]
+type = "preload"
+devices = ["n3", "g3"]
 deps = ["overlay-panel"]
 risk = "med"
 default = false
 needs_ui_restart = true
 host_helper = ""
 log = "input-guard.log"
-description = "Inline-hooks EwBspKeyEventProcess/EwBspTouchEventProcess in libew_gls.so; mutes the stock UI while overlay-on exists, otherwise trampolines to the original."
+description = "LD_PRELOAD PLT interposition of EwBspKeyEventProcess/EwBspTouchEventProcess exported by libew_gls.so; mutes the stock UI while overlay-on exists, otherwise forwards via dlsym(RTLD_NEXT). G3 1600 exports and GOT jump slots verified."
 
 [mods.compositor-hook]
 id = "compositor-hook"
@@ -213,7 +225,7 @@ path = "mods/mods/compositor-hook"
 so = "mod_compositor-hook.so"
 build = "mod_compositor_hook.so"
 type = "hook"
-devices = ["n3"]
+devices = ["n3", "g3"]
 deps = ["overlay-panel"]
 risk = "med"
 default = false
@@ -268,7 +280,7 @@ default = false
 needs_ui_restart = true
 host_helper = "mods/host/menu_actions.py"
 log = "menu-inject.log"
-description = "Adds an ODJI row to the N3 stock left sidebar via MxBindableAbstractMenu slots + libew_gls vtable GOT offsets. Opt-in file menu-inject-on; fw 0900 only. Also builds as an E420Z n3mods mod."
+description = "Adds an ODJI row to the N3 stock left sidebar via MxBindableAbstractMenu slots + libew_gls vtable GOT offsets. Opt-in file menu-inject-on; fw 0900/build 29024 only (build-gated; G3 1600 changed libew_gls + GOT offsets, so the mod logs unsupported and does nothing there). Also builds as an E420Z n3mods mod."
 
 [mods.analog-menu]
 id = "analog-menu"
@@ -277,14 +289,62 @@ path = "mods/mods/analog-menu"
 so = "mod_analog-menu.so"
 build = "mod_analog_menu.so"
 type = "ui"
-devices = ["n3"]
-deps = []
+devices = ["n3", "g3"]
+deps = ["display-hook"]
 risk = "med"
 default = false
 needs_ui_restart = true
 host_helper = "mods/host/analog_theme.py"
 log = "analog.status"
-description = "Full analog settings UI composited into live dmabuf surfaces while <state>/analog-on exists; blades/tabs/rows, pending + 15 s trial, channel grid, stats, role themes. Host-tested, on-device hooks unverified."
+description = "Full analog settings UI composited into live dmabuf surfaces while <state>/analog-on exists; blades/tabs/rows, pending + 15 s trial, channel grid, stats, role themes. State dir honors ODJI_STATE_DIR (G3 1600: /data/local/odji). Host-tested, live G3 hooks pending."
+
+[mods.sdr-view]
+id = "sdr-view"
+name = "Live RF spectrum / waterfall / analog video overlay"
+path = "mods/mods/sdr-view"
+so = "mod_sdr-view.so"
+build = "mod_sdr_view.so"
+type = "ui"
+devices = ["n3", "g3"]
+deps = ["display-hook"]
+risk = "med"
+default = false
+needs_ui_restart = true
+host_helper = ""
+log = "sdr-view.log"
+description = "Companion overlay that blits the 640x360 ODJI canvas (sdr-canvas.bin/.shm) into the 1920x1080 ARGB dmabuf surfaces and adds the long-press BACK menu launcher. No external symbols; state dir honors ODJI_STATE_DIR."
+
+[mods.sounds]
+id = "sounds"
+name = "Mutable buzzer sounds"
+path = "mods/mods/sounds"
+so = "mod_sounds.so"
+build = "mod_sounds.so"
+type = "preload"
+devices = ["n3", "g3"]
+deps = []
+risk = "low"
+default = false
+needs_ui_restart = true
+host_helper = ""
+log = "sounds.log"
+description = "Interposes buzzer_play/buzzer_stop (dji_glasses PLT) and libapp_util.so gs_buzzer_* exports (JUMP_SLOT verified on G3 1600) to mute navigation/system sounds per sounds.mode."
+
+[mods.background]
+id = "background"
+name = "Moddable home background & screensaver"
+path = "mods/mods/background"
+so = "mod_background.so"
+build = "mod_background.so"
+type = "preload"
+devices = ["n3", "g3"]
+deps = []
+risk = "low"
+default = false
+needs_ui_restart = true
+host_helper = "mods/host/background.py"
+log = "background.log"
+description = "Interposes open/openat in dji_glasses to serve bg.conf replacements for the stock home/screensaver pictures from <state>/bg; falls back to stock on missing/unreadable replacement. State dir honors ODJI_STATE_DIR."
 
 [mods.ftp-creds-watch]
 id = "ftp-creds-watch"
@@ -293,7 +353,7 @@ path = "mods/mods/ftp-creds-watch"
 so = "mod_ftp-creds-watch.so"
 build = "mod_ftp_creds_watch.so"
 type = "hook"
-devices = ["n3"]
+devices = ["n3", "g3"]
 deps = []
 risk = "low"
 default = false
@@ -309,7 +369,7 @@ path = "mods/mods/usb-adb-toggle"
 so = "mod_usb-adb-toggle.so"
 build = "mod_usb_adb_toggle.so"
 type = "hook"
-devices = ["n3"]
+devices = ["n3", "g3"]
 deps = []
 risk = "med"
 default = false

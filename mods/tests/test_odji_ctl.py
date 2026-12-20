@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Offline tests for mods/host/odji_ctl.py.
 
-A fake `adb` is put on PATH: it implements the handful of shell commands the
-control plane uses and stores device files under a temp root. No real device,
-no network, no writes outside the temp dir.
+A fake `adb` is put on PATH/ODJI_ADB: it implements the handful of shell
+commands the control plane uses and stores device files under a temp root.
+No real device, no network, no writes outside the temp dir.
 
 Run:
   python3 -m unittest discover -s mods/tests -p 'test_odji_ctl.py' -v
@@ -27,18 +27,29 @@ MANIFEST = REPO / "mods" / "manifest.toml"
 AGENT = REPO / "mods" / "device" / "odji_agent.sh"
 
 FAKE_ADB = r'''#!/usr/bin/env python3
-import os, re, shutil, sys
+import base64, json, os, re, shutil, sys
 from pathlib import Path
 
 root = Path(os.environ["FAKE_ADB_ROOT"])
-devices = [d for d in os.environ.get("FAKE_ADB_DEVICES", "").split(",") if d]
-product = os.environ.get("FAKE_ADB_PRODUCT", "e3t_zv300")
-firmware = os.environ.get("FAKE_ADB_FIRMWARE", "29024")
+specs = json.loads(os.environ.get("FAKE_ADB_SPECS", "[]"))
+if not specs:
+    devices = [d for d in os.environ.get("FAKE_ADB_DEVICES", "").split(",") if d]
+    product = os.environ.get("FAKE_ADB_PRODUCT", "e3t_zv300")
+    firmware = os.environ.get("FAKE_ADB_FIRMWARE", "29024")
+    for i, d in enumerate(devices):
+        specs.append({
+            "serial": d, "state": "device", "product": product,
+            "firmware": firmware, "transport_id": str(i + 1),
+            "usb": "3-%d" % (i + 1),
+        })
 
 args = sys.argv[1:]
 serial = None
+transport = None
 if len(args) >= 2 and args[0] == "-s":
     serial, args = args[1], args[2:]
+elif len(args) >= 2 and args[0] == "-t":
+    transport, args = args[1], args[2:]
 
 def out(s="", rc=0):
     print(s)
@@ -51,22 +62,49 @@ def read(p):
     fp = dev_path(p)
     return fp.read_text() if fp.is_file() else ""
 
-def strip_redir(cmd):
-    return cmd.split(" 2>")[0].split(" || ")[0].split(" && ")[0].strip()
+def current():
+    if transport is not None:
+        hits = [s for s in specs if str(s.get("transport_id")) == str(transport)]
+        if len(hits) != 1:
+            out("error: device '%s' not found" % transport, 1)
+        return hits[0]
+    if serial is not None:
+        hits = [s for s in specs if s["serial"] == serial]
+        if len(hits) > 1:
+            out("adb: more than one device with serial %s" % serial, 1)
+        if not hits:
+            out("error: device '%s' not found" % serial, 1)
+        return hits[0]
+    if len(specs) == 1:
+        return specs[0]
+    out("error: more than one device/emulator", 1)
 
 if not args:
     sys.exit(2)
 
 if args[0] == "devices":
     lines = ["List of devices attached"]
-    for d in devices:
-        lines.append(d + "\tdevice")
+    for s in specs:
+        prod = s.get("product", "")
+        fields = [
+            "product:%s" % prod,
+            "model:%s" % s.get("model", prod),
+            "device:%s" % s.get("device", prod),
+        ]
+        if s.get("transport_id"):
+            fields.append("transport_id:%s" % s["transport_id"])
+        if s.get("usb"):
+            fields.append("usb:%s" % s["usb"])
+        lines.append("%s\t%s\t%s" % (s["serial"], s.get("state", "device"),
+                                     " ".join(fields)))
     out("\n".join(lines))
-elif serial and serial not in devices:
-    out("error: device '%s' not found" % serial, 1)
 
 if args[0] == "push":
+    cur = current()
     src, dst = args[1], args[2]
+    deny = os.environ.get("FAKE_ADB_DENY_PUSH_PREFIX", "")
+    if deny and dst.startswith(deny):
+        out("adb: error: failed to copy '%s' to '%s': remote Permission denied" % (src, dst), 1)
     dp = dev_path(dst)
     dp.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(src, dp)
@@ -75,18 +113,56 @@ if args[0] == "push":
 if args[0] != "shell":
     out("", 0)
 
+cur = current()
 cmd = " ".join(args[1:]).strip()
+
+def strip_redir(cmd):
+    return cmd.split(" 2>")[0].split(" || ")[0].split(" && ")[0].strip()
+
+if cmd.startswith("mkdir -p "):
+    m = re.match(r"mkdir -p (\S+)", cmd)
+    if m:
+        dev_path(m.group(1)).mkdir(parents=True, exist_ok=True)
+    if "base64 -d >" not in cmd:
+        out()
+
+if "base64 -d >" in cmd:
+    data = base64.b64decode(sys.stdin.read() or "")
+    m = re.search(r"mkdir -p (\S+)", cmd)
+    if m:
+        dev_path(m.group(1)).mkdir(parents=True, exist_ok=True)
+    tm = re.search(r"base64 -d > (\S+?);", cmd)
+    if not tm:
+        tm = re.search(r"base64 -d > (\S+)", cmd)
+    mv = re.search(r"mv -f (\S+) (\S+)", cmd)
+    if not tm or not mv:
+        out("bad base64 fallback command", 1)
+    tmp = dev_path(mv.group(1))
+    dst = dev_path(mv.group(2))
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_bytes(data)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp.replace(dst)
+    out()
 
 if cmd == "id":
     out("uid=0(root) gid=0(root) context=u:r:su:s0")
 elif cmd.startswith("getprop "):
     prop = cmd.split(None, 1)[1]
+    prod = cur.get("product", "e3t_zv300")
+    fw = cur.get("firmware", "29024")
     props = {
-        "ro.product.device": product,
-        "ro.build.version.incremental": firmware,
-        "ro.build.fingerprint": "e3t/%s/%s:9/PD1A.180720.031/%s:userdebug/test-keys" % (product, product, firmware),
+        "ro.product.device": prod,
+        "ro.product.model": cur.get("model", prod),
+        "ro.build.version.incremental": fw,
+        "ro.build.fingerprint": "e3t/%s/%s:9/PD1A.180720.031/%s:userdebug/test-keys" % (prod, prod, fw),
+        "ro.product.device ": prod,
     }
     out(props.get(prop, ""))
+elif cmd.startswith("getprop"):
+    prod = cur.get("product", "e3t_zv300")
+    fw = cur.get("firmware", "29024")
+    out("[ro.product.device]: [%s]\n[ro.build.version.incremental]: [%s]" % (prod, fw))
 elif cmd.startswith("cat /proc/sys/kernel/random/boot_id"):
     out("00000000-1111-2222-3333-444444444444")
 elif cmd.startswith("test -f "):
@@ -108,9 +184,6 @@ elif cmd.startswith("ls "):
         d = dev_path(spec)
         names = sorted(x.name for x in d.iterdir()) if d.is_dir() else []
         out("\n".join(names))
-elif cmd.startswith("mkdir -p "):
-    dev_path(cmd[len("mkdir -p "):].strip()).mkdir(parents=True, exist_ok=True)
-    out()
 elif cmd.startswith("touch "):
     p = dev_path(cmd[len("touch "):].strip())
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -145,7 +218,8 @@ else:
 
 class FakeDevice:
     def __init__(self, devices=("SERIAL1",), product="e3t_zv300",
-                 firmware="29024", adb_path=None):
+                 firmware="29024", adb_path=None, specs=None,
+                 deny_push_prefix=None):
         self.tmp = tempfile.mkdtemp(prefix="odji-test-")
         self.root = Path(self.tmp) / "device"
         self.bin = Path(self.tmp) / "bin"
@@ -154,15 +228,25 @@ class FakeDevice:
         stub = self.bin / "adb"
         stub.write_text(FAKE_ADB)
         stub.chmod(0o755)
+        if specs is None:
+            specs = [
+                {"serial": s, "state": "device", "product": product,
+                 "firmware": firmware, "transport_id": str(i + 1),
+                 "usb": f"3-{i + 1}"}
+                for i, s in enumerate(devices)
+            ]
         self.env = dict(os.environ)
         self.env.update({
             "FAKE_ADB_ROOT": str(self.root),
+            "FAKE_ADB_SPECS": json.dumps(specs),
             "FAKE_ADB_DEVICES": ",".join(devices),
             "FAKE_ADB_PRODUCT": product,
             "FAKE_ADB_FIRMWARE": firmware,
             "PATH": str(self.bin) + os.pathsep + os.environ.get("PATH", ""),
             "ODJI_ADB": str(stub),
         })
+        if deny_push_prefix:
+            self.env["FAKE_ADB_DENY_PUSH_PREFIX"] = deny_push_prefix
 
     def close(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -201,7 +285,7 @@ class ManifestTests(unittest.TestCase):
         mod = load_module()
         m = mod.load_manifest(MANIFEST)
         self.assertEqual(m.schema, 1)
-        self.assertEqual(len(m.mods), 22)
+        self.assertEqual(len(m.mods), 25)
         # every table key is the id, every dep exists
         for key, entry in m.mods.items():
             self.assertEqual(key, entry.id)
@@ -211,10 +295,32 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(m.mods["resource-redirect"].devices, ["n3", "g3"])
         self.assertIn("resource-redirect", m.defaults("n3"))
         self.assertEqual(m.mods["vendor-test"].installable, False)
-        # clip-poll: interposing, opt-in, N3-only until the G3 image is checked.
+        # clip-poll now audited on 1600 too; input-guard is an interposer.
         self.assertTrue(m.mods["clip-poll"].preload)
         self.assertFalse(m.mods["clip-poll"].default)
-        self.assertEqual(m.mods["clip-poll"].devices, ["n3"])
+        self.assertEqual(m.mods["clip-poll"].devices, ["n3", "g3"])
+        self.assertEqual(m.mods["input-guard"].type, "preload")
+        self.assertIn("g3", m.mods["sounds"].devices)
+        self.assertIn("g3", m.mods["background"].devices)
+        self.assertIn("g3", m.mods["sdr-view"].devices)
+        self.assertEqual(m.mods["menu-inject"].devices, ["n3"])
+        # buzzer-mute: N3-only due to packed 8/12-byte thunks on G3 1600.
+        self.assertEqual(m.mods["buzzer-mute"].devices, ["n3"])
+        self.assertIn("38460", str(m.devices["g3"].get("firmware_seen", "")))
+
+    def test_g3_paths_override(self):
+        mod = load_module()
+        m = mod.load_manifest(MANIFEST)
+        n3 = m.for_model("n3")
+        g3 = m.for_model("g3")
+        self.assertEqual(n3.state_dir, "/data/local/tmp/odji")
+        self.assertEqual(n3.mods_dir, "/vendor")
+        self.assertEqual(g3.state_dir, "/data/local/odji")
+        self.assertEqual(g3.mods_dir, "/data/local/odji")
+        self.assertEqual(g3.loader, "/data/local/odji/libodji_loader.so")
+        self.assertEqual(g3.preload_file, "/data/local/odji/preload.list")
+        self.assertEqual(g3.intent_file, "/data/local/odji/mods.enabled")
+        self.assertEqual(g3.index_file, "/data/local/odji/mods.index")
 
     def test_mini_parser_matches_tomllib(self):
         try:
@@ -264,6 +370,7 @@ class DeviceDetectionTests(unittest.TestCase):
         self.assertEqual(data["device"]["model"], "n3")
         self.assertEqual(data["device"]["serial"], "SERIAL")
         self.assertNotIn("SERIAL1", out)
+        self.assertEqual(data["data"]["state_dir"], "/data/local/tmp/odji")
 
     def test_two_devices_requires_serial(self):
         d = self.make(devices=("SERIAL1", "SERIAL2"))
@@ -274,6 +381,48 @@ class DeviceDetectionTests(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(data["device"]["serial"], "SERIAL")
         self.assertNotIn("SERIAL2", out)
+
+    def test_duplicate_serial_transport_and_product_selection(self):
+        specs = [
+            {"serial": "SAME", "state": "device", "product": "e3t_zv902",
+             "firmware": "38460", "transport_id": "27", "usb": "3-2"},
+            {"serial": "SAME", "state": "device", "product": "e3t_zv300",
+             "firmware": "29024", "transport_id": "34", "usb": "3-1"},
+        ]
+        d = self.make(devices=(), specs=specs)
+        rc, data, out, err = run(["status", "--json", "--allow-g3"], d.env)
+        self.assertEqual(rc, 3)
+        self.assertIn("--transport", data["error"]["message"])
+        self.assertNotIn("SAME", out)
+        rc, data, out, err = run(
+            ["status", "--json", "--allow-g3", "--transport", "27"], d.env)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(data["device"]["model"], "g3")
+        self.assertEqual(data["data"]["state_dir"], "/data/local/odji")
+        self.assertEqual(data["data"]["mods_dir"], "/data/local/odji")
+        self.assertEqual(data["data"]["loader"], "/data/local/odji/libodji_loader.so")
+        # product-aware selection resolves to the unique matching transport
+        rc, data, out, err = run(
+            ["status", "--json", "--allow-g3", "--product", "g3"], d.env)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(data["device"]["model"], "g3")
+        self.assertNotIn("SAME", out)
+        # ambiguous product (both are e3t devices matching "e3t") fails
+        rc, data, out, err = run(
+            ["status", "--json", "--allow-g3", "--product", "e3t"], d.env)
+        self.assertEqual(rc, 3)
+        self.assertIn("more specific selector", data["error"]["message"])
+
+    def test_g3_1600_unlock_and_paths(self):
+        d = self.make(product="e3t_zv902", firmware="38460")
+        rc, data, out, err = run(["status", "--json"], d.env)
+        self.assertEqual(rc, 4)
+        self.assertIn("capability flag", data["error"]["message"])
+        rc, data, out, err = run(["status", "--json", "--allow-g3"], d.env)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(data["device"]["model"], "g3")
+        self.assertEqual(data["device"]["firmware"], "38460")
+        self.assertEqual(data["data"]["state_dir"], "/data/local/odji")
 
     def test_unsupported_device(self):
         d = self.make(product="e3t_zv901")
@@ -343,6 +492,29 @@ class StateTests(unittest.TestCase):
         self.assertIn("/vendor/mod_duml-probe.so", preload)
         self.assertNotIn("mod_sdr-status.so", preload)  # hook, not preload
 
+    def test_g3_apply_odji_and_shell_base64_fallback(self):
+        specs = [{"serial": "SAME", "state": "device", "product": "e3t_zv902",
+                  "firmware": "38460", "transport_id": "27", "usb": "3-2"}]
+        dev = FakeDevice(devices=(), specs=specs,
+                         deny_push_prefix="/data/local/odji")
+        self.addCleanup(dev.close)
+        rc, data, out, err = run(
+            ["apply", "--apply", "--json", "--allow-g3", "--transport", "27"],
+            dev.env)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(data["data"]["model"], "g3")
+        intent = dev.read("/data/local/odji/mods.enabled").split()
+        self.assertIn("resource-redirect", intent)
+        self.assertNotIn("analog-menu", intent)  # opt-in default=false
+        self.assertTrue(dev.exists(
+            "/data/local/odji/enabled/mod_resource-redirect.so"))
+        preload = dev.read("/data/local/odji/preload.list")
+        self.assertTrue(preload.startswith("/data/local/odji/libodji_loader.so"))
+        self.assertIn("/data/local/odji/mod_resource-redirect.so", preload)
+        # no files under the N3 paths
+        self.assertFalse(dev.exists("/data/local/tmp/odji/mods.enabled"))
+        self.assertNotIn("SAME", out)
+
     def test_disable_then_enable(self):
         self._apply()
         rc, data, out, err = run(["disable", "duml-probe", "--apply", "--json"],
@@ -375,6 +547,35 @@ class StateTests(unittest.TestCase):
         self.assertEqual(data["data"]["mode"], "dry-run")
         self.assertIn("install_mods.py", " ".join(data["data"]["command"]))
         self.assertIn("--only", data["data"]["command"])
+        self.assertIn("/data/local/tmp/odji", data["data"]["command"])
+
+    def test_install_g3_refuses_n3_only_mod(self):
+        specs = [{"serial": "SAME", "state": "device", "product": "e3t_zv902",
+                  "firmware": "38460", "transport_id": "27", "usb": "3-2"}]
+        dev = FakeDevice(devices=(), specs=specs)
+        self.addCleanup(dev.close)
+        rc, data, out, err = run(
+            ["install", "menu-inject", "--json", "--allow-g3", "--transport", "27"],
+            dev.env)
+        self.assertEqual(rc, 4)                       # EXIT_UNSUPPORTED
+        self.assertIn("not supported on g3", data["error"]["message"])
+
+    def test_install_g3_dry_run_uses_odji_paths(self):
+        specs = [{"serial": "SAME", "state": "device", "product": "e3t_zv902",
+                  "firmware": "38460", "transport_id": "27", "usb": "3-2"}]
+        dev = FakeDevice(devices=(), specs=specs)
+        self.addCleanup(dev.close)
+        rc, data, out, err = run(
+            ["install", "analog-menu", "--json", "--allow-g3", "--transport", "27"],
+            dev.env)
+        self.assertEqual(rc, 0, out + err)
+        cmd = data["data"]["command"]
+        self.assertIn("--dev-root", cmd)
+        self.assertIn("/data/local/odji", cmd)
+        self.assertIn("--dev-state", cmd)
+        self.assertIn("--transport", cmd)
+        self.assertIn("27", cmd)
+        self.assertIn("/data/local/odji/mod_analog-menu.so", data["data"]["remote"][0])
 
     def test_uninstall_dry_run_documents_inverse(self):
         rc, data, out, err = run(["uninstall", "capture", "--json"], self.dev.env)

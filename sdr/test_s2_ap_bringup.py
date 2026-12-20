@@ -147,7 +147,7 @@ class S2ApBringupTests(unittest.TestCase):
 
     def test_parse_args_flags(self) -> None:
         args_default = bringup.parse_args([])
-        self.assertEqual(args_default.stage_dir, "/data/local/tmp")
+        self.assertIsNone(args_default.stage_dir)
 
         args = bringup.parse_args(
             [

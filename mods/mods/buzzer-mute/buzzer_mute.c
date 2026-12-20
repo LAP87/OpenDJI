@@ -18,8 +18,8 @@
 #include "../../api.h"
 #include "../../hookkit.h"
 
-#define BM_LOG   "/data/local/tmp/odji/buzzer-mute.log"
-#define BM_STATE "/data/local/tmp/odji/buzzer-mute.state"
+#define BM_LOG   odji_state_file("buzzer-mute.log")
+#define BM_STATE odji_state_file("buzzer-mute.state")
 
 static volatile unsigned long g_blocked;
 static volatile unsigned long g_notes;
@@ -121,6 +121,26 @@ __attribute__((noinline, used)) static int bm_noop_zero(void) { return 0; }
 
 typedef struct { const char *sym; void *hook; int minimal; } bm_hook_t;
 
+/* G3 1400/1600 has packed 8/12-byte SoundWithBuzzerPolicy thunks in
+ * libapp_util.so; the 16-byte absolute jump written by odji_hk_patch_entry
+ * would overwrite the adjacent functions. This mod is N3-only until a
+ * 4-byte/PLT-safe strategy exists. Guard at runtime too so a manually
+ * preloaded .so cannot corrupt the G3 UI. */
+static int bm_is_g3_build(void)
+{
+    FILE *f = fopen("/system/build.prop", "r");
+    if (!f) return 0;
+    char buf[8192];
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    if (n == 0 || n >= sizeof buf) return 0;
+    buf[n] = 0;
+    return strstr(buf, "ro.product.device=e3t_zv902") != NULL ||
+           strstr(buf, "ro.product.device=zv902") != NULL ||
+           strstr(buf, "ro.build.version.incremental=38460") != NULL ||
+           strstr(buf, "ro.build.version.incremental=32055") != NULL;
+}
+
 static void *bm_hook_worker(void *arg)
 {
     (void)arg;
@@ -154,6 +174,11 @@ static void *bm_hook_worker(void *arg)
     int minimal = (bm_mode_from_env(getenv("ODJI_BUZZER_HOOKS")) == 0);
     bm_log("hook mode: %s", minimal ?
            "minimal (gs_buzzer_play_note/playback)" : "all");
+    if (bm_is_g3_build()) {
+        bm_log("G3 build detected: refusing 16-byte inline patch (packed 8/12-byte "
+               "SoundWithBuzzerPolicy thunks on 1600; N3-only mod)");
+        return NULL;
+    }
     /* RTLD_NOLOAD returns NULL on this linker even when the library is
      * loaded, and dlsym(RTLD_DEFAULT, "gs_buzzer_*") then resolves to our
      * own LD_PRELOAD interposer. hookkit's resolve uses dlopen without

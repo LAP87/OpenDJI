@@ -25,11 +25,11 @@
 
 #include "../../api.h"
 
-#define CAP_DIR   "/data/local/tmp/odji"
-#define CAP_FLAG  CAP_DIR "/capture-on"
-#define CAP_META  CAP_DIR "/capture.meta"
-#define CAP_STATE CAP_DIR "/capture.state"
-#define CAP_LOG   CAP_DIR "/capture.log"
+#define CAP_DIR   odji_state_dir()
+#define CAP_FLAG  odji_state_file("capture-on")
+#define CAP_META  odji_state_file("capture.meta")
+#define CAP_STATE odji_state_file("capture.state")
+#define CAP_LOG   odji_state_file("capture.log")
 #define CAP_W 1920
 #define CAP_H 1080
 #define CAP_BPP 4

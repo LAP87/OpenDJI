@@ -6,6 +6,13 @@ screensaver without touching `/system`. It is a regular `odji-mods` mod
 `open`/`openat`.
 
 Status: **v0.1.0, host-tested**. Stock paths confirmed on N3 `fw 0900`.
+State paths honor `ODJI_STATE_DIR` and auto-detect G3 1600
+`/data/local/odji` (`system_data_file`) when legacy `/data/local/tmp/odji`
+is absent/inaccessible. The mod now also interposes bionic fortified
+`__open_2` (used by `dji_glasses` on 1400/1600) in addition to `open`/`openat`.
+`fopen`-based image loads are not covered by this mod (use `resource-redirect`,
+which already interposes `fopen`/`access`/`__open_2`; audit:
+`findings/mods-and-ui/g3-1600-mods-audit.md`).
 
 ## What it changes
 

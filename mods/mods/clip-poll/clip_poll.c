@@ -19,13 +19,16 @@
  * the first successful reply while analog is on. Everything else forwards,
  * including DJI's own frame-rate and record-state calls.
  *
- * The query on this firmware (verified against the 0900 image):
- *   libapp_util.so  RecordManager::bgRecTask        @ 0x19c2f0
- *     param[0] = mask 0x10, param[1] = 1            (literal at .rodata 0x1241d0)
- *     media_recorder_get_param(handle, param)       @ 0x19c558, handle = RM+0x18
+ * Query addresses per firmware:
+ *   1400/0900 N3: libapp_util RecordManager::bgRecTask @0x19c2f0,
+ *     media_recorder_get_param PLT @0x19c558, literal @.rodata 0x1241d0
+ *   1600 G3: libapp_util RecordManager::bgRecTask @0x23eefc,
+ *     media_recorder_get_param PLT @0x37e8a0, DAT_00316b50 @0x316b50 =
+ *     0x0000000100000010 (mask 0x10, recorder id 1)
+ *   Both: param[0]=mask 0x10, param[1]=1, handle = RM+0x18;
  *   libMediaRecorderServer.so MediaBackgroundRecorderObj::getParameter
  *     mask bit 4 set -> getPlayBackUrl()
- *     answer = __strcpy_chk(param + 0x54, url, 0x100)
+ *     answer = __strcpy_chk(param + 0x54, url, 0x100) (server byte-identical 1400/1600)
  * So the reply is the 8-byte head plus a <=256-byte NUL-terminated string at
  * +0x54; nothing else in the 600-byte media_rec_param is written for 0x10.
  *
@@ -149,10 +152,7 @@ int cp_parse_mode(const char *text)
 #ifndef ODJI_CLIP_POLL_TEST
 static int cp_state_path(char *out, size_t n, const char *name)
 {
-    const char *d = getenv("ODJI_STATE_DIR");
-    if (!d || !*d) d = CP_STATE_DEFAULT;
-    int k = snprintf(out, n, "%s/%s", d, name);
-    return (k > 0 && (size_t)k < n) ? 0 : -1;
+    return odji_state_path(out, n, name);
 }
 
 static void cp_log(const char *fmt, ...)

@@ -23,9 +23,9 @@
 
 #include "../../api.h"
 
-#define WB_CONF  "/data/local/tmp/odji/wms-bitrate.conf"
-#define WB_STATE "/data/local/tmp/odji/wms-bitrate.state"
-#define WB_LOG   "/data/local/tmp/odji/wms-bitrate.log"
+#define WB_CONF  odji_state_file("wms-bitrate.conf")
+#define WB_STATE odji_state_file("wms-bitrate.state")
+#define WB_LOG   odji_state_file("wms-bitrate.log")
 
 typedef struct { unsigned short port; unsigned short rate; } wb_pair_t;
 typedef int (*set_bitrate_fn)(short, unsigned short);

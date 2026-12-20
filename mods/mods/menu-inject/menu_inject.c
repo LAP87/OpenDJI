@@ -36,13 +36,27 @@
 
 /* ---- raw syscalls (works under both loaders) --------------------------- */
 
+#ifndef __NR_openat
 #define __NR_openat     56
+#endif
+#ifndef __NR_read
 #define __NR_read       63
+#endif
+#ifndef __NR_write
 #define __NR_write      64
+#endif
+#ifndef __NR_close
 #define __NR_close      57
+#endif
+#ifndef __NR_mprotect
 #define __NR_mprotect   226
+#endif
+#ifndef __NR_nanosleep
 #define __NR_nanosleep  101
+#endif
+#ifndef __NR_mkdirat
 #define __NR_mkdirat    34
+#endif
 
 #define AT_FDCWD        (-100)
 #define O_RDONLY        0
@@ -493,7 +507,11 @@ static void common_init(void)
         return;
     }
     if (!supported_build()) {
-        log_line("unsupported build (need 0900/29024)");
+        /* G3 1400/1600 changed libew_gls.so massively; the N3 GOT offsets
+         * (+0x6316bf0/+0x6319460) point at non-pointer data on 1600, so
+         * never patch unless the build is N3 0900/29024. */
+        log_line("unsupported build (need 0900/29024; G3 1400/1600 menu-inject "
+                 "offsets are not portable)");
         return;
     }
     if (!g_resolve) {

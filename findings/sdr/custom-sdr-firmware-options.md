@@ -15,7 +15,7 @@ persistent image.
 
 | Level | What it is | Blocker | We have |
 |---|---|---|---|
-| **L1 — RAM hook** | Our `s2_ap_hook.c` loaded into AP ITCM via LK, called from `omc_init`, lost on power cycle | none (volatile by design) | **shipping today** |
+| **L1 — RAM hook** | Our `s2_ap_hook.c` loaded into AP ITCM via LK, called from a `do_system_init` table row (`omc_init` on N3/wm1695/new 1600; `bsp_version_init` on G3 1400/1600 `za530_pro`, historically labelled `STOCK_OMC_INIT`), lost on power cycle | none (volatile by design) | **shipping today** |
 | **L2 — persistent AP patch** | The same code, or a modified stock AP, written into the `ap` partition | container re-encryption (solved, §2) + a full AP image that still brings up the SoC | feasible, not attempted |
 | **L3 — own SDR stack** | Replace the RXDFE/DSP/L1C path with our own firmware | S2 DSP execution remains unproven and L1C controls RF calibration | out of reach today |
 

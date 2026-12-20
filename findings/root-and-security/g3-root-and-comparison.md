@@ -59,3 +59,57 @@ All Sparrow2 SDR stages have been executed and verified live on retail Goggles 3
 - **No N3 equivalent.** N3 `/vendor/lib64/` contains only `gps.default.so` (`130,936 B`), which is never loaded — no `gps.default` literal anywhere, no `hw_get_module` callers, zero `dlopen` in `dji_sys`; N3 GNSS goes via the `/dev/gps_dev` duss_hal node, and N3's `libduml_hal.so` carries no `gps.default` reference (see [n3-root-and-persistence](n3-root-and-persistence.md)).
 - **No standard HAL mechanism on either unit:** no `/hw/` directories exist on N3 or G3; the GNSS lib is opened by explicit path from `libduml_hal`.
 - **Status: viable on G3 (boot-time, `dji_services` context, reversible in-place byte patch), not implemented here.** A persistent `/vendor` patch requires a backup-first + MD5-verify + revert path and its own review before entering the mod framework. The vector was reported externally (PR #15, closed unmerged) as the persistence mechanism of an analog-FPV feature set; the mechanism itself is confirmed here on `fw 1400`.
+
+---
+
+## 4. G3 `01.00.16.00` (`38460`) — Root/Mod Path Boundary (static audit, 2026-12-20)
+
+The full 1600 dump confirms the G3 1400 SELinux path matrix and closes the
+N3-only `/vendor` deployment route:
+
+- **Session root:** `adb_enable.py` DUML `0x1b`, `07/60..6f` scan; toolya
+  contract `0x64` on 1600 while an earlier scan observed disconnect on `0x65`,
+  so keep scanning 0x60..0x6f; root shell is `uid=0 context=u:r:su:s0`.
+- **Device selection:** N3 and G3 can share one adb serial
+  (`987654321ABCDEF`); host tools now require explicit
+  `--transport`/`--usb-port`/`--product`/unique `--serial` when multiple
+  devices are attached. See `tools/common/adb_select.py`.
+- **`/data/local/odji` (`system_data_file`):** `su` has file/dir RW + create +
+  map + execute + execute_no_trans; `adbd` has only dir `search` there (no
+  write/create, so plain `adb push` is denied); `dji_services` has full
+  file/dir RW/create/map + `execute_no_trans` but **no `execute`** via generic
+  `allow dji_domain base_typeattr_89` (`plat_pub_versioned.cil:4112-13`);
+  `su` has zero rules on `shell_data_file` (`/data/local/tmp`), while
+  `dji_services` can read/write it (no execute) and `adbd` can write it.
+  G3 mod staging/logs therefore use `/data/local/odji` via root `su`
+  base64-over-`adb shell` (`mods/host/install_mods.py`,
+  `mods/host/odji_ctl.py`, `mods/api.h` state-dir helper).
+- **`/vendor`:** `su` has no write rule on `vendor_file` (read/execute/map/open
+  only; `su` in `vendor_file_open_violators`); `dji_services` policy has flat
+  `vendor_file` write/create/rename/execute + existing-dir add_name/remove_name
+  but no dir create (`vendor_sepolicy.cil:1720-29`), yet the `dji_blackbox`
+  `19/31` handler is closed by the whitelist on G3 1400/1600 and no other
+  supported `dji_services` command transport exists. `vendor_push.py` refuses
+  G3 clearly for this transport reason and keeps the N3 fw 0900 two-domain
+  path.
+- **Block devices / mount table:** `su` has `block_device` dir read/search/open
+  and `blk_file` `ioctl read getattr lock map open` — **no write**; `su` is in
+  `access_block_device_file_violators` and a `neverallow` covers su. `su` also
+  has no `/proc/mounts` (`proc_mounts`), `/proc/version`, `/proc/iomem` or
+  `/proc/kallsyms` read allow (it can read `/proc/cmdline` and sysfs).
+  Generic `allow dji_domain base_typeattr_87` (`plat_pub_versioned.cil:4108`)
+  **does** give `dji_services` block_device r/w/open on 1600 — the G3 refusal
+  is because no `dji_services` command transport exists to run the write, not
+  because the policy denies dji_services. Root backup/verify live reads work on
+  G3 1600; `safe_restore.py` uses `/proc/self/mountinfo`/`mount` fallback for
+  G9/`--skip-mounted` when `/proc/mounts` is denied, and
+  `restore/rehearse --auto` refuses writes with the corrected boundary message
+  (N3 fw 0900 `--auto` still falls back to `19/31` RCE). Platform by-name
+  `cache`/`userdata` nodes may carry special block labels where su has no
+  `blk_file` allow.
+- **Mod audit / 1600 symbols:** see
+  [`../mods-and-ui/g3-1600-mods-audit.md`](../mods-and-ui/g3-1600-mods-audit.md)
+  (display/input/sounds/clip-poll/compositor symbols preserved; `input-guard`
+  touch interposer is 5-arg on 1600; `buzzer-mute` is N3-only because 1600
+  packs 8/12-byte thunks; `menu-inject` N3-only build-gated because its GOT
+  offsets are non-pointers on 1600).

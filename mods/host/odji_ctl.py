@@ -34,11 +34,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "tools" / "common"))
+import adb_select  # noqa: E402
+
 DEFAULT_MANIFEST = REPO / "mods" / "manifest.toml"
 AGENT_SRC = REPO / "mods" / "device" / "odji_agent.sh"
 ADAPTERS_DIR = Path(__file__).resolve().parent / "adapters"
@@ -241,6 +244,35 @@ class Manifest:
     def supported(self, model: str) -> list[Mod]:
         return [m for m in self.mods.values() if m.supports(model)]
 
+    def for_model(self, model: str) -> "Manifest":
+        """Apply per-model path overrides from [devices.<model>].
+
+        G3 1400/1600 stages flat loader+mods and state under
+        /data/local/odji (system_data_file) instead of /vendor +
+        /data/local/tmp/odji.  Values not explicitly overridden are rebased
+        from the global state dir when applicable."""
+        info = self.devices.get(model, {})
+        if not isinstance(info, dict):
+            return self
+        path_keys = ("loader", "mods_dir", "state_dir", "preload_file",
+                     "intent_file", "index_file")
+        if not any(k in info for k in path_keys):
+            return self
+        new_state = str(info.get("state_dir", self.state_dir))
+        vals: dict[str, str] = {"state_dir": new_state}
+        for key in path_keys:
+            if key == "state_dir":
+                continue
+            if key in info:
+                vals[key] = str(info[key])
+            else:
+                old = str(getattr(self, key))
+                if old.startswith(self.state_dir + "/") or old == self.state_dir:
+                    vals[key] = new_state + old[len(self.state_dir):]
+                else:
+                    vals[key] = old
+        return replace(self, **vals)
+
 
 def load_manifest(path: Path | str = DEFAULT_MANIFEST) -> Manifest:
     p = Path(path)
@@ -328,12 +360,16 @@ def load_manifest(path: Path | str = DEFAULT_MANIFEST) -> Manifest:
 # adb wrapper
 # ---------------------------------------------------------------------------
 class Adb:
-    def __init__(self, serial: str | None, dry_run: bool):
+    def __init__(self, serial: str | None, dry_run: bool,
+                 prefix: list[str] | None = None):
         self.serial = serial
         self.dry_run = dry_run
+        self.prefix = list(prefix) if prefix else None
         self.binary = os.environ.get("ODJI_ADB", "adb")
 
     def _base(self) -> list[str]:
+        if self.prefix:
+            return list(self.prefix)
         cmd = [self.binary]
         if self.serial:
             cmd += ["-s", self.serial]
@@ -362,6 +398,25 @@ class Adb:
 
     def push(self, local: Path | str, remote: str) -> subprocess.CompletedProcess:
         return self.run(["push", str(local), remote], timeout=120)
+
+    def write_file(self, local: Path | str, remote: str,
+                   mode: str = "0644") -> "adb_select.PushResult":
+        return adb_select.adb_push_file(self._base(), str(local), remote,
+                                        mode=mode, timeout=180)
+
+    def write_text(self, remote: str, text: str,
+                   mode: str = "0644") -> "adb_select.PushResult":
+        with tempfile.NamedTemporaryFile("w", delete=False,
+                                         encoding="utf-8") as f:
+            f.write(text)
+            tmp = f.name
+        try:
+            return self.write_file(tmp, remote, mode=mode)
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def stable_device_key(serial: str) -> str:
@@ -413,32 +468,18 @@ def _g3_allowed(args: argparse.Namespace) -> bool:
 
 def connect(manifest: Manifest, args: argparse.Namespace,
             dry_run: bool) -> tuple[DeviceInfo, Adb]:
-    adb = Adb(getattr(args, "serial", None), dry_run)
-    r = adb.run(["devices"], timeout=15)
-    out = (r.stdout or "") + (r.stderr or "")
-    devs = _parse_devices(out)
-    ready = [d for d in devs if d[1] == "device"]
-    requested = getattr(args, "serial", None)
-    if requested:
-        if requested not in {d[0] for d in ready}:
-            raise CtlError(EXIT_NO_DEVICE,
-                           "--serial does not match a device in 'device' state")
-        serial = requested
-    else:
-        if not ready:
-            hint = ""
-            if devs:
-                hint = " (found: " + ", ".join(s for s, _ in devs) + " but not ready)"
-            raise CtlError(EXIT_NO_DEVICE,
-                           "no adb device in 'device' state" + hint +
-                           "; connect the goggles and authorize adb")
-        if len(ready) > 1:
-            raise CtlError(EXIT_NO_DEVICE,
-                           f"{len(ready)} adb devices in 'device' state; pass --serial "
-                           "(serials are masked in output, so they are not listed)")
-        serial = ready[0][0]
-
-    adb = Adb(serial, dry_run)
+    binary = os.environ.get("ODJI_ADB", "adb")
+    try:
+        sel = adb_select.select_adb(
+            [binary],
+            serial=getattr(args, "serial", None),
+            transport=getattr(args, "transport", None),
+            usb_port=getattr(args, "usb_port", None),
+            product=getattr(args, "product", None))
+    except adb_select.SelectionError as exc:
+        raise CtlError(EXIT_NO_DEVICE, str(exc)) from exc
+    serial = sel.serial
+    adb = Adb(serial, dry_run, prefix=sel.prefix)
     product = adb.shell("getprop ro.product.device").strip().lower()
     fingerprint = adb.shell("getprop ro.build.fingerprint").strip()
     firmware = adb.shell("getprop ro.build.version.incremental").strip()
@@ -465,16 +506,19 @@ def connect(manifest: Manifest, args: argparse.Namespace,
                        "expected ZV300/N3 or ZV902/G3")
     caps = manifest.capabilities
     if match == "g3":
-        # Two locks: the explicit bench flag AND the manifest capability.
-        # --allow-g3 / ODJI_ALLOW_G3=1 overrides both for that one run.
+        # G3 1600 host port is ready but kept behind the explicit bench flag
+        # until live validation; --allow-g3 / ODJI_ALLOW_G3=1 opens it.
         if not _g3_allowed(args):
             raise CtlError(EXIT_UNSUPPORTED,
                            "Goggles 3 support is behind a capability flag; set "
-                           "ODJI_ALLOW_G3=1 or pass --allow-g3 after the G3 bench")
+                           "ODJI_ALLOW_G3=1 or pass --allow-g3 after the G3 bench "
+                           "(1600 port path is /data/local/odji)")
     elif not caps.get(match, False):
         raise CtlError(EXIT_UNSUPPORTED, f"{match} capability disabled in manifest")
 
     args._serial_used = serial  # masked by main(); never printed raw
+    args._selection = sel
+    adb.model = match  # type: ignore[attr-defined]
     info = manifest.devices.get(match, {})
     return DeviceInfo(
         serial=serial,
@@ -520,20 +564,24 @@ class DeviceState:
 
 
 def read_state(manifest: Manifest, adb: Adb) -> DeviceState:
-    s = manifest.state_dir
+    mf = manifest.for_model(getattr(adb, "model", None) or "n3")
+    s = mf.state_dir
     st = DeviceState()
     st.kill_switch = adb.shell(f"test -f {shlex.quote(s)}/DISABLED && echo yes || echo no").strip() == "yes"
-    intent = adb.shell(f"cat {shlex.quote(manifest.intent_file)} 2>/dev/null || true")
-    if intent.strip():
+    intent_path = shlex.quote(mf.intent_file)
+    intent_exists = adb.shell(f"test -f {intent_path} && echo yes || echo no").strip() == "yes"
+    intent = adb.shell(f"cat {intent_path} 2>/dev/null || true")
+    if intent_exists:
+        # An existing but empty/comment-only file means "no mods" (not defaults).
         st.intent = [x for x in intent.split() if x and not x.startswith("#")]
     st.enabled_dir = adb.shell(f"test -d {shlex.quote(s)}/enabled && echo yes || echo no").strip() == "yes"
     listed = adb.shell(f"ls {shlex.quote(s)}/enabled 2>/dev/null || true")
     st.enabled_markers = [x.strip() for x in listed.splitlines() if x.strip()]
-    inst = adb.shell(f"ls {shlex.quote(manifest.mods_dir)}/*.so 2>/dev/null || true")
+    inst = adb.shell(f"ls {shlex.quote(mf.mods_dir)}/*.so 2>/dev/null || true")
     st.installed = [Path(x.strip()).name for x in inst.splitlines() if x.strip()]
-    st.preload = adb.shell(f"cat {shlex.quote(manifest.preload_file)} 2>/dev/null || true").strip()
+    st.preload = adb.shell(f"cat {shlex.quote(mf.preload_file)} 2>/dev/null || true").strip()
     st.loader_present = adb.shell(
-        f"test -f {shlex.quote(manifest.loader)} && echo yes || echo no").strip() == "yes"
+        f"test -f {shlex.quote(mf.loader)} && echo yes || echo no").strip() == "yes"
     tail = adb.shell(f"tail -n 8 {shlex.quote(s)}/loader.log 2>/dev/null || true")
     st.loader_tail = [x for x in tail.splitlines() if x.strip()]
     st.ui_pid = adb.shell("pidof dji_glasses 2>/dev/null || true").strip()
@@ -607,19 +655,10 @@ def reconcile_plan(manifest: Manifest, model: str, desired: list[str],
 def _write_remote(adb: Adb, remote: str, text: str, dry_run: bool) -> None:
     if dry_run:
         return
-    with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as f:
-        f.write(text)
-        tmp = f.name
-    try:
-        r = adb.push(tmp, remote)
-        if r.returncode != 0:
-            raise CtlError(EXIT_PARTIAL,
-                           f"push failed for {remote}: {(r.stdout + r.stderr).strip()}")
-    finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+    r = adb.write_text(remote, text, mode="0644")
+    if not r.ok:
+        raise CtlError(EXIT_PARTIAL,
+                       f"write failed for {remote}: {r.stderr.strip()[:500]}")
 
 
 def apply_state(manifest: Manifest, model: str, desired: list[str],
@@ -794,6 +833,8 @@ def cmd_list(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
     dev = adb = state = None
     try:
         dev, adb = connect(manifest, args, dry_run=True)
+        if dev:
+            manifest = manifest.for_model(dev.model)
         state = read_state(manifest, adb)
         res["device"] = dev.public()
     except CtlError as exc:
@@ -834,6 +875,7 @@ def cmd_list(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
 def cmd_status(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
     res = envelope("status")
     dev, adb = connect(manifest, args, dry_run=True)
+    manifest = manifest.for_model(dev.model)
     state = read_state(manifest, adb)
     res["device"] = dev.public()
     res["data"] = {
@@ -862,6 +904,7 @@ def cmd_doctor(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
     if adb_path:
         try:
             dev, adb = connect(manifest, args, dry_run=True)
+            manifest = manifest.for_model(dev.model)
             check("device", True,
                   f"{dev.name} ({dev.model}), fw {dev.firmware or '?'}")
             check("device root", dev.root, "adb shell id is uid 0" if dev.root
@@ -915,11 +958,13 @@ def cmd_apply(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
     dev = adb = state = None
     if apply_mode:
         dev, adb = connect(manifest, args, dry_run=False)
+        manifest = manifest.for_model(dev.model)
         state = read_state(manifest, adb)
         res["device"] = dev.public()
     else:
         try:
             dev, adb = connect(manifest, args, dry_run=True)
+            manifest = manifest.for_model(dev.model)
             state = read_state(manifest, adb)
             res["device"] = dev.public()
         except CtlError as exc:
@@ -962,11 +1007,13 @@ def _toggle(manifest: Manifest, args, mid: str, enabled: bool,
     dev = adb = state = None
     if apply_mode:
         dev, adb = connect(manifest, args, dry_run=False)
+        manifest = manifest.for_model(dev.model)
         state = read_state(manifest, adb)
         res["device"] = dev.public()
     else:
         try:
             dev, adb = connect(manifest, args, dry_run=True)
+            manifest = manifest.for_model(dev.model)
             state = read_state(manifest, adb)
             res["device"] = dev.public()
         except CtlError as exc:
@@ -1012,7 +1059,25 @@ def cmd_install(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
     mid = args.id
     if mid not in manifest.mods:
         raise CtlError(EXIT_USAGE, f"unknown mod id: {mid}")
+    dev = adb = None
+    if apply_mode:
+        dev, adb = connect(manifest, args, dry_run=False)
+        manifest = manifest.for_model(dev.model)
+        res["device"] = dev.public()
+    else:
+        try:
+            dev, adb = connect(manifest, args, dry_run=True)
+            manifest = manifest.for_model(dev.model)
+            res["device"] = dev.public()
+        except CtlError as exc:
+            if exc.code not in (EXIT_NO_DEVICE, EXIT_UNSUPPORTED):
+                raise
+            res["warnings"].append(exc.message + " — plan uses manifest defaults")
     m = manifest.mods[mid]
+    if dev is not None and not m.supports(dev.model):
+        raise CtlError(EXIT_UNSUPPORTED,
+                       f"{mid} is not supported on {dev.model} "
+                       f"(manifest devices={m.devices})")
     if not m.installable:
         raise CtlError(EXIT_USAGE, f"{mid} is diagnostic-only (installable=false)")
     build = REPO / "mods" / "build" / m.build
@@ -1029,16 +1094,18 @@ def cmd_install(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
     command = [sys.executable, str(REPO / "mods" / "host" / "install_mods.py"),
                "--only", mid, "--no-restart", "--yes", "--i-own-this-device",
                "--dev-root", manifest.mods_dir, "--dev-state", manifest.state_dir]
-    if getattr(args, "serial", None):
-        command += ["--serial", args.serial]
+    for flag, val in (("--serial", getattr(args, "serial", None)),
+                      ("--transport", getattr(args, "transport", None)),
+                      ("--usb-port", getattr(args, "usb_port", None)),
+                      ("--product", getattr(args, "product", None))):
+        if val:
+            command += [flag, val]
     res["data"] = {"mod": mid, "mode": "apply" if apply_mode else "dry-run",
                    "files": files, "command": command}
     if not apply_mode:
         res["data"]["remote"] = [f"{manifest.mods_dir}/{m.so}",
                                  f"{manifest.state_dir}/mod_{mid}.json"]
         return EXIT_OK, res
-    dev, adb = connect(manifest, args, dry_run=False)
-    res["device"] = dev.public()
     r = subprocess.run(command, capture_output=True, text=True, timeout=600)
     if r.returncode != 0:
         raise CtlError(EXIT_PARTIAL, f"install_mods.py failed for {mid}",
@@ -1057,16 +1124,27 @@ def cmd_uninstall(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict
     mid = args.id
     if mid not in manifest.mods:
         raise CtlError(EXIT_USAGE, f"unknown mod id: {mid}")
+    dev = adb = None
+    if apply_mode:
+        dev, adb = connect(manifest, args, dry_run=False)
+        manifest = manifest.for_model(dev.model)
+        res["device"] = dev.public()
+    else:
+        try:
+            dev, adb = connect(manifest, args, dry_run=True)
+            manifest = manifest.for_model(dev.model)
+            res["device"] = dev.public()
+        except CtlError as exc:
+            if exc.code not in (EXIT_NO_DEVICE, EXIT_UNSUPPORTED):
+                raise
+            res["warnings"].append(exc.message + " — plan uses manifest defaults")
     m = manifest.mods[mid]
     targets = [f"{manifest.mods_dir}/{m.so}",
                f"{manifest.state_dir}/mod_{mid}.json",
                f"{manifest.state_dir}/enabled/{m.so}"]
     res["data"] = {"mod": mid, "mode": "apply" if apply_mode else "dry-run",
                    "files": [f"rm -f {p}" for p in targets]}
-    dev = adb = None
     if apply_mode:
-        dev, adb = connect(manifest, args, dry_run=False)
-        res["device"] = dev.public()
         for p in targets:
             adb.run(["shell", f"rm -f {shlex.quote(p)}"])
         state = read_state(manifest, adb)
@@ -1089,9 +1167,8 @@ def _agent_path(manifest: Manifest, adb: Adb, apply_mode: bool,
         raise CtlError(EXIT_PARTIAL, f"agent source missing: {AGENT_SRC}")
     last = ""
     for remote in candidates:
-        r = adb.push(AGENT_SRC, remote)
-        if r.returncode == 0:
-            adb.run(["shell", f"chmod 0755 {shlex.quote(remote)}"])
+        r = adb.write_file(AGENT_SRC, remote, mode="0755")
+        if r.ok:
             return remote
         last = (r.stdout + r.stderr).strip()
     raise CtlError(EXIT_PARTIAL, "could not push odji_agent.sh to the device", last)
@@ -1102,6 +1179,7 @@ def cmd_start(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
     dev = adb = state = None
     if apply_mode:
         dev, adb = connect(manifest, args, dry_run=False)
+        manifest = manifest.for_model(dev.model)
         state = read_state(manifest, adb)
         res["device"] = dev.public()
         if state.kill_switch and not getattr(args, "clear_kill_switch", False):
@@ -1113,6 +1191,7 @@ def cmd_start(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
     else:
         try:
             dev, adb = connect(manifest, args, dry_run=True)
+            manifest = manifest.for_model(dev.model)
             state = read_state(manifest, adb)
             res["device"] = dev.public()
         except CtlError as exc:
@@ -1148,20 +1227,22 @@ def cmd_start(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
 
 def cmd_stop(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
     res = envelope("stop")
-    s = manifest.state_dir
     adb = None
     dev = None
     if apply_mode:
         dev, adb = connect(manifest, args, dry_run=False)
+        manifest = manifest.for_model(dev.model)
         res["device"] = dev.public()
     else:
         try:
             dev, adb = connect(manifest, args, dry_run=True)
+            manifest = manifest.for_model(dev.model)
             res["device"] = dev.public()
         except CtlError as exc:
             if exc.code not in (EXIT_NO_DEVICE, EXIT_UNSUPPORTED):
                 raise
             res["warnings"].append(exc.message)
+    s = manifest.state_dir
     actions = [
         f"mkdir -p {s}",
         f"touch {s}/DISABLED   # loader kill switch",
@@ -1182,6 +1263,7 @@ def cmd_stop(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
 def cmd_logs(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
     res = envelope("logs")
     dev, adb = connect(manifest, args, dry_run=True)
+    manifest = manifest.for_model(dev.model)
     res["device"] = dev.public()
     if args.mod:
         if args.mod not in manifest.mods:
@@ -1252,6 +1334,7 @@ def cmd_adapters(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]
     res = envelope("adapters")
     names = [args.name] if getattr(args, "name", None) else ["e420z", "companion", "fpvos"]
     dev, adb = connect(manifest, args, dry_run=not apply_mode)
+    manifest = manifest.for_model(dev.model)
     res["device"] = dev.public()
     probe = Probe(manifest, dev, adb, apply_mode)
     out = []
@@ -1280,15 +1363,22 @@ def _persist_command(manifest: Manifest, args, apply_mode: bool,
     dev = adb = None
     if apply_mode:
         dev, adb = connect(manifest, args, dry_run=False)
+        manifest = manifest.for_model(dev.model)
         res["device"] = dev.public()
     else:
         try:
             dev, adb = connect(manifest, args, dry_run=True)
+            manifest = manifest.for_model(dev.model)
             res["device"] = dev.public()
         except CtlError as exc:
             if exc.code not in (EXIT_NO_DEVICE, EXIT_UNSUPPORTED):
                 raise
             res["warnings"].append(exc.message)
+    if dev is not None and dev.model == "g3":
+        raise CtlError(EXIT_UNSUPPORTED,
+                       "install-persist/uninstall-persist is N3-only "
+                       "(boot-adb.sh hook); G3 1600 uses the toolya session "
+                       "root and /data/local/odji staging")
     remote = "/data/dji/odji_agent.sh"
     actions = [
         f"push {AGENT_SRC.relative_to(REPO)} -> {remote} (mode 0755)",
@@ -1342,7 +1432,15 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="command", required=True)
 
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--serial", default=None, help="adb -s SERIAL")
+    common.add_argument("--serial", default=None,
+                        help="adb -s SERIAL (must be unique; use --transport when "
+                             "N3+G3 share the same serial)")
+    common.add_argument("--transport", default=None,
+                        help="adb -t TRANSPORT_ID (e.g. 27=G3, 34=N3)")
+    common.add_argument("--usb-port", default=None,
+                        help="USB bus-port from `adb devices -l`, e.g. 3-2")
+    common.add_argument("--product", default=None,
+                        help="product filter (g3/zv902, n3/zv300)")
     common.add_argument("--json", action="store_true", help="stable JSON output")
     common.add_argument("--apply", action="store_true",
                         help="actually write to the device (default: dry-run)")

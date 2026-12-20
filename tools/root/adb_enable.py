@@ -16,17 +16,32 @@ Safety:
   * each candidate is sent once, 200 ms apart; a disconnect stops the scan
   * nothing is written to the device beyond the DUML command itself
 
+Device selection (required when more than one goggles device is attached;
+N3 and G3 currently share the same adb serial):
+    --transport N        adb transport_id (mapped to its USB port via adb)
+    --serial S           adb serial (only if unique) or USB serial descriptor
+    --usb-port 3-2       Linux USB bus-port path
+    --bus-device 3:5     USB bus:address
+    --product zv902      product hint (e.g. zv902/G3, zv300/N3)
+
 Usage:
     adb_enable.py                  # show what would be sent
     adb_enable.py --send --yes     # actually scan 0x60..0x6F
     adb_enable.py --send --yes --cmd-id 0x64   # single candidate
+    adb_enable.py --send --yes --transport 27 --product g3
+    adb_enable.py --send --yes --usb-port 3-2
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
+
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common"))
+import adb_select  # noqa: E402
 
 VENDOR_ID = 0x2CA3
 PRODUCT_ID = 0x0020
@@ -111,16 +126,76 @@ def _find_duml_iface(dev):
     return None
 
 
-def find_device():
+def _resolve_selectors(args) -> dict:
+    """Turn optional adb/transport/product selectors into USB filters."""
+    sel: dict = {"usb_port": args.usb_port, "product": args.product,
+                 "bus": None, "address": None, "serial_number": None}
+    if args.bus_device:
+        try:
+            sel["bus"], sel["address"] = adb_select.parse_bus_device(args.bus_device)
+        except ValueError as exc:
+            sys.exit(f"bad --bus-device: {exc}")
+    # Map an adb transport/serial/product to the USB port/product when adb
+    # knows this device.  Fall back to a pyusb serial/product match if adb
+    # does not expose a usb path.
+    if args.transport or args.serial:
+        entry = adb_select.lookup_adb_entry(
+            transport=args.transport, serial=args.serial,
+            usb_port=args.usb_port, product=args.product)
+        if entry is None:
+            if args.transport:
+                sys.exit(f"could not resolve adb transport {args.transport} "
+                         "to a USB device (is adb up?); pass --usb-port or "
+                         "--bus-device instead")
+            # A serial may still match the USB serial descriptor.
+            sel["serial_number"] = args.serial
+        else:
+            if entry.usb and not sel["usb_port"]:
+                sel["usb_port"] = entry.usb
+            if entry.serial and not sel["serial_number"] and not sel["usb_port"]:
+                sel["serial_number"] = entry.serial
+           # adb product is e3t_zv902; the USB product descriptor may say
+            # "DJI Goggles 3", so only use it as a hint when adb has no usb.
+            if args.product is None and not sel["usb_port"]:
+                sel["product"] = entry.product or entry.device or None
+    return sel
+
+
+def find_device(sel: dict | None = None):
     import usb.core
 
-    devs = list(usb.core.find(find_all=True, idVendor=VENDOR_ID, idProduct=PRODUCT_ID) or [])
+    sel = sel or {}
+    devs = list(usb.core.find(find_all=True, idVendor=VENDOR_ID,
+                              idProduct=PRODUCT_ID) or [])
+    devs = [d for d in devs if _find_duml_iface(d) is not None]
     if not devs:
-        sys.exit("no DJI goggles (2ca3:0020) found — connect the goggles and retry")
-    for dev in devs:
-        if _find_duml_iface(dev) is not None:
-            return dev
-    sys.exit("DUML interface ff/43/01 with endpoints 0x04/0x85 not found (device not in DUML mode?)")
+        sys.exit("no DJI goggles (2ca3:0020, ff/43/01) found — connect the "
+                 "goggles in DUML mode and retry")
+    chosen = adb_select.select_usb_devices(
+        devs,
+        usb_port=sel.get("usb_port"),
+        bus=sel.get("bus"),
+        address=sel.get("address"),
+        product=sel.get("product"),
+        serial_number=sel.get("serial_number"),
+    )
+    explicit = any(sel.get(k) not in (None, "") for k in
+                   ("usb_port", "product", "serial_number", "bus", "address"))
+    if not explicit and len(devs) > 1:
+        listing = "\n".join("  " + adb_select.describe_usb(d) for d in devs)
+        sys.exit("multiple DJI goggles DUML devices found; select one with "
+                 "--usb-port BUS-PORT, --bus-device BUS:ADDR, --transport ID "
+                 "or --product:\n" + listing)
+    if not chosen:
+        listing = "\n".join("  " + adb_select.describe_usb(d) for d in devs)
+        sys.exit("no DJI goggles device matches the selection "
+                 f"(usb_port={sel.get('usb_port')!r} product={sel.get('product')!r} "
+                 f"bus={sel.get('bus')!r} addr={sel.get('address')!r}); "
+                 "attached:\n" + listing)
+    if len(chosen) > 1:
+        listing = "\n".join("  " + adb_select.describe_usb(d) for d in chosen)
+        sys.exit("selection is ambiguous; add --usb-port/--bus-device:\n" + listing)
+    return chosen[0]
 
 
 def claim(dev):
@@ -139,6 +214,16 @@ def main() -> None:
     ap.add_argument("--yes", action="store_true", help="confirm sending")
     ap.add_argument("--cmd-id", type=lambda s: int(s, 0), help="single cmd_id instead of the 0x60-0x6F scan")
     ap.add_argument("--delay", type=float, default=0.2, help="seconds between candidates")
+    ap.add_argument("--transport", default=None,
+                    help="adb transport_id (maps to the matching USB device)")
+    ap.add_argument("--serial", default=None,
+                    help="adb/USB serial (must identify one device)")
+    ap.add_argument("--usb-port", default=None,
+                    help="Linux USB bus-port path, e.g. 3-2")
+    ap.add_argument("--bus-device", default=None,
+                    help="USB BUS:ADDR, e.g. 3:5")
+    ap.add_argument("--product", default=None,
+                    help="product filter (g3/zv902, n3/zv300, USB product string)")
     args = ap.parse_args()
 
     selftest()
@@ -149,14 +234,18 @@ def main() -> None:
     if not args.send:
         for cid in ids:
             print("  ", make_pkt(TARGET, CMD_SET, cid, b"\x01", ACK, 0x2711).hex())
+        if args.transport or args.serial or args.usb_port or args.product or args.bus_device:
+            print(f"selection: transport={args.transport} serial={'SERIAL' if args.serial else None} "
+                  f"usb_port={args.usb_port} bus_device={args.bus_device} product={args.product}")
         print("\ndry-run only. add --send --yes to transmit.")
         return
     if not args.yes:
         sys.exit("refusing to transmit without --yes")
 
-    dev = find_device()
+    sel = _resolve_selectors(args)
+    dev = find_device(sel)
     claim(dev)
-    print(f"device: {dev.idVendor:04x}:{dev.idProduct:04x} bus {dev.bus} addr {dev.address}")
+    print(f"device: {adb_select.describe_usb(dev)}")
 
     for n, cid in enumerate(ids):
         pkt = make_pkt(TARGET, CMD_SET, cid, b"\x01", ACK, 0x2711 + n)

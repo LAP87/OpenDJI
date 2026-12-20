@@ -8,7 +8,15 @@ decides how long to keep polling within its own deadline.
 
 from __future__ import annotations
 
+import os
 import sys
+
+_COMMON = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "common")
+if _COMMON not in sys.path:
+    sys.path.insert(0, _COMMON)
+import adb_select  # noqa: E402
 
 VID_DJI = 0x2CA3
 PID_GOGGLES_N3 = 0x0020
@@ -59,6 +67,13 @@ class UsbTransport:
         ep_out: int = EP_OUT_DUML,
         ep_in: int = EP_IN_DUML,
         on_wire=None,
+        *,
+        bus: int | None = None,
+        address: int | None = None,
+        usb_port: str | None = None,
+        product: str | None = None,
+        serial_number: str | None = None,
+        require_unique: bool = False,
     ) -> "UsbTransport":
         """Find the goggles and claim the DUML interface, or raise.
 
@@ -67,8 +82,10 @@ class UsbTransport:
         our own units), while the DUML pipe is always MI4 with 0x04/0x85.
         Pass ``pid`` only to pin a specific mode.
 
-        Raises TransportError with an actionable message when the device is
-        absent or the interface cannot be claimed (permissions/udev).
+        When several devices are on the bus, pass explicit selectors
+        (``usb_port``/``bus``/``address``/``product``/``serial_number``) or
+        ``require_unique=True`` to refuse guessing.  Raises TransportError
+        with an actionable message when absent/ambiguous/unclaimable.
         """
         try:
             import usb.core
@@ -91,8 +108,7 @@ class UsbTransport:
 
         # Validate the DUML interface exists in the active configuration.
         # On Windows (libusb-win32), each composite interface appears as a separate handle.
-        dev = None
-        intf = None
+        candidates: list[tuple[object, object]] = []
         seen_ifaces: list[int] = []
         last_cfg_err: Exception | None = None
         for candidate in devs:
@@ -106,13 +122,10 @@ class UsbTransport:
                 if i.bInterfaceNumber == iface:
                     endpoints = {ep.bEndpointAddress for ep in i}
                     if ep_out in endpoints and ep_in in endpoints:
-                        dev = candidate
-                        intf = i
+                        candidates.append((candidate, i))
                         break
-            if dev is not None:
-                break
 
-        if dev is None or intf is None:
+        if not candidates:
             if not seen_ifaces and last_cfg_err is not None:
                 raise TransportError(f"cannot read active configuration: {last_cfg_err}") from last_cfg_err
             raise TransportError(
@@ -120,6 +133,30 @@ class UsbTransport:
                 f"not found; exposed interfaces: "
                 + ", ".join(str(n) for n in sorted(set(seen_ifaces)))
             )
+
+        explicit = any(v is not None for v in
+                       (bus, address, usb_port, product, serial_number))
+        cand_devs = [c[0] for c in candidates]
+        if explicit:
+            filtered = adb_select.select_usb_devices(
+                cand_devs, usb_port=usb_port, bus=bus, address=address,
+                product=product, serial_number=serial_number)
+        else:
+            filtered = cand_devs
+        if not filtered:
+            listing = "\n".join("  " + adb_select.describe_usb(d) for d in cand_devs)
+            raise TransportError(
+                "no DJI DUML device matches the USB selection "
+                f"(usb_port={usb_port!r} bus={bus!r} address={address!r} "
+                f"product={product!r}); attached:\n" + listing)
+        if len(filtered) > 1 and (explicit or require_unique):
+            listing = "\n".join("  " + adb_select.describe_usb(d) for d in filtered)
+            raise TransportError(
+                f"{len(filtered)} DJI DUML devices found; select one with "
+                "usb_port/bus/address/product/serial_number (or adb "
+                "--transport mapping):\n" + listing)
+        dev = filtered[0]
+        intf = next(i for candidate, i in candidates if candidate is dev)
 
         try:
             if dev.is_kernel_driver_active(intf.bInterfaceNumber):

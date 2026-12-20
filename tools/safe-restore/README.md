@@ -14,40 +14,67 @@ UNR0-KV 16 MiB), and the `system`/`vendor` A/B slots (see
 > on this device — toybox `dd` needs a numeric `bs` and has `conv=` disabled.
 > v2.0 uses `bs=1048576`, a separate `sync`, and the `dji_services` transport
 > below (su cannot open block devices under enforcing).
+>
+> **G3 1600 (`01.00.16.00` / build `38460`) status:** static policy audit +
+> host tests complete; live backup read path is supported by the G3 SELinux
+> `su` block_device read rule, but **partition restore writes are refused**
+> on G3 under enforcing SELinux (see "G3 1600" below). Live G3 backup/verify
+> still needs the serialized bench validation window.
 
 ## Usage (host PC, root ADB connected)
+
+When N3 and G3 are both attached (they currently share the same adb serial),
+select the target explicitly with `--transport <adb_transport_id>` (or
+`--usb-port`/`--product`/unique `--serial`). Without a selector the tool only
+auto-selects when exactly one ready adb device exists and never guesses.
 
 ```bash
 # 1. BACKUP — read-only, always safe to run
 #    Full kit: all 24 GPT partitions + boot0/boot1 (≈7.4 GiB).
 python3 tools/safe-restore/safe_restore.py backup --all --snapshot-live \
-    --out ~/goggles-backup/n3-$(date +%Y%m%d)
+    --transport 34 --out ~/goggles-backup/n3-$(date +%Y%m%d)
 
 #    Boot-critical only (≈1.95 GiB, skips rw-mounted data; fastest safe kit):
 python3 tools/safe-restore/safe_restore.py backup --all --skip-mounted \
-    --out ~/goggles-backup/n3-$(date +%Y%m%d)-boot
+    --product n3 --out ~/goggles-backup/n3-$(date +%Y%m%d)-boot
+
+#    G3 1600 read-only kit (use --transport 27 or --product g3):
+python3 tools/safe-restore/safe_restore.py backup --all --skip-mounted \
+    --transport 27 --out ~/goggles-backup/g3-1600-$(date +%Y%m%d)-boot
 
 # 2. VERIFY — image integrity + completeness (add --live to compare device)
-python3 tools/safe-restore/safe_restore.py verify ~/goggles-backup/n3-... --complete
-python3 tools/safe-restore/safe_restore.py verify ~/goggles-backup/n3-... --live
+python3 tools/safe-restore/safe_restore.py verify ~/goggles-backup/g3-1600-... --complete
+python3 tools/safe-restore/safe_restore.py verify ~/goggles-backup/g3-1600-... --live \
+    --transport 27
 
 # 3. REHEARSE — prove the write path on a non-critical partition (idempotent)
-python3 tools/safe-restore/safe_restore.py rehearse ~/goggles-backup/n3-... --yes --auto
+python3 tools/safe-restore/safe_restore.py rehearse ~/goggles-backup/n3-... \
+    --yes --auto --transport 34
 
 # 4. RESTORE — multi-gated partition write (dry-run unless --write is passed)
 python3 tools/safe-restore/safe_restore.py restore ~/goggles-backup/n3-... \
-    --partitions vendor --write --auto
+    --partitions vendor --write --auto --transport 34
 
 # 5. SELFTEST — fully offline, no device required (exercises every gate)
 python3 tools/safe-restore/safe_restore.py selftest
 
 # 6. RESCUE-DIE — scripted BootROM -> LK rescue confirmation for Sparrow2
-python3 tools/safe-restore/rescue_die.py --dry-run
+python3 tools/safe-restore/rescue_die.py --dry-run --transport 27
 ```
 
-A completed kit contains `<partition>.img`, `manifest.json` (device identity,
-partition table, sizes, SHA-256, stability flags), `SHA256SUMS`, `RESTORE.md`
-(exact commands + residual risk), and `backup.log`.
+A completed kit contains `<partition>.img`, `manifest.json` (device identity
+including `profile` (e.g. `g3-1600`), model, build/display id, incremental,
+Android release/SDK, fingerprint, partition table, sizes, SHA-256, stability
+flags), `SHA256SUMS`, `RESTORE.md` (exact commands + residual risk), and
+`backup.log`.
+
+### `rescue_die.py` on G3 1600
+
+`rescue_die.py` accepts the same selector flags (`--transport`, `--serial`,
+`--usb-port`, `--product`) and defaults the on-device `die_probe` staging path
+to `/data/local/odji/die_probe` on G3 (`--stage-dir` overrides; N3 keeps
+`/data/local/tmp/die_probe`). G3 1400/1600 `su` cannot reach
+`/data/local/tmp` (shell_data_file has no su allow rules).
 
 ## What `--all` covers
 
@@ -97,6 +124,37 @@ signal. Verified live on N3: 144 MiB inactive `vendor` and 624 MiB inactive
 same `dji_services` exec must come from the `0x54/0x30` md-upgrade sink (or a
 permissive window), which is not implemented here yet.
 
+### G3 1600 boundary (static SELinux + host tests)
+
+On G3 1400/1600, `u:r:su:s0` has block_device `dir` read/search/open and
+`blk_file` `ioctl read getattr lock map open` — **read-only**. Write is denied
+by both the allow rules and `neverallow` (su is listed in
+`access_block_device_file_violators` in `plat_pub_versioned.cil`), so root
+`su` can read `/dev/block/by-name/*` for backups but cannot open a block device
+for write. `su` also has **no** `/proc/mounts` (`proc_mounts`) read allow and
+zero rules on `shell_data_file` (`/data/local/tmp`); `mount`/mountinfo
+fallback in `mounted_rw()`/`--skip-mounted`/G9 handles the mount table.
+
+The SELinux policy story for `dji_services` is different from the transport
+story: generic `allow dji_domain` rules (`plat_pub_versioned.cil:4108/4112-13`)
+**do** grant `dji_services` block_device r/w/open and full system/shell
+data-file rw/create (no `execute` on data files). The practical G3 blocker is
+that the `dji_blackbox` `19/31` handler is closed on G3 1400/1600 by the
+whitelist and no other supported `dji_services` command transport exists, so
+no process can issue the restore write. Also `adbd` has only dir `search` on
+`system_data_file` (`/data/local/odji`), so `adb push` there is denied (use
+root `su` base64 stream).
+
+`--auto` still probes `su` write access first (so it would use a direct write
+if a future permissive window/allow rule permitted it). If the probe fails on
+G3, it prints the exact boundary and refuses with exit code 2 **without**
+attempting any write or USB RCE. `--via-services` is likewise refused on G3.
+`backup` and `verify --live` remain supported (read-only root path).
+
+`restore`/`rehearse` also run `selftest` write-transport decision checks and
+`tools/tests/test_device_tools.py` verifies the G3 refusal path and
+`/proc/mounts`-denied fallback with a fake adb.
+
 ## Safety Gates (restore refuses unless ALL pass)
 
 | Gate | Rule |
@@ -109,7 +167,7 @@ permissive window), which is not implemented here yet.
 | G6 | `boot0`/`boot1` (LK+TOS) require `--allow-bootloader` |
 | G7 | `env` (A/B slot state) requires `--allow-env` (corrupt `env` causes wrong slot/brick) |
 | G8 | `rpmb` is always refused |
-| G9 | Target must not be mounted `rw` |
+| G9 | Target must not be mounted `rw` (mount table read via `/proc/self/mountinfo`, `/proc/mounts`, or `mount`; G3 1600 su lacks `/proc/mounts`) |
 
 After each write, the partition is read back and hashed against `manifest.json`;
 on mismatch it retries once, and if verification still fails it prints
@@ -117,6 +175,12 @@ on mismatch it retries once, and if verification still fails it prints
 
 `boot0`/`boot1` writes toggle `/sys/block/mmcblk0boot*/force_ro` to `0` and
 always restore it to `1`, even on failure.
+
+On G3 1400/1600 the write transport gates/refuse as described above; do not
+work around the SELinux refusal with a permissive boot unless you have a
+verified full backup and recovery plan. See
+[`g3-1600-mods-audit.md`](../../findings/mods-and-ui/g3-1600-mods-audit.md)
+and [`g3-root-and-comparison.md`](../../findings/root-and-security/g3-root-and-comparison.md).
 
 ## Recovery Paths from a Brick (scoped)
 

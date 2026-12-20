@@ -6,9 +6,14 @@ GOT/PLT:
 
 ```c
 void EwBspKeyEventProcess  (void *, void *, void *, void *);
-void EwBspTouchEventProcess(void *, void *, void *, void *);
+void EwBspTouchEventProcess(void *, void *, void *, void *, void *);
 ```
 
+`EwBspKeyEventProcess` is 4-arg on N3 0900 and G3 1600. `EwBspTouchEventProcess`
+is 5-arg on G3 1600 (Track 5 ABI audit: the 1600 `libew_gls.so` caller passes
+a 5th argument and the implementation uses `param_5`); the interposer forwards
+all 5 args. On N3 0900 the 4-arg implementation simply ignores the extra x4
+register value (AArch64 ABI ignores extra args), so the same wrapper is safe.
 Both are `void` in the 0900 build (verified in `artifacts/zv300-0900/decomp`),
 so returning early is safe. This mod is **plain `LD_PRELOAD` symbol
 interposition**, the same pattern as `mod_sounds` and `mod_background`:
@@ -49,6 +54,14 @@ when the dynamic linker sees the exported symbols before `libew_gls.so`.
 make -C mods test-input      # jump encoding, trampoline, patch, decision
 sh build.sh                  # aarch64/bionic mod_input_guard.so
 ```
+
+## G3 1600 note
+
+Static audit on `01.00.16.00` / build `38460`: `libew_gls.so` still exports
+`EwBspKeyEventProcess` (`0x968300`) and `EwBspTouchEventProcess` (`0x968410`)
+with GOT JUMP_SLOT entries (`0x6cdff38`/`0x6cdff40`), so the same LD_PRELOAD
+PLT interposition applies. State paths honor `ODJI_STATE_DIR`
+(`/data/local/odji` on G3 1600). Live G3 validation pending.
 
 ## Status
 

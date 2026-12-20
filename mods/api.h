@@ -18,8 +18,13 @@
 #define ODJI_MOD_API_H
 
 #include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
 #include <unistd.h>
 #include <dlfcn.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -81,6 +86,68 @@ ODJI_MOD_API_EXPORT const odji_mod_t *odji_mod_entry(void);
  *                                             loader, not by mods) */
 static inline int odji_flag_enabled(const char *path) {
     return access(path, F_OK) == 0;
+}
+
+/* --- State directory helper (N3 legacy vs G3 1600 SELinux path) ---------
+ *
+ * N3 uses /data/local/tmp/odji (shell_data_file).  On G3 1400/1600 the
+ * injected su domain has no SELinux access to shell_data_file, so loader,
+ * mods and state/logs live under /data/local/odji (system_data_file).
+ * Resolution order: ODJI_STATE_DIR env, then /data/local/odji when it exists
+ * and /data/local/tmp/odji is absent/inaccessible (G3 layout), else the
+ * legacy /data/local/tmp/odji.  Pure libc + raw syscall, no stdio/pthread.
+ */
+#define ODJI_LEGACY_STATE_DIR "/data/local/tmp/odji"
+#define ODJI_G3_STATE_DIR     "/data/local/odji"
+
+static inline const char *odji_state_dir(void)
+{
+    const char *d = getenv("ODJI_STATE_DIR");
+    if (d && *d) return d;
+#if defined(SYS_faccessat)
+    if (syscall(SYS_faccessat, -100, ODJI_G3_STATE_DIR, 0, 0) == 0
+        && syscall(SYS_faccessat, -100, ODJI_LEGACY_STATE_DIR, 0, 0) != 0)
+        return ODJI_G3_STATE_DIR;
+#endif
+    return ODJI_LEGACY_STATE_DIR;
+}
+
+static inline int odji_join_path(char *out, size_t n, const char *dir,
+                                 const char *name)
+{
+    size_t i = 0;
+    if (!out || n == 0) return -1;
+    if (dir) {
+        while (dir[i] && i + 1 < n) { out[i] = dir[i]; i++; }
+        if (dir[0] && (i == 0 || out[i - 1] != '/')) {
+            if (i + 1 >= n) return -1;
+            out[i++] = '/';
+        }
+    }
+    if (name) {
+        size_t j = 0;
+        while (name[j] && i + 1 < n) { out[i++] = name[j++]; }
+        if (name[j]) return -1;
+    }
+    out[i] = 0;
+    return 0;
+}
+
+static inline int odji_state_path(char *out, size_t n, const char *name)
+{
+    return odji_join_path(out, n, odji_state_dir(), name);
+}
+
+/* Convenience for macro-style call sites: returns a thread-local ring buffer
+ * holding <state>/<name> (several slots so an argument cannot be clobbered
+ * by a second lookup in the same log/printf statement). */
+static inline const char *odji_state_file(const char *name)
+{
+    static __thread char bufs[8][512];
+    static __thread unsigned idx;
+    char *b = bufs[idx++ & 7u];
+    if (odji_state_path(b, 512, name) != 0) return name;
+    return b;
 }
 
 /* --- Render health signal (natartos lesson 2, our own code) --------------

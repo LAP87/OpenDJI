@@ -111,9 +111,10 @@ Follow the [G2 analog bench guide](docs/guides/g2-analog.md) for the [G2 launche
   # Enable ADB root session (or run tools/root/n3_auto_root.sh on Linux host)
   python3 tools/duml/exp_blackbox_rce.py --cmd "foo;sh /data/dji/boot-adb.sh" --send --yes
   ```
-- **Goggles 3 (`fw 01.00.1400`):**
+- **Goggles 3 (`fw 01.00.1400` / `01.00.1600`, root on 1600 verified):**
   ```sh
-  python3 tools/root/adb_enable.py --send --yes
+  # Select one device explicitly when N3/G3 share an ADB serial:
+  python3 tools/root/adb_enable.py --send --yes --product g3
   ```
 
 #### 2. Back Up Your Partitions First (Read-Only)

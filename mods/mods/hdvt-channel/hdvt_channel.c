@@ -60,9 +60,9 @@
 
 #include "../../api.h"
 
-#define STATE_DIR   "/data/local/tmp/odji"
-#define LOGFILE     STATE_DIR "/hdvt-channel.log"
-#define CMDFILE     STATE_DIR "/hdvt-channel.cmd"
+#define STATE_DIR   odji_state_dir()
+#define LOGFILE     odji_state_file("hdvt-channel.log")
+#define CMDFILE     odji_state_file("hdvt-channel.cmd")
 #define LOG_CAP     400
 
 #define OFF_COUNT   0x4a
@@ -381,6 +381,14 @@ static int mod_init(void)
 {
     mkdir(STATE_DIR, 0755);
     logline("hdvt-channel: init");
+    if (!supported_build()) {
+        /* HdvtManager object offsets are only verified on 0900/29024;
+         * stay passive on G3 1400/1600 and other builds. */
+        g_readonly = 1;
+        logline("unsupported build (need 0900/29024; G3 1400/1600 offsets "
+                "unverified); staying passive");
+        return 0;
+    }
     g_getInstance = (void *(*)(void))dlsym(RTLD_DEFAULT,
                                            "_ZN11HdvtManager11getInstanceEv");
     g_modemSetChannel = (int (*)(void *, uint16_t))dlsym(
@@ -389,7 +397,7 @@ static int mod_init(void)
                                                     "hdvt_set_channel");
     g_modemGetVTConfig = (int (*)(void *, int))dlsym(
         RTLD_DEFAULT, "_ZN11HdvtManager16modemGetVTConfigEb");
-    g_readonly = !supported_build();
+    g_readonly = 0;
     logline("symbols: getInstance=%p modemSetChannel=%p hdvt_set_channel=%p "
             "modemGetVTConfig=%p readonly=%d", (void *)g_getInstance,
             (void *)g_modemSetChannel, (void *)g_hdvt_set_channel,

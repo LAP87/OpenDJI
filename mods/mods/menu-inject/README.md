@@ -24,6 +24,13 @@ docs (MIT project; natartos-derived files are AGPL — no code is copied here).
 
 - **Opt-in:** `touch /data/local/tmp/odji/menu-inject-on`, then restart the UI.
 - **Build-gated:** only fw 0900 (`ro.build.version.incremental=29024`).
+- **G3 1400/1600 not supported:** `libew_gls.so` is a changed 112 MB image on
+  G3 1600; the N3 GOT offsets `+0x6316bf0`/`+0x6319460` point at non-pointer
+  data there (`0x1cde246d08eae20f` / `0xc74c01a798e51691`), and the G3 1600
+  EW object-vtable locations are not derived. `common_init()` logs
+  `unsupported build (need 0900/29024; G3 1400/1600 menu-inject offsets are
+  not portable)` and returns without starting the patch thread. Manifest
+  `devices = ["n3"]`. See `findings/mods-and-ui/g3-1600-mods-audit.md`.
 - Only the **object** vtable and the target data source are patched; the
   shared class descriptors are never touched.
 - No `/system`, no frame suppression, no input hooks, no partitions.

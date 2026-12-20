@@ -10,7 +10,9 @@ from pathlib import Path
 SDR_DIR = Path(__file__).resolve().parent
 
 
-def make_mock_adb(tmp_path: Path, log_file: Path, *, push_rc: int = 0) -> Path:
+def make_mock_adb(
+    tmp_path: Path, log_file: Path, *, push_rc: int = 0, device_info: str = "e3t_zv300"
+) -> Path:
     """Create a mock adb script recording invocations and optional base64 stdin payloads."""
     adb_path = tmp_path / "adb"
     script = f"""#!/usr/bin/env python3
@@ -32,7 +34,7 @@ with log_file.open("a", encoding="utf-8") as fh:
 if args and args[0] == "push":
     sys.exit({push_rc})
 if args and args[0] == "shell" and len(args) > 1 and "getprop ro.product.device" in args[1]:
-    print("e3t_zv300")
+    print({device_info!r})
 sys.exit(0)
 """
     adb_path.write_text(script, encoding="utf-8")
@@ -246,6 +248,58 @@ class TestSdrStageDir(unittest.TestCase):
                     "ODJI_PRODUCT": "e3t_zv902",
                 },
             )
+
+    def test_start_script_auto_stage_dir_for_g3_1600(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = make_mock_adb(
+                tmp,
+                log_file,
+                push_rc=1,
+                device_info=(
+                    "e3t_zv902\n"
+                    "e3t_zv902-userdebug 9 PD1A.180720.031 38460 test-keys\n"
+                    "38460\n"
+                    "Enforcing\n"
+                ),
+            )
+            repo = prepare_sandbox_repo(tmp)
+            start_sh = str(repo / "sdr" / "odji_analog_start.sh")
+            env = {**os.environ, "ADB": str(mock_adb), "SKIP_SCAN": "1"}
+            res = subprocess.run(
+                [start_sh, "--skip-bringup"],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            entries = read_adb_log(log_file)
+            shell_cmds = [e["args"][1] for e in entries if e["args"][0] == "shell"]
+            self.assertTrue(
+                any(
+                    "/data/local/odji/s2_sdr_daemon --daemon --route host16 --ant auto --target g3 --dir /data/local/odji"
+                    in c
+                    for c in shell_cmds
+                )
+            )
+            self.assertTrue(
+                any(
+                    "/data/local/odji/s2_usb3_ctl ping" in c for c in shell_cmds
+                )
+            )
+
+    def test_gain_sweep_refuses_non_1400_variants(self) -> None:
+        for variant in ("wm1695", "universal", "wa030", "wa530"):
+            with self.subTest(variant=variant):
+                res = subprocess.run(
+                    ["bash", str(SDR_DIR / "gain_sweep.sh")],
+                    env={**os.environ, "ODJI_MODEM_VARIANT": variant},
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(res.returncode, 2)
+                self.assertIn("G3 1400/za530_pro only", res.stderr)
 
     def test_start_script_rejects_invalid_dirs(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -6,13 +6,22 @@ system tabs, a live stats page and role-based themes. It is a regular
 `odji-mods` mod: an aarch64 `.so` loaded by the LD_PRELOAD loader into
 `dji_glasses`.
 
-Status: **v0.4.0 framework + GUI, host-tested and live-verified on N3**. The
+Status: **v0.4.0 framework + GUI, host-tested and live-verified on N3**;
+G3 1600 static-audit + state-path port ready, live G3 bench pending. The
 on-device hook points are the same dmabuf/pre-push path that `overlay-panel`
 already proved on the N3. Live runs cover the DIGITAL→ANALOG trial +
 15 s revert and OK-keep, touch select/activate, the channel grid, the STATS counters, the
 SCREENSHOT dump and stock-input mute via `input-guard`. The analog backend is
 wired through `s2_sdr_daemon` (`analog.cmd` / `analog.status`); the
 `DEMOD ROUTE` and `ANTENNA` rows drive the multi-route/multi-chain backend.
+
+Paths below are written relative to the ODJI state dir (`<state>`): N3 uses
+`/data/local/tmp/odji`, G3 1400/1600 uses `/data/local/odji` (honors
+`ODJI_STATE_DIR`, auto-detects G3 when legacy `/data/local/tmp/odji` is
+absent/inaccessible). On G3 the backlight sysfs path
+`/sys/class/backlight/aw99703-bl/brightness` may be absent; the brightness row
+degrades read-only in that case. See
+`findings/mods-and-ui/g3-1600-mods-audit.md`.
 
 ## What it does
 

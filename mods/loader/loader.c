@@ -11,11 +11,12 @@
  * pattern only. See mods/NOTICE for attribution.
  *
  * Device layout (installed by mods/host/install_mods.py):
- *   /vendor/odji/libodji_loader.so      this loader (LD_PRELOAD)
- *   /vendor/odji/mods/  (mod .so files)  mods
- *   /data/local/tmp/odji/loader.log     loader log
- *   /data/local/tmp/odji/state          crash-guard state
- *   /data/local/tmp/odji/DISABLED       kill switch (touch to disable mods)
+ *   N3 fw 0900: flat /vendor/libodji_loader.so + /vendor/mod_*.so,
+ *               state/logs in /data/local/tmp/odji (shell_data_file).
+ *   G3 1400/1600: flat /data/local/odji/libodji_loader.so + mod_*.so and
+ *               state/logs in /data/local/odji (system_data_file; su cannot
+ *               access shell_data_file on G3). Resolution via odji_state_dir()
+ *               (ODJI_STATE_DIR env, else layout auto-detect).
  *
  * Env overrides (host-side testing): ODJI_MODS_DIR, ODJI_STATE_DIR.
  *
@@ -41,7 +42,6 @@
 #include "marker.h"
 
 #define DEFAULT_MODS_DIR  "/vendor/odji/mods"
-#define DEFAULT_STATE_DIR "/data/local/tmp/odji"
 #define MAX_MODS 32
 #define CRASH_LIMIT 5        /* consecutive unclean boots ... */
 #define CRASH_WINDOW_S 120   /* ... within this window => DISABLED */
@@ -85,8 +85,7 @@ static void log_line(const char *fmt, ...)
 
 static const char *state_dir(void)
 {
-    const char *d = getenv("ODJI_STATE_DIR");
-    return d && *d ? d : DEFAULT_STATE_DIR;
+    return odji_state_dir();
 }
 
 static const char *mods_dir(void)

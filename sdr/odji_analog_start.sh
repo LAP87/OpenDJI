@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# odji_analog_start.sh — One-command launcher for N3 internal Sparrow2 SDR + ODJI Analog UI
+# odji_analog_start.sh — One-command launcher for N3/G3 internal Sparrow2 SDR + ODJI Analog UI
 #
 # Brings up the volatile Sparrow2 AP hook (5470.5-5969.5 MHz Band 4 expansion),
 # deploys s2_sdr_daemon + ODJI UI mods (menu-inject, display-hook, analog-menu,
-# sdr-view) to /data/local/tmp/odji/, and starts the live SDR <-> UI bridge
-# daemon.
+# sdr-view) to the on-device ODJI dir (/data/local/odji on G3 1600/enforcing,
+# /data/local/tmp/odji otherwise), and starts the live SDR <-> UI bridge daemon.
 #
 # Usage:
 #   ./sdr/odji_analog_start.sh                  # Full bringup + deploy + start daemon
@@ -19,10 +19,12 @@
 #   ODJI_ANT=auto       auto | ant2 | ant3 | rx0 | rx1 | mimo/div/combine |
 #                       mimo01..13 | div01..13 | combine01..13 | 0xNN
 #   ODJI_TARGET=n3      n3 | g3 (auto-detected from ro.product.device if unset)
-#   ODJI_STAGE_DIR=...  On-device staging dir for helpers (default /data/local/tmp;
-#                       e.g. /data/local/odji on enforcing builds)
-#   ODJI_DIR=...        On-device ODJI IPC/mods dir (default $ODJI_STAGE_DIR/odji)
+#   ODJI_STAGE_DIR=...  On-device staging dir for helpers (default: /data/local/odji
+#                       on G3 1600/enforcing, /data/local/tmp otherwise)
+#   ODJI_DIR=...        On-device ODJI IPC/mods dir (default: /data/local/odji when
+#                       stage dir is /data/local/odji, else $ODJI_STAGE_DIR/odji)
 #   ODJI_MODEM_VARIANT  Override Sparrow2 modem variant passed to s2_ap_bringup.py
+#                       (za530_pro | wm1695 | universal | wa030 | wa530)
 #   ODJI_PRODUCT=...    Override E3T product passed to s2_ap_bringup.py
 #
 # Additional flags: --stage-dir <dir> --dir <dir> --variant <name> --product <name>
@@ -34,7 +36,13 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 ADB="${ADB:-adb}"
 MODE="start"
 SKIP_BRINGUP=0
-STAGE_DIR="${ODJI_STAGE_DIR:-/data/local/tmp}"
+if [ -n "${ODJI_STAGE_DIR:-}" ]; then
+    STAGE_DIR="$ODJI_STAGE_DIR"
+    STAGE_DIR_EXPLICIT=1
+else
+    STAGE_DIR="/data/local/tmp"
+    STAGE_DIR_EXPLICIT=0
+fi
 ODJI_DIR="${ODJI_DIR:-}"
 MODEM_VARIANT="${ODJI_MODEM_VARIANT:-}"
 PRODUCT="${ODJI_PRODUCT:-}"
@@ -51,12 +59,12 @@ while [ $# -gt 0 ]; do
         --skip-bringup) SKIP_BRINGUP=1; shift ;;
         --status)       MODE="status"; shift ;;
         --stop)         MODE="stop"; shift ;;
-        --stage-dir)    need_arg "$1" "${2:-}"; STAGE_DIR="$2"; shift 2 ;;
+        --stage-dir)    need_arg "$1" "${2:-}"; STAGE_DIR="$2"; STAGE_DIR_EXPLICIT=1; shift 2 ;;
         --dir)          need_arg "$1" "${2:-}"; ODJI_DIR="$2"; shift 2 ;;
         --variant)      need_arg "$1" "${2:-}"; MODEM_VARIANT="$2"; shift 2 ;;
         --product)      need_arg "$1" "${2:-}"; PRODUCT="$2"; shift 2 ;;
         -h|--help)
-            sed -n '2,24p' "$0"
+            sed -n '2,29p' "$0"
             exit 0
             ;;
         *)
@@ -84,9 +92,28 @@ STAGE_DIR="${STAGE_DIR%/}"
 [ -z "$STAGE_DIR" ] && STAGE_DIR="/"
 validate_device_dir "$STAGE_DIR" "stage-dir"
 
+adb_sh() {
+    $ADB shell "$@"
+}
+
+# G3 01.00.1600 (build 38460) SELinux-enforcing units deny adbd write to
+# /data/local/tmp and su access to shell_data_file; default both the helper
+# stage and the ODJI IPC dir to system_data_file /data/local/odji.  N3 and
+# older G3 builds keep the historical /data/local/tmp default.
+if [ "$STAGE_DIR_EXPLICIT" -eq 0 ] && [ "$PRODUCT" != "e3t_zv300" ]; then
+    dev_facts="$($ADB shell 'getprop ro.product.device 2>/dev/null; getprop ro.build.display.id 2>/dev/null; getprop ro.build.version.incremental 2>/dev/null; getenforce 2>/dev/null || true' 2>/dev/null || true)"
+    if printf '%s\n' "$dev_facts" | grep -qiE 'e3t_zv902|zv902'; then
+        if printf '%s\n' "$dev_facts" | grep -qiE '38460|01\.00\.1600|enforcing'; then
+            STAGE_DIR="/data/local/odji"
+        fi
+    fi
+fi
+
 if [ -z "$ODJI_DIR" ]; then
     if [ "$STAGE_DIR" = "/" ]; then
         ODJI_DIR="/odji"
+    elif [ "$STAGE_DIR" = "/data/local/odji" ]; then
+        ODJI_DIR="/data/local/odji"
     else
         ODJI_DIR="$STAGE_DIR/odji"
     fi
@@ -95,10 +122,6 @@ else
     [ -z "$ODJI_DIR" ] && ODJI_DIR="/"
 fi
 validate_device_dir "$ODJI_DIR" "odji-dir"
-
-adb_sh() {
-    $ADB shell "$@"
-}
 
 # Push via adb push, falling back to u:r:su:s0 base64 -d streaming when
 # adbd lacks SELinux write permission on the destination (e.g. /data/local/odji).
@@ -162,7 +185,20 @@ fi
 
 # --- MODE: start ---
 echo "[1/5] Checking local builds..."
-if [ ! -f "$SCRIPT_DIR/s2_ap_hook.bin" ] || [ ! -f "$SCRIPT_DIR/s2_ap_hook_g3.bin" ] || [ ! -f "$SCRIPT_DIR/s2_sdr_daemon" ]; then
+NEED_HOOK="$SCRIPT_DIR/s2_ap_hook.bin"
+if [ "$PRODUCT" != "e3t_zv300" ]; then
+    NEED_HOOK=""
+fi
+case "$MODEM_VARIANT" in
+    za530_pro) NEED_HOOK="$SCRIPT_DIR/s2_ap_hook_g3.bin" ;;
+    wm1695)    NEED_HOOK="$SCRIPT_DIR/s2_ap_hook_g3_wm1695.bin" ;;
+    universal) NEED_HOOK="$SCRIPT_DIR/s2_ap_hook_g3_universal.bin" ;;
+    wa030)     NEED_HOOK="$SCRIPT_DIR/s2_ap_hook_g3_wa030.bin" ;;
+    wa530)     NEED_HOOK="$SCRIPT_DIR/s2_ap_hook_g3_wa530.bin" ;;
+esac
+if [ ! -f "$SCRIPT_DIR/s2_ap_hook.bin" ] || [ ! -f "$SCRIPT_DIR/s2_ap_hook_g3.bin" ] || \
+   [ ! -f "$SCRIPT_DIR/s2_sdr_daemon" ] || \
+   { [ -n "$NEED_HOOK" ] && [ ! -f "$NEED_HOOK" ]; }; then
     sh "$SCRIPT_DIR/build.sh"
 fi
 if [ ! -f "$REPO_ROOT/mods/build/mod_sdr_view.so" ]; then
@@ -250,7 +286,7 @@ Active IPC files on goggles ($ODJI_DIR/):
 To load the UI mods inside dji_glasses (requires dji_services context, see
 findings/mods-and-ui/display-compositor-and-ui.md):
   LD_PRELOAD=$UI_PRELOAD \\
-  ODJI_MODS_DIR=$ODJI_DIR/mods \\
+  ODJI_STATE_DIR=$ODJI_DIR ODJI_MODS_DIR=$ODJI_DIR/mods \\
     setsid /system/bin/dji_glasses -g -f >$ODJI_DIR/ui.log 2>&1 &
 
 Controls once UI is loaded:

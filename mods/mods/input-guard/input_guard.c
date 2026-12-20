@@ -7,7 +7,14 @@
  * exported by libew_gls.so and called through its GOT/PLT:
  *
  *     void EwBspKeyEventProcess  (void *, void *, void *, void *);
- *     void EwBspTouchEventProcess(void *, void *, void *, void *);
+ *     void EwBspTouchEventProcess(void *, void *, void *, void *, void *);
+ *
+ * ABI note (G3 1600 / build 38460, Track 5 audit): the 1600 libew_gls caller
+ * passes 5 arguments to EwBspTouchEventProcess and the 1600 implementation
+ * uses param_5; the exported interposer/forwarder therefore preserves all 5
+ * arguments. On N3 1400 the 4-arg implementation ignores the extra x4 value
+ * (AArch64 ignores extra arguments), so the same 5-arg wrapper is safe there.
+ * EwBspKeyEventProcess remains 4-arg on both builds.
  *
  * This mod is therefore plain LD_PRELOAD symbol interposition, like
  * mod_sounds/mod_background: while /data/local/tmp/odji/overlay-on exists
@@ -37,10 +44,9 @@
 
 #include "../../api.h"
 
-#define IG_STATE_DIR "/data/local/tmp/odji"
-#define IG_FLAG      IG_STATE_DIR "/overlay-on"
-#define IG_LOG       IG_STATE_DIR "/input-guard.log"
-#define IG_STATE     IG_STATE_DIR "/input-guard.state"
+#define IG_FLAG      "overlay-on"
+#define IG_LOG       "input-guard.log"
+#define IG_STATE     "input-guard.state"
 
 #define IG_JUMP_LEN 16
 
@@ -78,6 +84,22 @@ void ig_patch(uint8_t *code, uint64_t target, uint8_t saved[IG_JUMP_LEN])
     ig_encode_jump(code, target);
 }
 
+/* Pure forwarding helpers (also exercised by the host test): preserve every
+ * argument including the 5th touch argument on 1600. */
+typedef void (*ig_key_forward_fn)(void *, void *, void *, void *);
+typedef void (*ig_touch_forward_fn)(void *, void *, void *, void *, void *);
+
+void ig_forward_key(ig_key_forward_fn fn, void *a, void *b, void *c, void *d)
+{
+    if (fn) fn(a, b, c, d);
+}
+
+void ig_forward_touch(ig_touch_forward_fn fn, void *a, void *b, void *c,
+                      void *d, void *e)
+{
+    if (fn) fn(a, b, c, d, e);
+}
+
 /* ------------------------------------------------------------- runtime ---- */
 
 #if defined(__aarch64__) && !defined(ODJI_INPUT_TEST)
@@ -86,6 +108,7 @@ void ig_patch(uint8_t *code, uint64_t target, uint8_t saved[IG_JUMP_LEN])
 #include <dlfcn.h>
 
 typedef void (*ew_process_fn)(void *, void *, void *, void *);
+typedef void (*ew_touch_fn)(void *, void *, void *, void *, void *);
 
 static volatile int g_run;
 static pthread_t g_thread;
@@ -96,12 +119,14 @@ static volatile unsigned long g_touch_calls;
 static volatile int g_key_missing;
 static volatile int g_touch_missing;
 static ew_process_fn g_key_real;
-static ew_process_fn g_touch_real;
+static ew_touch_fn g_touch_real;
 
 static void ig_log(const char *fmt, ...)
 {
+    char path[512];
     va_list ap;
-    FILE *f = fopen(IG_LOG, "a");
+    if (odji_state_path(path, sizeof path, IG_LOG) != 0) return;
+    FILE *f = fopen(path, "a");
     if (!f) return;
     va_start(ap, fmt);
     vfprintf(f, fmt, ap);
@@ -112,24 +137,29 @@ static void ig_log(const char *fmt, ...)
 
 static int ig_flag_on(void)
 {
-    return access(IG_FLAG, F_OK) == 0;
+    char path[512];
+    if (odji_state_path(path, sizeof path, IG_FLAG) != 0) return 0;
+    return access(path, F_OK) == 0;
 }
 
 /* Resolve the next definition (the real libew_gls C function). Lazy because
  * libew_gls may not be mapped yet when this .so is preloaded. */
-static ew_process_fn ig_resolve(ew_process_fn *slot, const char *name,
-                                volatile int *missing)
+static ew_process_fn ig_resolve_key(void)
 {
-    ew_process_fn f = *slot;
-    if (f) return f;
-    f = (ew_process_fn)dlsym(RTLD_NEXT, name);
-    if (f) {
-        *slot = f;
-        *missing = 0;
-    } else {
-        *missing = 1;
+    if (!g_key_real) {
+        g_key_real = (ew_process_fn)dlsym(RTLD_NEXT, "EwBspKeyEventProcess");
+        g_key_missing = g_key_real ? 0 : 1;
     }
-    return f;
+    return g_key_real;
+}
+
+static ew_touch_fn ig_resolve_touch(void)
+{
+    if (!g_touch_real) {
+        g_touch_real = (ew_touch_fn)dlsym(RTLD_NEXT, "EwBspTouchEventProcess");
+        g_touch_missing = g_touch_real ? 0 : 1;
+    }
+    return g_touch_real;
 }
 
 __attribute__((visibility("default")))
@@ -140,26 +170,24 @@ void EwBspKeyEventProcess(void *a, void *b, void *c, void *d)
         __atomic_add_fetch(&g_suppressed, 1, __ATOMIC_RELAXED);
         return;
     }
-    ew_process_fn f = ig_resolve(&g_key_real, "EwBspKeyEventProcess",
-                                 &g_key_missing);
+    ew_process_fn f = ig_resolve_key();
     if (!f) return;
     __atomic_add_fetch(&g_forwarded, 1, __ATOMIC_RELAXED);
-    f(a, b, c, d);
+    ig_forward_key(f, a, b, c, d);
 }
 
 __attribute__((visibility("default")))
-void EwBspTouchEventProcess(void *a, void *b, void *c, void *d)
+void EwBspTouchEventProcess(void *a, void *b, void *c, void *d, void *e)
 {
     __atomic_add_fetch(&g_touch_calls, 1, __ATOMIC_RELAXED);
     if (ig_should_suppress(ig_flag_on())) {
         __atomic_add_fetch(&g_suppressed, 1, __ATOMIC_RELAXED);
         return;
     }
-    ew_process_fn f = ig_resolve(&g_touch_real, "EwBspTouchEventProcess",
-                                 &g_touch_missing);
+    ew_touch_fn f = ig_resolve_touch();
     if (!f) return;
     __atomic_add_fetch(&g_forwarded, 1, __ATOMIC_RELAXED);
-    f(a, b, c, d);
+    ig_forward_touch(f, a, b, c, d, e);
 }
 
 /* Export the native E420Z-loader name too, for completeness. */
@@ -171,7 +199,9 @@ void natartos_EwBspKeyEventProcess(void *a, void *b, void *c, void *d)
 
 static void ig_write_state(void)
 {
-    FILE *f = fopen(IG_STATE, "w");
+    char path[512];
+    if (odji_state_path(path, sizeof path, IG_STATE) != 0) return;
+    FILE *f = fopen(path, "w");
     if (!f) return;
     fprintf(f, "key_calls=%lu touch_calls=%lu suppressed=%lu forwarded=%lu "
                "key_real=%d touch_real=%d flag=%d\n",

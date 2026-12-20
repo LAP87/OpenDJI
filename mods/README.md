@@ -29,10 +29,11 @@ pattern attribution.
 ```text
 host PC (Linux/Windows)                       goggles (Android 9, aarch64)
 ───────────────────────                       ────────────────────────────
-mods/host/*.py                                /data/local/tmp/odji/ (or /vendor/)
-  ├── install_mods.py    ── adb root ──►        ├── libodji_loader.so
-  ├── field_daemon.py                           ├── mods/mod_*.so
-  └── mod_toggle.py                             └── DISABLED / frames / loader.log / mods.{list,available}
+mods/host/*.py                                N3: /vendor/libodji_loader.so + mod_*.so,
+  ├── install_mods.py    ── adb root ──►          state /data/local/tmp/odji/
+  ├── field_daemon.py                           G3 1400/1600: /data/local/odji/
+  └── odji_ctl.py                                   (flat loader + mod_*.so + state;
+                                                     system_data_file, su:s0)
 ```
 
 - **Loader (`loader/loader.c`):** constructor → flock crash guard → scan mods
@@ -40,16 +41,24 @@ mods/host/*.py                                /data/local/tmp/odji/ (or /vendor/
   `init()`. Watchdog marks a boot clean after 30 s; 5 unclean boots inside 120 s
   writes `DISABLED` and reverts to stock.
 - **Mod API (`api.h`, `hookkit.h`):** exports `odji_mod_t`, `odji_flag_enabled()`,
-  `odji_health_frame()`, and inline-hook helpers.
+  `odji_health_frame()`, state-dir helpers (`odji_state_dir()`,
+  `odji_state_path()`, `odji_state_file()`), and inline-hook helpers.
+  Mods honor `ODJI_STATE_DIR`; when it is unset they auto-detect G3
+  `/data/local/odji` (when it exists and `/data/local/tmp/odji` is
+  absent/inaccessible), otherwise legacy `/data/local/tmp/odji`.
 - **`mods.list` / `mods.available`:** the loader publishes the loaded set
   (`so name version`) and every `.so` plus its enable-marker state. The
   `analog-menu` MODS page toggles `enabled/<so>` markers (self-disable is
   refused) and prompts for a UI restart; the loader applies the new set on
   the next start.
-- **Write scope:** `/data/local/tmp/odji/` (zero partition writes; used by
+- **Write scope:** N3 `/data/local/tmp/odji/` (zero partition writes; used by
   `sdr/odji_analog_start.sh`) or flat files in `/vendor/` via
   `tools/root/vendor_push.py` when running inside the `dji_services` SELinux
-  domain. Never `/system` (dm-verity), never OTP/RPMB.
+  domain. G3 1400/1600 uses `/data/local/odji/` (system_data_file) because
+  `su`/`dji_services` have no rules on `shell_data_file`, `adbd` cannot write
+  `system_data_file`, and `dji_blackbox 19/31` is closed. Never `/system`
+  (dm-verity), never OTP/RPMB. See
+  [`../findings/mods-and-ui/g3-1600-mods-audit.md`](../findings/mods-and-ui/g3-1600-mods-audit.md).
 
 > **Bionic API 28 constraint:** An `LD_PRELOAD`ed `.so` that references
 > `stdio`/`pthread`/`dirent` symbols can deadlock `dji_glasses` at startup
@@ -64,12 +73,12 @@ The table links to modules with individual guides.
 | [`analog-menu`](mods/analog-menu/README.md) | ODJI settings UI: DIGITAL ↔ ANALOG, band grid, sounds, backgrounds, themes |
 | [`sdr-view`](mods/sdr-view/README.md) | Live Sparrow2 RF spectrum / waterfall / analog video overlay |
 | [`display-hook`](mods/display-hook/README.md) | Pass-through interposition & repush for `duss_hal_display_push_frame` |
-| [`menu-inject`](mods/menu-inject/README.md) | Native "ODJI" row in DJI's left sidebar (fw 0900) |
-| [`input-guard`](mods/input-guard/README.md) | Mutes stock EW input while the overlay is open |
-| [`overlay-panel`](mods/overlay-panel/README.md) | On-screen status window (N3) |
+| [`menu-inject`](mods/menu-inject/README.md) | Native "ODJI" row in DJI's left sidebar (N3 fw 0900/29024 only; build-gated, G3 1600 rejected) |
+| [`input-guard`](mods/input-guard/README.md) | Mutes stock EW input while the overlay is open (N3/G3 1600) |
+| [`overlay-panel`](mods/overlay-panel/README.md) | On-screen status window (N3/G3 1600) |
 | [`g2-video0`](mods/g2-video0/README.md) | Direct `VIDEO0` hardware-plane renderer for Goggles 2 (`ZV900`) |
 | [`sounds`](mods/sounds/README.md) | Mutable buzzer policy (off / UI-only / all) |
-| [`buzzer-mute`](mods/buzzer-mute/README.md) | Silence the N3 PWM button beeps |
+| [`buzzer-mute`](mods/buzzer-mute/README.md) | Silence the N3 PWM button beeps (N3-only; unsafe 16-byte inline patch on G3 1600 packed thunks) |
 | [`background`](mods/background/README.md) | Moddable home background & screensaver |
 | [`clip-poll`](mods/clip-poll/README.md) | Answers DJI's 1 Hz O4 background-clip query from cache in analog |
 | [`capture`](mods/capture/README.md) | Live 1920×1080 ARGB screenshot |
@@ -164,17 +173,39 @@ make test-host
 
 ## Install & Recovery
 
+When N3 and G3 are both attached they can share the same adb serial; pass
+`--transport <id>` (or `--usb-port`/`--product g3|n3`/unique `--serial`) to
+every host tool. Never rely on implicit first-device selection.
+
 ```sh
-python3 mods/host/install_mods.py --probe
-python3 mods/host/install_mods.py --dev-root /data/local/tmp/odji --yes --i-own-this-device
+# N3 (defaults: flat /vendor + state /data/local/tmp/odji)
+python3 mods/host/install_mods.py --probe --transport 34
+python3 mods/host/install_mods.py --transport 34 --yes --i-own-this-device
+python3 mods/host/install_mods.py --dev-root /data/local/tmp/odji \
+    --transport 34 --yes --i-own-this-device
+
+# G3 1600 (auto-detects G3 and defaults dev-root + dev-state to /data/local/odji;
+# adb push falls back to base64-over-adb-shell for system_data_file)
+python3 mods/host/install_mods.py --probe --transport 27
+python3 mods/host/install_mods.py --transport 27 --yes --i-own-this-device
+python3 mods/host/install_mods.py --only analog-menu --transport 27 \
+    --yes --i-own-this-device --no-restart
 ```
 
-Or use the one-command internal SDR + UI launcher:
+Or use the one-command internal SDR + UI launcher (owned by the SDR track;
+pass `--stage-dir /data/local/odji --dir /data/local/odji` on G3 1600):
 
 ```sh
 ./sdr/odji_analog_start.sh
 ./sdr/odji_analog_start.sh --stop   # restore stock 2ca3:1020
 ```
 
-Kill switch: `adb shell 'touch /data/local/tmp/odji/DISABLED'` + restart UI, or
-power-cycle the goggles.
+Kill switch: `adb shell 'touch <state>/DISABLED'` + restart UI, or power-cycle
+the goggles. `<state>` is `/data/local/tmp/odji` on N3 and `/data/local/odji`
+on G3 1400/1600. On G3 the UI must be launched from the root `su` shell (session
+injection); `dji_services` cannot map `system_data_file` `.so` files.
+
+G3 1600 mod support/limits are documented in
+[`../findings/mods-and-ui/g3-1600-mods-audit.md`](../findings/mods-and-ui/g3-1600-mods-audit.md)
+(`menu-inject` N3-only, `pc-display`/WMS tools N3-only, audited UI/SDR mods
+enabled for G3 1600 in the manifest).

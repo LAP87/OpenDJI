@@ -5,15 +5,24 @@ Host-side, stdlib-only (pyusb optional, only `detect` uses it).
 
 ```bash
 # 0) baseline + pre-flight (before any rw experiment)
-python3 tools/rescue/n3_rescue.py detect
+python3 tools/rescue/n3_rescue.py detect --transport 34   # N3; G3 use 27/g3
 python3 tools/rescue/n3_rescue.py backup --all --snapshot-live \
-    --out ~/goggles-backup/n3-$(date +%Y%m%d)       # full 26-target kit
-python3 tools/rescue/n3_rescue.py rearm --yes      # needs root adb
+    --transport 34 --out ~/goggles-backup/n3-$(date +%Y%m%d) # full 26-target kit
+python3 tools/rescue/n3_rescue.py rearm --yes            # N3 boot hook only
 python3 tools/rescue/n3_rescue.py verify --against ~/goggles-backup/n3-...
 
 # cheat sheet
 python3 tools/rescue/n3_rescue.py matrix
 ```
+
+When N3 and G3 are both attached (shared adb serial), pass
+`--transport <id>`, `--usb-port`, `--product`, or a unique `--serial`; the
+tool refuses to guess. G3 1400/1600 notes: session root via
+`tools/root/adb_enable.py`; `backup` (read-only) is supported, while
+`safe_restore` restore writes are refused under enforcing SELinux on G3
+(block_device su read-only, `dji_services` no block_device rules, `19/31`
+closed); `rearm` is N3 fw 0900 only. `rescue_die.py` defaults its G3
+`die_probe` staging to `/data/local/odji/die_probe`.
 
 `backup --all --skip-mounted` takes the faster boot-critical kit (≈1.95 GiB)
 without the four rw-mounted data partitions.

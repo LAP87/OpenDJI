@@ -33,13 +33,17 @@ Design rules:
 - **Dry run is the default.** Every mutating command prints the plan and
   writes nothing until `--apply` is given.
 - **No guessing which device.** 0 or > 1 devices in `device` state is an
-  error unless `--serial` is passed.
+  error unless a selector is passed. Select with `--transport <adb transport_id>`
+  (preferred when N3+G3 share the same adb serial), `--usb-port`, `--product`
+  (`g3`/`n3`), or a unique `--serial`.
 - **Serial numbers never leave the tool.** Output says `SERIAL`; the real
   serial is only used in the adb command line.
 - **Every write has an inverse.** The kill switch plus `stop` restore stock;
   `install-persist` has `uninstall-persist`; `install` has `uninstall`.
 
 ## Layout on the device
+
+N3 fw 0900:
 
 ```
 /vendor/libodji_loader.so              loader (LD_PRELOAD)
@@ -55,14 +59,28 @@ Design rules:
   odji_agent.sh                        agent (pushed by start/install-persist)
 ```
 
-Why `/vendor` and not `/data` for the `.so` files: mods that must run inside
-`dji_services` cannot `dlopen` a `.so` from `/data` (SELinux `CANNOT LINK`);
-the flat `/vendor` surface is the proven one. `/data/local/tmp/odji` holds
-state and logs only. This is the same split as `install_mods.py`, not a new
-one.
+G3 1400/1600 ([devices.g3] overrides; `for_model()` rebases the paths):
 
-`/vendor/odji/` **cannot** be created from `su` or `dji_services` (live
-finding 2026-12-05), so the manager uses flat `/vendor` files.
+```
+/data/local/odji/libodji_loader.so     loader (LD_PRELOAD)
+/data/local/odji/mod_<id>.so           one flat file per installed mod
+/data/local/odji/
+  mods.enabled, mods.index, preload.list, preload.<exe>.list, enabled/<so>,
+  DISABLED, loader.log, <mod>.log, frames, odji_agent.sh, mod_<id>.json
+```
+
+G3 SELinux: `adbd` cannot write `system_data_file` (`/data/local/odji`), while
+root `su:s0` can write/map/execute there; `su`/`dji_services` cannot reach
+`shell_data_file` (`/data/local/tmp`). `install_mods.py` therefore tries
+`adb push` and falls back to base64 streaming over `adb shell` with an atomic
+temp+rename; `odji_ctl` state writes use the same helper. On N3 the `/vendor`
+split remains: mods that must run inside `dji_services` cannot `dlopen` a `.so`
+from `/data` (SELinux `CANNOT LINK`), and `/vendor/odji/` **cannot** be created
+from `su` or `dji_services` (live finding 2026-12-05), so flat `/vendor` files
+are used. On G3 1600 `dji_blackbox 19/31` is closed so `vendor_push.py` now
+refuses explicitly; G3 loads mods from `/data/local/odji` in the root `su`
+session. Mods honor `ODJI_STATE_DIR` and auto-detect `/data/local/odji` when
+legacy `/data/local/tmp/odji` is absent/inaccessible.
 
 ## Quick start (desktop, USB)
 
@@ -76,22 +94,35 @@ python3 mods/host/odji_ctl.py doctor
 python3 mods/host/odji_ctl.py status
 python3 mods/host/odji_ctl.py apply --dry-run
 
+# with N3+G3 both attached (same adb serial): always pass a selector
+python3 mods/host/odji_ctl.py status --transport 34
+python3 mods/host/odji_ctl.py status --allow-g3 --transport 27
+python3 mods/host/odji_ctl.py status --allow-g3 --product g3
+
 # after `make docker` in mods/ produced mods/build:
-python3 mods/host/odji_ctl.py install duml-probe          # dry run
-python3 mods/host/odji_ctl.py install duml-probe --apply
-python3 mods/host/odji_ctl.py enable duml-probe --apply
-python3 mods/host/odji_ctl.py apply --apply
-python3 mods/host/odji_ctl.py start --apply
-python3 mods/host/odji_ctl.py logs --lines 40
-python3 mods/host/odji_ctl.py stop --apply                 # back to stock
+python3 mods/host/odji_ctl.py install duml-probe --transport 34   # dry run
+python3 mods/host/odji_ctl.py install duml-probe --transport 34 --apply
+python3 mods/host/odji_ctl.py enable duml-probe --transport 34 --apply
+python3 mods/host/odji_ctl.py apply --transport 34 --apply
+python3 mods/host/odji_ctl.py start --transport 34 --apply
+python3 mods/host/odji_ctl.py logs --transport 34 --lines 40
+python3 mods/host/odji_ctl.py stop --transport 34 --apply          # back to stock
+
+# G3 1600 (gated until live bench; defaults to /data/local/odji paths):
+python3 mods/host/odji_ctl.py status --allow-g3 --transport 27
+python3 mods/host/odji_ctl.py install display-hook --allow-g3 --transport 27
+python3 mods/host/odji_ctl.py install display-hook --allow-g3 --transport 27 --apply
 
 # curses UI:
 python3 mods/host/odji_tui.py
 ```
 
 `Goggles 3` is behind two locks: the manifest `[capabilities] g3 = false` and
-the explicit `--allow-g3` / `ODJI_ALLOW_G3=1`. Do not set either until the G3
-bench in the analysis doc is done.
+the explicit `--allow-g3` / `ODJI_ALLOW_G3=1`. The G3 1600 host port
+(`/data/local/odji` paths, base64 shell push fallback, 1600 symbol audit,
+`firmware_seen` 1400+1600) is host-tested and port-ready, but `g3` stays
+`false` until the live G3 bench is complete. See
+[`../../findings/mods-and-ui/g3-1600-mods-audit.md`](../../findings/mods-and-ui/g3-1600-mods-audit.md).
 
 ## Commands
 
@@ -145,14 +176,24 @@ which is why `stop` uses the kill switch instead.
 `install <id>` runs:
 
 ```
+# N3
 python3 mods/host/install_mods.py --only <id> --no-restart \
   --yes --i-own-this-device --dev-root /vendor --dev-state /data/local/tmp/odji
+# G3 1600 (after --allow-g3; paths resolved from [devices.g3])
+python3 mods/host/install_mods.py --only <id> --no-restart \
+  --yes --i-own-this-device --dev-root /data/local/odji --dev-state /data/local/odji
 ```
 
-`--only` is additive and still pushes the loader. The push itself is the
-two-domain procedure in [`tools/root/vendor_push.py`](../../tools/root/vendor_push.py)
-(`su` remounts, `dji_services` writes, `su` verifies and remounts ro). A dry
-run with an empty `mods/build` lists the files and warns; `--apply` refuses.
+`--only` limits descriptors/binaries to that mod id (repeatable/comma-separated)
+and still pushes the loader. On N3 the push uses the two-domain procedure in
+[`tools/root/vendor_push.py`](../../tools/root/vendor_push.py) (`su` remounts,
+`dji_services` writes, `su` verifies and remounts ro). On G3 1600 `vendor_push`
+refuses (19/31 closed); files are pushed to `/data/local/odji` via `adb push`
+with a base64-over-`adb shell` fallback when adbd is denied. A dry run with an
+empty `mods/build` lists the files and warns; `--apply` refuses.
+
+`install-persist` / `uninstall-persist` remain N3-only (boot-adb.sh hook) and
+refuse on G3; G3 1600 uses the toolya session root and `/data/local/odji`.
 
 ### `start` and the domain caveat
 
@@ -231,6 +272,12 @@ date, not a claim about the hardware (AGENTS.md §1.2).
 Verified here:
 
 - `list --json` with no device, one device, and two devices (`--serial`).
+- duplicate-serial N3+G3 selection by `--transport` and `--product`,
+  ambiguity refusal, serial masking.
+- G3 1600 gated/unlocked status and `/data/local/odji` path overrides
+  (`state_dir`, `mods_dir`, `loader`, `preload.list`).
+- G3 `apply --apply` against a fake adb that denies `adb push` under
+  `/data/local/odji`: base64-over-shell fallback writes intent/markers/preload.
 - `doctor` explains missing adb, non-root, missing loader, empty build.
 - dry-run vs `--apply` against a fake `adb` that persists a fake filesystem.
 - unknown mod id (exit 2), unsupported model (exit 4), G3 gate (exit 4 until
@@ -241,13 +288,14 @@ Verified here:
 
 **UNVERIFIED / needs the bench:**
 
-- `install --apply` (empty `mods/build` in this checkout; the two-domain push
-  is separately proven, but not through this wrapper).
+- real `install --apply` (the G3 base64 path is tested with a fake adb; the
+  real two-domain N3 push is separately proven, but not through this wrapper).
 - `apply --apply` / `enable --apply` / `disable --apply` on hardware.
 - `start --apply` from `su` (expected DCS loss; the in-process check only
   proves pid + loader log).
 - `install-persist --apply` + a real power-cycle; `uninstall-persist --apply`.
-- Goggles 3 anything.
+- Goggles 3 anything live (static 1600 audit + host tests only; g3 remains
+  gated until the live bench).
 - The e420z `--start` path (deliberately manual).
 - TUI on a real 80x24 terminal (only the text fallback ran here).
 
@@ -295,19 +343,41 @@ python3 mods/host/odji_ctl.py uninstall-persist --apply
 Record each result in `FINDINGS_LOG.md`; a step that fails is scoped to
 method/device/fw/date, not a permanent wall.
 
+### G3 1600 bench steps (after live root ADB is available and G3 is free)
+
+```bash
+# replace 27 with the current G3 transport_id from `adb devices -l`
+python3 mods/host/odji_ctl.py status --allow-g3 --transport 27
+python3 mods/host/install_mods.py --probe --transport 27
+# with build artifacts present (make docker in mods/):
+python3 mods/host/odji_ctl.py install display-hook --allow-g3 --transport 27 --apply
+python3 mods/host/odji_ctl.py apply --allow-g3 --transport 27 --apply
+python3 mods/host/odji_ctl.py logs --allow-g3 --transport 27 --lines 40
+# session start from root su (G3 path /data/local/odji):
+python3 mods/host/odji_ctl.py start --allow-g3 --transport 27 --apply
+# verify loader.log under /data/local/odji; rollback:
+python3 mods/host/odji_ctl.py stop --allow-g3 --transport 27 --apply
+```
+
+Do not run `install-persist` on G3; keep `/vendor` untouched on G3 1600
+(`vendor_push` refuses).
+
 ## Troubleshooting
 
 | Symptom | Check / fix |
 |---|---|
 | `no adb device in 'device' state` | cable, `adb devices`, authorize; Termux: grant USB permission |
-| `2 adb devices … pass --serial` | unplug the other device or pass `--serial` (serials are masked in output) |
+| `2 adb devices … pass --transport/--serial` | N3+G3 share a serial; select with `--transport <id>` (or `--usb-port`/`--product`); serials are masked in output |
+| `--serial matches 2 adb transports` | duplicate serial — use `--transport <id>` or `--usb-port` |
 | `unsupported device` | `getprop ro.product.device` must be `e3t_zv300` (N3) / `e3t_zv902` (G3) |
-| `Goggles 3 support is behind a capability flag` | expected; bench first, then `--allow-g3` |
-| `adb shell is not root` | re-run the E420Z root chain; mods need uid 0 |
+| `Goggles 3 support is behind a capability flag` | expected; bench first, then `--allow-g3` (port-ready 1600 host path) |
+| `adb shell is not root` | re-run the E420Z root chain (N3) / `adb_enable.py` (G3); mods need uid 0 |
 | `build artifact missing` | `make docker` in `mods/` |
 | `DISABLED kill switch is present` | `odji_ctl.py stop` did its job; remove it explicitly with `start --apply --clear-kill-switch` |
-| UI lost DCS/network | started from `su`; use the boot hook / blackbox RCE |
+| UI lost DCS/network | started from `su`; use the boot hook / blackbox RCE (N3); G3 session injection is the bench path |
 | `preload.dji_sys.list` missing | only written when a `target = "dji_sys"` mod is enabled |
+| `install-persist/uninstall-persist is N3-only` | G3 uses the toolya session root + `/data/local/odji`; no boot-adb.sh hook |
+| `/vendor` write refused on G3 | expected; use `/data/local/odji` (default on G3), `vendor_push` 19/31 is closed |
 
 ## Tests
 

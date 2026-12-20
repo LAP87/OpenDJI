@@ -100,12 +100,24 @@ want_ids() {
 }
 
 # index fields: id <TAB> so <TAB> preload(0|1) <TAB> target(ui|dji_sys) <TAB> type
+# G3 1600 toybox has no awk; parse with POSIX shell only.
+TAB=$(printf '\t')
 index_field() {
     id=$1
     field=$2
     [ -f "$INDEX" ] || return 0
-    awk -F '\t' -v id="$id" -v f="$field" '
-        $0 !~ /^#/ && $1 == id { print $f; exit }' "$INDEX"
+    while IFS="$TAB" read -r f1 f2 f3 f4 f5 rest; do
+        case "$f1" in ''|'#'*) continue ;; esac
+        [ "$f1" = "$id" ] || continue
+        case "$field" in
+            1) printf '%s\n' "$f1" ;;
+            2) printf '%s\n' "$f2" ;;
+            3) printf '%s\n' "$f3" ;;
+            4) printf '%s\n' "$f4" ;;
+            5) printf '%s\n' "$f5" ;;
+        esac
+        return 0
+    done < "$INDEX"
 }
 
 so_for()    { index_field "$1" 2; }
@@ -114,7 +126,10 @@ target_for()  { index_field "$1" 4; }
 
 managed_sos() {
     [ -f "$INDEX" ] || return 0
-    awk -F '\t' '$0 !~ /^#/ && NF >= 2 { print $2 }' "$INDEX"
+    while IFS="$TAB" read -r f1 f2 rest; do
+        case "$f1" in ''|'#'*) continue ;; esac
+        [ -n "$f2" ] && printf '%s\n' "$f2"
+    done < "$INDEX"
 }
 
 build_preload() {
@@ -366,11 +381,16 @@ uninstall_persist() {
         return 0
     fi
     tmp="$STATE/boot-adb.sh.remove.$$"
-    awk -v b="$BLOCK_BEGIN" -v e="$BLOCK_END" '
-        index($0, b) { skip = 1; next }
-        index($0, e) { skip = 0; next }
-        !skip { print }
-    ' "$BOOT_SH" > "$tmp" || { rm -f "$tmp"; die "cannot stage $tmp"; }
+    skip=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            *"$BLOCK_BEGIN"*) skip=1 ;;
+            *"$BLOCK_END"*) skip=0 ;;
+            *)
+                if [ "$skip" = "0" ]; then printf '%s\n' "$line"; fi
+                ;;
+        esac
+    done < "$BOOT_SH" > "$tmp" || { rm -f "$tmp"; die "cannot stage $tmp"; }
     if ! /system/bin/sh -n "$tmp" 2>/dev/null; then
         rm -f "$tmp"
         die "edited boot file failed 'sh -n'; nothing changed"

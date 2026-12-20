@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
 """
-s2_ap_bringup.py — Volatile Sparrow2 AP SDR Hook Bringup on DJI Goggles N3 (fw 01.00.0900).
+s2_ap_bringup.py — Volatile Sparrow2 AP SDR Hook Bringup on DJI Goggles N3
+(fw 01.00.0900) and Goggles 3 (e3t_zv902, fw 01.00.1400 / 01.00.1600).
+
+Supports G3 variants za530_pro, wm1695, universal, wa030 and wa530.  The three
+new 1600 variants are static ports whose scan/NF layout fails closed in the
+hook until live validation.  On G3 1600/enforcing builds the default on-device
+staging dir is /data/local/odji (system_data_file); N3 keeps /data/local/tmp.
 
 Uses battle-tested sparrow2_lk_dump helpers to:
 1. Boot Sparrow2 into LK (2ca3:101e) and sync UART console ']'.
 2. Patch volatile LK tbb[ap] byte (0x6110bcc9 = 0x57) so flash:modem-sparrow-ap
    decrypts ap.img to 0x00000400 and returns OKAY without jumping yet.
-3. Stage ALL stock N3 images (pub_key, scp, info, amt, pwr, cpnvram, rfnvram,
-   ipc, dsp, l1c, cp, ap).
-4. Load s2_ap_hook.bin (1.4 KB) into free AP ITCM 0x00051000 and patch 1 word in
-   AP's do_system_init table (0x00000890: omc_init -> 0x00051001).
+3. Stage ALL 12 stock Sparrow2 images (pub_key, scp, info, amt, pwr, cpnvram, rfnvram,
+   ipc, dsp, l1c, cp, ap), redirecting the 7 modem files to `--variant` when selected.
+4. Load the matching hook binary into free AP ITCM 0x00051000 and patch 1 word in
+   AP's do_system_init table (profile hook slot -> 0x00051001; see PROFILES
+   `slot_symbol`, e.g. bsp_version_init for G3 1400/1600 za530_pro or omc_init
+   for wm1695/new 1600 variants).
 5. Jump to AP via LK console (`chain 0x400`), re-enable sdrs_agent_service so stock
    USB 3.0 2ca3:1020 + 5.8 GHz RFIC + RXDFE0..3 come online cleanly.
-6. Verify USB 3.0 SuperSpeed bulk10 SDR channel via `/data/local/tmp/odji/s2_usb3_ctl_vibe ping`!
+6. Verify USB 3.0 SuperSpeed bulk10 SDR channel via `s2_usb3_ctl ping`!
 
 100% volatile RAM only — power-cycle restores 100% stock firmware.
 """
@@ -33,6 +41,14 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import sparrow2_lk_dump as s2  # noqa: E402
 
+# `omc_check_addr` / `omc_slot` / `expected_omc` are historical key names for the
+# AP `do_system_init` `{name_ptr, func_ptr}` table row patched to 0x00051001.
+# `slot_symbol` records the actual table string for that row:
+#   - G3 1400 / 1600 za530_pro (`e3t_zv902`) patches row `bsp_version_init`
+#     at check 0x894 / slot 0x898 (stock 0x0000a625).  This is the live-proven
+#     slot and is intentionally kept unchanged; the true `omc_init` row is
+#     name 0x89c / func slot 0x8a0 = 0x00022d91 and is NOT patched.
+#   - wm1695 and the new 1600 variants patch their actual `omc_init` row.
 PROFILES = {
     "e3t_zv300": {
         "label": "Goggles N3 (e3t_zv300, fw 01.00.0900)",
@@ -53,8 +69,9 @@ PROFILES = {
         ],
     },
     "e3t_zv902": {
-        "label": "Goggles 3 (e3t_zv902, fw 01.00.1400)",
+        "label": "Goggles 3 (e3t_zv902, fw 01.00.1400 / 01.00.1600, za530_pro)",
         "hook_bin": ROOT / "s2_ap_hook_g3.bin",
+        "slot_symbol": "bsp_version_init",
         "omc_check_addr": 0x894,
         "omc_slot": 0x898,
         "expected_omc": "0000a625",
@@ -73,6 +90,7 @@ PROFILES = {
     "e3t_zv902_wm1695": {
         "label": "Goggles 3 (e3t_zv902, fw 01.00.1600, wm1695)",
         "hook_bin": ROOT / "s2_ap_hook_g3_wm1695.bin",
+        "slot_symbol": "omc_init",
         "omc_check_addr": 0x88C,
         "omc_slot": 0x890,
         "expected_omc": "00027a21",
@@ -88,12 +106,91 @@ PROFILES = {
             (0x7104AAA4, 0x000001F4),  # band[4].count = 500, band[5].count = 0
         ],
     },
+    "e3t_zv902_1600_universal": {
+        "label": "Goggles 3 (e3t_zv902, fw 01.00.1600, universal)",
+        "hook_bin": ROOT / "s2_ap_hook_g3_universal.bin",
+        "slot_symbol": "omc_init",
+        "omc_check_addr": 0x8AC,
+        "omc_slot": 0x8B0,
+        "expected_omc": "0002a4d5",
+        "scan_layout_supported": False,
+        "l1c_band4_check": 0x71041DA0,
+        "l1c_band4_patches": [
+            (0x71041D94, 0x00000000),  # disable entry[3] range
+            (0x71041DA0, 0x0ADF08EC),  # entry[4]: nf 2284..2783 (5470.5..5969.5 MHz)
+            (0x71041DA4, 0x00537924),  # base_khz = 5470500 (exact match @2539)
+            (0x71041DAC, 0x00000000),  # disable entry[5] range
+            (0x7104303C, 0x08EC0000),  # table0 start[3]=0, start[4]=2284
+            (0x71043040, 0x001E0000),  # table0 start[5]=0, preserve start[6]
+            (0x71043058, 0x00000064),  # table0 count[2]=0x64, count[3]=0
+            (0x7104305C, 0x000001F4),  # table0 count[4]=500, count[5]=0
+            (0x71043078, 0x08EC0000),  # table1 mirror start[3]=0, start[4]=2284
+            (0x7104307C, 0x001E0000),  # table1 mirror start[5]=0, preserve start[6]
+            (0x71043094, 0x00000064),  # table1 mirror count[2]=0x64, count[3]=0
+            (0x71043098, 0x000001F4),  # table1 mirror count[4]=500, count[5]=0
+        ],
+    },
+    "e3t_zv902_1600_wa030": {
+        "label": "Goggles 3 (e3t_zv902, fw 01.00.1600, wa030)",
+        "hook_bin": ROOT / "s2_ap_hook_g3_wa030.bin",
+        "slot_symbol": "omc_init",
+        "omc_check_addr": 0x8A4,
+        "omc_slot": 0x8A8,
+        "expected_omc": "000260f5",
+        "scan_layout_supported": False,
+        "l1c_band4_check": 0x71041DD4,
+        "l1c_band4_patches": [
+            (0x71041DC8, 0x00000000),  # disable entry[3] range
+            (0x71041DD4, 0x0ADF08EC),  # entry[4]: nf 2284..2783 (5470.5..5969.5 MHz)
+            (0x71041DD8, 0x00537924),  # base_khz = 5470500 (exact match @2539)
+            (0x71041DE0, 0x00000000),  # disable entry[5] range
+            (0x7104306C, 0x08EC0000),  # table0 start[3]=0, start[4]=2284
+            (0x71043070, 0x001E0000),  # table0 start[5]=0, preserve start[6]
+            (0x71043088, 0x00000064),  # table0 count[2]=0x64, count[3]=0
+            (0x7104308C, 0x000001F4),  # table0 count[4]=500, count[5]=0
+            (0x710430A8, 0x08EC0000),  # table1 mirror start[3]=0, start[4]=2284
+            (0x710430AC, 0x001E0000),  # table1 mirror start[5]=0, preserve start[6]
+            (0x710430C4, 0x00000064),  # table1 mirror count[2]=0x64, count[3]=0
+            (0x710430C8, 0x000001F4),  # table1 mirror count[4]=500, count[5]=0
+        ],
+    },
+    "e3t_zv902_1600_wa530": {
+        "label": "Goggles 3 (e3t_zv902, fw 01.00.1600, wa530)",
+        "hook_bin": ROOT / "s2_ap_hook_g3_wa530.bin",
+        "slot_symbol": "omc_init",
+        "omc_check_addr": 0x8AC,
+        "omc_slot": 0x8B0,
+        "expected_omc": "0002a431",
+        "scan_layout_supported": False,
+        "l1c_band4_check": 0x71041D4C,
+        "l1c_band4_patches": [
+            (0x71041D40, 0x00000000),  # disable entry[3] range
+            (0x71041D4C, 0x0ADF08EC),  # entry[4]: nf 2284..2783 (5470.5..5969.5 MHz)
+            (0x71041D50, 0x00537924),  # base_khz = 5470500 (exact match @2539)
+            (0x71041D58, 0x00000000),  # disable entry[5] range
+            (0x71042FE4, 0x08EC0000),  # table0 start[3]=0, start[4]=2284
+            (0x71042FE8, 0x001E0000),  # table0 start[5]=0, preserve start[6]
+            (0x71043000, 0x00000064),  # table0 count[2]=0x64, count[3]=0
+            (0x71043004, 0x000001F4),  # table0 count[4]=500, count[5]=0
+            (0x71043020, 0x08EC0000),  # table1 mirror start[3]=0, start[4]=2284
+            (0x71043024, 0x001E0000),  # table1 mirror start[5]=0, preserve start[6]
+            (0x7104303C, 0x00000064),  # table1 mirror count[2]=0x64, count[3]=0
+            (0x71043040, 0x000001F4),  # table1 mirror count[4]=500, count[5]=0
+        ],
+    },
 }
 USB3_CTL = ROOT / "s2_usb3_ctl"
 LOCAL_DIE_PROBE = ROOT / "die-usb" / "die_probe"
 DEFAULT_STAGE_DIR = "/data/local/tmp"
+G3_1600_STAGE_DIR = "/data/local/odji"
 STAGE_DIR_RE = re.compile(r"^/[A-Za-z0-9_./-]+$")
 VENDOR_MODEM_ROOT = "/vendor/modem_firmware/sparrow2"
+DEVICE_FACTS_CMD = (
+    "getprop ro.product.device 2>/dev/null; "
+    "getprop ro.build.display.id 2>/dev/null; "
+    "getprop ro.build.version.incremental 2>/dev/null; "
+    "getenforce 2>/dev/null || true"
+)
 # Exact ap.img sizes of the verified image sets, keyed by product and by
 # product:variant when a vendor subdirectory holds a different build.
 EXPECTED_AP_SIZES = {
@@ -101,7 +198,21 @@ EXPECTED_AP_SIZES = {
     "e3t_zv902": 317344,
     "e3t_zv902:za530_pro": 317344,
     "e3t_zv902:wm1695": 309600,
+    "e3t_zv902:universal": 390336,
+    "e3t_zv902:wa030": 345024,
+    "e3t_zv902:wa530": 388992,
 }
+G3_VARIANT_PROFILES = {
+    "za530_pro": "e3t_zv902",
+    "wm1695": "e3t_zv902_wm1695",
+    "universal": "e3t_zv902_1600_universal",
+    "wa030": "e3t_zv902_1600_wa030",
+    "wa530": "e3t_zv902_1600_wa530",
+}
+G3_ONLY_VARIANTS = frozenset({"wm1695", "universal", "wa030", "wa530"})
+UNSUPPORTED_G3_VARIANTS = frozenset(
+    {"wa020", "wa140", "wa233", "wa520", "wa521", "za530_lite"}
+)
 VARIANT_RE = re.compile(r"^[A-Za-z0-9_]+$")
 VARIANT_PARTS = {
     "modem-sparrow-scp": "scp.img",
@@ -258,6 +369,32 @@ def build_stage_paths(stage_dir: str = DEFAULT_STAGE_DIR) -> dict[str, str]:
     }
 
 
+def read_device_facts(transport: str) -> str:
+    """Read read-only build/SELinux facts used to choose the staging dir."""
+    try:
+        return s2.run_adb(transport, DEVICE_FACTS_CMD, timeout=5.0)
+    except Exception:
+        return ""
+
+
+def choose_stage_dir(
+    product: str,
+    requested: str | None = None,
+    env_value: str | None = None,
+    device_facts: str = "",
+) -> str:
+    """Resolve the staging dir: explicit/env wins, else G3 1600/enforcing -> odji."""
+    selected = requested if requested is not None and requested != "" else env_value
+    if selected:
+        return validate_stage_dir(selected)
+    facts = (device_facts or "").lower()
+    if product == "e3t_zv902" and any(
+        marker in facts for marker in ("38460", "01.00.1600", "enforcing")
+    ):
+        return G3_1600_STAGE_DIR
+    return DEFAULT_STAGE_DIR
+
+
 def push_via_shell_b64(transport: str, local: Path, remote: str) -> None:
     """Stream a local file over stdin via adb shell (u:r:su:s0) base64 -d."""
     encoded = base64.encodebytes(local.read_bytes())
@@ -291,13 +428,28 @@ def select_profile(product: str, variant: str | None = None) -> dict:
     """Select the Sparrow2 hook/Band-4 profile for a product and optional modem variant."""
     if variant is not None:
         variant = validate_variant_name(variant)
-    if product == "e3t_zv902" and variant == "wm1695":
-        return PROFILES["e3t_zv902_wm1695"]
-    if variant == "wm1695":
-        raise ValueError(f"Variant {variant!r} is only supported on e3t_zv902, not {product!r}")
-    if product not in PROFILES:
-        raise ValueError(f"Unsupported goggles product {product!r}")
-    return PROFILES[product]
+    if product == "e3t_zv300":
+        if variant in G3_ONLY_VARIANTS:
+            raise ValueError(
+                f"Variant {variant!r} is only supported on e3t_zv902, not {product!r}"
+            )
+        return PROFILES[product]
+    if product == "e3t_zv902":
+        if variant is None or variant == "za530_pro":
+            return PROFILES["e3t_zv902"]
+        key = G3_VARIANT_PROFILES.get(variant)
+        if key is not None:
+            return PROFILES[key]
+        if variant in UNSUPPORTED_G3_VARIANTS:
+            raise ValueError(
+                f"Modem variant {variant!r} has no verified SDR hook profile on e3t_zv902 "
+                f"(supported: {', '.join(sorted(G3_VARIANT_PROFILES))})"
+            )
+        raise ValueError(
+            f"Unsupported modem variant {variant!r} for e3t_zv902; "
+            f"supported: {', '.join(sorted(G3_VARIANT_PROFILES))}"
+        )
+    raise ValueError(f"Unsupported goggles product {product!r}")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -308,7 +460,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument(
         "--variant",
         default=os.environ.get("ODJI_MODEM_VARIANT") or None,
-        help="Sparrow2 subdir under /vendor/modem_firmware/sparrow2 (e.g. za530_pro, wm1695)",
+        help=(
+            "Sparrow2 subdir under /vendor/modem_firmware/sparrow2 "
+            "(za530_pro, wm1695, universal, wa030, wa530)"
+        ),
     )
     ap.add_argument(
         "--product",
@@ -324,8 +479,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     ap.add_argument(
         "--stage-dir",
-        default=os.environ.get("ODJI_STAGE_DIR") or DEFAULT_STAGE_DIR,
-        help="On-device staging dir for helper binaries (e.g. /data/local/odji if /data/local/tmp is denied)",
+        default=os.environ.get("ODJI_STAGE_DIR") or None,
+        help=(
+            "On-device staging dir for helper binaries (default: /data/local/odji on "
+            "G3 1600/enforcing, /data/local/tmp otherwise)"
+        ),
     )
     ap.add_argument(
         "--dry-run",
@@ -353,7 +511,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
         stages = build_stages(args.variant)
-        stage_paths = build_stage_paths(args.stage_dir)
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
@@ -361,6 +518,16 @@ def main(argv: list[str] | None = None) -> int:
     transport, product = s2.detect_goggles_transport(args.product)
     try:
         prof = select_profile(product, args.variant)
+        facts = read_device_facts(transport) if (
+            product == "e3t_zv902" and not args.stage_dir and not os.environ.get("ODJI_STAGE_DIR")
+        ) else ""
+        stage_dir = choose_stage_dir(
+            product,
+            requested=args.stage_dir,
+            env_value=os.environ.get("ODJI_STAGE_DIR") or None,
+            device_facts=facts,
+        )
+        stage_paths = build_stage_paths(stage_dir)
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
@@ -456,15 +623,21 @@ def main(argv: list[str] | None = None) -> int:
         print("[+] All 12 stock Sparrow2 images staged (ap.img decrypted @ 0x400)", flush=True)
         console.sync_prompt()
 
-        # Verify AP do_system_init[omc_init] matches stock target expectation
+        # Verify the AP do_system_init table row matches the stock profile expectation.
+        # Note: the historical keys are still named omc_*; for e3t_zv902 this row is
+        # actually bsp_version_init (0x894/0x898, live-proven), not true omc_init.
         omc_check_addr = prof["omc_check_addr"]
         omc_slot = prof["omc_slot"]
         expected_omc = prof["expected_omc"]
+        slot_symbol = prof.get("slot_symbol", "?")
         pre = lk_cmd(f"dw 0x{omc_check_addr:x} 8")
-        print(f"[*] Pre-patch 0x{omc_check_addr:x}: {pre}", flush=True)
+        print(
+            f"[*] Pre-patch 0x{omc_check_addr:x} ({slot_symbol} slot): {pre}",
+            flush=True,
+        )
         if expected_omc not in pre.lower():
             raise RuntimeError(
-                f"Unexpected word at 0x{omc_slot:x} (expected {expected_omc}): {pre}"
+                f"Unexpected word at 0x{omc_slot:x} ({slot_symbol}, expected {expected_omc}): {pre}"
             )
 
         # Download s2_ap_hook.bin into LK fastboot buffer (0x61128000) -> AP ITCM 0x51000
@@ -482,7 +655,7 @@ def main(argv: list[str] | None = None) -> int:
         post_hook = lk_cmd("dw 0x51000 16")
         print(f"[*] Hook @ 0x51000: {post_hook}", flush=True)
 
-        # Patch 1 word in AP do_system_init: omc_init -> odji_omc_hook (0x00051001)
+        # Patch 1 word in AP do_system_init: hook slot -> odji_omc_hook (0x00051001)
         lk_cmd(f"mw 0x{omc_slot:x} 0x00051001")
 
         # Expand L1C calibrated Band 4 (5.8 GHz) in volatile L1C ITCM from 5725.5..5874.5 MHz

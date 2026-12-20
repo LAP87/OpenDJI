@@ -30,7 +30,8 @@ GATES (a restore refuses unless ALL hold):
   G6  boot0/boot1 (LK+TOS, no recovery partition exists!) require --allow-bootloader
   G7  env (A/B slot state, UNR0-KV) requires --allow-env
   G8  rpmb is refused. always. (write-once hardware; nothing here touches it)
-  G9  target not mounted rw (checked via /proc/mounts; vendor mounts ro = ok)
+  G9  target not mounted rw (checked via /proc/self/mountinfo, /proc/mounts, or
+      `mount`; G3 1600 su has no /proc/mounts allow rule, vendor mounts ro = ok)
 
 Device quirks this tool handles (verified live on N3 fw 0900, 2026-12-12):
   * toybox `dd` on the goggles requires a NUMERIC bs (bs=4M is rejected) and
@@ -62,6 +63,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "common"))
+import adb_select  # noqa: E402
 
 TOOL_VERSION = "2.0"
 
@@ -106,6 +110,50 @@ def _run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, **kw)
 
 
+def parse_proc_mounts(text: str) -> set[str]:
+    """RW block/mount sources from /proc/mounts format."""
+    sources: set[str] = set()
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and "rw" in parts[3].split(","):
+            sources.add(parts[0])
+    return sources
+
+
+def parse_mountinfo(text: str) -> set[str]:
+    """RW sources from /proc/self/mountinfo format."""
+    sources: set[str] = set()
+    for line in text.splitlines():
+        if " - " not in line:
+            continue
+        left, _, right = line.partition(" - ")
+        lp = left.split()
+        rp = right.split()
+        if len(lp) < 6 or len(rp) < 2:
+            continue
+        rw = "rw" in lp[5].split(",")
+        if not rw and len(rp) >= 3:
+            rw = "rw" in rp[2].split(",")
+        if rw:
+            sources.add(rp[1])
+    return sources
+
+
+def parse_mount_command(text: str) -> set[str]:
+    """RW sources from toybox/util-linux `mount` output lines."""
+    sources: set[str] = set()
+    for line in text.splitlines():
+        if " on " not in line:
+            continue
+        src, _, rest = line.partition(" on ")
+        opts = ""
+        if rest.rstrip().endswith(")") and "(" in rest:
+            opts = rest[rest.rfind("(") + 1:-1]
+        if "rw" in opts.split(","):
+            sources.add(src.strip())
+    return sources
+
+
 def adb_out(adb: list[str], cmd: str, timeout: int = 1800) -> bytes:
     """adb exec-out — binary-safe stdout (device stderr suppressed in cmd)."""
     r = _run(adb + ["exec-out", cmd], capture_output=True, timeout=timeout)
@@ -127,13 +175,51 @@ class Map:
     """
 
     def __init__(self, adb: list[str] | None, mapdir: Path | None,
-                 via_services: bool = False):
+                 via_services: bool = False, usb_filters: dict | None = None):
         self.adb = adb
         self.mapdir = mapdir
         self.via_services = via_services
+        self.usb_filters = usb_filters or {}
         self._sizes: dict[str, int] = {}
         self._rw_mounts: set[str] | None = None
         self._bases: dict[str, str | None] = {}
+        self._profile: dict | None = None
+
+    def profile(self) -> dict:
+        """Cached model/build profile used for transport and manifest checks."""
+        if self._profile is not None:
+            return self._profile
+        if self.mapdir is not None:
+            self._profile = {"mode": "offline-map", "profile": "offline-map",
+                             "product": "", "incremental": "",
+                             "model": "", "fingerprint": "", "is_g3": False}
+            return self._profile
+        vals = {}
+        for p in ("ro.product.device", "ro.product.model",
+                  "ro.build.version.incremental", "ro.build.fingerprint"):
+            vals[p] = adb_line(self.adb, f"getprop {p}").strip()
+        product = vals["ro.product.device"]
+        fp = vals["ro.build.fingerprint"]
+        incr = vals["ro.build.version.incremental"]
+        is_g3 = ("zv902" in product.lower() or "zv902" in fp.lower())
+        if is_g3 and incr == "38460":
+            profile = "g3-1600"
+        elif is_g3:
+            profile = "g3"
+        elif "zv300" in product.lower() or "zv300" in fp.lower():
+            profile = "n3"
+        else:
+            profile = "unknown"
+        self._profile = {
+            "mode": "live-adb",
+            "profile": profile,
+            "product": product,
+            "model": vals["ro.product.model"],
+            "incremental": incr,
+            "fingerprint": fp,
+            "is_g3": is_g3,
+        }
+        return self._profile
 
     @property
     def live(self) -> bool:
@@ -251,16 +337,23 @@ class Map:
     def can_su_write(self, name: str) -> bool:
         """Probe whether su:s0 may open this block device for writing.
 
-        N3 enforcing SELinux denies su:s0 `block_device:blk_file write`; the
-        earlier write path worked only in a transient permissive window. The
-        probe opens the node with `count=0` and writes nothing.
+        N3/G3 enforcing SELinux denies su:s0 `block_device:blk_file write`
+        (only read/map/open are allowed; neverallow covers su). The probe
+        opens the node with `count=0` and writes nothing. On G3 1600 root su
+        is still allowed to *read* /dev/block/by-name/* (for backup).
         """
         if self.mapdir is not None:
             return True
-        out = adb_line(self.adb,
-                       f"busybox dd if=/dev/zero of={self._node(name)} "
-                       f"bs=512 count=0 2>&1; echo rc=$?")
-        return "rc=0" in out
+        for dd in ("busybox dd", "dd"):
+            out = adb_line(self.adb,
+                           f"{dd} if=/dev/zero of={self._node(name)} "
+                           f"bs=512 count=0 2>&1; echo rc=$?")
+            if "rc=0" in out and "Permission denied" not in out:
+                return True
+            if "not found" not in out and "inaccessible" not in out:
+                # dd exists and returned a real SELinux/EROFS failure.
+                return False
+        return False
 
     def _wait_force_ro(self, path: str, want: str, timeout: float = 10.0) -> bool:
         """The RCE can reply before the sysfs write lands; poll the value."""
@@ -275,9 +368,11 @@ class Map:
         """Write a block device as `dji_services` via the 19/31 blackbox RCE.
 
         su:s0 is denied block-device writes under enforcing; dji_services is
-        not (verified on N3 fw 0900). Images are staged in <=64 MiB chunks in
-        /data/local/tmp and dd'ed at the right seek offset, so this works for
-        partitions larger than /data's free space.
+        not (verified on N3 fw 0900; 1600 generic `allow dji_domain` also
+        grants block_device r/w, but G3 lacks a 19/31 or other command
+        transport and is refused before reaching here). Images are staged in
+        <=64 MiB chunks in /data/local/tmp and dd'ed at the right seek offset,
+        so this works for partitions larger than /data's free space.
         """
         import tempfile
         sys.path.insert(0, str(Path(__file__).resolve().parents[2]
@@ -290,7 +385,8 @@ class Map:
         if name in RAW_SPECIAL:
             path = f"/sys/block/{RAW_SPECIAL[name]}/force_ro"
             force_ro = adb_line(self.adb, f"cat {path} 2>/dev/null")
-            rc, _out, err = vp.rce_cmd(f"echo 0 > {path}")
+            rc, _out, err = vp.rce_cmd(f"echo 0 > {path}",
+                                       usb_filters=self.usb_filters)
             if rc != 0:
                 raise RuntimeError(f"dji_services could not clear {path}: {err}")
             if not self._wait_force_ro(path, "0"):
@@ -325,11 +421,11 @@ class Map:
                     remote = (f"/data/local/tmp/safe_restore_{name}."
                               f"{off}.chunk")
                     try:
-                        r = _run(self.adb + ["push", str(tmp), remote],
-                                 capture_output=True, timeout=900)
-                        if r.returncode != 0:
+                        pr = adb_select.adb_push_file(
+                            self.adb, tmp, remote, mode="0644", timeout=900)
+                        if not pr.ok:
                             raise RuntimeError(f"adb push chunk failed: "
-                                               f"{r.stderr[:200]!r}")
+                                               f"{pr.stderr[:200]!r}")
                     finally:
                         tmp.unlink(missing_ok=True)
                     seek = off // CHUNK
@@ -337,7 +433,8 @@ class Map:
                     cmd = (f"busybox dd if={remote} of={node} bs={CHUNK} "
                            f"seek={seek} conv=fsync; echo $? > {marker}")
                     rc, _out, err = vp.rce_cmd(
-                        cmd, timeout=max(120, int(n / (1 << 20) * 10)))
+                        cmd, timeout=max(120, int(n / (1 << 20) * 10)),
+                        usb_filters=self.usb_filters)
                     if rc != 0:
                         raise RuntimeError(f"dji_services RCE failed: {err}")
                     # The handler can reply before the shell command ends;
@@ -359,7 +456,8 @@ class Map:
             adb_line(self.adb, f"rm -f {marker}")
             if force_ro is not None:
                 path = f"/sys/block/{RAW_SPECIAL[name]}/force_ro"
-                vp.rce_cmd(f"echo {force_ro or '1'} > {path}")
+                vp.rce_cmd(f"echo {force_ro or '1'} > {path}",
+                           usb_filters=self.usb_filters)
                 self._wait_force_ro(path, force_ro or "1")
                 adb_line(self.adb, "sync")
 
@@ -409,17 +507,42 @@ class Map:
                                    f"/sys/block/{RAW_SPECIAL[name]}/force_ro")
                 adb_line(self.adb, "sync")
 
+    def _load_rw_mounts(self) -> set[str]:
+        if self._rw_mounts is not None:
+            return self._rw_mounts
+        rw: set[str] = set()
+        # G3 1600 su has no proc_mounts file allow rule; mountinfo and
+        # `mount` are preferred fallbacks. Keep /proc/mounts in the chain for
+        # older/N3 behavior and environments where mountinfo is restricted.
+        probes = (
+            ("cat /proc/self/mountinfo 2>/dev/null", parse_mountinfo),
+            ("cat /proc/mounts 2>/dev/null", parse_proc_mounts),
+            ("mount 2>/dev/null", parse_mount_command),
+        )
+        for cmd, parser in probes:
+            out = adb_line(self.adb, cmd)
+            if not out.strip():
+                continue
+            if "Permission denied" in out or "not found" in out:
+                continue
+            rw = parser(out)
+            break
+        self._rw_mounts = rw
+        return rw
+
     def mounted_rw(self, name: str) -> bool:
         if self.mapdir is not None:
             return False
-        if self._rw_mounts is None:
-            mounts = adb_line(self.adb, "cat /proc/mounts")
-            self._rw_mounts = set()
-            for line in mounts.splitlines():
-                parts = line.split()
-                if len(parts) >= 4 and "rw" in parts[3].split(","):
-                    self._rw_mounts.add(parts[0])
-        return self._node(name) in self._rw_mounts
+        rw = self._load_rw_mounts()
+        node = self._node(name)
+        if node in rw:
+            return True
+        base = self.block_base(name)
+        for src in rw:
+            sb = src.rsplit("/", 1)[-1]
+            if sb == name or (base and sb == base):
+                return True
+        return False
 
     def active_slot(self) -> str:
         """Returns '1'/'2' or 'unknown' (cmdline slot_suffix=2, per bootchain doc)."""
@@ -447,11 +570,14 @@ class Map:
         if self.mapdir is not None:
             return {"mode": "offline-map"}
         props = {}
-        for p in ("ro.product.device", "ro.product.model", "ro.build.display.id",
-                  "ro.build.version.incremental", "ro.build.fingerprint",
+        for p in ("ro.product.device", "ro.product.model", "ro.build.id",
+                  "ro.build.display.id", "ro.build.version.incremental",
+                  "ro.build.version.release", "ro.build.version.sdk",
+                  "ro.build.date.utc", "ro.build.fingerprint",
                   "ro.boot.hardware", "ro.boot.hw_version", "ro.serialno",
                   "ro.boot.slot_suffix", "ro.debuggable", "ro.secure"):
-            props[p] = adb_line(self.adb, f"getprop {p}")
+            props[p] = adb_line(self.adb, f"getprop {p}").strip()
+        profile = self.profile()
         serial = props.pop("ro.serialno", "")
         cmdline = adb_line(self.adb, "cat /proc/cmdline")
         boot_id = adb_line(self.adb, "cat /proc/sys/kernel/random/boot_id")
@@ -482,10 +608,15 @@ class Map:
                 table[name] = {"error": str(exc)}
         return {
             "mode": "live-adb",
+            "profile": profile.get("profile", "unknown"),
             "model": props.get("ro.product.model"),
             "device": props.get("ro.product.device"),
             "build": props.get("ro.build.display.id"),
+            "build_id": props.get("ro.build.id"),
             "incremental": props.get("ro.build.version.incremental"),
+            "android_release": props.get("ro.build.version.release"),
+            "android_sdk": props.get("ro.build.version.sdk"),
+            "build_date_utc": props.get("ro.build.date.utc"),
             "fingerprint": props.get("ro.build.fingerprint"),
             "hardware": props.get("ro.boot.hardware"),
             "hw_version": props.get("ro.boot.hw_version"),
@@ -576,7 +707,8 @@ def collect_metadata(m: Map, bdir: Path) -> None:
     text = {
         "cmdline.txt": "cat /proc/cmdline",
         "partitions.txt": "cat /proc/partitions",
-        "mounts.txt": "cat /proc/mounts",
+        "mounts.txt": ("cat /proc/self/mountinfo 2>/dev/null || "
+                       "cat /proc/mounts 2>/dev/null || mount 2>/dev/null"),
         "getprop.txt": "getprop",
         "block_by_name.txt": "ls -l /dev/block/by-name/ 2>&1",
         "boot_force_ro.txt": ("for d in mmcblk0boot0 mmcblk0boot1; do "
@@ -654,7 +786,10 @@ def write_restore_md(bdir: Path, manifest: dict) -> None:
         f"- tool: safe_restore.py v{TOOL_VERSION}",
         f"- created: {manifest.get('created')}",
         f"- device: {dev.get('model')} / {dev.get('device')}",
-        f"- build: {dev.get('build')} (incremental {dev.get('incremental')})",
+        f"- profile: {dev.get('profile', 'unknown')}",
+        f"- build: {dev.get('build')} (incremental {dev.get('incremental')}, "
+        f"id {dev.get('build_id', '?')})",
+        f"- android: {dev.get('android_release', '?')} / sdk {dev.get('android_sdk', '?')}",
         f"- hardware: {dev.get('hardware')} hw {dev.get('hw_version')}",
         f"- running slot: {dev.get('slot_suffix')}",
         f"- eMMC: {human(dev.get('emmc_bytes') or 0)}",
@@ -703,9 +838,18 @@ def write_restore_md(bdir: Path, manifest: dict) -> None:
         "  and only then touch the other. If both are destroyed there is no AP",
         "  BootROM recovery (the Sparrow2 BootROM rescues only the radio die).",
         "- `env` is A/B slot state (UNR0-KV). A wrong env boots the wrong slot.",
-        "- Under enforcing SELinux, `su:s0` cannot open block devices; `--auto`",
-        "  probes and falls back to the `dji_services` `19/31` RCE (fw 0900 only).",
-        "  On fw 1000+ that RCE is closed; use the `0x54/0x30` md-upgrade sink.",
+        "- Under enforcing SELinux, `su:s0` cannot write block devices; `--auto`",
+        "  probes and falls back to the `dji_services` `19/31` RCE on N3 fw 0900.",
+        "  On N3 fw 1000+ and on G3 1400/1600 that RCE is closed.",
+        "- G3 1600 boundary: `su:s0` has block_device read/map/open (backup/verify",
+        "  `--live` work) but no blk_file write (SELinux neverallow covers su),",
+        "  and no `/proc/mounts`/`shell_data_file` access. `dji_services` policy",
+        "  DOES allow block_device r/w via generic `allow dji_domain` rules, but",
+        "  G3 has no supported dji_services command transport (dji_blackbox 19/31",
+        "  closed; data files are not executable), so restore writes are refused",
+        "  under enforcing SELinux on G3.",
+        "- When two devices share the same adb serial, select explicitly with",
+        "  `--transport <id>` (or `--usb-port`/`--product`/`--serial`).",
         "- Never restore the running slot (`slot_suffix`) unless you have a",
         "  physical power-cycle plan; use `--allow-active-slot` deliberately.",
         "- Data partitions (`cache`, `blackbox`, `userdata`, `upgrade`) are not",
@@ -732,7 +876,7 @@ def write_sha256sums(bdir: Path, manifest: dict) -> None:
 
 
 def cmd_backup(args) -> int:
-    m = Map(args.adb, args.map)
+    m = Map(args.adb, args.map, usb_filters=getattr(args, "_usb_filters", None))
     names = select_names(args)
     bdir = Path(args.out).expanduser()
     bdir.mkdir(parents=True, exist_ok=True)
@@ -873,6 +1017,34 @@ def cmd_backup(args) -> int:
     return 0
 
 
+def write_transport_choice(su_ok: bool, product: str = "", build: str = "",
+                           fingerprint: str = "") -> tuple[str, str]:
+    """Choose the block-device write transport from the selinux probe.
+
+    Returns (transport, message): "su", "services" (N3 19/31 RCE) or
+    "unsupported" (G3 enforcing boundary — su read-only, RCE closed).
+    """
+    if su_ok:
+        return "su", "su:s0 can open the block device for writing"
+    is_g3 = ("zv902" in (product or "").lower()
+             or "zv902" in (fingerprint or "").lower())
+    if is_g3:
+        return "unsupported", (
+            "G3 (e3t_zv902) SELinux/transport boundary: su:s0 has block_device "
+            "read/map/open but no blk_file write (plat_pub_versioned.cil "
+            "neverallow includes su; no proc_mounts/shell_data_file access). "
+            "Policy-wise dji_domain gives dji_services block_device r/w, but G3 "
+            "has no supported dji_services command transport (dji_blackbox 19/31 "
+            "closed by whitelist; data files lack execute), so no transport can "
+            "issue the restore write. Partition writes are not supported under "
+            "enforcing SELinux on G3; backup/verify --live reads remain supported."
+        )
+    return "services", (
+        "su:s0 cannot open block devices; using dji_services 19/31 RCE "
+        "(N3 fw 0900 two-domain transport)"
+    )
+
+
 def gates(args, m: Map, name: str, img: Path, man: dict) -> list[str]:
     """Returns list of blocking gate failures (empty = ok)."""
     blocked = []
@@ -916,9 +1088,22 @@ def gates(args, m: Map, name: str, img: Path, man: dict) -> list[str]:
 
 
 def _restore_one(args, m: Map, name: str, img: Path, man: dict) -> int:
+    profile = m.profile() if m.live else {}
+    if m.live and m.via_services and profile.get("is_g3"):
+        print(f"  [transport] {name}: REFUSED — " + write_transport_choice(
+            False, profile.get("product", ""), profile.get("incremental", ""),
+            profile.get("fingerprint", ""))[1])
+        return 2
     if getattr(args, "auto", False) and not m.via_services and m.live:
-        if not m.can_su_write(name):
-            print(f"  [transport] su:s0 cannot open {name}; using dji_services RCE")
+        su_ok = m.can_su_write(name)
+        transport, msg = write_transport_choice(
+            su_ok, profile.get("product", ""), profile.get("incremental", ""),
+            profile.get("fingerprint", ""))
+        if transport == "unsupported":
+            print(f"  [transport] {name}: REFUSED — {msg}")
+            return 2
+        if transport == "services":
+            print(f"  [transport] {msg}")
             m.via_services = True
     blocked = gates(args, m, name, img, man)
     if blocked:
@@ -945,7 +1130,8 @@ def _restore_one(args, m: Map, name: str, img: Path, man: dict) -> int:
 
 def cmd_restore(args) -> int:
     man = load_manifest(Path(args.backup))
-    m = Map(args.adb, args.map, via_services=getattr(args, "via_services", False))
+    m = Map(args.adb, args.map, via_services=getattr(args, "via_services", False),
+            usb_filters=getattr(args, "_usb_filters", None))
     names = args.partitions or sorted(man["partitions"])
     rc = 0
     for name in names:
@@ -965,7 +1151,8 @@ def cmd_rehearse(args) -> int:
               "non-critical partition (default: panic) and verifies the readback.")
         print("  add --yes to execute; this is a real write, but idempotent.")
         return 1
-    m = Map(args.adb, args.map, via_services=getattr(args, "via_services", False))
+    m = Map(args.adb, args.map, via_services=getattr(args, "via_services", False),
+            usb_filters=getattr(args, "_usb_filters", None))
     man = load_manifest(Path(args.backup))
     names = args.partitions or ["panic"]
     for name in names:
@@ -1140,8 +1327,25 @@ def cmd_selftest(args) -> int:
                 "--partitions", "boot0", expect_rc=2)
         assert "refused" in r.stdout, r.stdout
 
+    # 14. write-transport selection matrix (G3 1600 boundary vs N3 RCE)
+    assert write_transport_choice(True, "e3t_zv902", "38460")[0] == "su"
+    assert write_transport_choice(False, "e3t_zv902", "38460",
+                                  "e3t/e3t_zv902/e3t_zv902:9/x/38460:userdebug")[0] == "unsupported"
+    assert write_transport_choice(False, "e3t_zv300", "29024")[0] == "services"
+    # 15. mount-table parsers (G3 su lacks /proc/mounts; fallback parsing)
+    assert parse_mountinfo(
+        "36 1 179:0 / /mnt rw,relatime - ext4 /dev/block/by-name/vendor rw\n"
+    ) == {"/dev/block/by-name/vendor"}
+    assert parse_proc_mounts("/dev/block/by-name/vendor /vendor ext4 rw 0 0\n") == {
+        "/dev/block/by-name/vendor"}
+    assert parse_mount_command(
+        "/dev/block/by-name/vendor on /vendor type ext4 (rw,seclabel)\n"
+    ) == {"/dev/block/by-name/vendor"}
+    assert parse_mountinfo("36 1 179:0 / /mnt ro - ext4 /dev/block/x ro\n") == set()
+
     print("selftest: OK — backup/verify/restore/rehearse + gates "
-          "(G1,G2,G3,G5,G6,G7,G8) and --complete verified")
+          "(G1,G2,G3,G5,G6,G7,G8), --complete and G3/N3 write-transport "
+          "selection verified")
     return 0
 
 
@@ -1152,10 +1356,21 @@ def main() -> int:
 
     def parent() -> argparse.ArgumentParser:
         p = argparse.ArgumentParser(add_help=False)
-        p.add_argument("--adb", nargs="*", default=["adb"])
+        p.add_argument("--adb", nargs="*", default=None,
+                       help="adb command prefix (default: adb); explicit "
+                            "-t/-s here is also accepted")
         p.add_argument("--map", type=Path, default=None,
                        help="offline mode: dir of <name>.img files standing in "
                             "for block devices")
+        p.add_argument("--serial", default=None,
+                       help="adb serial (must be unique; use --transport when "
+                            "N3+G3 share the same serial)")
+        p.add_argument("--transport", default=None,
+                       help="adb transport_id (e.g. 27 for G3, 34 for N3)")
+        p.add_argument("--usb-port", default=None,
+                       help="USB bus-port path from `adb devices -l`, e.g. 3-2")
+        p.add_argument("--product", default=None,
+                       help="product filter (g3/zv902, n3/zv300)")
         return p
 
     par = parent()
@@ -1187,8 +1402,9 @@ def main() -> int:
     r.add_argument("--allow-env", action="store_true", help="G7 override (env)")
     r.add_argument("--force-unsafe", action="store_true", help="skip active-slot guard entirely")
     r.add_argument("--via-services", action="store_true",
-                   help="write via the dji_services 19/31 RCE (su:s0 cannot open "
-                        "block devices under enforcing SELinux)")
+                   help="write via the dji_services 19/31 RCE (su:s0 cannot "
+                        "write block devices under enforcing SELinux; G3 has "
+                        "no supported dji_services transport)")
     r.add_argument("--auto", action="store_true",
                    help="probe su and fall back to dji_services automatically")
 
@@ -1212,6 +1428,41 @@ def main() -> int:
     sub.add_parser("selftest", parents=[par], help="offline gate tests (no device)")
 
     args = ap.parse_args()
+    args._selection = None
+    args._usb_filters = {}
+    base = list(args.adb) if args.adb else ["adb"]
+    args.adb = base
+    if args.cmd != "selftest" and args.map is None:
+        has_selector = any(x not in (None, "") for x in (
+            args.serial, args.transport, args.usb_port, args.product))
+        base_has_selector = any(x in ("-s", "-t") for x in base)
+        if base_has_selector and has_selector:
+            ap.error("use either explicit -s/-t in --adb or --serial/--transport, "
+                     "not both")
+        try:
+            if has_selector:
+                sel = adb_select.select_adb(
+                    base, serial=args.serial, transport=args.transport,
+                    usb_port=args.usb_port, product=args.product)
+                args.adb = sel.prefix
+                args._selection = sel
+                if sel.entry.usb:
+                    args._usb_filters["usb_port"] = sel.entry.usb
+                elif args.usb_port:
+                    args._usb_filters["usb_port"] = args.usb_port
+                elif args.product:
+                    args._usb_filters["product"] = args.product
+                elif args.serial:
+                    args._usb_filters["serial_number"] = args.serial
+            elif not base_has_selector:
+                sel = adb_select.select_adb(base)
+                args.adb = sel.prefix
+                args._selection = sel
+                # Single auto-selected device: let the pyusb RCE fallback use
+                # require_unique instead of relying on port_numbers support.
+        except adb_select.SelectionError as exc:
+            print(f"safe_restore: device selection: {exc}", file=sys.stderr)
+            return 2
     return {"backup": cmd_backup, "restore": cmd_restore, "verify": cmd_verify,
             "rehearse": cmd_rehearse, "selftest": cmd_selftest}[args.cmd](args)
 

@@ -50,3 +50,8 @@ sh build.sh                      # aarch64/bionic mod_display_hook.so
 
 Host-tested. The device test (fork child opens `extra_blending` and feeds the
 TCP 5572 stream) is documented in `findings/mods-and-ui/display-compositor-and-ui.md`.
+
+G3 1600 static audit: `libduml_hal.so` exports `duss_hal_display_push_frame`
+(`0x1fd3c`) and `libdisp_eng.so` imports it via JUMP_SLOT (`0x1ffc0`); the
+callsite passes three arguments `(handle, plane, buf)`. State paths honor
+`ODJI_STATE_DIR` (`/data/local/odji` on G3 1600). Live G3 validation pending.

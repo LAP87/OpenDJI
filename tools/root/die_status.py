@@ -18,6 +18,17 @@ field semantics recovered from the factory script /system/bin/modem_info.sh
 Usage:
   python3 tools/root/die_status.py --selftest          # offline, recorded bytes
   python3 tools/root/die_status.py --send --yes        # live against N3/G3
+  python3 tools/root/die_status.py --send --yes --transport 27
+  python3 tools/root/die_status.py --send --yes --usb-port 3-2
+  python3 tools/root/die_status.py --send --yes --product g3
+
+Device selection is mandatory when several goggles devices are attached.
+
+G3 1600 ADB composition note (live-observed): with ADB enabled, G3 exposes
+only USB interfaces 0,1,2 (acm,adb) and hides the vendor MI4 DUML interface
+(ff/43/01, endpoints 0x04/0x85). `--send` therefore cannot find/claim the DUML
+transport in that composition (expected — not a tool failure). `--selftest`
+works offline; use the stock composition / power-cycle if raw DUML is needed.
 """
 from __future__ import annotations
 
@@ -26,7 +37,10 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/duml")
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common"))
 
+import adb_select  # noqa: E402
 from duml.client import DumlClient      # noqa: E402
 from duml.transport import UsbTransport  # noqa: E402
 
@@ -167,12 +181,49 @@ def selftest():
     return 0
 
 
+def _usb_selectors(args) -> dict:
+    sel = {"usb_port": args.usb_port, "product": args.product,
+           "bus": None, "address": None, "serial_number": None}
+    if args.bus_device:
+        try:
+            sel["bus"], sel["address"] = adb_select.parse_bus_device(args.bus_device)
+        except ValueError as exc:
+            sys.exit(f"bad --bus-device: {exc}")
+    if args.transport or args.serial:
+        entry = adb_select.lookup_adb_entry(
+            transport=args.transport, serial=args.serial,
+            usb_port=args.usb_port, product=args.product)
+        if entry is None:
+            if args.transport:
+                sys.exit(f"could not resolve adb transport {args.transport} to "
+                         "a USB device; pass --usb-port/--bus-device instead")
+            sel["serial_number"] = args.serial
+        else:
+            if entry.usb and not sel["usb_port"]:
+                sel["usb_port"] = entry.usb
+            if not sel["usb_port"] and not sel["serial_number"]:
+                sel["serial_number"] = entry.serial
+            if args.product is None and not sel["usb_port"]:
+                sel["product"] = entry.product or entry.device or None
+    return sel
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0],
+        epilog="G3 1600 with ADB enabled exposes only USB interfaces 0,1,2 "
+               "(acm,adb): no MI4 DUML (ff/43/01) is present, so --send cannot "
+               "reach the die in that composition (expected). Use --selftest "
+               "offline, or the stock composition for raw DUML.")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--send", action="store_true")
     ap.add_argument("--yes", action="store_true")
     ap.add_argument("--timeout", type=float, default=3.0)
+    ap.add_argument("--transport", default=None, help="adb transport_id")
+    ap.add_argument("--serial", default=None, help="adb/USB serial (unique only)")
+    ap.add_argument("--usb-port", default=None, help="USB bus-port, e.g. 3-2")
+    ap.add_argument("--bus-device", default=None, help="USB BUS:ADDR")
+    ap.add_argument("--product", default=None, help="product filter (g3/zv902, n3/zv300)")
     args = ap.parse_args()
     if args.selftest:
         return selftest()
@@ -181,9 +232,18 @@ def main() -> int:
         for cs, cid, payload, label in QUERIES:
             print(f"  0x{SRC:04x} -> 0x{DIE:04x} set=0x{cs:02x} id=0x{cid:02x} "
                   f"payload={payload.hex() or '-'}  ({label})")
+        if args.transport or args.serial or args.usb_port or args.product or args.bus_device:
+            print(f"selection: transport={args.transport} "
+                  f"serial={'SERIAL' if args.serial else None} "
+                  f"usb_port={args.usb_port} bus_device={args.bus_device} "
+                  f"product={args.product}")
         print("\nRe-run with --send --yes against the attached goggles.")
         return 0
-    t = UsbTransport.find()
+    sel = _usb_selectors(args)
+    try:
+        t = UsbTransport.find(require_unique=True, **sel)
+    except Exception as exc:
+        sys.exit(f"die_status: {exc}")
     try:
         c = DumlClient(t, source=SRC, reply_timeout=args.timeout)
         run(c)

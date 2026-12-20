@@ -4,7 +4,7 @@
 
 For **Goggles 2 (`ZV900` / Pigeon `2ca3:5002`)**, see [`../docs/guides/g2-analog.md`](../docs/guides/g2-analog.md), [`../findings/sdr/pigeon-zv900-architecture.md`](../findings/sdr/pigeon-zv900-architecture.md), and the G2 pipeline (`pigeon_rta7_hook.c`, `pigeon_iq_tx.c`, `pigeon_sdr_daemon.c`, `pigeon_bringup.py`, `pigeon_adb.c`, `g2_analog_start.sh`, plus `mods/mods/g2-video0/`).
 
-100% internal software-defined radio stack running directly on the DJI Goggles N3 (`e3t_zv300`, fw `01.00.0900`) and Goggles 3 (`e3t_zv902`, fw `01.00.1400`) Sparrow2 radio die (`2ca3:1020`, Cortex-M7 AP + L1C + `RXDFE`) and Goggles 2 (`e3t_zv900`, fw `10.00.81.84`) Pigeon radio die (`2ca3:5002`, Cortex-A7 Linux + RTA7 + CEVA DSPs), plus E3T Linux ARM64 host CPU. Zero external RF hardware required. Supports Linux and Windows (`libusb-win32` + WSL2) hosts.
+100% internal software-defined radio stack running directly on the DJI Goggles N3 (`e3t_zv300`, fw `01.00.0900`) and Goggles 3 (`e3t_zv902`, fw `01.00.1400` / `01.00.1600`) Sparrow2 radio die (`2ca3:1020`, Cortex-M7 AP + L1C + `RXDFE`) and Goggles 2 (`e3t_zv900`, fw `10.00.81.84`) Pigeon radio die (`2ca3:5002`, Cortex-A7 Linux + RTA7 + CEVA DSPs), plus E3T Linux ARM64 host CPU. Zero external RF hardware required. Supports Linux and Windows (`libusb-win32` + WSL2) hosts.
 
 See [`../findings/sdr/sparrow2-architecture.md`](../findings/sdr/sparrow2-architecture.md), [`../findings/sdr/rxdfe-and-iq-streaming.md`](../findings/sdr/rxdfe-and-iq-streaming.md), and [`../findings/sdr/analog-fm-cvbs-and-ui.md`](../findings/sdr/analog-fm-cvbs-and-ui.md) for the underlying reverse-engineering details.
 
@@ -14,7 +14,7 @@ See [`../findings/sdr/sparrow2-architecture.md`](../findings/sdr/sparrow2-archit
 
 | File | Target | Role |
 |---|---|---|
-| `s2_ap_hook.c` / `s2_ap_hook.ld` | Sparrow2 AP (Cortex-M7) | Volatile ITCM hook (`0x00051000`, builds `s2_ap_hook.bin` for N3 `0900` and `s2_ap_hook_g3.bin` via `-DTARGET_G3_1400` for G3 `1400`): opens `usb0bulk10` (`iface 10`), maps SHARERAM RW (`R12`), enforces `bw` in `{4, 5}` with a 35 ms post-lock RFIC settle delay, provides `CMD_TUNE_5G`, `CMD_SCAN_CH`, `CMD_IQ_CAPTURE`, `CMD_IQ_STREAM_I8`, `CMD_IQ_STREAM_RAW` (`25.52 MB/s` live on G3), `CMD_IQ_DEMOD_S8` (on-AP FM-S8), and target-agnostic `CMD_RESTORE_DIGITAL` (`cmd=14`). Streaming commands write the quiet ring at `0x73340000` (4 × 122,880 B subframes; `-DODJI_RING_QUIET=0` restores the old `0x731d8000`), while the one-shot `CMD_IQ_CAPTURE` snapshot stays at `0x731d8000` for its 16 ms window. `-DODJI_M7_DCACHE=1` (off by default) additionally lets `CMD_IQ_DEMOD_S8` a3 bit 25 run the packer through a write-back D-cache window in MPU `R13`; see [`findings/sdr/m7-dcache.md`](../findings/sdr/m7-dcache.md) and `m7_cache.h`, and `quiet_window_probe.py` for the bench step that checks the window is quiet. |
+| `s2_ap_hook.c` / `s2_ap_hook.ld` | Sparrow2 AP (Cortex-M7) | Volatile ITCM hook (`0x00051000`): builds `s2_ap_hook.bin` for N3 `0900`; `s2_ap_hook_g3.bin` via `-DTARGET_G3_1400` for G3 `1400` and `1600 za530_pro` (identical plaintexts); `s2_ap_hook_g3_wm1695.bin` via `-DTARGET_G3_WM1695`; and static fail-closed `s2_ap_hook_g3_{universal,wa030,wa530}.bin` via `-DTARGET_G3_1600_{UNIVERSAL,WA030,WA530}` (AP symbols/Band-4/dump map derived from the decrypted 1600 plaintexts; scan/NF commands return `0xe0000005` until live DTCM validation). Opens `usb0bulk10` (`iface 10`), maps SHARERAM RW (`R12`), enforces `bw` in `{4, 5}` with a 35 ms post-lock RFIC settle delay, provides `CMD_TUNE_5G`, `CMD_SCAN_CH`, `CMD_IQ_CAPTURE`, `CMD_IQ_STREAM_I8`, `CMD_IQ_STREAM_RAW` (`25.52 MB/s` live on G3), `CMD_IQ_DEMOD_S8` (on-AP FM-S8), and `CMD_RESTORE_DIGITAL` (`cmd=14`). D-cache/ring policy: N3 `0900` always has the quiet ring at `0x73340000` (4 × 122,880 B subframes + 32 KiB frame buffer; `-DODJI_RING_QUIET=0` restores `0x731d8000`); all G3 `1600` targets (`wm1695`, `universal`, `wa030`, `wa530`) keep the quiet ring only with `-DODJI_M7_DCACHE=1` and then target `M7C_TARGET_G3_1600`; G3 `1400` always forces the old ring and refuses the D-cache window (`M7C_TARGET_G3_1400`). `-DODJI_M7_DCACHE=1` is off by default and additionally lets `CMD_IQ_DEMOD_S8` a3 bit 25 run the packer through a write-back D-cache window in MPU `R13`; see [`findings/sdr/m7-dcache.md`](../findings/sdr/m7-dcache.md), `m7_cache.h`, and `quiet_window_probe.py` (live probe is on G3 `1600`; new variants still need their own bench check). |
 | `s2_sdr_agent.c` / `s2_sdr.ld` | Sparrow2 AP (bare-metal) | Standalone LK-chainable probe agent for raw register & `RXDFE` inspection. |
 | `s2_sdr_daemon.c` | E3T Linux (ARM64) | Freestanding `-nostdlib` daemon (`~168 KB`, links `fm_cvbs_demod.c` + `analog_routes.c` + `rx_diversity.c`): drives `usb0bulk10`, runs the selected `host16`/`host8`/`ap8`/`raw` route and `auto`/`ant2`/`ant3`/`rx0`/`rx1`/`mimo`/`div` antenna mode, renders live decoded NTSC/PAL video into `sdr-canvas.bin` when H-sync locks (or FFT/waterfall/Raceband fallback), runs the 47/67-ch scanner, handles `<100 ms` `DIGITAL ↔ ANALOG` switches, bridges IPC with `analog-menu` & `sdr-view`, and samples the receive cycle on demand (`gate-scan`) with a DMA-pointer stall watchdog (`stall`/`dma_ptr` in `analog.status`, `stall.flag` on an unrecovered stall). |
 | `fm_cvbs_demod.c` / `.h`, `test_fm_cvbs.c` | E3T Linux / Host | Freestanding NTSC/PAL FM-CVBS demodulator + synthetic 5.8 GHz FPV VTX host test suite (live-verified on real `5805 MHz` NTSC VTX); also hosts the `host8` int8 and `ap8` phase front-ends. NTSC and PAL chroma (PAL swinging burst), capture-gap staging (`fm_cvbs_reset_line()`) and gap-tolerant row carry (`fm_cvbs_set_gap()` / `fm_cvbs_gap()`, §17.1 of the intake findings), short-dropout repair and VBI blanking. Host suite: 16 tests. `ODJI_DUMP_CVBS` / `ODJI_DUMP_IQ16` write the NTSC composite / FM I/Q for an external TX; `ODJI_DUMP_PAL_CVBS` / `ODJI_DUMP_PAL_IQ16` write the same for the PAL 625i/50 test image. `ODJI_SWEEP_CSV=<path>` runs a 30..0 dB NTSC sweep and writes luma-PSNR / chroma-MAE / colour-lock / chroma-gain / `est_snr_db` per point. |
@@ -26,9 +26,9 @@ See [`../findings/sdr/sparrow2-architecture.md`](../findings/sdr/sparrow2-archit
 | `analog_ctl.sh` | Host PC | One-line toggle helper: `route`, `antenna`, `scan`, `mode`, `status`, `matrix`. |
 | `s2_usb3_ctl.c` | E3T Linux (ARM64) | Static `usbfs` CLI (`ping`, `tune`, `bw`, `scan`, `iq <outfile> [len] [cfg] [ant] [sfc]`, `stream`, `streamraw`, `demods8`, `ant`, `antsurvey`, `hold`, `swap`, `restore`, `bench`, `bench-async`, `r32`, `w32`). |
 | `usb_bulk.c` / `.h`, `test_usb_bulk.c` | E3T Linux / Host | Ordered depth-N bulk-IN pipeline: K URBs of S bytes, sequence-numbered reassembly, refill-before-consume, short-URB top-up, failed-URB stop, synchronous fallback. 98 host checks; `bench-async` sweep in [`findings/sdr/urb-pool.md`](../findings/sdr/urb-pool.md). |
-| `s2_ap_bringup.py` | Host PC | Auto-detects N3 (`e3t_zv300`) vs G3 (`e3t_zv902`), boots Sparrow2 to LK, patches Band 4 (`5470.5–5969.5 MHz`), injects the matching hook binary, and restarts `dji.sdrs_agent_service`. |
+| `s2_ap_bringup.py` | Host PC | Auto-detects N3 (`e3t_zv300`) vs G3 (`e3t_zv902`), selects `--variant` profiles (`za530_pro`, `wm1695`, `universal`, `wa030`, `wa530`; other 1600 vendor variants fail closed), boots Sparrow2 to LK, patches Band 4 (`5470.5–5969.5 MHz`), injects the matching hook binary, and restarts `dji.sdrs_agent_service`. Default stage dir is `/data/local/odji` on G3 `1600`/SELinux-enforcing and `/data/local/tmp` otherwise (explicit `--stage-dir`/`ODJI_STAGE_DIR` wins). |
 | `sparrow2_lk_dump.py` | Host PC | Cross-platform helper library + plaintext RAM dumper for Sparrow2 LK (`] `) UART console + fastboot (`e3t_zv300` & `e3t_zv902`). |
-| `odji_analog_start.sh` | Host PC | One-command bringup, deployment to `/data/local/tmp/odji/`, daemon launch, `--status`, and `--stop` stock restore. |
+| `odji_analog_start.sh` | Host PC | One-command bringup, deployment (default `/data/local/odji` on G3 `1600`/enforcing, `/data/local/tmp/odji` on N3), daemon launch, `--status`, and `--stop` stock restore. Exports `ODJI_STATE_DIR=$ODJI_DIR` and `ODJI_MODS_DIR=$ODJI_DIR/mods` in the UI launch command so mods/loader use the same state dir. |
 | `iq_inspect.py` | Host PC | Offline spectrum / DC / PSD analyzer for captured `RXDFE` binary I/Q dumps. |
 | `die-usb/` | E3T Linux (ARM64) | Freestanding `usbfs`-only BootROM (`2ca3:0040`) & LK (`18d1:d00d`) loader (`die_probe.c`) — no `libusb` required. |
 
@@ -109,11 +109,45 @@ for offline AArch64 comparisons. [N3 bench notes](../findings/sdr/n3-bench.md)
 cover the replay modes, telemetry and source discontinuities.
 
 `ODJI_M7_DCACHE=1` is an optional cache experiment. The G3 daemon can
-retry uncached on refusal. The measured G3 1600 window is eligible,
-while G3 1400 remains excluded. `ODJI_RAW_STATS_TAIL=1` is for paired
-raw benchmark builds only. The bench capture includes four extra 32-bit
-words. Never mix that build with a normal raw consumer. Both options
-are off by default.
+retry uncached on refusal. The measured G3 1600 window is eligible for
+`wm1695` (and the `za530_pro`/1600 shared layout); G3 1400 remains excluded.
+The new `universal`/`wa030`/`wa530` 1600 targets follow the same compile-time
+1600 ring/D-cache policy and map to `M7C_TARGET_G3_1600`, but have not yet had
+a live quiet-window probe — leave `ODJI_M7_DCACHE` off until that is run.
+`ODJI_RAW_STATS_TAIL=1` is for paired raw benchmark builds only. The bench
+capture includes four extra 32-bit words. Never mix that build with a normal
+raw consumer. Both options are off by default.
+
+### G3 1600 radio variants
+
+`findings/sdr/sparrow2-g3-1600-variants-and-selinux.md` records the decrypted
+1600 plaintext relations and the static symbol/table derivation. `s2_ap_bringup.py`
+now has a profile per supported G3 variant:
+
+| Variant | Hook target | AP symbols / OMC slot | L1C Band-4 check / patches | L1C dump map | Scan/NF layout |
+|---|---|---|---|---|---|
+| `za530_pro` (root/1400-live) | `TARGET_G3_1400` (shared by 1400 & 1600) | `bsp_version_init 0x894/0x898 = 0x0000a625` (historical `STOCK_OMC_INIT` label; true `omc_init` row `0x89c`/`0x8a0 = 0x00022d91` is NOT patched) | `0x71047084`, 8 patches | `0x71202780` / `0x71203634` | ✅ live |
+| `wm1695` | `TARGET_G3_WM1695` | `omc 0x88c/0x890 = 0x00027a21` | `0x71047158`, 8 patches | `0x71201ec8` / `0x71202eac` | ✅ live |
+| `universal` | `TARGET_G3_1600_UNIVERSAL` | `omc 0x8ac/0x8b0 = 0x0002a4d5` | `0x71041da0`, 12 patches (both start/count copies) | `0x7120183c` / `0x71201edc` | ⚠️ fail-closed (`0xe0000005`) |
+| `wa030` | `TARGET_G3_1600_WA030` | `omc 0x8a4/0x8a8 = 0x000260f5` | `0x71041dd4`, 12 patches (both copies) | `0x7120183c` / `0x71201edc` | ⚠️ fail-closed (`0xe0000005`) |
+| `wa530` | `TARGET_G3_1600_WA530` | `omc 0x8ac/0x8b0 = 0x0002a431` | `0x71041d4c`, 12 patches (both copies) | `0x7120183c` / `0x71201edc` | ⚠️ fail-closed (`0xe0000005`) |
+
+The new 1600 variants' `universal`/`wa030`/`wa530` plaintexts use a newer L1C
+build with two copies of the band start/count table and a different scan-state
+struct layout; `CMD_TUNE_5G`, `CMD_SCAN_CH`, `CMD_SET_BW*`, `CMD_RESTORE_DIGITAL`,
+`CMD_SEARCH_HOLD` and `CMD_SET_GAIN` fail closed with
+`ODJI_ERR_UNSUPPORTED_LAYOUT` (`0xe0000005`) until live DTCM discovery supplies
+the scan/NF addresses. `PING`, the dump-engine capture/stream commands, and the
+host-installed Band-4 expansion remain available for bringup validation.
+Other 1600 vendor variants (`wa020`, `wa140`, `wa233`, `wa520`, `wa521`,
+`za530_lite`) have no verified hook profile and are rejected by
+`s2_ap_bringup.py` instead of silently falling back to the base G3 hook.
+
+`gain_sweep.sh` still hardcodes the G3 1400/`za530_pro` `g_link_ctx` addresses
+(`0x712861a4` base / `0x71286ab0` scan slots / `0x712861b4` sweep word); it
+refuses `ODJI_MODEM_VARIANT=wm1695|universal|wa030|wa530` because those layouts
+differ. On G3 1600 pass `ODJI_DIR=/data/local/odji` (or `ODJI_USB3_CTL`) for the
+staged `s2_usb3_ctl` path.
 
 ### Retune fence
 
@@ -268,7 +302,7 @@ Offline decode of any capture:
 
 ## Build
 
-Requires `arm-none-eabi-gcc` (for Cortex-M7 hooks), `clang` (with `--target=aarch64-linux-gnu` for static E3T binaries), and optionally `gcc` (to run the offline `fm_cvbs_demod` host test):
+Requires `arm-none-eabi-gcc` (for Cortex-M7 hooks), `clang` (with `--target=aarch64-linux-gnu` for static E3T binaries), and optionally `gcc` (to run the offline `fm_cvbs_demod` host test). `./build.sh` builds all hook targets: N3 `s2_ap_hook.bin`, G3 `s2_ap_hook_g3.bin` (1400/1600 za530_pro), `s2_ap_hook_g3_wm1695.bin`, and the static fail-closed 1600 variants `s2_ap_hook_g3_{universal,wa030,wa530}.bin`:
 
 ```sh
 ./sdr/build.sh
@@ -291,6 +325,10 @@ To build `die_probe` standalone:
 # 1b. When both N3 and G3 are connected, select the bringup target explicitly
 ODJI_PRODUCT=e3t_zv300 python3 ./sdr/s2_ap_bringup.py
 ODJI_PRODUCT=e3t_zv902 python3 ./sdr/s2_ap_bringup.py
+ODJI_PRODUCT=e3t_zv902 ODJI_MODEM_VARIANT=wm1695 python3 ./sdr/s2_ap_bringup.py
+ODJI_PRODUCT=e3t_zv902 ODJI_MODEM_VARIANT=universal python3 ./sdr/s2_ap_bringup.py --dry-run
+# G3 1600 SELinux-enforcing defaults to /data/local/odji; override if needed:
+./sdr/odji_analog_start.sh --variant wm1695 --stage-dir /data/local/odji --dir /data/local/odji
 
 # 2. Check live USB 3.0 + daemon + scan telemetry
 ./sdr/odji_analog_start.sh --status
@@ -313,3 +351,14 @@ ODJI_ROUTE=host8 ODJI_ANT=auto ./sdr/odji_analog_start.sh
 # 4. Restore 100% stock Sparrow2 (or simply power-cycle the goggles)
 ./sdr/odji_analog_start.sh --stop
 ```
+
+### 1600 variant live-validation checklist (post-Track 1)
+
+For `universal`/`wa030`/`wa530`, the hook's Band-4 patch and PING path can be
+tested now; scan/NF commands return `0xe0000005` by design. On the live unit
+capture the L1C DTCM scan/NF addresses (stock scan values and hopping NF) before
+promoting those profiles from static/fail-closed to live:
+`--variant <name> --dry-run` first, then real bringup with
+`--stage-dir /data/local/odji --dir /data/local/odji`, `s2_usb3_ctl ping`,
+`s2_usb3_ctl tune <nf>` (expected unsupported until addresses are added),
+and record `analog.status`/`scan-results.txt` evidence.

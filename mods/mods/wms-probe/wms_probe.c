@@ -24,8 +24,8 @@
 
 #include "../../api.h"
 
-#define WP_OUT "/data/local/tmp/odji/wms-link-table.txt"
-#define WP_LOG "/data/local/tmp/odji/wms-probe.log"
+#define WP_OUT odji_state_file("wms-link-table.txt")
+#define WP_LOG odji_state_file("wms-probe.log")
 
 /* Pure parser for the host test. Returns the number of slots written. */
 int wp_parse(const uint8_t *buf, size_t len, char *out, size_t cap)

@@ -9,7 +9,9 @@ Uses battle-tested sparrow2_lk_dump helpers to:
 3. Stage ALL stock N3 images (pub_key, scp, info, amt, pwr, cpnvram, rfnvram,
    ipc, dsp, l1c, cp, ap).
 4. Load s2_ap_hook.bin (1.4 KB) into free AP ITCM 0x00051000 and patch 1 word in
-   AP's do_system_init table (0x00000890: omc_init -> 0x00051001).
+   AP's do_system_init table (N3 0x00000890 omc_init; G3 1400/1600 za530_pro
+   0x00000898 bsp_version_init — historical STOCK_OMC_INIT label; see
+   sdr/s2_ap_bringup.py PROFILES `slot_symbol`).
 5. Jump to AP via LK console (`chain 0x400`), re-enable sdrs_agent_service so stock
    USB 3.0 2ca3:1020 + 5.8 GHz RFIC + RXDFE0..3 come online cleanly.
 6. Verify USB 3.0 SuperSpeed bulk10 SDR channel via `/data/local/tmp/s2_usb3_ctl_new ping`!
@@ -55,6 +57,10 @@ PROFILES = {
     "e3t_zv902": {
         "label": "Goggles 3 (e3t_zv902, fw 01.00.1400)",
         "hook_bin": ROOT / "s2_ap_hook_g3.bin",
+        # Historical omc_* keys: this live-proven row is bsp_version_init
+        # (check 0x894 / slot 0x898 / stock 0x0000a625), not true omc_init
+        # (name 0x89c / slot 0x8a0 = 0x00022d91).  Kept unchanged.
+        "slot_symbol": "bsp_version_init",
         "omc_check_addr": 0x894,
         "omc_slot": 0x898,
         "expected_omc": "0000a625",
@@ -456,7 +462,8 @@ def main(argv: list[str] | None = None) -> int:
         print("[+] All 12 stock Sparrow2 images staged (ap.img decrypted @ 0x400)", flush=True)
         console.sync_prompt()
 
-        # Verify AP do_system_init[omc_init] matches stock target expectation
+        # Verify AP do_system_init hook slot matches stock target expectation
+        # (historical omc_* keys; e3t_zv902 row is bsp_version_init)
         omc_check_addr = prof["omc_check_addr"]
         omc_slot = prof["omc_slot"]
         expected_omc = prof["expected_omc"]
@@ -482,7 +489,7 @@ def main(argv: list[str] | None = None) -> int:
         post_hook = lk_cmd("dw 0x51000 16")
         print(f"[*] Hook @ 0x51000: {post_hook}", flush=True)
 
-        # Patch 1 word in AP do_system_init: omc_init -> odji_omc_hook (0x00051001)
+        # Patch 1 word in AP do_system_init: hook slot -> odji_omc_hook (0x00051001)
         lk_cmd(f"mw 0x{omc_slot:x} 0x00051001")
 
         # Expand L1C calibrated Band 4 (5.8 GHz) in volatile L1C ITCM from 5725.5..5874.5 MHz

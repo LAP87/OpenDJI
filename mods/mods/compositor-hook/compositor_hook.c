@@ -22,8 +22,8 @@
 
 #include "../../api.h"
 
-#define CH_STATE "/data/local/tmp/odji/compositor-hook.state"
-#define CH_LOG   "/data/local/tmp/odji/compositor-hook.log"
+#define CH_STATE "compositor-hook.state"
+#define CH_LOG   "compositor-hook.log"
 
 typedef void (*ch_cb_t)(void *, void *);
 typedef void (*ch_reg_t)(ch_cb_t, void *);
@@ -49,8 +49,10 @@ static volatile int g_init_seen;
 
 static void ch_log(const char *fmt, ...)
 {
+    char path[512];
     va_list ap;
-    FILE *f = fopen(CH_LOG, "a");
+    if (odji_state_path(path, sizeof path, CH_LOG) != 0) return;
+    FILE *f = fopen(path, "a");
     if (!f) return;
     va_start(ap, fmt);
     vfprintf(f, fmt, ap);
@@ -81,7 +83,9 @@ static void ch_cb(void *ctx, void *fb)
 
 static void ch_write_state(void)
 {
-    FILE *f = fopen(CH_STATE, "w");
+    char path[512];
+    if (odji_state_path(path, sizeof path, CH_STATE) != 0) return;
+    FILE *f = fopen(path, "w");
     if (!f) return;
     fprintf(f, "registered=%d resumed=%d calls=%lu init_seen=%d\n",
             g_registered, g_resumed, g_calls, g_init_seen);
