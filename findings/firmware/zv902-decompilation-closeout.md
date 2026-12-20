@@ -286,7 +286,12 @@ programs via the historical-radio finalize script gives the published
   (`0x<addr>_<name>.c`; every normalized body hash matches the 414-row index CSV;
   0 failures/empty; 38 earlier annotated files retained, the one differing body
   `0x611076fc` replaced with the index-matching export). The seven older
-  `ddd-*` bootloader LK projects exist and are exportable with the same script.
+  `ddd-*` bootloader LK projects were also exported read-only (2026-12-20):
+  **2,885/2,885** bodies, 0 empty/failures, every normalized hash matching the
+  `p5_variants` index CSVs (three release sets: `0029`=`0100`=`0200` 410,
+  `0300` 413, `0900`=`1000`=`1300` 414; union 1,113 unique bodies, 7 shared by
+  all seven); bodies preserved locally under
+  `/home/lenny/.opendji-safe/g3-gap-2026-12-20/lk-bodies/older-ddd/`.
   Raw ARM Thumb MCU firmware: **GNSS `gnssmodem.bin`** @ `0x50000` **644 rows**,
   **WCN `wcnmodem.bin`** @ `0x100000` **4,064 rows**, **GFSK `1403`** @ `0x1000`
   **346 rows** (base corrected from `.ini` `0`; reset/vector/literal-to-AES
@@ -297,7 +302,9 @@ programs via the historical-radio finalize script gives the published
   `/home/lenny/.opendji-safe/g3-gap-2026-12-20/mcu-raw/`.
 - G3 `01.00.16.00` full system/vendor, encrypted SoC containers
   (`normal`/`tos`/`scp`/`bootarea`) and standalone firmware blobs (TAs, `dspf`,
-  Iris6, CPLD; GNSS/WCN/GFSK now indexed above) remain outside this closeout.
+  CPLD; GNSS/WCN/GFSK now indexed above; Iris6 `.fw` format parsed in
+  [`zv902-iris6-firmware.md`](zv902-iris6-firmware.md)) remain outside this
+  closeout.
   A local partial 1600 set was verified and its **13 changed ELFs** decompiled
   (17,042 rows, 0 failures/empty; 10 further ELFs identical to 1400) — see
   [`zv902-1600-partial.md`](zv902-1600-partial.md) and

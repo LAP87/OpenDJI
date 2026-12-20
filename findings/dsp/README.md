@@ -29,6 +29,7 @@ Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / p
 | [`g3-verification.md`](g3-verification.md) | Offline G3 `1400`/`1600` and variant `dsp_BLLK` disassembly with SDK commit `71dff17`: record-container format, hashes, type-1 code coverage tables, vector-table checks, G3 silicon latency/cold-boot notes | ⚠️ static (offline) + EXTERNAL device notes |
 | [`g3-segmentation.md`](g3-segmentation.md) | Record-aware G3 DSP container parsing, type-1 code segment segmentation, control-transfer/function-candidate maps, primary-function classification and unknown-pattern/bit-14/width-aware boundary analysis for ten G3 `dsp_BLLK` images plus historical container sweep (2026-12-20 corrected); per-variant table in [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | ⚠️ static (offline) |
 | [`g3-motif-encodings.md`](g3-motif-encodings.md) | G3 motif/control analysis: solved `0x3Dxx` packet-header grammar, `F4xx`–`FBxx` reclassification, validated `8FEA` operand layout, `8737`/`873A` structural fields, `B3C8`/`3C81` candidates, `4C0B` negative result and top2=11 extension-cell analysis | ⚠️ static (offline); X1622 hints EXTERNAL |
+| [`g3-dsp-boundary-v2.md`](g3-dsp-boundary-v2.md) | Refined top2=11 boundary rule and extension absorption (10/10 exact tiling; unknown runs -22.8%), B3C8 second-cell register partition (16-bit fields, 92.7% setup-match), and heuristic v2 primary traversal upper bound | ⚠️ static (offline); wide widths heuristic |
 
 Data tables:
 
@@ -54,6 +55,12 @@ Data tables:
 | [`data/g3-dsp-f4fb-range-summary.csv`](data/g3-dsp-f4fb-range-summary.csv) | Per-variant `F4xx`–`FBxx` start/length breakdown retiring the X1622 packet-control label |
 | [`data/g3-dsp-wide-top2-3-summary.csv`](data/g3-dsp-wide-top2-3-summary.csv) | Per-variant `bits15:14=11` recognized/unknown width split and extension-cell counts |
 | [`data/g3-dsp-4c0b-contexts.csv`](data/g3-dsp-4c0b-contexts.csv) | All 54 raw `4C0B` occurrences with owning instruction (0 parsed starts) |
+| [`data/g3-dsp-boundary-v2-per-variant.csv`](data/g3-dsp-boundary-v2-per-variant.csv) | Refined boundary parser per-variant tiling, header checks and top2=11 decision statistics |
+| [`data/g3-dsp-boundary-v2-extension-absorption.csv`](data/g3-dsp-boundary-v2-extension-absorption.csv) | All 285 extension-like cell values with standalone/operand/absorption counts |
+| [`data/g3-dsp-boundary-v2-unknown-runs.csv`](data/g3-dsp-boundary-v2-unknown-runs.csv) | Top 150 boundary-parsed unknown-run patterns after extension absorption |
+| [`data/g3-dsp-boundary-v2-linear-top150-compare.csv`](data/g3-dsp-boundary-v2-linear-top150-compare.csv) | Mapping of the linear top-150 unknown runs to boundary-v2 runs |
+| [`data/g3-dsp-b3c8-second-cell-model-v2.csv`](data/g3-dsp-b3c8-second-cell-model-v2.csv) | B3C8 second-cell model (345 values): solved src/regA/regB field partition and evidence flags |
+| [`data/g3-dsp-primary-v2-delta.csv`](data/g3-dsp-primary-v2-delta.csv) | Per-variant primary traversal delta under the heuristic boundary-v2 parser (upper bound) |
 
 ---
 

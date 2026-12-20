@@ -169,7 +169,22 @@ preceding wide instructions, not standalone instructions;
 `data/g3-dsp-unknown-runs.csv` marks them `extension_only`, and
 `data/g3-dsp-wide-top2-3-summary.csv` gives the per-variant split.
 
-## 8. Limits and next steps
+## 8. Follow-up: boundary-width v2 and B3C8 fields (2026-12-20)
+
+A follow-up pass in [`g3-dsp-boundary-v2.md`](g3-dsp-boundary-v2.md) applies a
+refined top2=11 boundary rule (SDK lengths exact; `0x3Dxx` header + body;
+unknown `top2<=1` 1 cell, `top2==2` 2 cells, `F8xx`/`F9xx` 4 cells, remaining
+`top2==3` 3 cells if third cell is extension-like `38xx–3Bxx`/`3Exx–3Fxx` else
+2 cells). It tiles all ten segments exactly (845,744 cells, 0 truncation),
+re-checks `0x3Dxx` body ends 15,469/15,469, absorbs 37,414 extension cells
+into owners, reduces unknown runs 22.8% (112,427 -> 86,768), and solves the
+B3C8 second-cell register partition (`src_bank` bits15:14, `src_index`
+13:10, `regB` class 9:8 + index 7:5, `regA` 4:0; 92.7% match to preceding
+`SC.mov aX,VUreg`). Its heuristic traversal upper bound reaches 3,451
+complete primaries (165,326 decoded instructions, 0 barriers) and must not be
+read as verified decoding; the plain 2-cell top2=3 default remains unproven.
+
+## 9. Limits and next steps
 
 - The `0x3Dxx` grammar and `8FEA` operand model are locally validated on all
   observed occurrences; `3C81 = SQ.modlci lci0-1` and the `8737`/`873A`

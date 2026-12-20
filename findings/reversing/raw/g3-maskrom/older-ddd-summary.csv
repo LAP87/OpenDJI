@@ -1,0 +1,8 @@
+project,index_rows,body_files,non_empty_bodies,header_name_addr_match,normalized_sha256_match,hash_mismatches,missing_files,unexpected_c_files,manifest_rows,manifest_ok,log_failures,ok,unique_body_hashes,body_bytes_total
+ddd-0029__bootloader_BLLK.bin,410,410,410,410,410,0,0,0,410,410,0,True,409,415267
+ddd-0100__bootloader_BLLK.bin,410,410,410,410,410,0,0,0,410,410,0,True,409,415267
+ddd-0200__bootloader_BLLK.bin,410,410,410,410,410,0,0,0,410,410,0,True,409,415267
+ddd-0300__bootloader_BLLK.bin,413,413,413,413,413,0,0,0,413,413,0,True,412,419169
+ddd-0900__bootloader_BLLK.bin,414,414,414,414,414,0,0,0,414,414,0,True,413,480901
+ddd-1000__bootloader_BLLK.bin,414,414,414,414,414,0,0,0,414,414,0,True,413,480901
+ddd-1300__bootloader_BLLK.bin,414,414,414,414,414,0,0,0,414,414,0,True,413,480901
