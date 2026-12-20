@@ -99,15 +99,131 @@ linear-decode landing checks fail in every variant: `0x64A4` falls inside the
 entry at `0x64A0` and `0x68CA` inside `0x68C6`, an expected consequence of
 unknown-length encodings in the linear sweep.
 
-## 3. Limits and next static steps
+## 3. Primary-function classification and boundary analysis (2026-12-20)
 
-- This is disassembly/segmentation, not C decompilation or execution; unknown
-  `.cells` in code lines remain the main decoding gap.
+Follow-up pass over the same ten segmented images: every primary candidate
+(`candidate_class=call_or_vector`) was decoded independently at its exact
+logical cell with `cevax.decode(logical_cells, addr // 2, addr)`, then a
+targeted CFG traversal from the entry followed fallthrough, call fallthrough,
+predicated branch targets + fallthrough, unconditional branch targets and loop
+targets; calls were recorded as edges without descending into callees, and
+`.cells` unknown cells stopped the path. Basic blocks are counted over decoded
+instructions. Call-graph "owner windows" are a heuristic because unknown cells
+prevent exact body boundaries: each call site is attributed to the nearest
+preceding primary entry, and out-of-code calls are kept separate.
+
+### Per-variant primary-function summary
+
+File: [`data/g3-dsp-primary-summary.csv`](data/g3-dsp-primary-summary.csv).
+`mid` shows targeted-decode-resolved / total mid-linear entries; `body`
+shows complete / partial (unknown barrier) / entry-undecodable / vector-loop
+stubs.
+
+| Variant | Primary | Vector+reset | Linear recognized | Linear unknown | Mid resolved/total | Body complete/partial/undecodable/loop | Decoded insns / BB | Call refs → primary / out-of-code | Owner→primary edges | Undecodable call refs |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `g3-1400-live` | 353 | 6 | 103 | 177 | 35 / 67 | 5 / 133 / 210 / 5 | 294 / 178 | 1,832 / 140 | 1,008 | 1,250 |
+| `zv902-base` | 336 | 6 | 101 | 164 | 29 / 65 | 7 / 123 / 201 / 5 | 283 / 163 | 1,728 / 132 | 952 | 956 |
+| `zv902-wa020` | 354 | 6 | 104 | 177 | 33 / 67 | 5 / 132 / 212 / 5 | 294 / 174 | 1,824 / 133 | 1,009 | 1,206 |
+| `zv902-wa140` | 336 | 6 | 92 | 166 | 29 / 72 | 5 / 116 / 210 / 5 | 258 / 152 | 1,748 / 132 | 956 | 1,002 |
+| `zv902-wa233` | 336 | 6 | 92 | 166 | 29 / 72 | 5 / 116 / 210 / 5 | 258 / 152 | 1,748 / 132 | 956 | 1,002 |
+| `zv902-wa520` | 336 | 6 | 101 | 164 | 29 / 65 | 7 / 123 / 201 / 5 | 283 / 163 | 1,728 / 132 | 952 | 956 |
+| `zv902-wa521` | 338 | 6 | 105 | 159 | 32 / 68 | 5 / 132 / 196 / 5 | 300 / 176 | 1,748 / 132 | 972 | 999 |
+| `zv902-wa530` | 355 | 6 | 103 | 178 | 35 / 68 | 5 / 133 / 212 / 5 | 282 / 176 | 1,835 / 141 | 1,010 | 1,252 |
+| `zv902-wm1695` | 337 | 6 | 104 | 160 | 30 / 67 | 5 / 129 / 198 / 5 | 295 / 172 | 1,748 / 132 | 970 | 1,015 |
+| `zv902-za530_lite` | 353 | 6 | 103 | 177 | 35 / 67 | 5 / 133 / 210 / 5 | 294 / 178 | 1,832 / 140 | 1,008 | 1,250 |
+
+### `g3-1400-live` classification detail
+
+The 353 primary candidates split into:
+
+- **103 linear-recognized entries** (`entry_cells > 0`, first linear mnemonic
+  not `.cells`),
+- **177 linear-unknown entries** whose first linear mnemonic is `.cells`,
+- **67 mid-linear entries** (`entry_cells = 0`); targeted decoding resolves
+  **35** to recognized instructions and leaves **32** `.cells`. Examples:
+  `0xAD4A` (linear mid `M0.sub a5,a1,a5` → targeted
+  `SC.adds r5,#0x5,r1`) and `0x11F30` (linear mid
+  `|| SQ.brr{nt,ext,ds4} 0x12000,?prg0` → targeted
+  `|| SQ.brr{nt,ds4} 0x12004,?prg0`). These mid-linear decodes are candidate
+  entry decodes, not proof that the linear sweep is aligned.
+- **5 self-branch vector stubs** (`0x40`, `0xE0`, `0x120`, `0x1E0`, `0x2E0`)
+  and the **reset entry `0x2F0`** (`.cells F9CC`).
+
+In total, targeted decoding recognizes **143 / 353** primary entries and leaves
+**210** undecodable (`177` linear unknown + `32` unresolved mid + reset).
+The CFG traversal produces **5 complete decoded paths** (all trivial
+`SQ.ret` / `LS0.pop lr` routines), **133 partial paths** that hit an unknown
+`.cells` barrier after at least one instruction, **210 entry-undecodable**,
+and **5 vector self-branch loops**; no traversal hit the 20,000-instruction
+cap. Across decoded bodies: 294 instructions, 178 basic blocks, 21 call sites,
+6 returns, 372 unknown-cell barriers; longest decoded body 16 instructions
+(`0x400`).
+
+Call graph (1,972 call edges total): **1,832** in-code calls target primary
+entries, **140** target out-of-code/out-of-image addresses (decode/external-bus
+artifacts), and 0 in-code calls target non-primary/branch-only entries (by
+construction all in-code call targets are primary). There are **1,008** unique
+heuristic owner→primary edges (1,091 owner→callee edges), 258 primary windows
+contain call sites and 95 have none; median primary window is 220 B (max
+9,796 B). **339 / 353** primary entries have call in-degree > 0; the 14
+zero-in-degree entries are the 5 self-branch vector stubs, reset, and 8
+vector-target/stub entries (`0x604`, `0x608`, `0x60C`, `0x638`, `0x664`,
+`0x64A4`, `0x68C6`, `0x68CA`; the last two are the known vector landing
+checks). **1,250 of 1,832** in-code call references (68.2%) target entries
+whose first cell is still undecodable.
+
+Top in-code primary hubs:
+
+| Target | Call refs | Linear entry | Targeted decode | Body status |
+|---|---:|---|---|---|
+| `0x2824E` | 181 | `.cells 8452` | `.cells 8452` | entry_undecodable / 0 |
+| `0xAD36` | 162 | `.cells D1FF` | `.cells D1FF` | entry_undecodable / 0 |
+| `0xAD4A` | 161 | mid `M0.sub a5,a1,a5` | `SC.adds r5,#0x5,r1` | partial / 1 insn |
+| `0x1CB8` | 149 | `.cells 4C0B` | `.cells 4C0B` | entry_undecodable / 0 |
+| `0x1BA6` | 145 | `.cells DA00` | `.cells DA00` | entry_undecodable / 0 |
+| `0x71AA` | 57 | `.cells C990` | `.cells C990` | entry_undecodable / 0 |
+| `0x11CB0` | 46 | `nop` | `nop` | partial / 1 insn |
+| `0x12230` | 41 | `.cells 3801` | `.cells 3801` | entry_undecodable / 0 |
+| `0x57E` | 32 | `SC.mov a3,r3` | `SC.mov a3,r3` | partial / 2 insn |
+| `0x11F30` | 25 | mid `|| SQ.brr{nt,ext,ds4} 0x12000,?prg0` | `|| SQ.brr{nt,ds4} 0x12004,?prg0` | partial / 1 insn |
+
+### Cross-variant primary-target comparison
+
+File: [`data/g3-dsp-primary-overlap.csv`](data/g3-dsp-primary-overlap.csv).
+Three variant pairs have **identical primary-candidate address sets** and
+their images differ by exactly one byte, in the data region outside the code
+end:
+
+- `g3-1400-live` = `zv902-za530_lite` (353/353; byte `0x3059C`);
+- `zv902-base` = `zv902-wa520` (336/336; byte `0x2BCDC`);
+- `zv902-wa140` = `zv902-wa233` (336/336; byte `0x2BE3C`).
+
+`zv902-wa521` and `zv902-wm1695` share 265/410 primary addresses (Jaccard
+0.646); all other cross-group pairs share 0.22–0.43. Every variant has the
+same 14 zero-in-degree pattern (5 vector self-branches + reset + 8
+vector-target/stub entries) and the same set of 5 vector self-branch stubs.
+
+Per-function rows for all ten variants (3,434 rows) are in
+[`data/g3-dsp-primary-functions.csv.gz`](data/g3-dsp-primary-functions.csv.gz);
+local per-variant analysis and heuristic owner-window call-graph files are in
+`/home/lenny/.opendji-safe/g3-dsp-2026-12-20/<variant>/`
+(`dsp_bllk_primary_analysis.csv`, `dsp_bllk_primary_callgraph.csv`), with the
+reproduction script at
+`/home/lenny/.opendji-safe/g3-dsp-2026-12-20/analyze_g3_dsp_functions.py`.
+
+## 4. Limits and next static steps
+
+- This is disassembly/segmentation and targeted-entry analysis, not C
+  decompilation or execution; unknown `.cells` in code lines remain the main
+  decoding gap, and 210/353 `g3-1400-live` primary entries are still
+  undecodable at their first cell.
 - The code/data boundary is "through the last control-flow instruction line";
   embedded data/constant pools inside that span remain classified as
-  `code_unknown` where decoding fails.
+  `code_unknown` where decoding fails. Owner windows and mid-linear targeted
+  decodes are candidate/heuristic results, not verified body boundaries.
 - Next static steps: extend the disassembler for repeated unknown cells and
-  targeted function-entry decoding; compare function targets across the 10
-  variants; map the vector/entry stubs to the surrounding API symbols; then
+  targeted instruction resync (priority: the five top hubs above, covering
+  ~800 call references); map the vector/entry stubs to surrounding API
+  symbols; extend the boundary traversal as decoding coverage improves; then
   attempt an offline load/entry model for the SDK's `0x73340000` cold-boot
   sequence.

@@ -184,8 +184,13 @@ see [`../dsp/g3-verification.md`](../dsp/g3-verification.md) and
 [`../dsp/g3-segmentation.md`](../dsp/g3-segmentation.md). Ten G3 `dsp_BLLK`
 images are segmented with the external CEVA-X SDK (commit `71dff17`);
 `g3-1400-live` has 127,520 cells, 45,889 recognized entries, 66,924 unknown
-cells, 1,972 calls and 353 primary function candidates. Full function bodies
-and execution remain open.
+cells, 1,972 calls and 353 primary function candidates. A 2026-12-20
+primary-function classification/boundary pass resolves 35/67 mid-linear
+entries by targeted decode (143/353 primary entries recognized; 210
+entry-undecodable) and traverses 5 complete trivial paths, 133 partial paths
+stopped by unknown `.cells` and 5 vector self-branch loops; 1,250/1,832 in-code
+call refs target undecodable entries. Full function bodies and execution remain
+open.
 
 ## 3. Remaining static/hardware work
 

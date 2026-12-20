@@ -27,7 +27,7 @@ Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / p
 | [`examples.md`](examples.md) | All 35 device-verified example programs, grouped by property, with their checks | ⚠️ device |
 | [`n3-live-verification.md`](n3-live-verification.md) | Our live N3 `dsp.img` pull, container/plaintext hashes, N3↔G3 image comparison, disassembly coverage and what was not executed | ✅ live (read-only) |
 | [`g3-verification.md`](g3-verification.md) | Offline G3 `1400`/`1600` and variant `dsp_BLLK` disassembly with SDK commit `71dff17`: hashes, coverage tables, vector-table checks, G3 silicon latency/cold-boot notes | ⚠️ static (offline) + EXTERNAL device notes |
-| [`g3-segmentation.md`](g3-segmentation.md) | G3 DSP line segmentation, code/data split, control-transfer/function-candidate maps for ten G3 `dsp_BLLK` images (2026-12-20); per-variant table in [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | ⚠️ static (offline) |
+| [`g3-segmentation.md`](g3-segmentation.md) | G3 DSP line segmentation, code/data split, control-transfer/function-candidate maps and primary-function entry/boundary analysis for ten G3 `dsp_BLLK` images (2026-12-20); per-variant table in [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | ⚠️ static (offline) |
 
 Data tables:
 
@@ -40,6 +40,10 @@ Data tables:
 | [`data/ceva-x-vps0.csv`](data/ceva-x-vps0.csv) | `vps0` → `VA.vmpyxp` right-shift table (0..16) |
 | [`data/ceva-x-core-regs.csv`](data/ceva-x-core-regs.csv) | CPM core registers, reset values, busy bits and DMA controls |
 | [`data/ceva-x-examples.csv`](data/ceva-x-examples.csv) | The 35 example files with area, layout, property and headline result |
+| [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | Ten G3 `dsp_BLLK` segmentation summaries: line classes, unknown cells, code end, calls and primary candidates |
+| [`data/g3-dsp-primary-summary.csv`](data/g3-dsp-primary-summary.csv) | Ten-variant primary-function classification, targeted entry decode, CFG/boundary traversal and call-graph window metrics |
+| [`data/g3-dsp-primary-overlap.csv`](data/g3-dsp-primary-overlap.csv) | Pairwise primary-candidate address-set overlap across the ten G3 DSP images |
+| [`data/g3-dsp-primary-functions.csv.gz`](data/g3-dsp-primary-functions.csv.gz) | Per-primary-function rows for all ten variants (3,434 rows; entry decode, window and boundary metrics) |
 
 ---
 
