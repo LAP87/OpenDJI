@@ -652,8 +652,8 @@ int c_main(int argc, char **argv)
                 "  bench-async [addr_hex] [bytes_hex] [chunk_dec] [depth_dec]\n"
                 "                                       depth-N URB read; defaults 0x731d8000 0x800000 8192 8\n"
                 "  demods8 [total_hex] [ant_mask] [word] [out|-] [--dcache]  AP FM-S8 phase stream\n"
-                "  hold [on|off|status]                 G3 za530_pro O4 search-hold toggle/query\n"
-                "  gain <db_dec|stock> [slowdc|stockdc] G3 za530_pro manual RX gain + slow DC\n"
+                "  hold [on|off|status]                 G3 O4 search-hold toggle/query\n"
+                "  gain <db_dec|stock> [slowdc|stockdc] G3 manual RX gain + slow DC\n"
                 "  streamraw ... [out|-] [async [chunk] [depth]]  depth-N ordered URB path\n"
                 "  pool [report|widen [size]|revert]   bulk-class DMA element size (2 KiB stock)\n"
                 "                                       widen: 512-aligned, 4096..ODJI_USB_POOL_NODE\n");

@@ -2,8 +2,8 @@
 
 **Status:** ✅ live-verified on hardware (`e3t_zv902`, build `38460`, volatile RAM only — zero flash writes);
 `universal`/`wa030`/`wa530` SDR profiles and `wm1695`-style static derivation added 2026-12-20,
-then live-validated for tune/scan/bw/restore on all three variants (packed L1C scan record;
-search-hold and gain/DC remain fail-closed — see §4).
+then live-validated for tune/scan/bw/restore, search-hold, gain/DC and the D-cache quiet-window
+probe on all three variants (packed L1C scan record, hold/clamp words, gain/DC DTCM tables — see §4).
 **Companion docs:** [`sparrow2-g3-live-surface-scan.md`](sparrow2-g3-live-surface-scan.md) (`32055` / `01.00.14.00` baseline),
 [`rxdfe-and-iq-streaming.md`](rxdfe-and-iq-streaming.md) (RXDFE + Band 4 expansion),
 [`sparrow2-firmware-map.md`](sparrow2-firmware-map.md) (static census),
@@ -250,16 +250,32 @@ host test `sdr/test_s2_ap_bringup_1600_variants.py` locks all 12 aligned words p
   - `CMD_TUNE_5G` writes `nf` to the four packed NF fields (slot0/slot1 + mirrors),
     preserving flags/bw, and polls `L1C_RF_CUR_NF >> 16`; `CMD_SET_BW` updates the four
     packed `bw` bytes; `CMD_RESTORE_DIGITAL` writes the six stock words above.
-  - `ODJI_SCAN_LAYOUT_UNSUPPORTED` is removed. `ODJI_HOLD_GAIN_UNSUPPORTED=1` keeps
-    `CMD_SEARCH_HOLD` and `CMD_SET_GAIN` fail-closed (`ODJI_ERR_UNSUPPORTED_LAYOUT =
-    0xe0000005`) because the search-hold branch clamp and gain/DC table addresses are
-    still G3 1400/`za530_pro`-only.
+  - Search-hold and gain/DC were ported from the 1600 L1C2 plaintexts and live DTCM
+    dumps, then live-verified on all three variants:
+    - hold branch word: `universal`/`wa030` `0x7303ba04`, `wa530` `0x7303b9c8`;
+      stock `0xe02de140` -> patch `0xe115e116` (tbb cases 2/3 redirected to the
+      keep-window block `0x7303bc34` / `0x7303bbf8`).
+    - ANT clamp: `universal`/`wa030` `0x7303f466` stock `0xfb6af7fd`; `wa530`
+      `0x7303f3ee` stock `0xfb88f7fd`; both -> patch `0xbf004608` (`mov r0,r1` + NOP).
+    - gain-control tables: `0x7121cb68`, stride `0x1b4`, 5 records; word `a` at `+0`
+      stock `0x0aec1900`; aligned word at `+4` stock `0x2d1e082d` (table 4
+      `0x281e0828`), gain byte `g2` in its high byte (`+7`); patch sets bytes `+2/+3`
+      and the high byte of `+4`.
+    - DC-correction records: `0x71226e76` (2-byte aligned), stride `0x1c`, 16 records
+      (4 antennas x 4 bandwidths). Stock first word `0x01000100`, records 4-7
+      `0x01000001`; slow tracking `0x00000100`. The hook uses 16-bit stores for the
+      unaligned control word and restores each record's saved original.
+    - `ODJI_HOLD_GAIN_UNSUPPORTED=0`; runtime validators still fail closed
+      (`ODJI_ERR_UNSUPPORTED_LAYOUT = 0xe0000005`) on any stock/layout mismatch
+      (e.g. N3 `0900` or `wm1695`).
   - Hook size note: AP hook lives at `0x51000`; on `wa030` AP rodata/init tables start at
     `0x53000`, so the new-variant hooks must stay below `0x2000` bytes. Enabling packed
     scan + tune/bw/scan/restore initially pushed `wa030` to 8409 B and overwrote the
-    AP `omc_init` table (hardfault at `pc=0xeef41f2e`). Final hooks are `7689/7681/7689`
-    B (`universal`/`wa030`/`wa530`) after `-ffunction-sections -fdata-sections
-    -Wl,--gc-sections` and deduplicating the weak `odji_atan_q8` LUT in `fm_s8_ap.h`.
+    AP `omc_init` table (hardfault at `pc=0xeef41f2e`); adding hold/gain/DC took the
+    non-LTO build to 8765 B. Final LTO hooks are `8111/8107/8111` B
+    (`universal`/`wa030`/`wa530`) with `-flto`, `-ffunction-sections -fdata-sections
+    -Wl,--gc-sections` and the single weak `odji_atan_q8` LUT; `sdr/build.sh` now
+    rejects any new-variant hook above 8192 B.
 - `s2_ap_bringup.py` sets `scan_layout_supported=True` for all three live-validated
   profiles and still rejects unprofiled G3 variants (`wa020`, `wa140`, `wa233`, `wa520`,
   `wa521`, `za530_lite`) instead of silently using the base G3 hook.
@@ -271,11 +287,14 @@ host test `sdr/test_s2_ap_bringup_1600_variants.py` locks all 12 aligned words p
 | N3 `0900` | `s2_ap_hook.bin` | always (unless `ODJI_RING_QUIET=0`) | `M7C_TARGET_N3_0900` |
 | G3 `1400` / `1600 za530_pro` | `s2_ap_hook_g3.bin` | forced off (old `0x731d8000`) | refused (`M7C_TARGET_G3_1400`) |
 | G3 `1600 wm1695` | `s2_ap_hook_g3_wm1695.bin` | only with `ODJI_M7_DCACHE=1` | `M7C_TARGET_G3_1600` (live-probed window) |
-| G3 `1600 universal`/`wa030`/`wa530` | `s2_ap_hook_g3_{universal,wa030,wa530}.bin` | only with `ODJI_M7_DCACHE=1` | `M7C_TARGET_G3_1600` (same policy; own live quiet-window probe still pending) |
+| G3 `1600 universal`/`wa030`/`wa530` | `s2_ap_hook_g3_{universal,wa030,wa530}.bin` | only with `ODJI_M7_DCACHE=1` | `M7C_TARGET_G3_1600` (same policy; live-probed 2026-12-20) |
 
 `EXPECTED_AP_SIZES` updated for container `ap.img` sizes: `universal=390336`,
 `wa030=345024`, `wa530=388992` (plus existing `za530_pro=317344`, `wm1695=309600`,
 N3 `298688`); host tests cover stage redirection of the 7 modem files and preflight.
+The quiet-window question is cleared for all three, but a D-cache-enabled build of
+these hooks is ~9.0 KB (>8 KiB) and is refused by `build.sh` until code size is reduced;
+`ODJI_M7_DCACHE=1` remains off by default.
 
 ### 4.5 Live validation (2026-12-20, G3 build 38460, volatile RAM)
 
@@ -290,11 +309,20 @@ Each variant was staged with `python3 sdr/s2_ap_bringup.py --product e3t_zv902
 | active mirror after tune | `0x71214138=0x00040a3b` | `0x00040a3b` | `0x00040a3b` |
 | `bw 4` / `bw 5` | `reg=0x00040a3b` / `0x00050a3b` | same | same |
 | `scan 0a3b` | `nsamp=16384 rms2=258.68 rms3=85.12 dt_ms=9` | `rms2=13.16 rms3=4.08 dt_ms=10` | `rms2=1512.80 rms3=1330.04 dt_ms=8` |
-| `hold status` / `gain stock` | `0xe0000005` (fail-closed) | `0xe0000005` | `0xe0000005` |
+| `hold status` (stock) | `status=0 active=0 branch=0xe02de140 clamp=0xfb6af7fd` | same | `status=0 active=0 branch=0xe02de140 clamp=0xfb88f7fd` |
+| `hold on` | `status=0 active=1 branch=0xe115e116 clamp=0xbf004608`; `scan 0a3b` rises from ~273–299 to ~1199–1757 RMS2 | `status=0 active=1`; `scan 0a3b` ~1379 RMS2 | `status=0 active=1`; `scan 0a3b` ~1502 RMS2 |
+| `gain 44 slowdc` | `status=0 tbl0_a=0x2c2c1900 tbl0_b=0x2c1e082d`; all 16 DC words `0x00000100` | same | same |
+| `gain 20 slowdc` / `gain stock` | `status=0`, then restored `tbl0_a=0x0aec1900 tbl0_b=0x2d1e082d`; DC originals restored (records 4–7 `0x01000001`) | same | same |
+| `hold off` | `status=0 active=0` stock branch/clamp words | same | same |
 | `restore` | `status=0 scan_bw=0x000403fc`, stock record restored, `0x71214138` hops `0x03fc <-> 0x0a00` | same | same |
 | post-commands `ping` | `PONG ... dump_base 0x50020000` | same | same |
 
-Search-hold/gain remain intentionally fail-closed on the new variants; a future
-pass can port the 1400 branch-clamp and gain/DC tables by locating their L1C2
-code/DTCM equivalents. The quiet-window probe for `ODJI_M7_DCACHE=1` is still
-pending on the new variants (option stays off by default).
+Quiet-window probes (`sdr/quiet_window_probe.py --adb G3SDADB --tool
+/data/local/odji/s2_usb3_ctl --samples 30 --interval-ms 100`) returned `CONFIRMED`
+on all three new variants: the `0x73340000` quiet window changed 0 bytes while
+the `HARQRAM0` positive control changed 11,686,964 (`universal`), 11,592,470
+(`wa030`) and 11,329,697 (`wa530`) bytes across 29/30 sample pairs; the old-ring
+negative control changed 0 bytes. `ODJI_M7_DCACHE=1` stays off by default.
+A `za530_pro` regression with the same hook build also passed hold/gain/restore
+(`hold status` stock `branch=0xe027e146 clamp=0xfe1ff7fb`, `gain stock`
+`tbl0_a=0x0aec1900 tbl0_b=0x06121e2d`, `restore` OK).

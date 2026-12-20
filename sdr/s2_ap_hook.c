@@ -120,6 +120,7 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #endif
 
 #define REG32(addr) (*(volatile uint32_t *)(uintptr_t)(addr))
+#define REG16(addr) (*(volatile uint16_t *)(uintptr_t)(addr))
 
 /* Cortex-M7 MPU registers */
 #define MPU_RNR   0xe000ed98u
@@ -339,14 +340,14 @@ static const struct m7_cache_hw g_m7c_hw = {
  * record is two 7-byte slot entries (flag, u16 nf, u8 bw, pad3) followed by a
  * compact mirror (count, u16 nf/u8 bw x2).  All addresses below were verified
  * live on each variant (DTCM read/write + tune/bw/restore); search-hold and
- * gain/DC tables are still 1400-only, so those two commands stay fail-closed. */
+ * gain/DC tables were derived from the L1C2 plaintexts + live DTCM dumps and
+ * are live-verified on each variant as well. */
 #if defined(TARGET_G3_1600_UNIVERSAL) || defined(TARGET_G3_1600_WA030) || defined(TARGET_G3_1600_WA530)
 #define ODJI_G3_PACKED_SCAN_LAYOUT 1
-#define ODJI_HOLD_GAIN_UNSUPPORTED 1
 #else
 #define ODJI_G3_PACKED_SCAN_LAYOUT 0
-#define ODJI_HOLD_GAIN_UNSUPPORTED 0
 #endif
+#define ODJI_HOLD_GAIN_UNSUPPORTED 0
 
 #if defined(TARGET_G3_1600_UNIVERSAL) || defined(TARGET_G3_1600_WA030)
 /* Both share L1C2 ctx base 0x71275c98; scan record = ctx + 0x11da (AP 0x71276e72). */
@@ -525,6 +526,25 @@ static void wait_active_rx_phase(uint32_t max_ms)
     }
 }
 
+static uint32_t dc_read_word(uint32_t addr)
+{
+#if ODJI_G3_DC_WORD_UNALIGNED
+    return (uint32_t)REG16(addr) | ((uint32_t)REG16(addr + 2u) << 16);
+#else
+    return REG32(addr);
+#endif
+}
+
+static void dc_write_word(uint32_t addr, uint32_t val)
+{
+#if ODJI_G3_DC_WORD_UNALIGNED
+    REG16(addr) = (uint16_t)(val & 0xffffu);
+    REG16(addr + 2u) = (uint16_t)(val >> 16);
+#else
+    REG32(addr) = val;
+#endif
+}
+
 static void hold_write_stock(void)
 {
     REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_STOCK;
@@ -537,11 +557,11 @@ static void gain_dc_restore_orig(void)
 {
     for (uint32_t i = 0u; i < ODJI_G3_GAIN_TABLE_COUNT; i++) {
         uint32_t base = ODJI_G3_GAIN_TABLE_BASE + i * ODJI_G3_GAIN_TABLE_STRIDE;
-        REG32(base)      = g_gain_orig_a[i];
-        REG32(base + 4u) = g_gain_orig_b[i];
+        REG32(base) = g_gain_orig_a[i];
+        REG32(base + ODJI_G3_GAIN_B_OFF) = g_gain_orig_b[i];
     }
     for (uint32_t i = 0u; i < ODJI_G3_DC_WORD_COUNT; i++) {
-        REG32(ODJI_G3_DC_WORD_BASE + i * ODJI_G3_DC_WORD_STRIDE) = g_dc_orig[i];
+        dc_write_word(ODJI_G3_DC_WORD_BASE + i * ODJI_G3_DC_WORD_STRIDE, g_dc_orig[i]);
     }
     __asm__ volatile("dsb sy\n\t" ::: "memory");
     g_gain_patched = 0u;
@@ -607,12 +627,14 @@ static uint32_t __attribute__((unused)) gain_dc_apply(uint32_t gain_db, uint32_t
         for (uint32_t i = 0u; i < ODJI_G3_GAIN_TABLE_COUNT; i++) {
             uint32_t base = ODJI_G3_GAIN_TABLE_BASE + i * ODJI_G3_GAIN_TABLE_STRIDE;
             cur_a[i] = REG32(base);
-            cur_b[i] = REG32(base + 4u);
+            cur_b[i] = REG32(base + ODJI_G3_GAIN_B_OFF);
         }
         for (uint32_t i = 0u; i < ODJI_G3_DC_WORD_COUNT; i++) {
-            cur_dc[i] = REG32(ODJI_G3_DC_WORD_BASE + i * ODJI_G3_DC_WORD_STRIDE);
+            cur_dc[i] = dc_read_word(ODJI_G3_DC_WORD_BASE + i * ODJI_G3_DC_WORD_STRIDE);
         }
-        if (!odji_gain_tables_stock_valid(cur_a) || !odji_dc_words_valid(cur_dc)) {
+        if (!odji_gain_tables_stock_valid(cur_a) ||
+            !odji_gain_b_tables_stock_valid(cur_b) ||
+            !odji_dc_words_valid(cur_dc)) {
             out[0] = 0u;
             out[1] = 0u;
             out[2] = cur_a[0];
@@ -635,16 +657,17 @@ static uint32_t __attribute__((unused)) gain_dc_apply(uint32_t gain_db, uint32_t
         for (uint32_t i = 0u; i < ODJI_G3_GAIN_TABLE_COUNT; i++) {
             uint32_t base = ODJI_G3_GAIN_TABLE_BASE + i * ODJI_G3_GAIN_TABLE_STRIDE;
             if (gain_db > 0u) {
-                REG32(base)      = odji_gain_pack_a(g_gain_orig_a[i], (uint8_t)gain_db);
-                REG32(base + 4u) = odji_gain_pack_b(g_gain_orig_b[i], (uint8_t)gain_db);
+                REG32(base) = odji_gain_pack_a(g_gain_orig_a[i], (uint8_t)gain_db);
+                REG32(base + ODJI_G3_GAIN_B_OFF) =
+                    odji_gain_pack_b(g_gain_orig_b[i], (uint8_t)gain_db);
             } else {
-                REG32(base)      = g_gain_orig_a[i];
-                REG32(base + 4u) = g_gain_orig_b[i];
+                REG32(base) = g_gain_orig_a[i];
+                REG32(base + ODJI_G3_GAIN_B_OFF) = g_gain_orig_b[i];
             }
         }
-        uint32_t dc_val = slow_dc ? ODJI_G3_DC_SLOW : ODJI_G3_DC_STOCK;
         for (uint32_t i = 0u; i < ODJI_G3_DC_WORD_COUNT; i++) {
-            REG32(ODJI_G3_DC_WORD_BASE + i * ODJI_G3_DC_WORD_STRIDE) = dc_val;
+            uint32_t dc_val = slow_dc ? ODJI_G3_DC_SLOW : g_dc_orig[i];
+            dc_write_word(ODJI_G3_DC_WORD_BASE + i * ODJI_G3_DC_WORD_STRIDE, dc_val);
         }
         __asm__ volatile("dsb sy\n\t" ::: "memory");
         g_gain_patched = 1u;
@@ -662,7 +685,7 @@ static uint32_t __attribute__((unused)) gain_dc_apply(uint32_t gain_db, uint32_t
     out[0] = gain_db;
     out[1] = slow_dc;
     out[2] = REG32(ODJI_G3_GAIN_TABLE_BASE);
-    out[3] = REG32(ODJI_G3_GAIN_TABLE_BASE + 4u);
+    out[3] = REG32(ODJI_G3_GAIN_TABLE_BASE + ODJI_G3_GAIN_B_OFF);
     return 0u;
 }
 #endif /* !ODJI_HOLD_GAIN_UNSUPPORTED */
@@ -1679,7 +1702,7 @@ static void odji_sdr_task(void *arg)
 {
     (void)arg;
     VTASK_DELAY(1500);
-    AP_LOG(4, "[ODJI-AP] task online tick=%u, locating usb0bulk10...\r\n", XTASK_GET_TICK());
+    AP_LOG(4, "[ODJI-AP] task tick=%u usb0bulk10\r\n", XTASK_GET_TICK());
 
     void *dev = NULL;
     for (int i = 0; i < 50 && !dev; i++) {
@@ -1687,17 +1710,17 @@ static void odji_sdr_task(void *arg)
         if (!dev) VTASK_DELAY(200);
     }
     if (!dev) {
-        AP_LOG(4, "[ODJI-AP] usb0bulk10 not found!\r\n");
+        AP_LOG(4, "[ODJI-AP] usb0bulk10 missing\r\n");
         for (;;) VTASK_DELAY(1000);
     }
 
     uint32_t dev_id = *(uint32_t *)((uint8_t *)dev + 12);
     void *opened = DEV_OPEN_ID(dev_id, 3u);
     if (!opened) {
-        AP_LOG(4, "[ODJI-AP] usb0bulk10 open FAILED id=0x%08x\r\n", dev_id);
+        AP_LOG(4, "[ODJI-AP] usb0bulk10 fail id=0x%08x\r\n", dev_id);
         for (;;) VTASK_DELAY(1000);
     }
-    AP_LOG(4, "[ODJI-AP] usb0bulk10 OPEN OK! dev=%p id=0x%08x base=0x%08x\r\n",
+    AP_LOG(4, "[ODJI-AP] usb0bulk10 ok dev=%p id=0x%08x base=0x%08x\r\n",
            opened, dev_id, get_live_dump_base());
 
     for (;;) {
@@ -2109,6 +2132,6 @@ int odji_omc_hook(void)
     attr.rsv[2]     = 0u;
 
     int rc = KAL_TASK_CREATE(&g_task_handle, &attr);
-    AP_LOG(4, "[ODJI-AP] omc_hook ret=%d task_rc=%d handle=%p\r\n", ret, rc, g_task_handle);
+    AP_LOG(4, "[ODJI-AP] hook ret=%d rc=%d h=%p\r\n", ret, rc, g_task_handle);
     return ret;
 }

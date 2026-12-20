@@ -35,6 +35,10 @@ RAW_STATS_FLAG=""
 [ "${ODJI_RAW_STATS_TAIL:-0}" = 1 ] && RAW_STATS_FLAG="-DODJI_RAW_STATS_TAIL=1"
 
 CFLAGS="-mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -nostdlib -ffunction-sections -fdata-sections -Wl,--gc-sections -Wall -Wextra $DCACHE_FLAG $RAW_STATS_FLAG"
+# LTO keeps the new 1600 variant hooks under the 8 KiB ITCM slot: on wa030
+# AP rodata/init tables start at 0x53000, immediately after the 0x2000-byte
+# copy starting at 0x51000.
+HOOK_CFLAGS="$CFLAGS -flto"
 
 if command -v arm-none-eabi-gcc >/dev/null 2>&1; then
     ARM_CC="arm-none-eabi-gcc"
@@ -53,21 +57,21 @@ $ARM_CC $CFLAGS -T s2_sdr.ld s2_sdr_agent.c -o s2_sdr_agent.elf
 $ARM_OBJCOPY -O binary s2_sdr_agent.elf s2_sdr_agent.bin
 echo "Built s2_sdr_agent.bin ($(stat -c%s s2_sdr_agent.bin) bytes)"
 
-$ARM_CC $CFLAGS -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook.elf
+$ARM_CC $HOOK_CFLAGS -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook.elf
 $ARM_OBJCOPY -O binary s2_ap_hook.elf s2_ap_hook.bin
 echo "Built s2_ap_hook.bin ($(stat -c%s s2_ap_hook.bin) bytes)"
 
 # Check entry symbol is exact 0x00051000
 $ARM_NM s2_ap_hook.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 
-$ARM_CC $CFLAGS -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3.elf
+$ARM_CC $HOOK_CFLAGS -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3.elf
 
 $ARM_OBJCOPY -O binary s2_ap_hook_g3.elf s2_ap_hook_g3.bin
 echo "Built s2_ap_hook_g3.bin ($(stat -c%s s2_ap_hook_g3.bin) bytes)"
 
 $ARM_NM s2_ap_hook_g3.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 
-$ARM_CC $CFLAGS -DTARGET_G3_WM1695 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_wm1695.elf
+$ARM_CC $HOOK_CFLAGS -DTARGET_G3_WM1695 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_wm1695.elf
 $ARM_OBJCOPY -O binary s2_ap_hook_g3_wm1695.elf s2_ap_hook_g3_wm1695.bin
 echo "Built s2_ap_hook_g3_wm1695.bin ($(stat -c%s s2_ap_hook_g3_wm1695.bin) bytes)"
 
@@ -77,9 +81,14 @@ $ARM_NM s2_ap_hook_g3_wm1695.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 # their decrypted plaintexts; scan/NF layout fails closed at runtime).
 for variant in universal wa030 wa530; do
     upper=$(printf '%s' "$variant" | tr '[:lower:]' '[:upper:]')
-    $ARM_CC $CFLAGS -DTARGET_G3_1600_${upper} -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_${variant}.elf
+    $ARM_CC $HOOK_CFLAGS -DTARGET_G3_1600_${upper} -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_${variant}.elf
     $ARM_OBJCOPY -O binary s2_ap_hook_g3_${variant}.elf s2_ap_hook_g3_${variant}.bin
-    echo "Built s2_ap_hook_g3_${variant}.bin ($(stat -c%s s2_ap_hook_g3_${variant}.bin) bytes)"
+    size=$(stat -c%s s2_ap_hook_g3_${variant}.bin)
+    echo "Built s2_ap_hook_g3_${variant}.bin ($size bytes)"
+    if [ "$size" -gt 8192 ]; then
+        echo "ERROR: s2_ap_hook_g3_${variant}.bin is $size B (> 8192 B); it would overwrite AP rodata at 0x53000" >&2
+        exit 1
+    fi
     $ARM_NM s2_ap_hook_g3_${variant}.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 done
 
@@ -88,19 +97,19 @@ done
 # only carries the read-only CMD_USB_POOL report.
 # ODJI_USB_POOL_WIDEN=1 ./build.sh builds s2_ap_hook_pool.bin (and the G3 pair).
 if [ -n "${ODJI_USB_POOL_WIDEN:-}" ]; then
-    $ARM_CC $CFLAGS -DODJI_USB_POOL_WIDEN=1 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_pool.elf
+    $ARM_CC $HOOK_CFLAGS -DODJI_USB_POOL_WIDEN=1 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_pool.elf
     $ARM_OBJCOPY -O binary s2_ap_hook_pool.elf s2_ap_hook_pool.bin
     echo "Built s2_ap_hook_pool.bin ($(stat -c%s s2_ap_hook_pool.bin) bytes, pool widen)"
     $ARM_NM s2_ap_hook_pool.elf | grep -E "odji_omc_hook|__bss"
-    $ARM_CC $CFLAGS -DODJI_USB_POOL_WIDEN=1 -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_pool.elf
+    $ARM_CC $HOOK_CFLAGS -DODJI_USB_POOL_WIDEN=1 -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_pool.elf
     $ARM_OBJCOPY -O binary s2_ap_hook_g3_pool.elf s2_ap_hook_g3_pool.bin
     echo "Built s2_ap_hook_g3_pool.bin ($(stat -c%s s2_ap_hook_g3_pool.bin) bytes, pool widen)"
-    $ARM_CC $CFLAGS -DODJI_USB_POOL_WIDEN=1 -DTARGET_G3_WM1695 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_wm1695_pool.elf
+    $ARM_CC $HOOK_CFLAGS -DODJI_USB_POOL_WIDEN=1 -DTARGET_G3_WM1695 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_wm1695_pool.elf
     $ARM_OBJCOPY -O binary s2_ap_hook_g3_wm1695_pool.elf s2_ap_hook_g3_wm1695_pool.bin
     echo "Built s2_ap_hook_g3_wm1695_pool.bin ($(stat -c%s s2_ap_hook_g3_wm1695_pool.bin) bytes, pool widen)"
     for variant in universal wa030 wa530; do
         upper=$(printf '%s' "$variant" | tr '[:lower:]' '[:upper:]')
-        $ARM_CC $CFLAGS -DODJI_USB_POOL_WIDEN=1 -DTARGET_G3_1600_${upper} -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_${variant}_pool.elf
+        $ARM_CC $HOOK_CFLAGS -DODJI_USB_POOL_WIDEN=1 -DTARGET_G3_1600_${upper} -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_${variant}_pool.elf
         $ARM_OBJCOPY -O binary s2_ap_hook_g3_${variant}_pool.elf s2_ap_hook_g3_${variant}_pool.bin
         echo "Built s2_ap_hook_g3_${variant}_pool.bin ($(stat -c%s s2_ap_hook_g3_${variant}_pool.bin) bytes, pool widen)"
     done
@@ -180,9 +189,11 @@ if [ -f video_state.h ] && [ -f test_video_state.c ] && command -v gcc >/dev/nul
 fi
 
 if [ -f search_hold_proto.h ] && [ -f test_search_hold.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O2 -Wall -Wextra test_search_hold.c -o "$BUILD_TMP"/test_search_hold_build
-    "$BUILD_TMP"/test_search_hold_build
-    rm -f "$BUILD_TMP"/test_search_hold_build
+    for target in TARGET_G3_1400 TARGET_G3_1600_UNIVERSAL TARGET_G3_1600_WA030 TARGET_G3_1600_WA530; do
+        gcc -O2 -Wall -Wextra -D$target test_search_hold.c -o "$BUILD_TMP"/test_search_hold_build
+        "$BUILD_TMP"/test_search_hold_build
+        rm -f "$BUILD_TMP"/test_search_hold_build
+    done
 fi
 
 if [ -f fm_s8_ap.h ] && [ -f test_fm_s8_ap.c ] && command -v gcc >/dev/null 2>&1; then

@@ -4,8 +4,9 @@ s2_ap_bringup.py — Volatile Sparrow2 AP SDR Hook Bringup on DJI Goggles N3
 (fw 01.00.0900) and Goggles 3 (e3t_zv902, fw 01.00.1400 / 01.00.1600).
 
 Supports G3 variants za530_pro, wm1695, universal, wa030 and wa530.  The three
-new 1600 variants have live-verified scan/NF layouts for tune/scan/bw/restore;
-search-hold and gain/DC remain fail-closed (0xe0000005).  On G3 1600/enforcing
+new 1600 variants have live-verified scan/NF layouts for tune/scan/bw/restore
+and live-verified search-hold and gain/DC table layouts (0xe0000005 remains the
+unsupported-layout guard for mismatched targets).  On G3 1600/enforcing
 builds the default on-device staging dir is /data/local/odji (system_data_file);
 N3 keeps /data/local/tmp.
 

@@ -9,7 +9,7 @@ operator reported no visible gain. The receive cycle grew from roughly
 343 to 514 ms. This result is specific to that test. There is no basis
 for enabling that scheduler experiment on N3.
 
-**Status: ✅ cycle, 3-way phase split, search-hold, gain/DC tables, and `wm1695` comparison reproduced on OpenDJI hardware (`za530_pro` & `wm1695`, fw `01.00.1600`); capture stall remains external-reported / un-reproduced in short runs.**
+**Status: ✅ cycle, 3-way phase split, search-hold, gain/DC tables, and `wm1695` comparison reproduced on OpenDJI hardware (`za530_pro`, `wm1695`, and 1600 `universal`/`wa030`/`wa530`, fw `01.00.1600`); capture stall remains external-reported / un-reproduced in short runs.**
 
 The ~`507 ms` receive cycle was initially measured at ~`10 Hz` on Goggles 3 (`e3t_zv902`, fw `01.00.1400` / build `32055`) via `gate-scan`, and has now been resolved at ~`200 Hz` on Goggles 3 (`e3t_zv902`, fw `01.00.1600` / build `38460`) for both `za530_pro` and `wm1695` image sets, alongside live verification of O4 search-hold and per-band gain/DC table writes on `za530_pro`.
 
@@ -147,6 +147,7 @@ Live gain & DC sweep on held `za530_pro` (`38460`, `5806 MHz`, release + `250 ms
 - `G = 0x2c` (`44 dB`): `0x52041018` median `20,852` (`14048..26148`), `scan rms2` median `92.48` (`10/10`).
 - `G = 0x2c` + slow DC (`0x00000100` on all 8 words): `0x52041018` median `20,883`, `scan rms2` median `90.96` (`10/10`).
 - Note: on `wm1695` (`38460`), `0x71277468..958` and `0x7120ebd4..c98` read `0` / unrelated data (`0x712775a4` = `0x00000001 0x4805900c`), so both search-hold and gain commands verify the stock words before writing.
+- **G3 1600 `universal`/`wa030`/`wa530` (live-verified 2026-12-20):** the new L1C2 build has its own equivalent layout: search-hold branch `0x7303ba04` (`wa530` `0x7303b9c8`) `0xe02de140 -> 0xe115e116`; ANT clamp `0x7303f466` stock `0xfb6af7fd` (`wa530` `0x7303f3ee` stock `0xfb88f7fd`) -> `0xbf004608`; gain-control tables `0x7121cb68` stride `0x1b4` (word `a` `+0` stock `0x0aec1900`; aligned word `+4` stock `0x2d1e082d`, table 4 `0x281e0828`, gain byte `g2` in its high byte); DC-control records `0x71226e76` (2-byte aligned, 16 x stride `0x1c`, 4 antennas x 4 bandwidths; stock `0x01000100`, records 4–7 `0x01000001`, slow `0x00000100`). Live tests on all three returned `status=0`: `hold on` raised `scan 0a3b` RMS2 from ~273–299 to ~1199–1757 (`universal`), ~1379 (`wa030`) and ~1502 (`wa530`); `gain 44/20 slowdc` and `gain stock` updated/restored `tbl0_a=0x0aec1900` and `tbl0_b=0x2d1e082d`; DC slow wrote all 16 records to `0x00000100` and `gain stock` restored them; `restore` returned `scan_bw=0x000403fc` and stock `0x03fc <-> 0x0a00` hopping resumed.
 
 (Source note from Tinkerglass analog mod PR #84 / `mods/analog/view/gain.h`: a gain change briefly drops `6–30 ms` of picture on reopen, so closed-loop gain control in that mod gates updates with a `150 ms` damage window and `1.5×` upward hysteresis.)
 
@@ -241,8 +242,8 @@ per test; a full bring-up (~45 s) restores stock.
 - **Optical / baseband resilience:** `fm_cvbs_demod.c` stages lines before a window's first V-sync so brief capture gaps do not corrupt rows (`fm_cvbs_reset_line()`, see [`analog-fm-cvbs-and-ui.md`](analog-fm-cvbs-and-ui.md)).
 - **Diagnostic sampling (`gate-scan` & `slot-watch`):** `gate-scan [n]` samples `0x52041018`..`0x52044018` + `0x5002005c` DMA pointer. `slot-watch` now reads the AP-bus L1C DTCM addresses (`0x7124c3a0`, `0x7120006c`, `0x712070a0`, fixed from AP-local `0x200xxxxx`).
 - **Stall watchdog:** watches `0x5002005c` every ~`0.5 s`, triggers one `CMD_RESTORE_DIGITAL` + re-tune recovery attempt before publishing `stall=1`.
-- **Guarded G3 `za530_pro` `CMD_SEARCH_HOLD` & `CMD_SET_GAIN` (opt-in):**
-  - `s2_ap_hook.c` exposes `CMD_SEARCH_HOLD` (`17`) and `CMD_SET_GAIN` (`18`), validating exact stock/patched `0x7302a690` / `0x7302f8a8` and `0x71277468..958` / `0x7120ebd4..c98` signatures (`ODJI_ERR_UNSUPPORTED_LAYOUT = 0xe0000005` on N3 `fw 0900` and G3 `wm1695` so non-matching images are never written).
+- **Guarded G3 `CMD_SEARCH_HOLD` & `CMD_SET_GAIN` (opt-in):**
+  - `s2_ap_hook.c` exposes `CMD_SEARCH_HOLD` (`17`) and `CMD_SET_GAIN` (`18`), validating exact stock/patched `0x7302a690` / `0x7302f8a8` and `0x71277468..958` / `0x7120ebd4..c98` signatures on `za530_pro`, plus the equivalent 1600-variant `0x7303ba04`/`0x7303b9c8`, `0x7303f466`/`0x7303f3ee`, `0x7121cb68` and `0x71226e76` layouts (`ODJI_ERR_UNSUPPORTED_LAYOUT = 0xe0000005` on N3 `fw 0900` and G3 `wm1695` so non-matching images are never written).
   - `tune_5g_sync()` and `restore_digital_stock()` automatically release/re-hold cleanly so tuning and returning to digital mode stay glitch-free.
   - Exposed in `s2_usb3_ctl` (`hold [on|off|status]`, `gain <db|stock> [slowdc|stockdc]`) and opt-in daemon commands (`set-hold <0|1>`, `set-gain <db|0> [0|1]`, default OFF).
 - The capture stall remains open and is not addressable from `fm_cvbs_demod.c`.

@@ -66,8 +66,10 @@ class TestG3_1600_VariantProfiles(unittest.TestCase):
 
     def test_hook_packed_scan_layout_and_hold_gain_guards(self) -> None:
         src = (SDR_DIR / "s2_ap_hook.c").read_text()
+        proto = (SDR_DIR / "search_hold_proto.h").read_text()
+        build = (SDR_DIR / "build.sh").read_text()
         self.assertIn("#define ODJI_G3_PACKED_SCAN_LAYOUT 1", src)
-        self.assertIn("#define ODJI_HOLD_GAIN_UNSUPPORTED 1", src)
+        self.assertIn("#define ODJI_HOLD_GAIN_UNSUPPORTED 0", src)
         self.assertNotIn("ODJI_SCAN_LAYOUT_UNSUPPORTED", src)
         # universal/wa030 share ctx/scan/readback; wa530 is 0x50/0x08 lower.
         for token in ("0x71276e72u", "0x7124a234u", "0x71276e22u", "0x7124a22cu"):
@@ -76,8 +78,20 @@ class TestG3_1600_VariantProfiles(unittest.TestCase):
         for token in ("0xfc010200u", "0x00000403u", "0x0a000100u",
                       "0x00000004u", "0x0403fc02u", "0x00040a00u"):
             self.assertIn(token, src)
-        # Search-hold / gain remain fail-closed for the new variants only.
-        self.assertEqual(src.count("#if ODJI_HOLD_GAIN_UNSUPPORTED"), 2)
+        # Live-verified hold/gain/DC layouts for the new 1600 variants.
+        for token in ("0x7303ba04u", "0xe02de140u", "0xe115e116u",
+                      "0x7303f466u", "0xfb6af7fdu",
+                      "0x7303b9c8u", "0x7303f3eeu", "0xfb88f7fdu",
+                      "0x7121cb68u", "0x1b4u", "0x71226e76u",
+                      "0x01000001u"):
+            self.assertIn(token, proto)
+        # The new-variant hooks must fit the 8 KiB ITCM copy below AP rodata.
+        self.assertIn("-flto", build)
+        self.assertIn('if [ "$size" -gt 8192 ]', build)
+        for variant in EXPECTED:
+            binary = SDR_DIR / f"s2_ap_hook_g3_{variant}.bin"
+            if binary.exists():
+                self.assertLessEqual(binary.stat().st_size, 8192, variant)
 
     def test_g3_base_label_mentions_1400_and_1600(self) -> None:
         label = bringup.PROFILES["e3t_zv902"]["label"]
