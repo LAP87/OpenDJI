@@ -31,8 +31,23 @@ Additional G3-generation variant plaintexts in the local archive:
 | `zv902-wa530` | 255,168 | `fc71bd0333ebd7802a67798c7b2cc0068b4c5b69254600b29c63664714de4c88` |
 | `zv902-wm1695` | 359,040 | `6269777a208a4b608b6cb8af41c98cc4494e4e4eecbc987b3f9bfd3f2eedd7a8` |
 | `zv902-za530_lite` | 255,040 | `4b73af7013116029b399acc9f0abfa9e82b418a52070bf673a0e5f29dd5cc074` |
+| G3 `1600` `universal` (new, 2026-12-20) | 251,680 | `8d99e0f34c9b73ece0d9acc8e20936a1750542ec97ac876a39ac17b866675a8d` |
+| G3 `1600` `wa030` (new, 2026-12-20) | 251,680 | `6ac04c653be94873f4457c80835dd385d9ab211206452fd281ea00a9df56c168` |
+| G3 `1600` `wa530` (new, 2026-12-20) | 251,392 | `14475f0814585d3032fba5b7b4c930118693ab95981dcf99b97f2b8cc71284d2` |
 
-All ten plaintext G3 images are actually **DJI CEVA record containers**, not flat
+> **1600 update (2026-12-20):** the full G3 `01.00.16.00` radio pull added three
+> new G3 DSP plaintexts (`universal`, `wa030`, `wa530`; rows above) to the ten
+> covered images; the earlier `zv902-wa530` 255,168 B payload is still a
+> historical `ddd-*`/1400-lineage variant, while 1600 `wa530` changed. All
+> three new payloads parse as 66-record containers (44 type-1 / 21 type-2
+> records, 2/6 segments, main 173,056/173,056/172,800 B) and carry the same
+> 1,312 B loader at `0x73340000`. Their record-aware metrics are in
+> [`g3-segmentation.md`](g3-segmentation.md) §7 and
+> [`data/g3-dsp-1600-record-analysis.csv`](data/g3-dsp-1600-record-analysis.csv);
+> decryption/index context is in
+> [`../firmware/zv902-1600-radio.md`](../firmware/zv902-1600-radio.md).
+
+All ten primary plaintext G3 images (plus the three new 1600 additions) are actually **DJI CEVA record containers**, not flat
 16-bit images: each starts with 32-byte record headers (type, payload size, logical
 address, five zero reserved words) followed by a type-0 terminator at EOF. Type-1
 records coalesce into program-memory segments at logical addresses; type-2 records are

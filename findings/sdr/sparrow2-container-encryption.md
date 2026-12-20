@@ -84,7 +84,17 @@ vendor partition retains multiple radio-firmware generations in old/free blocks:
 Lineage observations: `l1c BLLK` is **byte-identical across 0100/0200/0900** (`6ebb8962`) — the
 PHY did not change between those releases; `scp BLM0` shrank at `0200` (57,552→46,188) and
 grew back at `1300` (57,552); the radio LK grew at `0300` (86,064→87,088). These plaintext
-sizes are the diff base for G3↔N3 structural translation. Real radio FW version strings
+sizes are the diff base for G3↔N3 structural translation.
+
+**G3 `01.00.16.00` update (2026-12-20, STATIC offline):** all **60/60** IM\*H/TBIE `.img`
+containers across the pulled 1600 tree's 12 Sparrow2 directories (root +
+`universal`, `wa020`, `wa030`, `wa140`, `wa233`, `wa520`, `wa521`, `wa530`, `wm1695`,
+`za530_lite`, `za530_pro`) decrypted with both DJI checksums verified (60/60, 0 failures;
+86 chunks). Eight variants reproduce 1400 plaintext hashes (containers are re-encrypted);
+`universal`/`wa030` are new and `wa530` changed, all three adding a third `l1c` chunk
+**`L1C3`** at `0x731D8000` (26,772 B, table-like). Full per-image hashes, dedupe and the
+17-program Ghidra index are in
+[`../firmware/zv902-1600-radio.md`](../firmware/zv902-1600-radio.md). Real radio FW version strings
 appear in some builds (`v64.01.08.81`/`.83` in release `0300`); others carry `v0.0.0.0`
 placeholders.
 

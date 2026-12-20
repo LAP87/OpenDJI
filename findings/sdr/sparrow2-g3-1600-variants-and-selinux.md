@@ -4,6 +4,7 @@
 **Companion docs:** [`sparrow2-g3-live-surface-scan.md`](sparrow2-g3-live-surface-scan.md) (`32055` / `01.00.14.00` baseline),
 [`rxdfe-and-iq-streaming.md`](rxdfe-and-iq-streaming.md) (RXDFE + Band 4 expansion),
 [`sparrow2-firmware-map.md`](sparrow2-firmware-map.md) (static census),
+[`../firmware/zv902-1600-radio.md`](../firmware/zv902-1600-radio.md) (offline 1600 container decryption, plaintext dedupe, new ARM/DSP index),
 [`selinux-and-injection.md`](../root-and-security/selinux-and-injection.md) (`su` / `dji_services` boundaries).
 
 ---
@@ -18,6 +19,12 @@ Inspected read-only on a live Goggles 3 unit running build `38460`:
 
 Subdirectories present under `/vendor/modem_firmware/sparrow2/`:
 `universal`, `wa020`, `wa030`, `wa140`, `wa233`, `wa520`, `wa521`, `wa530`, `wm1695`, `za530_lite`, `za530_pro`.
+
+Offline decryption of all 60 IM*H/TBIE containers from the pulled 1600 tree
+confirms these relations: root/`za530_pro` plaintexts equal 1400-live, `wm1695`
+and six other variants reproduce their 1400 plaintexts, while
+`universal`/`wa030` are new and `wa530` changed; all three add `L1C3`
+(`0x731D8000`). See [`../firmware/zv902-1600-radio.md`](../firmware/zv902-1600-radio.md).
 
 In the root `/vendor/modem_firmware/sparrow2/` directory, the 10 modem/NVRAM files match `/vendor/modem_firmware/sparrow2/za530_pro/` byte-for-byte via hard links (`link count = 2`), while `wm1695/` contains a completely distinct AP/CP/DSP/IPC/L1C build and regulator `pwr.bin`:
 

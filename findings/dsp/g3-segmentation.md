@@ -459,3 +459,35 @@ decoded instructions (15,398 opaque; 8,178 resync steps / 16,197 skipped cells,
 heuristic), 11,076 distinct unknown-run patterns (top-150 occurrences 55.86%
 verified width 1/2). Scripts and full per-variant outputs are preserved at
 `/home/lenny/.opendji-safe/g3-dsp-2026-12-20/historical/`.
+
+## 7. G3 `01.00.16.00` radio additions (2026-12-20)
+
+Offline decryption of the pulled G3 `01.00.16.00` Sparrow2 radio tree added
+**three new G3 DSP `dsp_BLLK` record containers** (`universal`, `wa030`,
+`wa530`), bringing the current-G3 covered set from 10 to **13** (plus the 9
+historical G3-layout and 2 N3-layout containers from §6). All 11 unique 1600
+DSP payloads parse completely as record containers; 8 are the existing
+1400/live variants and 3 are new:
+
+| Variant | Size (B) | SHA-256 | Records | t1/t2 recs | t1/t2 bytes | t1/t2 segs | Main | Loader | Code cells | Recognized | Unknown cells |
+|---|---:|---|---:|---|---|---|---|---|---:|---:|---:|
+| `universal` (1600) | 251,680 | `8d99e0f34c9b73ece0d9acc8e20936a1750542ec97ac876a39ac17b866675a8d` | 66 | 44/21 | 174,368/75,200 | 2/6 | `0x0` 173,056 B | `0x73340000` 1,312 B | 87,184 | 20,794 | 51,947 |
+| `wa030` (1600) | 251,680 | `6ac04c653be94873f4457c80835dd385d9ab211206452fd281ea00a9df56c168` | 66 | 44/21 | 174,368/75,200 | 2/6 | `0x0` 173,056 B | `0x73340000` 1,312 B | 87,184 | 20,794 | 51,947 |
+| `wa530` (1600) | 251,392 | `14475f0814585d3032fba5b7b4c930118693ab95981dcf99b97f2b8cc71284d2` | 66 | 44/21 | 174,112/75,168 | 2/6 | `0x0` 172,800 B | `0x73340000` 1,312 B | 87,056 | 20,762 | 51,860 |
+
+The new 1600 66-record family differs from the existing 66-record family
+(`g3-1400-live`: 45/20 records, 179,872/73,056 B, 2/5 segments): one record
+moves from data to code and there is a sixth type-2 segment; main code is
+~5.5 KiB smaller. `universal` and `wa030` have distinct SHA-256 but identical
+container/metrics; `wa530` has 128 fewer type-1 bytes and slightly different
+control-flow counts (calls 2,021, branches 1,668, returns 320 vs 2,021/1,669/323
+for universal/wa030). All keep the byte-identical 1,312 B loader at
+`0x73340000` (442 entries / 291 recognized / 151 unknown; 10 calls / 21 branches
+/ 8 returns) and the same 15 vector stubs. Primary entry classification for the
+new payloads: 392 (universal/wa030) or 391 (wa530) `primary_call_or_vector`
+targets, 1,283/1,282 branch-only, 56 out-of-code, 257/255 entry-start decoded
+with 107 unknown and 28/29 missing. Full 11-row table (all unique 1600 DSPs
+incl. old ones) and per-variant SDK exports:
+[`data/g3-dsp-1600-record-analysis.csv`](data/g3-dsp-1600-record-analysis.csv)
+and local `/home/lenny/.opendji-safe/g3-1600-full/radio-analysis/dsp/`.
+

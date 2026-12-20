@@ -48,6 +48,10 @@ changed/new ELFs (**136,274 rows, 0 failures/empty hashes**) in
 [`index/fw-1600-full.csv.gz`](index/fw-1600-full.csv.gz); see
 [`../firmware/zv902-1600-full.md`](../firmware/zv902-1600-full.md). The earlier
 13-program subset remains in [`index/fw-1600-partial.csv.gz`](index/fw-1600-partial.csv.gz).
+G3 `01.00.16.00` Sparrow2 radio new payloads are indexed separately for their
+17 new ARM/Thumb programs (**23,589 rows, 45 named, 0 failures/empty hashes**)
+in [`index/zv902-1600-radio-new.csv.gz`](index/zv902-1600-radio-new.csv.gz); see
+[`../firmware/zv902-1600-radio.md`](../firmware/zv902-1600-radio.md).
 
 The local `g3-matrix` per-release system JSON indexes for all eight G3 releases
 were also repaired and rebuilt on 2026-12-20 (120 disk-full-corrupted exports

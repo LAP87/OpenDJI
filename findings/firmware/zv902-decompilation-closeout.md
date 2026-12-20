@@ -313,6 +313,17 @@ programs via the historical-radio finalize script gives the published
   53 changed / 20 new (`universal`, `wa030`), root == `za530_pro`, both TAs
   changed, 39/39 known-hash checks pass. See
   [`zv902-1600-full.md`](zv902-1600-full.md).
+- **Closed 2026-12-20 (1600 radio):** all **60/60** IM*H/TBIE Sparrow2 radio
+  containers from the 1600 tree decrypted into 86 chunks (both DJI checksums
+  verified; 62 non-TBIE files skipped), **68 unique plaintexts = 48 existing +
+  4 FreeFPV + 20 new (17 ARM/Thumb + 3 DSP)**. Root/`za530_pro`, `wa020`,
+  `wa140`, `wa233`, `wa520`, `wa521`, `wm1695` and `za530_lite` match 1400
+  plaintexts; `universal`/`wa030` are new and `wa530` changed, all three adding
+  `L1C3` at `0x731D8000`. The 17 new ARM payloads were Ghidra-indexed:
+  **23,589 rows, 45 named, 0 empty hashes/failures** (3 residuals recovered) in
+  [`../reversing/index/zv902-1600-radio-new.csv.gz`](../reversing/index/zv902-1600-radio-new.csv.gz);
+  the 3 new DSP payloads are 66-record CEVA containers (44 type-1 / 21 type-2,
+  2/6 segments). See [`zv902-1600-radio.md`](zv902-1600-radio.md).
 - Encrypted SoC containers (`normal`/`tos`/`scp`/`bootarea`) and standalone
   firmware blobs (TAs, `dspf`, CPLD; GNSS/WCN/GFSK indexed; Iris6 format parsed
   in [`zv902-iris6-firmware.md`](zv902-iris6-firmware.md)) remain key/container
