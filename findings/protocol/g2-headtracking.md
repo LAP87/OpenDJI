@@ -409,3 +409,4 @@ for cleanup after the investigation.
 - `python3 -m unittest discover -s tools/headtrack -p 'test_*.py'` — 12 tests.
 - `sh tools/headtrack/mod_headtrack_probe/test_host.sh` — parser/decoder test.
 - `tools/headtrack/gfly_shim.c` — root TCP pose-shim prototype validated at ~200 Hz over `adb forward`; the host VR bridge and self-contained G2 helper now live in the local MIT repo [`odji-vr-shim`](../mods-and-ui/odji-vr-shim.md).
+- **LIVE (2026-12-20, `e3t_zv900` build `19109` / `10.00.81.84`):** read-only 256 KiB tail of active `GFLY047.DAT` parsed 5,492 records (4.819 s) with `0x4A4D` fast-IMU = **963 samples / 4.810 s = 200.00 Hz**, `|q| = 1.000000`, `|a| = 0.9936–1.0045 g`, `temp = 31.50 °C`.

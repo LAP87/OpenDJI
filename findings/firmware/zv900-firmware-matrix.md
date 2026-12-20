@@ -199,3 +199,17 @@ Consequence for coverage claims: the ZV900 decompile pass describes **one
 release tree — the build running on the bench unit** — and a per-release index
 for the other ten versions is not achievable from public packages.
 
+---
+
+## Live `19109` / `10.00.81.84` kernel, kallsyms, FDT and rootfs capture (2026-12-20)
+
+**Status: ✅ LIVE (read-only capture from rooted `e3t_zv900` in Permissive SELinux; no writes to eMMC, SD or Pigeon).**
+
+- **Production Linux `4.9.130-rt125-gcc9451ce` warm kernel:** read from `/dev/mem` at physical `0x00080000`, `image_size = 20,160,512 B` (`0x133a000`), ARM64 magic `ARMd`, `text_offset = 0x80000`.
+- **Embedded kallsyms decoded (78,788 symbols):** Linux 4.9 `base-relative` layout with `0x100` section alignment and 64-bit `kallsyms_markers[]`:
+  - `kallsyms_offsets` = `0x93f700`, `kallsyms_relative_base` = `0x98c700` (`_text = 0xffffff8008080000`), `kallsyms_num_syms` = `0x98c800` (`78788`), `kallsyms_names` = `0x98c900`, `kallsyms_markers` = `0xa76a00` (308 × `u64`), `kallsyms_token_table` = `0xa77400`, `kallsyms_token_index` = `0xa77800`.
+  - `system_map_sha256` = `de19b1d301f245ab02bc48d2ab8390a8366362b00b900175cd2ebc41b8085f82`.
+  - Key symbols: `selinux_enforcing` phys **`0x12c85b4`** (live word `0` in Permissive), `SyS_kexec_load` `0xffffff8008122ae0`, `machine_kexec` `0xffffff8008094e08`, `ramoops_probe` `0xffffff80082d4638`, `_sinittext` `0xce0000` (`phys 0xd60000`, `init_text_size = 285,284 B`), `__start_init_task` `0xe20000` (`init_size = 1,310,720 B`). Post-boot `.init` pages are reused after `free_initmem()` (`36.8%` zeros), so an early pre-`free_initmem` capture remains open for SD-OS patching.
+- **Live main FDT (`/sys/firmware/fdt`):** `181,518 B`, **935 nodes**, `normalized_sha256` (outside `/chosen`) = `cbb27fb9ef3e792959cf0024d5286b1c8ee6aeb19b4374b4523bf8170a90b6df`. Storage nodes: `/soc/ahb@f0000000/dwmmc0@f9300000` (`dji,sdhci`, `non-removable`, `okay`), `dwsd0@f9304000` (`okay`), `dwsdio@f9308000` (`okay`), `dwsd1@f9308000` (`disabled`). Memory reservation matches N3 (`/ramoops` + `/reserved-memory/pstore@3b900000`, `0x3b900000` / `0x100000`).
+- **Rootfs, modules and `/vendor/lib64/`:** verified live SHA-256s for `/init`, `/init.rc`, `/init.devtmpfs.rc`, `/init.environ.rc`, `/file_fstab_a/b`, `/sbin/init_part`, `plat_file_contexts`, `vendor_file_contexts`, exact 28-module `boot_modules` load order from `/proc/modules`, and confirmed `/vendor/lib64/` ships `libpwirispq.so` (no `gps.default.so` on G2). Pins are recorded in `ODJI-sd-builder` profile `g2-19109.json` (`status: partial`).
+
