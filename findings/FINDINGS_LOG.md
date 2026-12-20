@@ -34,6 +34,7 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 | External Issue #84 follow-up clarified the 200 Hz records were reconstructed from a USB-exported GFLY log, reported counts/rates matching our GFLY029, and asked whether GFLY records while `0x15/0x02` is absent; local evidence confirms it does. | ⚠️ external + local confirmation | [G2 head tracking](protocol/g2-headtracking.md#external-issue-84-report) |
 | Offline G2 head-track codec, probe module and ICC probe were added with host tests; no live DUSS capture yet. | ⚠️ host tests | [tools/headtrack](../tools/headtrack/README.md) |
 | ICC channel-0 reset/receive probe on the G2 left a process in kernel `icc_irq_send` sleep and was followed by an ADB drop; open/close probing remained clean. | ⚠️ scoped negative (live incident) | [17–18 December log](log/2026-12-17-to-18.md) |
+| The N3 `0900` boot hook and flat Enforcing layout were verified live: the stock `upgrade_test` saved command ran at ~9 s in `u:r:start_dji_system:s0`, `ctl.loadrc /vendor/raven_boot.rc` was parsed by init, and a `dji.*` property trigger started an init service running stock `dji_glasses` with `LD_PRELOAD` in `dji_services`. `sys_perf`-only cold boot differed between test runs; the `upgrade_test` trigger re-armed the hooks after boot. The `/dev/mem` and write-primitive matrix across N3/G3/O4/G2 was consolidated on 2026-12-17. | ✅ LIVE (N3 `0900`/`29024`) + ⚠️ synthesis | [devmem and writes](root-and-security/devmem-and-writes.md), [17–18 December log](log/2026-12-17-to-18.md) |
 
 ## 2026-12-16
 

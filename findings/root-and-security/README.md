@@ -34,6 +34,7 @@ For Goggles 2, see the [ZV900 observations](zv900-goggles2-recon.md).
 | Document | Summary | Status |
 |---|---|---|
 | [`root-and-security/selinux-and-injection.md`](selinux-and-injection.md) | `su:s0` vs `dji_services` vs `init` boundaries, two-domain `/vendor` push, `unrd_flush` / `allowx` gating, `dcs_server` live behavior, reflective ELF64 loader | ✅ / ⚠️ |
+| [`root-and-security/devmem-and-writes.md`](devmem-and-writes.md) | `/dev/mem` and write primitives across N3/G3/O4/G2: signature-guarded G3 `selinux_state` flip, N3 EPERM/no permissive toggle, O4 `0x011c5998`, Pigeon `/dev/mem`, two-domain `/vendor`/`/cache`/block write matrix, `upgrade_test` trigger and 2026-12-18 live `ctl.loadrc`/flat N3 updates | ✅ / ⚠️ |
 | [`root-and-security/crypto-and-containers.md`](crypto-and-containers.md) | `IM*H` v2, `UFIE` encryption in `1100+`, `TBIE/TKIE` Sparrow2 containers, `flight_record` v14 XOR decode, `dji_ftpd` & keychain | ⚠️ |
 | [`root-and-security/ap-entry-surfaces.md`](ap-entry-surfaces.md) | 30+ host-reachable surfaces (adbd dual-dead on stock N3, TCP 5555 whenever adbd runs, `wifi_factory` branch dead code, mass-storage LUN = raw userdata RW, wms factory event `setenforce 0` trap), failure-class playbook | ⚠️ static |
 
