@@ -19,7 +19,7 @@ $PY tools/controllers/rc_usb_probe.py raw 30 --out motion3.bin
 |---|---|---|---|
 | RC 2 (`rc331`, QCS5430) | `2ca3:1021` | IF0 vendor bulk (subclass `0x43`), IF1 MTP, IF2 ADB stays offline | DUML: heartbeats `00/81`, `00/82`; `00/00`, `00/01`, `00/09`, `00/42` answer `0x01` |
 | RM-series smart controller | `2ca3:1023` | vendor bulk, EP `0x02`/`0x83` | DUML carrying stick positions |
-| RC Motion 3 | not documented publicly | unknown until enumerated | unknown — use `raw` |
+| RC Motion 3 | `2ca3:1021` | IF0 vendor bulk `0x43/0x01`, EP `0x01`/`0x81` maxpkt 64; IF1 has no endpoints | DUML from module `0x06` (`rc3221`), see below |
 | Goggles (stock) | `2ca3:0020` | RNDIS + mass storage + DUML + ACM when rooted | DUML to `0x1C`/`0xBC` |
 
 `duml` sends from `0x0A` (PC) to `0x0D` (RC). A single `0x01` byte back is the
@@ -28,8 +28,37 @@ what `dji-rc-joystick` exploits to read sticks without root.
 
 ## Motion 3
 
-Nothing public documents its USB behaviour, so the useful first step is
-comparison rather than decoding:
+Live-probed 2026-12-16 over USB (plugged, powered on, no aircraft linked).
+It speaks plain DUML on IF0 from sender module `0x06` to the PC (`0x0A`), no
+handshake needed — `get-version` (`00/01`, cmd_type `0x40`) answers
+immediately with the module name `rc3221`. Full evidence and the open
+questions are in
+[`findings/protocol/motion3-usb-duml.md`](../../findings/protocol/motion3-usb-duml.md);
+`tools/controllers/motion3_poll.py` polls the answered commands read-only.
+
+Always-on traffic (unprompted, ~1 Hz each): `00/81` and `00/82` heartbeats
+(64 B payloads containing `rc3221`) and `06/1e` status (6 B,
+`28 0a 00 00 64 01`; the last byte flips 00/01 across power cycles and is
+constant while awake).
+
+Answered polls (cmd_type `0x40`, cmd_set `0x06`, all read-only):
+
+| cmd_id | rate | payload | notes |
+|---|---|---|---|
+| `0xf5` | ~35 Hz | 7 B: status byte (`0x00`) + three uint16 LE | idle ≈ 1674 / 1666 / 1692, ±4 noise |
+| `0x40` | ~30 Hz | 5 B: `00 01 xx 29 00` | byte 2 creeps `0x29`→`0x2e` over minutes — temperature or charge state |
+| `0x05` | — | — | silent; `0x0d/0x05`, `0x03/0x05`, `0x00/0x05`, `0x06/0x10`–`0x70` also silent |
+
+Physical controls are not yet mapped: in one scripted session an `f5`
+channel dipped to 462 during a left-deflection window, but a scripted
+repeat with slow full thumbstick deflections produced no movement, and
+trigger, shutter, FN and the dial produced no wire change at all. Button
+events may require an aircraft link.
+
+### First capture protocol
+
+If a future unit or firmware state behaves differently, comparison rather
+than decoding is still the useful first step:
 
 1. `raw 30 --out motion3_idle.bin` with the controller untouched.
 2. `raw 30 --out motion3_move.bin` while moving it.
