@@ -45,6 +45,8 @@ Data tables:
 | [`data/g3-dsp-primary-overlap.csv`](data/g3-dsp-primary-overlap.csv) | Pairwise in-code primary-candidate address-set overlap across the ten G3 DSP images |
 | [`data/g3-dsp-primary-functions.csv.gz`](data/g3-dsp-primary-functions.csv.gz) | Per-primary-function rows for all ten variants (3,501 rows; entry decode, bit-14, width-aware/resync boundary and call-graph metrics) |
 | [`data/g3-dsp-unknown-runs.csv`](data/g3-dsp-unknown-runs.csv) | Top 150 repeated record-aware linear-sweep unknown `.cells` run patterns with verified-width classes and EXTERNAL X1622 TRACE32 family hints (hints only; X1622 differs from G3) |
+| [`data/g3-dsp-historical-summary.csv`](data/g3-dsp-historical-summary.csv) | Nine additional historical G3-layout `dsp_BLLK` containers from `ddd-*`: container/code/width/traversal metrics (each matches a covered main-code twin; 1-byte type-2 diffs) |
+| [`data/g3-dsp-historical-variants.csv`](data/g3-dsp-historical-variants.csv) | Relationship/diff map of the 9 historical G3 `dsp_BLLK` containers to covered variants (matching main code, exact 1-byte type-2 offset, primary-set identity) |
 
 ---
 

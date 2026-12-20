@@ -8,8 +8,9 @@ This continues [`g3-verification.md`](g3-verification.md): it parses the DJI CEV
 record container of each plaintext G3 `dsp_BLLK` image, reassembles the type-1
 program-memory segments at their logical addresses, decodes them with the G3 SDK
 and maps control flow, primary function candidates and boundary traversal for the
-ten available G3 images (the live `1400`/`1600` image and nine decrypted
-`zv902-*` variant images).
+ten primary G3 images (the live `1400`/`1600` image and nine decrypted
+`zv902-*` variant images; nine additional historical G3-layout containers in
+`ddd-*` are covered in §6).
 
 > **Correction (2026-12-20):** the earlier revision of this page treated
 > `dsp_BLLK` as a flat 16-bit image at raw file offsets. That sweep included the
@@ -396,3 +397,51 @@ exact function boundaries.
   packet-control grammar and `bits15:14=11` widths, map vector/entry stubs to API
   symbols, then attempt an offline load/entry model for the SDK's `0x73340000`
   cold-boot loader (now confirmed as the container's type-1 loader segment).
+
+## 6. Historical G3 `dsp_BLLK` containers in `ddd-*` (2026-12-20)
+
+A sweep of all `dsp.*_BLLK.bin` / `dsp_BLLK.bin` files under the decrypted
+archive (`ddd-*`, `g3-1400-live`, `zv902-*`; 17 populated directories) found
+**56 files / 21 unique SHA-256 plaintexts**. All 56 parse strictly as DJI CEVA
+record containers, all 21 plaintexts match the `plain_cksum` in their original
+`IM*H` header and word-sum, and all share the identical 1,312-byte loader
+segment at `0x73340000` (SHA-256 `35eb2ce4…1b6bf3`). The 21 unique images are:
+
+- **10 covered G3 variants** (the ten primary images analyzed in §§1–5);
+- **9 additional G3-layout historical images** from `ddd-0029`/`0200`/`0300`/
+  `1000`/`1300`;
+- **2 N3-layout historical images** (`b93d31aa…` and `d915d3c2…`, 244,800 B,
+  64 records, main 168,160 B) that differ from the N3 live plaintext `b1b0892e…`
+  by one byte at `0x2DD9C`; they are excluded from G3 metrics. Thus the
+  "11 additional historical" images are **9 G3 + 2 N3-layout**, not 11 G3.
+
+Every one of the 9 historical G3 images has **byte-identical main type-1 code
+and loader** to one or more covered variants and differs from it by **exactly
+one byte in a type-2 data payload** (low byte of a 32-bit word); its primary
+target set is identical (Jaccard 1.0000) and its decoded metrics exactly match
+its covered code twin(s). They therefore add no new code targets or unknown-code
+patterns—only single-byte type-2 data differences:
+
+| Historical G3 variant | Covered main-code twin(s) | Full diff | Diff file / logical type-2 addr | Historical byte vs covered |
+|---|---|---:|---|---|
+| `ddd-0029-0d7af21c` | `zv902-wa140`, `zv902-wa233` | 1 B | `0x2BE3C` / `0x53FC` | `0x88` vs `0x8F`, `0x86` |
+| `ddd-0029-1d1d54c8` | `zv902-wa140`, `zv902-wa233` | 1 B | `0x2BE3C` / `0x53FC` | `0x81` vs `0x8F`, `0x86` |
+| `ddd-0029-a2669fd4` | `zv902-base`, `zv902-wa520` | 1 B | `0x2BCDC` / `0x53FC` | `0x8B` vs `0x89`, `0xCA` |
+| `ddd-0200-af1fa124` | `zv902-base`, `zv902-wa520` | 1 B | `0x2BCDC` / `0x53FC` | `0xA3` vs `0x89`, `0xCA` |
+| `ddd-0300-ff369dfe` | `zv902-wm1695` | 1 B | `0x2C19C` / `0x541C` | `0xDA` vs `0xE2` |
+| `ddd-0300-c9a3bb4d` | `zv902-wa521` | 1 B | `0x2C17C` / `0x541C` | `0x76` vs `0x77` |
+| `ddd-0300-4f2c97fe` | `zv902-wa521` | 1 B | `0x2C17C` / `0x541C` | `0x48` vs `0x77` |
+| `ddd-1000-66d7afe8` | `zv902-wa020` | 1 B | `0x302CC` / `0x54AC` | `0x47` vs `0x3D` |
+| `ddd-1300-16177832` | `g3-1400-live`, `zv902-za530_lite` | 1 B | `0x3059C` / `0x54BC` | `0x66` vs `0xBC`, `0xBA` |
+
+Per-variant rows for the 9 historical G3 images are in
+[`data/g3-dsp-historical-summary.csv`](data/g3-dsp-historical-summary.csv) and
+the relationship/diff map in
+[`data/g3-dsp-historical-variants.csv`](data/g3-dsp-historical-variants.csv).
+Aggregate over the 9 images: 3,122 in-code primary targets (2,216 targeted
+recognized / 906 unknown), lead-width rule 127,821 one-cell / 12,457 two-cell /
+0 violations, `wv` 10,252 decoded instructions (4,298 opaque), `wr` 42,822
+decoded instructions (15,398 opaque; 8,178 resync steps / 16,197 skipped cells,
+heuristic), 11,076 distinct unknown-run patterns (top-150 occurrences 55.86%
+verified width 1/2). Scripts and full per-variant outputs are preserved at
+`/home/lenny/.opendji-safe/g3-dsp-2026-12-20/historical/`.

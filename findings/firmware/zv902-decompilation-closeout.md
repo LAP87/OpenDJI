@@ -208,8 +208,12 @@ SDK-decoded entries found 0 violations (`1400`: 15,688 / 1,473 / 0); verified
 widths classify `8737 E01E`/`873A 49E6`/`873A 69E6`/`8FEA`/`B3C8` as 2-cell and
 `3C81`/`4C0B` as 1-cell, while `CFEA`/`C728`/`C72C` and `0x3Dxx`/`F4xx`–`FBxx`
 remain unresolved. The earlier flat-file-offset DSP figures (45,889 / 66,924 /
-1,972 / 353) are superseded by this record-container correction. Full function
-bodies and execution remain open.
+1,972 / 353) are superseded by this record-container correction. A historical
+container sweep over all 56 `dsp` plaintexts in `ddd-*`/`g3-1400-live`/`zv902-*`
+yields 21 unique hashes = 10 covered G3 + 9 additional G3-layout images (each
+byte-identical in main code to a covered twin, differing by 1 byte in type-2
+data) + 2 N3-layout images; all share the identical 1,312-byte loader. Full
+function bodies and execution remain open.
 
 ## 3. Remaining static/hardware work
 
