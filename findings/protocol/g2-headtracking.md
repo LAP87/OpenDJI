@@ -9,9 +9,9 @@
 |---|---|
 | Device | DJI Goggles 2 (ZV900), `ro.product.device=e3t_zv900` |
 | Firmware | `ro.dji.build.version=10.00.81.84`, incremental `19109` (Android 9 userdebug/test-keys) |
-| Date | 2026-12-15 to 2026-12-18 (live bench + GitHub Issue #84 cross-report) |
+| Date | 2026-12-15 to 2026-12-20 (live bench + GitHub Issue #84 cross-report + static closure) |
 | Method | **STATIC** disassembly of AP binaries (`dji_sys`, `libapp_util.so`, `libduml_hal.so`, `libduml_osal.so`), `dji.json` routes and kernel module (`icc_chnl.ko`); **LIVE** root ADB on the bench G2, `/blackbox/system/system.log`, `/proc/driver/icc`, `GFLY*.DAT` blackbox logs and controlled DUSS framing through an experimental `dji_upgrade`-domain harness; **EXTERNAL** GitHub Issue #84 reports from other G2 owners; **HOST** parser and codec tests |
-| Evidence status | **STATIC** message/layout, lifecycle and route analysis; **HOST** tests pass; **LIVE** exact `0x15/0x08` frames delivered to `imu:2` and ACKed; **LIVE** M7 300 s disable and ICC state transitions observed; **LIVE** GFLY `0x4A4D`/`0x089C` IMU records decoded (200/50 Hz, unit quaternion), streamed to a PC over root ADB/TCP, and kept continuous for 579 s with periodic `dji_glasses` restarts; **LIVE** `0x15/0x02` stream capture still pending |
+| Evidence status | **STATIC** message/layout, lifecycle, route and consumer analysis; **HOST** tests pass; **LIVE** exhaustive `0x15/0x08` injection matrix delivered/ACKed with no native `0x15/0x02`; **LIVE** M7 300 s disable and ICC state transitions observed; **LIVE** GFLY `0x4A4D`/`0x089C` IMU records decoded (200/50 Hz, unit quaternion), streamed to a PC over root ADB/TCP, and kept continuous for 579 s with periodic `dji_glasses` restarts and >330 s with a held `fg_pm` reference; **STATIC** closure: `0x15/0x02` is an aircraft-gimbal-only command gated by FC/UAV link and UI, not a pose stream, and GFLY supersedes it for VR |
 
 The G2 head-tracking path is internal DUSS/ICC traffic between the MCU, `dji_sys`
 and `dji_glasses`. No stock USB/RNDIS pose stream was found in the inspected AP
@@ -40,6 +40,13 @@ lifecycle logic found in the G2 build above.
   `12 B` payload. The static payload has `yaw=0`, `int16 pitch` at bytes
   `[4:6]`, `0x0014` at `[6:8]`, `0x92` at byte `8` for modes `1/2` (otherwise
   `0x02`), byte `9 = 2`, and `0x0006` at bytes `[10:12]`.
+- **Consumers and gating:** the sole AP consumer is this passive gimbal
+  forwarder; the handler never replies to the MCU and there is no local UI,
+  PC, media or pose consumer. In `dji.json`, the `system_service/system` route
+  to `gimbal:0` (`40`) is `status: 0` with `route_control.wl_mode: 3` and local
+  fallback `vt_gnd: 7`, i.e. the route depends on the wireless/aircraft link
+  and is disabled on the bench. The AP has no request/subscription message for
+  `0x15/0x02`; it is unsolicited MCU-originated traffic.
 - **No timestamp:** the message carries no timestamp; arrival rate and burst
   cadence require a live capture.
 - **Live handler validation (2026-12-18 host date):** a synthetic DUSS
@@ -58,6 +65,27 @@ lifecycle logic found in the G2 build above.
   - `condition_type` `1`: motor-up state.
   - `condition_type` `2`: head-track enable/disable.
   - `condition_type` `3`: UAV head-track support state.
+- **Native callers and gating (STATIC, G2 `libapp_util.so`):** G2 has only
+  condition types `1`/`2`/`3`; there are no type `4`/`5`/`6` call sites and no
+  G3-style `setPanoPreviewSwitch` or `0x15/0x31`/`0x15/0x32` angle path.
+  - `type 1` comes only from FC OSD push handling (`handlePushOsdData`, OSD
+    bit 3) and FC motor-state callbacks (`fcMotorStateChanged`), not from local
+    values.
+  - `type 2` on the remote path is sent by `updateHeadTrackStatus` only when
+    `fcPushHeadTrackAck` receives an FC ACK of `fl_head_follow_enable_0`
+    (`processUavFcCmd` requires the matching parameter hash, result byte
+    success and status 0). Local drone types `0x71`/`0x72` use
+    `setLocalHeadTrackStatus` directly; other/remote types go through the
+    FC-gated `fcSetHeadTrackingEnableWrap`, which can also reject enable when
+    `FancyModeManager::getFancyModeSwitch() == 1`.
+  - `type 3` follows UAV link/support state (`0` no link, `1` support, `2`
+    unsupported). Boot without a UAV link sends `1=0`, `3=0`, matching live
+    logs; the UI callback `gs_set_head_tracking_enable` only starts this
+    FC-gated flow.
+  - The `GlassManager::getMcuStaticStatus` `0x15/0x08` query (payload byte
+    `0x04`, attr `0x1040`) is spawned only for glass type 2 (`e3t_zv901`), not
+    for G2 `e3t_zv900` (type 1); it is a static-status query, not a pose
+    command. Other `imu:2` traffic is calibration/power/reboot only.
 - **Live delivery check (2026-12-18 host date, device clock 2026-09-11):**
   exact event frames (`msg_id 0x00150008`, target `0x1902`, attr `0x40`,
   `2 B` payload) were sent from a `dji_upgrade`-domain `duss_shell` client with
@@ -88,13 +116,16 @@ lifecycle logic found in the G2 build above.
 
 Static call chain in `libapp_util.so`:
 
-1. `HeadTrackManager::setHeadTrackStatusWrap(true)` selects the remote-support
-   branch for the G2 product type and calls
-   `FlyCtrlManager::fcSetHeadTrackingEnableWrap(true)`.
-2. That marks the request pending and wakes
-   `FlyCtrlManager::fcHeadTrackingEnableTask`, which sends FC configuration
-   `fl_head_follow_enable_0`.
-3. The FC acknowledgement reaches `fcPushHeadTrackAck`, which calls
+1. `HeadTrackManager::setHeadTrackStatusWrap(true)` branches by drone type:
+   unsupported types `0`/`0x50`/`0xfd` return `-1001`; local types
+   `0x71`/`0x72` call `setLocalHeadTrackStatus` directly; other/remote types
+   call `FlyCtrlManager::fcSetHeadTrackingEnableWrap(true)` (and reject enable
+   if `FancyModeManager::getFancyModeSwitch() == 1`).
+2. For the remote branch, `fcSetHeadTrackingEnableWrap(true)` marks the request
+   pending and wakes `FlyCtrlManager::fcHeadTrackingEnableTask`, which sends FC
+   configuration `fl_head_follow_enable_0`.
+3. The FC acknowledgement reaches `fcPushHeadTrackAck` (the only native caller
+   of `updateHeadTrackStatus`), which calls
    `HeadTrackManager::updateHeadTrackStatus(value)`.
 4. `updateHeadTrackStatus` calls
    `sendHeadTrackConditionToM7(2, value)`, producing DUSS `0x15/0x08` type
@@ -102,7 +133,10 @@ Static call chain in `libapp_util.so`:
 
 `HeadTrackManager::onUavLinkChanged` sends condition types `1` (motor) and `3`
 (UAV support). On the bench with no UAV link, boot logs showed condition `1`
-with value `0` and condition `3` with value `0`.
+with value `0` and condition `3` with value `0`. Because no FC/UAV link exists
+on the bench, the remote `type 2` path cannot complete; the exhaustive
+injected `0x15/0x08` matrix was still ACKed at the DUSS layer but never
+produced native `0x15/0x02`.
 
 ## M7 power and reboot lifecycle
 
@@ -141,6 +175,40 @@ So the external ~300 s observation matches the live M7 disable timer, while the
 AP 120 s constant found statically does not by itself explain the 300 s wall
 time.
 
+### `fg_pm` runtime-PM reference counting (keepalive root cause)
+
+**STATIC + LIVE (2026-12-20):** the 300 s M7 window is enforced through `fg_pm`
+runtime-PM references, not a standalone periodic M7 timer:
+
+- `libfg_pm.so` exposes `/dev/fg_pm` ioctls `0x4601` (`fg_rpm_on_sync`) and
+  `0x4606` (`fg_rpm_off_sync_suspend`); unlike ZV300/G3 it has no keepalive
+  ioctl. `FlyCtrlManager::fcFGRpmOpen` calls `fg_rpm_on_sync`, and the later
+  `fcFGRpmClose`/`fgRpmTimerEntry` calls `fg_rpm_off_sync_suspend` when the 300 s
+  timer fires (sending `Set M7 Reboot` when the usage count was 1). When the
+  last reference drops, `fg_pm` runtime-suspends (`fg do rpm suspend`), the MCU
+  side of ICC closes and GFLY stops.
+- The sysfs device is `/sys/bus/platform/devices/f2600000.fg_pm/`; its
+  `power/runtime_usage`, `/system/bin/fg_pm -c` and `fg_rpm` timer count agree.
+  `power/control=on` (`pm_runtime_forbid`) or `/system/bin/fg_pm -O` holds one
+  extra reference; `auto`/`-F` releases it.
+- `setprop dji.glasses_service 0` SIGKILLs `dji_glasses` before it can run
+  `fcFGRpmClose`, leaking one reference per restart. The bench unit had
+  `runtime_usage=5` with `dji_glasses` stopped and GFLY still growing; the old
+  restart-loop keepalive is therefore leaky as well as visually disruptive.
+- **Live verification:** holding one `power/control=on` reference and draining
+  the old leaked refs to usage 2 (held ref + `dji_glasses`) gave 66,001 samples
+  over 330 s at 199.9998 Hz device ticks, no tick gap >6 ms, ICC channel 1/2
+  OPEN and GFLY047 growing continuously while `runtime_usage` stayed 2 and no
+  new `fg do rpm suspend` appeared. An exact `fg_pm -u` (`0x4606`) simulation
+  dropped usage 2 -> 1 and stayed active. The concurrent G2 SDR/analog session
+  killed `dji_glasses` at ~198 s before the real 300 s timer fired, so a clean
+  exclusive timer-crossing run remains; `power/control` was restored to `auto`.
+- **Restart-loop UI side effects:** each SIGKILL/restart logs VOP plane release
+  (`disp_vop_deinit`), `ext_touch`/`ext_key` disconnects and ~1.1–1.5 s later a
+  new VOP/input init; expect UI/menu reset and transient blank/flicker (not
+  visually assessed on the panels). The single-reference keepalive avoids this
+  teardown and can stay held for the whole session.
+
 ## USB composition and PC route
 
 **STATIC (`dji.json`) + LIVE root ADB observations:**
@@ -167,6 +235,59 @@ time.
   `sys.usb.config` to `uvc,adb`, `uvc`, `rndis,mass_storage,bulk,adb`,
   `rndis,mass_storage,bulk`, `rndis,empty_storage,bulk{,adb}` and
   `rndis,mass_storage,bulk,acm,adb` depending on accessory/charger state.
+
+## Rootless acquisition surfaces (2026-12-20 offline survey)
+
+**STATIC/OFFLINE verdict: no verified rootless G2 IMU/pose path exists today.**
+A new rootless-accessible file-export surface exists on stock MI04, but it does
+not currently yield plaintext live pose:
+
+- **Generic DUSS file server (`dji_blackbox`):** `main` calls
+  `duss_file_server_create("file_trans_server", 4)` unconditionally and
+  registers DUSS `0x00/0x2A` op `0x08` (`FILE_TRANS_OP_SEND_REQUEST`) in its
+  event client (`host_dji_blackbox` `0x5a04`/`0x5e40`, handler table entry at
+  `0x61830`/`0x61838`; `host_libduml_frwk.so` `duss_file_server_create`
+  `0xdf274`, `FILE_TRANS_OP_SEND_REQUEST` `0xe1104`). It is statically reachable
+  from the PC over stock `2ca3:0020` MI04 (IF4 `ff/43/01`, EP `0x04`/`0x85`).
+  Request framing: DUML v1 sender `0x0A` (or `0x2A`) -> `0x5D` blackbox/2,
+  `attr 0x40`, `cmd_set 0x00`, `cmd_id 0x2A`, payload
+  `[0x08][len][path][optional 09 01 flags]`.
+- **Path filter blocks plaintext GFLY:** the recorded bench cmdline is
+  `mp_state=production`, `androidboot.secure_debug=0`. Without the extension
+  (`flags=0`) only six allowlist paths match (`/blackbox/flight_record/`,
+  `/blackbox/flyctrl/`, `/blackbox/info/export_list.json`,
+  `/data/public/device_config.json`, `/tmp/device.crt`,
+  `/blackbox/info/list.json`); `/blackbox/gls_flyctrl/GFLY*.DAT` is denied
+  (`gls_flyctrl` != `flyctrl`; `..` also denied). With `flags=0x04` the broad
+  `^/blackbox/` filter passes (except `/blackbox/upgrade*` and `..`), but the
+  same bit sets `file_node[0x18]` and triggers `log_get_encrypt_type`; on
+  production the sender emits a **LOGH/AES encrypted snapshot** (`.enc`,
+  `liblog_util`/`amt_get_derive_log_key`). No public G2 key/standalone decrypt
+  exists; G3's donor-harness method is not proven for G2.
+- **Transport/protocol is normal DUSS, not G3 raw TRANS:** G2 `dji.json` has no
+  `log_export` tool (`tools=[log_alignment]`), `0x00/0xEA` returns `0xFF`, and
+  `duss_file_add_trans_mode` is never called, so the server uses normal
+  `duss_event_send_v2` sender/ack events rather than G3's raw `0x2112adde`
+  stream. A normal-mode receiver/ack client is unimplemented/untested on G2.
+- **Snapshot, not live pose:** the server snapshots one file rather than
+  tailing/streaming offsets; even plaintext would require polling a growing
+  ~16 MB/300 s GFLY file (and still face the M7 300 s window).
+- **Other surfaces checked:** `00/89` `duss_event_shell` has no file-transfer/
+  shell-exec subcommand; `0x19/0x31` SD export is config-gated off;
+  RNDIS/UVC/mass-storage/`/proc/driver/icc` expose no IMU; G2 lacks G3
+  `0x15/0x31`/`0x15/0x32`; native `0x15/0x02` is aircraft-gimbal-only.
+- **Safe test guidance:** never remove `/data/enable_uvc` on the bench G2
+  (build `10.00.81.84`, post-SSID-exploit; removing the marker returns stock
+  USB without root ADB and likely loses root permanently). A read-only test
+  needs a stock `2ca3:0020` unit (or its brief boot stock window): first
+  request plaintext `/blackbox/info/list.json` (`flags=0`), then `flags=4` to
+  confirm LOGH, then current GFLY path `flags=0` (expect deny) / `flags=4`
+  (expect LOGH header; stop after header). Do not send `0x19/0x31`,
+  `0x00/0xEA/EB`, upgrade or ICC channel-0 commands.
+- **Clean-room helper:** `odji-vr-shim` commit `839f34c` adds
+  `odji_vr_shim.g2_file` (request builder with verified hex examples, stock
+  path-filter model, LOGH/plaintext classifier, PC ack helpers) with unit
+  tests 25/25; no USB I/O or hardware access.
 
 ## External Issue #84 report
 
@@ -217,10 +338,12 @@ Another experimenter (`Eimead`) reported on 2026-12-15 and clarified on
 
 The 300 s M7 disable is reproduced locally (above). Our local GFLY result below
 answers the GFLY/`0x15/0x02` question: GFLY records inertial samples at
-200/50 Hz while no `glass imu` (`0x15/0x02`) handler log appears. A comment on
-2026-12-18 (`issuecomment-7848703874`) asked about the USB interface/capture
-method, enable trigger/FC link and a sample frame; no follow-up reply was posted
-yet at the time of writing.
+200/50 Hz while no `glass imu` (`0x15/0x02`) handler log appears. The USB-exported
+`0x4A4D`/`0x089C` records are GFLY records, not `0x15/0x02`; `0x15/0x02` is an
+aircraft-gimbal command with no local/PC consumer, so it is not a missing pose
+stream. A comment on 2026-12-18 (`issuecomment-7848703874`) asked about the USB
+interface/capture method, enable trigger/FC link and a sample frame; no
+follow-up reply was posted yet at the time of writing.
 
 ## GFLY (`gls_flyctrl`) orientation source and userspace shim path
 
@@ -284,9 +407,24 @@ yet at the time of writing.
   `0.99999992..1.00000012`, no post-warmup tick gap above 5.033 ms,
   `glass imu` count 0 and no `disable M7` in the log tail. This gives a
   practical keepalive beyond the 300 s window, though restarting
-  `dji_glasses` may interrupt UI/service state (not visually assessed).
-  Root is required to read `/blackbox/gls_flyctrl/`; coordinate/calibration
-  conventions remain open checks.
+  `dji_glasses` may interrupt UI/service state (not visually assessed). A
+  lighter single-reference `fg_pm` keepalive and 330 s capture are documented
+  above. Root is required to read `/blackbox/gls_flyctrl/`.
+- **Pose timing/drift/axes (2026-12-20 bench):** direct 15 s Q-line capture
+  measured 3,001 samples / 15.0000146 s device ticks = **199.9998 Hz**, tick
+  deltas 4.978–5.025 ms with no gap >6 ms, quaternion norm
+  `0.99999906..1.00000095`, accelerometer norm ~0.99 g and gravity error mean
+  0.053° / max 0.164°. Raw stationary drift was **0.841° over 15 s** and
+  **2.594° over 330 s** (~0.47°/min yaw on the tilted bench pose). Host arrival
+  is bursty (p50 3.18 ms, p99.79 ms, max 46.6 ms without extra ADB load; mean
+  5.0 ms) due to the 5 ms EOF poll/file flushes despite clean device ticks.
+  Exact sensor-to-host latency needs external motion/clock sync. Physical
+  axis/sign calibration (yaw right, pitch up, roll right ear down) still needs
+  a human bench run; `odji_vr_shim.axis_calibrate` provides the procedure. The
+  host bridge now defaults to world-frame recentering
+  (`q_cur * conj(q_ref)`), which keeps tilted-reference world-yaw drift in yaw
+  instead of mapping it into roll (`conj(q_ref) * q_cur`, selectable with
+  `--recenter-frame body`).
 
 ## ICC and service-domain observations
 
@@ -369,32 +507,40 @@ for cleanup after the investigation.
 
 ## Limitations and open checks
 
-- **LIVE capture pending:** exact `0x15/0x08` condition frames were injected and
-  delivered/ACKed, but no native `0x15/0x02` sample has been observed, including
-  after the full condition value/attribute/source/order matrix above while M7
-  was enabled and ICC open. The synthetic `0x15/0x02` test confirms the
-  `system_service` receive handler works, so the missing piece is on the M7
-  trigger side. The payload scale, sample rate, mode behavior and burst cadence
-  remain unverified.
+- **Closed/scoped for VR:** native `0x15/0x02` was not captured, and the AP
+  trigger surface is now exhausted: every native `0x15/0x08` caller, M7/`imu:2`
+  command and gimbal route was accounted for, and the remote head-track enable
+  is FC/UAV-ACK-gated while the sole gimbal forwarder depends on the
+  wireless/aircraft link route. The exact M7 firmware emission condition cannot
+  be read statically because the M7/`gls_flyctrl` image was not extracted; an
+  optional aircraft/FC-linked gimbal confirmation is the only remaining check
+  and is not required for the GFLY VR path.
 - The 50 Hz value is the `dji_sys` scheduler tick; actual MCU emission rate may
-  be higher and batched. The external ~200 Hz orientation records are explained
-  by GFLY `0x4A4D`/`0x089C` (verified locally); the batch-of-16 interpretation
-  remains unverified. Their exact relationship to the internal
-  `0x15/0x02`/gimbal path is not established.
+  be higher and batched, but native `0x15/0x02` is not a pose stream. The
+  external ~200 Hz orientation records are explained by GFLY
+  `0x4A4D`/`0x089C` (verified locally) and are independent of the
+  `0x15/0x02`/gimbal path; the batch-of-16 interpretation remains unverified.
 - **GFLY shim limitations:** reading `/blackbox/gls_flyctrl/` requires root on
-  the rooted unit; M7 auto-disables after ~300 s, but periodic `dji_glasses`
-  service restarts every ~40 s kept ICC/GFLY continuous for 579 s in testing.
-  Restarting `dji_glasses` may transiently affect UI/display state (not
-  visually assessed); a lighter keepalive and rootless acquisition remain
-  open. Quaternion coordinate convention was consistent with body-to-world
-  gravity but long-term drift was not calibrated against physical motion.
+  the rooted unit; M7 auto-disables after ~300 s, but holding one `fg_pm`
+  reference (`power/control=on`) kept ICC/GFLY continuous for 330 s at
+  199.9998 Hz with no tick gap >6 ms (and the older restart loop kept 579 s).
+  A clean exclusive real-300 s-timer crossing with the held reference, visual
+  UI assessment and rootless acquisition remain open. Rootless acquisition is
+  still unsolved: the stock MI04 generic `0x00/0x2A` file server is blocked by
+  the plaintext allowlist + production LOGH encryption, uses untested normal
+  DUSS mode, and exports snapshots rather than a tail (see rootless survey
+  above). Quaternion coordinate convention was consistent with body-to-world
+  gravity (mean error 0.053°), but physical axis/sign calibration and
+  long-term drift against motion were not performed; stationary drift was
+  ~0.5°/min yaw on the tilted bench unit and host arrival bursts reached
+  ~47 ms.
 - The rooted diagnostic USB composition (`uvc,adb`) exposes no vendor bulk
   interface 4, which may explain why a PC-side bulk capture cannot be compared
   on this bench as configured; a stock/PC composition or a route switch needs
   to be tested.
-- Whether the MCU needs an additional FC/aircraft-link/UI state or a different
-  trigger before emitting `0x15/0x02` is unverified; the 300 s M7 disable closes
-  the ICC peer channel on the bench.
+- Whether the MCU would emit `0x15/0x02` under an aircraft/FC-linked session
+  is unverified and not relevant to PC VR pose; the 300 s M7 disable closes the
+  ICC peer channel on the bench.
 - No DUSS/AP-side roll, raw gyroscope or full quaternion message was found in the inspected AP binary paths; the GFLY blackbox log provides gyroscope, accelerometer and a unit orientation quaternion (above).
 - Loading an observation module into stock `dji_sys`/`dji_glasses` still requires
   service-domain code execution; the experimental `dji_upgrade`/`/tmp` harness
@@ -408,4 +554,4 @@ for cleanup after the investigation.
   tests.
 - `python3 -m unittest discover -s tools/headtrack -p 'test_*.py'` — 12 tests.
 - `sh tools/headtrack/mod_headtrack_probe/test_host.sh` — parser/decoder test.
-- `tools/headtrack/gfly_shim.c` — root TCP pose-shim prototype validated at ~200 Hz over `adb forward`; the host VR bridge and self-contained G2 helper now live in the local MIT repo [`odji-vr-shim`](../mods-and-ui/odji-vr-shim.md).
+- `tools/headtrack/gfly_shim.c` — root TCP pose-shim prototype validated at ~200 Hz over `adb forward`; the host VR bridge and self-contained G2 helper now live in the public MIT repo [`odji-vr-shim`](https://github.com/LAP87/odji-vr-shim) ([finding](../mods-and-ui/odji-vr-shim.md)).
