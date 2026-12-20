@@ -193,10 +193,11 @@ stack ops; 361 in-code primary function targets (253 linear-recognized, 103
 linear-unknown, 5 self-branch vector stubs) plus 1,329 branch-only and 56
 out-of-code targets, and 15 vector stubs. Targeted decoding recognizes 258/361
 primary entries; the bit-14 fallback resolves 10 (93 entry-undecodable);
-width-aware opaque traversal gives 15 complete / 258 partial / 74 undecodable /
-14 other bodies (1,153 recognized instructions + 525 opaque), and adding
-optimistic 1–4-cell resync gives 75/264/8/14 (4,636 instructions, 895
-steps/1,799 skipped cells). Unknown cells form 11,196 distinct record-aware run
+width-aware opaque traversal gives 19 complete / 263 partial / 74 undecodable /
+5 other bodies (1,218 recognized instructions + 533 opaque), and adding
+optimistic 1–4-cell resync gives 83/265/8/5 (4,947 instructions, 933
+steps/1,867 skipped cells); traversal is segment-aware and includes the 9 loader
+primaries per variant. Unknown cells form 11,196 distinct record-aware run
 patterns (top `F800` 2,551, `8737 E01E` 1,551, `3C81` 1,074, `CFEA` 797,
 `873A 49E6` 796); top-150 occurrences are 55.9% verified width 1/2. Across ten
 variants, lead-width validation on 145,386 one-cell and 14,050 two-cell

@@ -174,20 +174,22 @@ targeted decode; b14 = bit-14 fallback resolved / still undecodable; `wv` and
 
 | Variant | Primary | Vector | Lin rec | Lin unk | Mid | Targeted rec/unk | b14 res/und | `wv` body C/P/U/O | `wv` insns/opq/cells | `wr` body C/P/U/O | `wr` insns/opq | `wr` steps/skipped |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `g3-1400-live` | 361 | 5 | 253 | 103 | 0 | 258 / 103 | 10 / 93 | 15/258/74/14 | 1,153 / 525 / 947 | 75/264/8/14 | 4,636 / 1,811 | 895 / 1,799 |
-| `zv902-base` | 343 | 5 | 237 | 101 | 0 | 242 / 101 | 10 / 91 | 16/242/71/14 | 1,051 / 456 / 822 | 73/249/7/14 | 4,404 / 1,650 | 869 / 1,729 |
-| `zv902-wa020` | 360 | 5 | 253 | 101 | 1 | 258 / 102 | 10 / 92 | 15/258/73/14 | 1,154 / 526 / 948 | 76/263/7/14 | 4,645 / 1,814 | 900 / 1,811 |
-| `zv902-wa140` | 343 | 5 | 238 | 100 | 0 | 243 / 100 | 10 / 90 | 17/241/71/14 | 1,054 / 455 / 820 | 74/247/8/14 | 4,396 / 1,648 | 860 / 1,704 |
-| `zv902-wa233` | 343 | 5 | 238 | 100 | 0 | 243 / 100 | 10 / 90 | 17/241/71/14 | 1,054 / 455 / 820 | 74/247/8/14 | 4,396 / 1,648 | 860 / 1,704 |
-| `zv902-wa520` | 343 | 5 | 237 | 101 | 0 | 242 / 101 | 10 / 91 | 16/242/71/14 | 1,051 / 456 / 822 | 73/249/7/14 | 4,404 / 1,650 | 869 / 1,729 |
-| `zv902-wa521` | 343 | 5 | 238 | 100 | 0 | 243 / 100 | 10 / 90 | 15/242/72/14 | 1,050 / 451 / 813 | 73/248/8/14 | 4,381 / 1,643 | 862 / 1,706 |
-| `zv902-wa530` | 361 | 5 | 252 | 104 | 0 | 257 / 104 | 10 / 94 | 16/258/73/14 | 1,164 / 529 / 951 | 77/263/7/14 | 4,696 / 1,829 | 916 / 1,843 |
-| `zv902-wm1695` | 343 | 5 | 238 | 99 | 1 | 244 / 99 | 10 / 89 | 16/242/71/14 | 1,050 / 451 / 813 | 73/248/8/14 | 4,380 / 1,648 | 859 / 1,697 |
-| `zv902-za530_lite` | 361 | 5 | 253 | 103 | 0 | 258 / 103 | 10 / 93 | 15/258/74/14 | 1,153 / 525 / 947 | 75/264/8/14 | 4,636 / 1,811 | 895 / 1,799 |
+| `g3-1400-live` | 361 | 5 | 253 | 103 | 0 | 258 / 103 | 10 / 93 | 19/263/74/5 | 1,218 / 533 / 962 | 83/265/8/5 | 4,947 / 1,838 | 933 / 1,867 |
+| `zv902-base` | 343 | 5 | 237 | 101 | 0 | 242 / 101 | 10 / 91 | 20/247/71/5 | 1,116 / 464 / 837 | 81/250/7/5 | 4,715 / 1,677 | 907 / 1,797 |
+| `zv902-wa020` | 360 | 5 | 253 | 101 | 1 | 258 / 102 | 10 / 92 | 19/263/73/5 | 1,219 / 534 / 963 | 84/264/7/5 | 4,956 / 1,841 | 938 / 1,879 |
+| `zv902-wa140` | 343 | 5 | 238 | 100 | 0 | 243 / 100 | 10 / 90 | 21/246/71/5 | 1,119 / 463 / 835 | 82/248/8/5 | 4,707 / 1,675 | 898 / 1,772 |
+| `zv902-wa233` | 343 | 5 | 238 | 100 | 0 | 243 / 100 | 10 / 90 | 21/246/71/5 | 1,119 / 463 / 835 | 82/248/8/5 | 4,707 / 1,675 | 898 / 1,772 |
+| `zv902-wa520` | 343 | 5 | 237 | 101 | 0 | 242 / 101 | 10 / 91 | 20/247/71/5 | 1,116 / 464 / 837 | 81/250/7/5 | 4,715 / 1,677 | 907 / 1,797 |
+| `zv902-wa521` | 343 | 5 | 238 | 100 | 0 | 243 / 100 | 10 / 90 | 19/247/72/5 | 1,115 / 459 / 828 | 81/249/8/5 | 4,692 / 1,670 | 900 / 1,774 |
+| `zv902-wa530` | 361 | 5 | 252 | 104 | 0 | 257 / 104 | 10 / 94 | 20/263/73/5 | 1,229 / 537 / 966 | 85/264/7/5 | 5,007 / 1,856 | 954 / 1,911 |
+| `zv902-wm1695` | 343 | 5 | 238 | 99 | 1 | 244 / 99 | 10 / 89 | 20/247/71/5 | 1,115 / 459 / 828 | 81/249/8/5 | 4,691 / 1,675 | 897 / 1,765 |
+| `zv902-za530_lite` | 361 | 5 | 253 | 103 | 0 | 258 / 103 | 10 / 93 | 19/263/74/5 | 1,218 / 533 / 962 | 83/265/8/5 | 4,947 / 1,838 | 933 / 1,867 |
 
 ### `g3-1400-live` classification detail
 
-The 361 in-code primary targets split into:
+The 361 in-code primary targets (352 in the main segment plus 9 in the loader
+segment; all ten variants include 9 loader primaries, 90/3,501 aggregate) split
+into:
 
 - **253 linear-recognized entries** whose linear first mnemonic is not `.cells`;
 - **103 linear-unknown entries** whose linear first mnemonic is `.cells`;
@@ -195,6 +197,11 @@ The 361 in-code primary targets split into:
 - **0 mid-linear entries** in this record-aware alignment (all primary targets land
   on linear decodes; the earlier flat sweep's 67 mid-linear entries were an
   artifact of header-shifted decoding).
+
+(Only `zv902-wa020` and `zv902-wm1695` have one mid-linear primary each, 2/3,501
+aggregate; both are counted in the table above.) Loader primaries are traversed
+within the loader segment's own address range; their 9 bodies per variant are no
+longer collapsed into the "other" bucket.
 
 Targeted decoding recognizes **258 / 361** primary entries and leaves **103**
 undecodable `.cells`. The bit-14 parallel-mask fallback (`cell & ~0x4000` retried
@@ -205,13 +212,15 @@ and `0x20FD8` (`4401→|| SC.adds r1,#0x4,r0`), leaving **93** entries undecodab
 the first cell.
 
 Call graph: **1,975 call edges** total — **1,841 in-code call refs** (all target
-primary entries; 346 unique targets) and **134 out-of-code call refs** (27 unique
-out-of-image targets). **988 / 1,841** in-code call refs (53.7%) target the 103
-entries whose first cell is still undecodable. **346 / 361** primary entries have
-call in-degree > 0; the 15 zero-in-degree entries are the 5 self-branch vector
-stubs, the reset target `0x2D0` and 9 vector-table targets (`0x322`, `0x5E4`,
-`0x5E8`, `0x5EC`, `0x618`, `0x644`, `0x6484`, `0x68A6`, `0x68AA`) that are reached
-only through the vector table rather than by direct call.
+primary entries; 346 unique targets: 337 main + 9 loader) and **134 out-of-code
+call refs** (27 unique out-of-image targets). The in-code calls split by segment
+as main→main 1,829, main→loader 2, loader→loader 9, loader→main 1. **988 / 1,841**
+in-code call refs (53.7%) target the 103 entries whose first cell is still
+undecodable. **346 / 361** primary entries have call in-degree > 0; the 15
+zero-in-degree entries are the 5 self-branch vector stubs, the reset target
+`0x2D0` and 9 vector-table targets (`0x322`, `0x5E4`, `0x5E8`, `0x5EC`, `0x618`,
+`0x644`, `0x6484`, `0x68A6`, `0x68AA`) that are reached only through the vector
+table rather than by direct call.
 
 Top in-code call/vector targets for `g3-1400-live` (full per-variant tables in
 local `record-analysis/<variant>/dsp_bllk_record_calls.csv` and
@@ -242,9 +251,12 @@ File: [`data/g3-dsp-primary-overlap.csv`](data/g3-dsp-primary-overlap.csv).
 Three variant pairs have **identical in-code primary-candidate address sets** and
 their images differ by exactly one byte in a type-2 payload:
 
-- `g3-1400-live` = `zv902-za530_lite` (361/361; byte `0x3059C`, `0xBC` vs `0xBA`);
-- `zv902-base` = `zv902-wa520` (343/343; byte `0x2BCDC`, `0x89` vs `0xCA`);
-- `zv902-wa140` = `zv902-wa233` (343/343; byte `0x2BE3C`, `0x8F` vs `0x86`).
+- `g3-1400-live` = `zv902-za530_lite` (361/361; file byte `0x3059C`, `0xBC` vs
+  `0xBA`, type-2 data address `0x54BC`);
+- `zv902-base` = `zv902-wa520` (343/343; file byte `0x2BCDC`, `0x89` vs `0xCA`,
+  type-2 data address `0x53FC`);
+- `zv902-wa140` = `zv902-wa233` (343/343; file byte `0x2BE3C`, `0x8F` vs `0x86`,
+  type-2 data address `0x53FC`).
 
 `zv902-wa521` and `zv902-wm1695` share 275/411 primary addresses (Jaccard
 0.6691); all other cross-group pairs share 0.2367–0.4473. Every variant has the
@@ -305,9 +317,10 @@ is assigned without an encoding source.
 
 The record-aware bit-14 retry (clear bit 14 on an otherwise unknown cell and
 decode as `|| …`) resolves **10 / 361** in-code primary entries in
-`g3-1400-live` (93 remain undecodable; 10/343–10/361 across variants) and the
-resolved entries are listed in §3. It is still a candidate decode, not proof of
-a G3 `||` packet bit, and is reported separately from the SDK baseline.
+`g3-1400-live` (93 remain undecodable; 10 in every variant, 100 / 3,501
+aggregate) and the resolved entries are listed in §3. It is still a candidate
+decode, not proof of a G3 `||` packet bit, and is reported separately from the
+SDK baseline.
 
 ### Width-rule validation
 
@@ -318,11 +331,13 @@ device-tested SDK forms obeys the lead-width rule with **zero violations**:
 |---|---:|---:|---:|
 | bits 15:14 = `00` or `01` (`0x0000`–`0x7FFF`) | 145,386 | 1 cell (16-bit) | 0 |
 | bits 15:14 = `10` (`0x8000`–`0xBFFF`) | 14,050 | 2 cells (32-bit) | 0 |
-| bits 15:14 = `11` (`0xC000`–`0xFFFF`) | wide 2/3/4-cell forms | ambiguous | n/a |
+| bits 15:14 = `11` (`0xC000`–`0xFFFF`) | 44,498 (3,822 2-cell + 644 3-cell + 40,032 4-cell) | ambiguous | n/a |
 | `0x3Dxx` / `0xF4xx`–`0xFBxx` | packet-control range, unresolved width | — | — |
 
-For `g3-1400-live` alone the validated counts are **15,688 one-cell** and **1,473
-two-cell** SDK-decoded entries, 0 violations (old flat-file counts 16,327/1,475
+The 145,386 + 14,050 + 44,498 counts sum to 203,934 recognized linear entries
+across the ten type-1 code segments. For `g3-1400-live` alone the validated counts
+are **15,688 one-cell** and **1,473 two-cell** SDK-decoded entries (plus 4,696
+unconstrained `11`-lead entries), 0 violations (old flat-file counts 16,327/1,475
 were computed over raw file offsets). The rule matches the XC4500 endpoint-closure
 proof in the external FreeFPV research (`bit15=1` → 2-cell walk between clean
 returns), but the local validation is against the G3 SDK forms.
@@ -339,17 +354,18 @@ they are not adopted as G3 mnemonics.
 
 ### Width-aware CFG traversal
 
-For `g3-1400-live`, the verified-width traversal (`wv`) yields **15 complete /
-258 partial / 74 entry-undecodable / 14 other** bodies with **1,153 recognized
-instructions** and **525 opaque unknown instructions** (947 cells) consumed using
+For `g3-1400-live`, the verified-width traversal (`wv`) yields **19 complete /
+263 partial / 74 entry-undecodable / 5 other** bodies with **1,218 recognized
+instructions** and **533 opaque unknown instructions** (962 cells) consumed using
 verified widths. Adding optimistic resync for remaining control/SQ/wide-ambiguous
-cells (`wr`) yields **75 complete / 264 partial / 8 entry-undecodable / 14 other**
-bodies (the 14 other are 9 no-return-no-branch and 5 no-return-unconditional
-bodies), **4,636 recognized instructions**, **1,811 opaque instructions** (3,175
-cells), **895 resync steps / 1,799 skipped cells**, 549 calls and 118 returns. All
-ten variants follow the same pattern (see table in §3). `wr` is an optimistic
-upper bound; skipped cells may be multi-cell instructions or data, so
-complete/partial body counts are not proof of exact function boundaries.
+cells (`wr`) yields **83 complete / 265 partial / 8 entry-undecodable / 5 other**
+bodies (the 5 other are the 5 vector self-branch loops; all 9 loader primaries are
+traversed within the loader segment's own range), **4,947 recognized
+instructions**, **1,838 opaque instructions** (3,225 cells), **933 resync steps /
+1,867 skipped cells**, 564 calls and 126 returns. All ten variants follow the same
+pattern (see table in §3). `wr` is an optimistic upper bound; skipped cells may be
+multi-cell instructions or data, so complete/partial body counts are not proof of
+exact function boundaries.
 
 ## 5. Limits and next static steps
 
@@ -361,9 +377,19 @@ complete/partial body counts are not proof of exact function boundaries.
   instructions as opaque non-control instructions, which is an assumption, not a
   decoded mnemonic.
 - `bits15:14=11` unknown leads (`0xC000`–`0xFFFF`) remain width-ambiguous
-  (2/3/4 cells in SDK forms); `0x3Dxx` and `0xF4xx`–`0xFBxx` packet-control
-  words remain unresolved. The X1622 public hints are external and cannot replace
-  G3 validation.
+  (44,498 SDK-decoded entries use 2/3/4-cell forms in SDK forms, unconstrained by
+  the two-bit lead rule); `0x3Dxx` and `0xF4xx`–`0xFBxx` packet-control words
+  remain unresolved. The X1622 public hints are external and cannot replace G3
+  validation.
+- Zero-filled cells decode as the valid `SC.adds r0,#0,#0` instruction and are
+  traversed like any other instruction; e.g. the reset entry `0x2D0` `wr` body
+  counts 134 recognized instructions including 85 zero-decoded ones, and the
+  loader entry `0x73340000` `wr` body is 144 instructions (85 zero-decoded).
+  Those counts are upper bounds that include padding/data decoded as code.
+  Traversal is segment-aware:
+  all 9 loader primaries per variant are traversed within the loader segment;
+  `other=5` in every variant is the 5 self-branch vector loops. The record-aware
+  bit-14 fallback resolves 100 / 3,501 primary entries aggregate (10 per variant).
 - Next static steps: recover G3-specific encodings/operands for the remaining
   verified-width motifs (`8737 E01E` epilogue-like, `873A 49E6` prologue-like,
   `873A 69E6`, `3C81`, `8FEA`), resolve the `0x3Dxx`/`0xF4xx`–`0xFBxx`
