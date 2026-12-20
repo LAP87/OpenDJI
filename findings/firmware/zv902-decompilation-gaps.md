@@ -42,11 +42,13 @@ $SAFE/g3-decomp-audit-2026-12-17/g3_failed_functions_unique.csv
 |---|---|
 | Stale `g3-matrix` JSON indexes (`0029`–`0300`) | Regenerated 2026-12-18 from completed exports |
 | Unreadable `bin/secilc`, `bin/logd`, `xbin/su` in `0029`–`1300` | Decompiled with zero failures: `secilc` 851 functions, `logd` 643 (two variants), `su` 50 (two variants); outputs and inventory entries added to all seven releases |
-| 14 ELF32 ARM binaries per release | Decompiled once for the identical binaries and copied to all 8 releases: **18,074 / 18,076 functions ok**; residual failures `iotop` `0x0008faec` `FUN_0008faec` (7,434 B) and `xbin/busybox` `0x001292ec` `FUN_001292ec` (96 B) |
+| 14 ELF32 ARM binaries per release | Decompiled once for the identical binaries and copied to all 8 releases: **18,074 / 18,076 functions ok**; residual failures `iotop` `0x0008faec` `FUN_0008faec` (7,434 B) and `xbin/busybox` `0x001292ec` `FUN_001292ec` (96 B); both recovered in the 1400 plus index via byte-identical N3 body hashes (2026-12-20) |
 | G3 CEVA-X DSP plaintext images | Disassembled and line-segmented with E420Z SDK commit `71dff17` (`../dsp/g3-verification.md`, `../dsp/g3-segmentation.md`): G3 `1400` live is byte-identical to G3 `1600` (SHA-256 `7d2e6990…`); 45,889 recognized / 66,924 unknown `.cells` for the `1400` image; ten G3 images have code/data masks, 1,972 calls and 353 primary function candidates for `1400`; full function bodies, CFG semantics and execution still open |
-| Sparrow2 G3 `1400` ARM radio cores + LK (Ghidra) | AP 1,707 / CP 2,687 / CP2 437 / L1C 976 / L1C2 1,207 / SCP 190 / LK 414 rows (**7,618 rows, 0 empty hashes**); merged with the 859-program system/vendor closure into additive `zv902-1400-plus.csv.gz` (`../firmware/zv902-decompilation-closeout.md`) |
+| Sparrow2 G3 `1400` ARM radio cores + LK (Ghidra) | AP 1,707 / CP 2,687 / CP2 437 / L1C 976 / L1C2 1,207 / SCP 190 / LK 414 rows (**7,618 rows, 0 empty hashes**); merged with the 859-program system/vendor closure into additive `zv902-1400-plus.csv.gz` (`../firmware/zv902-decompilation-closeout.md`). CP2 re-indexed 2026-12-20 at corrected base `0x733CA000` (`cp_CP2.ini`; earlier `0x73078000` was wrong); 54 body hashes/names changed and `FUN_733d11f4` recovered with `GHIDRA_MAX_BADDATA=100000` |
+| `fw-1400` residual Ghidra failures | 17/17 substantive `fw-1400` system/vendor failures recovered (14 via fresh no-analysis import + analysis-off `ResidualRetry`; `libLLVM_android.so` 0x00ad5af8 via the fully analyzed g3-full project; 3 via byte-identical N3 hashes `busybox`/`iotop`/`simpleperf`); all body hashes independently recomputed; only 1 empty hash remains (non-code `.rodata` false positive in x86-64 `usr/bin/busybox`) |
+| Radio variants + older bootloaders (2026-12-20) | All 56 unique non-DSP ARM radio payloads in `zv902-*`/`ddd-*` deduplicated (43 `zv902-*` variant payloads + 7 `ddd-*` bootloader LKs; 50 new programs, 53,891 rows) plus corrected live CP2; 51 payload sweep, 54,328 rows, 3 CP2 failures recovered with `GHIDRA_MAX_BADDATA=100000`; total radio coverage 57 programs / 61,509 rows / 0 empty hashes |
 | G3 crash kernel + ramdisk (`Image_k2`, `ramdisk_k2`) | `Image_k2` (G3-specific AArch64 crash kernel, base `0xffffffc010080000`) indexed: **17,154 rows, 0 failures**; ramdisk identical to N3, x86-64 `usr/bin/busybox` indexed 2,929 rows / 1 documented non-code `.rodata` false positive |
-| Older vendor partitions (`0029`–`1300`) | Seven vendor images rebuilt from `vendor.new.dat` + v4 transfer lists (`sdat4img.py`) and extracted (`root_vendor/`); 1,339 files inventoried, 19 unique vendor ELF hashes: 18 byte-identical to the 1400 corpus, one new old `bin/iriscfg` (`0029`/`0100`/`0200`) Ghidra-indexed as `g3_vendor_0029__iriscfg` (59 rows, 0 failures); final G3 plus tag **869 programs, 575,825 rows, 522,224 named, 18 documented empty hashes** |
+| Older vendor partitions (`0029`–`1300`) | Seven vendor images rebuilt from `vendor.new.dat` + v4 transfer lists (`sdat4img.py`) and extracted (`root_vendor/`); 1,339 files inventoried, 19 unique vendor ELF hashes: 18 byte-identical to the 1400 corpus, one new old `bin/iriscfg` (`0029`/`0100`/`0200`) Ghidra-indexed as `g3_vendor_0029__iriscfg` (59 rows, 0 failures); final G3 plus tag **919 programs, 629,716 rows, 522,374 named, 1 documented empty hash** (after 2026-12-20 residual recovery and radio-variant sweep) |
 
 Updated per-release totals after these closures (binary count = decompile
 directories; `fw-0200` has two zero-body programs, `sgdisk` and `test_audio`,
@@ -73,13 +75,16 @@ listed there are open unless marked closed here or inline.
 
 | Area | What exists | Fully decompiled/indexed | Gap |
 |---|---|---|---|
-| G3 system AArch64 ELF, 8 releases | `g3-matrix` sweeps for `0029`–`1300`, `g3-full` for `1400` | All release directories have `.done`; 1400 has 845 binaries / 529,974 ok / 529,989 rows | **15 failed functions in 1400**; **825 failed rows / 739 unique entries across all releases**; older release failures listed below |
+| G3 system AArch64 ELF, 8 releases | `g3-matrix` sweeps for `0029`–`1300`, `g3-full` for `1400` | All release directories have `.done`; 1400 has 845 binaries / 529,974 ok / 529,989 rows; **17 `fw-1400` failures recovered 2026-12-20** (see §3/§0) | **Older release matrix failures remain (825 failed rows / 739 unique entries across all releases)**; `fw-1400` closure now has 0 substantive empty hashes |
 | Missing/unreadable ELF | 3 root-owned ELF files in `0029`–`1300` | Present and covered in 1400 only | **`bin/secilc`, `bin/logd`, `xbin/su` missing from inventory/decompile for 7 releases** — closed 2026-12-18 |
-| 32-bit ARM ELF | 14 ELF32 files per release | Included for all 8 releases on 2026-12-18 (18,074/18,076 ok) | Closed; 2 residual failed functions |
-| Nested AP code | `root/bin/Image_k2`, `root/bin/ramdisk_k2.img` | None in 1400 sweep | Crash kernel not imported; ramdisk contains a duplicate ARM32 busybox and a unique **x86-64 busybox** ELF not indexed |
+| 32-bit ARM ELF | 14 ELF32 files per release | Included for all 8 releases on 2026-12-18 (18,074/18,076 ok) | Closed; 2 residual failed functions recovered in 1400 plus index via identical N3 hashes (2026-12-20) |
+| Nested AP code | `root/bin/Image_k2`, `root/bin/ramdisk_k2.img` | Crash kernel indexed 17,154 rows/0 fail; ramdisk x86-64 busybox indexed 2,929 rows (2026-12-20) | Closed except documented non-code `.rodata` false positive `0x004d2065` |
 | Production kernel / SoC containers | `ota/normal.img`, `tos.img`, `scp.img`, `bootarea.img`; local `g3-normal-1400.img` | Container headers only | Inner-layer encrypted/outer-container unparsed; production kernel not decompiled |
 | Vendor partition | `fw-1400` `root_vendor`; older vendor images rebuilt and extracted 2026-12-20 | 8 unique AArch64 vendor ELFs covered; 3 more are duplicates of system copies; older vendor ELFs 18/19 already covered + old `iriscfg` indexed | Closed 2026-12-20; firmware blobs inventoried (TAs/radio/dspf/Iris6/CPLD still not decompiled) |
-| Sparrow2 radio | 102 files / 64 unique hashes in 1400 `root_vendor` across 9 variants; 261 unique verified plaintexts in `SAFE/decrypted-all` | Decryption solved; targeted analyses only; G3 DSP plaintexts disassembled with the CEVA-X SDK (`../dsp/g3-verification.md`) | **No full Ghidra index for AP/CP/CP2/L1C/L1C2/SCP/LK/DSP**; LK only 39/414 per-function `.c` files published; DSP has no Ghidra processor and code/data segmentation/CFG is open; only selected variants analysed; radio `bootarea.img` outer container unresolved |
+| Sparrow2 radio | 102 files / 64 unique hashes in 1400 `root_vendor` across 9 variants; 261 unique verified plaintexts in `SAFE/decrypted-all` | **All 57 unique non-DSP ARM payloads indexed (7 live + 43 `zv902-*` variant + 7 `ddd-*` bootloader LKs): 61,509 rows, 0 empty hashes**; G3 DSP plaintexts segmented with CEVA-X SDK (`../dsp/g3-verification.md`) | **DSP function bodies/CFG open** (no Ghidra processor); LK per-function `.c` files still only 39 in raw tree though index has 414 hashes; `bootarea.img` outer container unresolved; older release `za530_pro` variant dir empty |
+| Other G3 firmware | GFSK `1403`, CPLD `2803`/`cpld.bit`/`top.bin`, GNSS `gnssmodem.bin`, WCN `wcnmodem.bin`, 6 `dspf` files, 13 Iris6 files, 2 TEE TAs | Classified by container/magic only | **Not Ghidra-decompiled**; `dspf`/TA containers not opened; CPLD is a bitstream; Iris6 is proprietary display-processor firmware |
+| G3 `01.00.16.00` (build 38460) | Live findings and hook offsets only | No extracted system/vendor | **No inventory or Ghidra sweep exists** |
+| Public indexes | `findings/reversing/index/fw-1400zv902.csv.gz`; additive `zv902-1400-plus.csv.gz` (2026-12-20) | 845 programs/509,400 named rows in original; plus index **919 programs / 629,716 rows / 522,374 named / 1 empty hash** | No published CSV for `0029`–`1300` system partitions, `1600`, or older-release radio variants beyond the additive plus index |
 | Other G3 firmware | GFSK `1403`, CPLD `2803`/`cpld.bit`/`top.bin`, GNSS `gnssmodem.bin`, WCN `wcnmodem.bin`, 6 `dspf` files, 13 Iris6 files, 2 TEE TAs | Classified by container/magic only | **Not Ghidra-decompiled**; `dspf`/TA containers not opened; CPLD is a bitstream; Iris6 is proprietary display-processor firmware |
 | G3 `01.00.16.00` (build 38460) | Live findings and hook offsets only | No extracted system/vendor | **No inventory or Ghidra sweep exists** |
 | Public indexes | `findings/reversing/index/fw-1400zv902.csv.gz` | 845 programs, 529,974 ok rows in Ghidra export; published CSV has 509,400 named rows | Placeholder names omitted from CSV by `symbols_only` heuristic; no published CSV for `0029`–`1300`, `1600`, or the 2026-12-18 closures |
@@ -146,6 +151,19 @@ function, no body) and `test_audio` (0 functions) have no decompiled bodies and
 | `sh` | `0x00111c78` | `expand` | 11,780 |
 | `simpleperf` | `0x00314834` | `__cxx_global_var_init.1` | 53,336 |
 
+**Closure update (2026-12-20):** all 15 rows in this table plus the two
+ELF32 residual failures (`iotop` 0x0008faec and `xbin/busybox` 0x001292ec) are
+recovered in `zv902-1400-plus.csv.gz` (17/17; hashes recomputed from saved C
+bodies, 0 mismatches). Thirteen were recovered by fresh no-analysis imports
+with `ResidualImportPrep.java`/`ResidualRetry.java` and the decompiler
+`analysis` group disabled (`GHIDRA_MAX_BADDATA=100000`);
+`libLLVM_android.so` 0x00ad5af8 was recovered from the existing fully analyzed
+`g3-full/projects/fw-1400zv902__libLLVM_android.so` project (95.7 s); the
+three ELF32 failures reuse byte-identical N3 recovered hashes. Only the
+x86-64 ramdisk `usr/bin/busybox` `.rodata` false positive remains empty.
+Older-release `g3-matrix` indexes still contain the recurring failures listed
+below and were not re-swept.
+
 ### Recurring failures across releases
 
 `libLLVM_android.so::visit` (one or two variants), `libaaa.so::init_lens_parameters`,
@@ -210,6 +228,11 @@ directories and added to the inventories. Residual failures: `iotop`
 `0x0008faec` `FUN_0008faec` (7,434 B) and `xbin/busybox` `0x001292ec`
 `FUN_001292ec` (96 B).
 
+**Closure update (2026-12-20):** both residual ELF32 failures are filled in the
+G3 `1400` plus index with the published N3 recovered body hashes (SHA-256
+verified byte-identical binaries: `iotop` `70d36fc2…`, `busybox`
+`40b4ae29…`). Older-release `g3-matrix` indexes were not rebuilt.
+
 ---
 
 ## 5. Nested code and non-ELF system files
@@ -220,12 +243,14 @@ indexed from its byte-identical N3 copy (2,929 rows, 1 documented `.rodata`
 false positive). See `../firmware/zv902-decompilation-closeout.md`.
 
 - **`root/bin/Image_k2`** (5,212,168 B): raw ARM64 Linux Image (the kexec crash
-  kernel, not an ELF). Not imported into Ghidra.
+  kernel, not an ELF). Indexed in Ghidra on 2026-12-20 (17,154 rows, 0
+  failures).
 - **`root/bin/ramdisk_k2.img`** (1,717,613 B): gzip+cpio archive not unpacked by
   the sweep. Contents include:
   - `/bin/busybox`: 32-bit ARM, byte-identical to `/xbin/busybox`;
   - **`/usr/bin/busybox`** (972,400 B): **x86-64 ELF**, dynamically linked
-    glibc — a unique binary absent from the system inventory and undecompiled;
+    glibc — indexed on 2026-12-20 via the byte-identical N3 copy (2,929 rows;
+    one non-code `.rodata` false positive at `0x004d2065`);
   - `/etc/init.d/rcS`, `/etc/inittab`, `/etc/fstab`, `/etc/profile`,
     `verity_key` (scripts/data).
 - **Production kernel** is inside encrypted `normal.img` (see §6.3); `Image_k2`
@@ -264,19 +289,34 @@ copies; all are covered in the 1400 closure.
 SHA-256 across the root files and 9 variants: `wa020`, `wa140`, `wa233`,
 `wa520`, `wa521`, `wa530`, `wm1695`, `za530_lite`, `za530_pro`.
 
+**Closure update (2026-12-20):** all 57 unique non-DSP ARM radio payloads
+across the live `1400` set, the nine `zv902-*` variants and the seven older
+`ddd-*` bootloader LKs are Ghidra-indexed: 61,509 rows, 0 empty hashes
+(50 new variant/bootloader programs = 43 unique `zv902-*` variant payloads +
+7 `ddd-*` bootloader LKs, 53,891 rows; live `1400` = 7 programs / 7,618 rows).
+The manifest (51 deduplicated payloads, source refs, bases, SHA-256) is at
+`/home/lenny/.opendji-safe/g3-gap-2026-12-20/variants/p5_variants_manifest.json`.
+CP2 overlays use the `.ini` address (`0x73078000` or `0x733CA000`; live `1400`
+was corrected from `0x73078000` to `0x733CA000`, changing 54 hashes/names), and
+three CP2 failures (`0x733d11f4`, `0x733d11f0`) were recovered with
+`GHIDRA_MAX_BADDATA=100000`. See
+`../firmware/zv902-decompilation-closeout.md` for per-group counts.
+
 - Radio-layer decryption is solved: `SAFE/decrypted-all` holds 261 unique
   verified plaintexts across the G3 lineage (52 `ap`, 51 `cp`, 52 `dsp`,
   52 `l1c`, 48 `scp`, 6 `bootloader`).
-- **No radio core has a complete Ghidra function index.** Only targeted
-  analyses/decompilations exist (L1C/L1C2/AP/LK, band table, RXDFE, TXDFE).
+- **Audit baseline (superseded by the 2026-12-20 closure update above):** no
+  radio core had a complete Ghidra function index; only targeted
+  analyses/decompilations existed (L1C/L1C2/AP/LK, band table, RXDFE, TXDFE).
 - Radio LK (`g3-lk.bin` / `bootloader_BLLK`): `functions.csv` lists 414
   functions, but `findings/reversing/raw/g3-maskrom/decompiled/` contains only
-  39 `.c` files despite the README saying one file per function.
+  39 `.c` files despite the README saying one file per function. The plus
+  index carries all 414 rows plus the seven older `ddd-*` bootloader LKs.
 - `dsp` is a CEVA-X-family vendor DSP (`dsp_BLLK`); Ghidra has no processor for
   it and no complete listing/classification exists for G3 DSPs or variants.
-- `scp` (Cortex-M0-class) and the remaining AP/CP/L1C/L1C2 cores are not fully
-  decompiled. Only selected variants have targeted analysis (`wa521`,
-  `za530_pro`, `za530_lite`, `wm1695`, etc.); all 9 variants are not covered.
+- **Audit baseline (superseded by the 2026-12-20 closure update above):**
+  `scp` (Cortex-M0-class) and the remaining AP/CP/L1C/L1C2 cores were not fully
+  decompiled; only selected variants had targeted analysis.
 - Radio `root_vendor/modem_firmware/sparrow2/bootarea.img` (131,072 B) has a
   custom 0x400 outer header followed by `IM*H`/`PRAK`/`TBIE`; its outer
   container is unresolved.
@@ -332,17 +372,20 @@ if dynamic coverage becomes a requirement, it is a separate device-gated task.
 
 ## 9. Recommended workplan inputs
 
-1. Re-run `tools/rev/build_index.py --base artifacts/g3-matrix` to fix the four
-   stale JSON indexes.
-2. Add readable copies/access for `bin/secilc`, `bin/logd`, `xbin/su` for
+1. (Done 2026-12-18) Re-run `tools/rev/build_index.py --base artifacts/g3-matrix`
+   to fix the four stale JSON indexes.
+2. (Done 2026-12-18; ELF32 residuals filled 2026-12-20 in plus index) Add
+   readable copies/access for `bin/secilc`, `bin/logd`, `xbin/su` for
    `0029`–`1300`, and add a 32-bit ARM Ghidra pass for the 14 excluded ELFs per
    release.
-3. Import `Image_k2` and index/extract `ramdisk_k2.img` (including the unique
-   x86-64 busybox).
-4. Extract and inventory `vendor.img` for `0029`–`1300`.
-5. Produce full per-function exports/classification for Sparrow2 AP/CP/CP2/
-   L1C/L1C2/SCP/LK across variants, and evaluate the CEVA-X SDK (and TRACE32
-   static-viewer option) for G3 `dsp.img`.
-6. Obtain/extract G3 `01.00.16.00` if available and sweep it.
-7. Document the encrypted/inner-layer blockers (`normal`/`tos`/`scp`/`bootarea`,
-   `dspf`, TEE TAs) and keep them distinct from missing work.
+3. (Done 2026-12-20) Import `Image_k2` and index/extract `ramdisk_k2.img`
+   (including the unique x86-64 busybox).
+4. (Done 2026-12-20) Extract and inventory `vendor.img` for `0029`–`1300`.
+5. (ARM radio done 2026-12-20; DSP open) Produce full per-function
+   exports/classification for Sparrow2 AP/CP/CP2/L1C/L1C2/SCP/LK across
+   variants (57 programs, 61,509 rows), and evaluate the CEVA-X SDK (and
+   TRACE32 static-viewer option) for G3 `dsp.img` function bodies/CFG.
+6. (Open) Obtain/extract G3 `01.00.16.00` if available and sweep it.
+7. (Open/documented) Keep the encrypted/inner-layer blockers
+   (`normal`/`tos`/`scp`/`bootarea`, `dspf`, TEE TAs) distinct from missing
+   work; older-release `g3-matrix` system failures are not re-swept.

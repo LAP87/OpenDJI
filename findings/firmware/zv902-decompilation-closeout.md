@@ -1,46 +1,70 @@
-# Goggles 3 (ZV902) static decompilation closeout — fw 1400 live set (2026-12-20)
+# Goggles 3 (ZV902) static decompilation closeout — fw 1400 live set, radio variants and residual recovery (2026-12-20)
 
 **Evidence:** STATIC (offline Ghidra 12.2 headless and local artifact exports;
 no device access). **Baseline:** `ZV902 01.00.1400` extracted system/vendor
-trees plus the live `g3-1400-live` Sparrow2 plaintext set.
+trees plus the live `g3-1400-live` Sparrow2 plaintext set, the decrypted
+`zv902-*` radio variant sets, the decrypted `ddd-*` older-release sets, the G3
+crash kernel/ramdisk and the older `vendor.img` partitions.
 
 **Merged additive index:**
 [`findings/reversing/index/zv902-1400-plus.csv.gz`](../reversing/index/zv902-1400-plus.csv.gz)
-— **869 programs, 575,825 rows, 522,224 named symbols, 18 documented empty hashes**.
-The older `fw-1400zv902.csv.gz` (845 programs, 509,400 named-only rows) is left
-untouched.
+— **919 programs, 629,716 rows, 522,374 named symbols, 1 documented empty
+hash** (the known non-code `.rodata` false positive in the x86-64 ramdisk
+busybox). The older `fw-1400zv902.csv.gz` (845 programs, 509,400 named-only
+rows) is left untouched.
 
 ## 1. Coverage summary
 
 | Area | Programs | Rows | Empty hashes | Notes |
 |---|---:|---:|---:|---|
-| System/vendor AArch64 ELF (incl. recovered 32-bit ELFs and `update-binary`) | 859 | 548,065 | 17 | `g3-full/fw-1400zv902` closure tree; 64-hex SHA-256 normalized bodies |
-| Sparrow2 radio ARM cores + LK | 7 | 7,618 | 0 | AP, CP, CP2, L1C, L1C2, SCP, LK; raw Thumb Ghidra imports |
+| System/vendor AArch64 ELF (incl. recovered 32-bit ELFs and `update-binary`) | 859 | 548,065 | 0 | `g3-full/fw-1400zv902` closure tree; 64-hex SHA-256 normalized bodies; all 17 substantive failures recovered by residual retry |
+| Sparrow2 live radio ARM cores + LK (`1400`) | 7 | 7,618 | 0 | AP, CP, CP2, L1C, L1C2, SCP, LK; raw Thumb Ghidra imports; CP2 re-indexed at corrected base `0x733CA000` |
+| Radio variant cores + older bootloaders (`zv902-*`, `ddd-*`) | 50 | 53,891 | 0 | 43 unique variant payloads across the nine `zv902-*` sets + 7 older `ddd-*` bootloader LKs; 3 CP2 failures recovered with `GHIDRA_MAX_BADDATA=100000` |
 | `Image_k2` (crash kernel) | 1 | 17,154 | 0 | G3-specific raw AArch64 kexec crash kernel at `0xffffffc010080000` |
 | `usr/bin/busybox` (ramdisk_k2) | 1 | 2,929 | 1 | x86-64 ELF inside `ramdisk_k2.img` (identical to N3); one non-code `.rodata` false positive |
 | `g3_vendor_0029__iriscfg` (older vendor partition) | 1 | 59 | 0 | only vendor ELF in `0029`–`1300` not byte-identical to the 1400 corpus |
-| **Total** | **869** | **575,825** | **18** | additive G3 closeout tag |
+| **Total** | **919** | **629,716** | **1** | additive G3 closeout tag |
 
-### System/vendor closure (859 programs)
+### System/vendor closure (859 programs, 0 empty hashes)
 
 Hash convention: 64-hex SHA-256 of the normalized decompiled body (comments and
 whitespace stripped), matching the N3/G2 closeout convention. The 859
-directories contain 548,048 ok rows and 17 failed rows (all documented in
-`/tmp/opencode/g3gap/out/zv902-1400-allowed_failures.tsv` locally):
+directories contain 548,065 rows. The 17 failed rows from the original
+`fw-1400` export were recovered in this pass:
 
-- `libLLVM_android.so` 2, `libclang_rt.ubsan_standalone-aarch64-android.so` 2,
-  `libopencv_java3.so` 2
-- `libaaa.so`, `libapp_util.so`, `libduml_fastrtps.so`, `libew_gls.so`,
-  `libsqlite.so`, `media-launch-1.0`, `omx_playertest`, `sh`, `simpleperf`
-  (1 each)
-- ELF32 residual failures: `busybox` `0x001292ec` and `iotop` `0x0008faec`
-  (1 each)
+- Fresh no-analysis imports + targeted `ResidualImportPrep.java` /
+  `ResidualRetry.java` with the decompiler `analysis` group disabled
+  (`GHIDRA_EXTRA_OPTIONS="currentaction|decompile|analysis|off"`,
+  `GHIDRA_MAX_BADDATA=100000`) recovered 13 functions:
+  `libaaa.so` (`init_lens_parameters`), `libapp_util.so`
+  (`_GLOBAL__sub_I_DDSTopicsData.cpp`), `libclang_rt.ubsan_standalone-aarch64-android.so`
+  (`parse_type`, `parse_expression`), `libduml_fastrtps.so`
+  (`acked_changes_set`), `libew_gls.so`
+  (`DuMenuItemsItemCollection_MenuItemDataByEnum`), `libopencv_java3.so`
+  (`stereoCalibrate`, `FUN_00d9baf4`), `libsqlite.so` (`sqlite3VdbeExec`),
+  `media-launch-1.0` (`_GLOBAL__sub_I_MediaParseLaunch.cpp`),
+  `omx_playertest` (`main`), `sh` (`expand`) and `libLLVM_android.so`
+  0x0066c3bc (`DAGCombiner::visit`).
+- `libLLVM_android.so` 0x00ad5af8 (`InstVisitor::visit`, 44 B jump-table
+  dispatcher) timed out from both fresh no-analysis and analysis-off runs, and
+  was recovered in 95.7 s from the existing fully analyzed
+  `g3-full/projects/fw-1400zv902__libLLVM_android.so` project with
+  `GHIDRA_MAX_BADDATA=100000`.
+- Three failures were in binaries byte-identical (SHA-256) to the N3 corpus and
+  reuse the published N3 recovered body hashes: `busybox` 0x001292ec
+  (`40b4ae29…`), `iotop` 0x0008faec (`70d36fc2…`) and `simpleperf` 0x00314834
+  (`564d1e52…`).
+- All recovered body hashes were independently recomputed from the saved C
+  bodies with the shared comment/whitespace normalizer (17/17 match, 0
+  mismatches); consolidated rows are saved in
+  `/home/lenny/.opendji-safe/g3-gap-2026-12-20/residual/residual_recovered_g3.csv`.
 
-This pass includes the recovered `secilc` (851 functions), `logd` (643; two
-variants), `su` (50; two variants) and all 14 ELF32 binaries across the eight
-G3 releases recorded in [`zv902-decompilation-gaps.md`](zv902-decompilation-gaps.md).
+This pass also includes the earlier recovered `secilc` (851 functions), `logd`
+(643; two variants), `su` (50; two variants) and all 14 ELF32 binaries across
+the eight G3 releases recorded in
+[`zv902-decompilation-gaps.md`](zv902-decompilation-gaps.md).
 
-### Radio ARM cores (7 programs, 7,618 rows, 0 empty hashes)
+### Radio ARM cores — live `1400` set (7 programs, 7,618 rows, 0 empty hashes)
 
 Ghidra 12.2 headless raw imports (`ARM:LE:32:v7`, Thumb seeded from the vector
 table or `TMode=1` for overlays); full per-function normalized-body hashes:
@@ -49,16 +73,55 @@ table or `TMode=1` for overlays); full per-function normalized-body hashes:
 |---|---|---:|---:|---|
 | `g3_1400__ap_BLLK.bin` | `ap_BLLK.bin` | `0x400` | 1,707 | FreeRTOS AP (Cortex-M7) |
 | `g3_1400__cp_BLLK.bin` | `cp_BLLK.bin` | `0x0` | 2,687 | MAC/RRM core |
-| `g3_1400__cp_CP2.bin` | `cp_CP2.bin` | `0x73078000` | 437 | overlay; `FUN_7307f1f4` recovered with `GHIDRA_MAX_BADDATA=100000` |
+| `g3_1400__cp_CP2.bin` | `cp_CP2.bin` | `0x733CA000` | 437 | overlay; re-indexed at corrected base; `FUN_733d11f4` recovered with `GHIDRA_MAX_BADDATA=100000` |
 | `g3_1400__l1c_BLLK.bin` | `l1c_BLLK.bin` | `0x0` | 976 | PHY controller |
 | `g3_1400__l1c_L1C2.bin` | `l1c_L1C2.bin` | `0x73018000` | 1,207 | RF front-end overlay |
 | `g3_1400__scp_BLM0.bin` | `scp_BLM0.bin` | `0x0` | 190 | Cortex-M0-class SCP |
 | `g3_1400__lk_BLLK.bin` | `g3-lk.bin` | `0x61100000` | 414 | radio LK; matches prior mask-ROM function count |
 
+**CP2 base correction (2026-12-20):** the earlier pass imported
+`g3-1400-live/cp_CP2.bin` at `0x73078000`; the firmware signer chunk header
+`cp_CP2.ini` specifies `address=733CA000`. The payload was re-indexed at
+`0x733CA000`: 437 rows at the same offsets, 54 body hashes (and `FUN_` names)
+changed because absolute address references in the decompiled bodies moved,
+and the failed `0x733d11f4` row was recovered (`dd5d9192…`). All old
+`0x7307…` CP2 rows have been removed from the plus index.
+
 Raw Ghidra scripts used: `SeedThumb.java` / `SetThumbAll.java`,
 `ExportIndexRetry.java`, and `ResidualRetry.java` for the CP2 retry. Local
 outputs (raw CSVs, failure lists, logs and projects) remain under
 `/tmp/opencode/g3gap/`.
+
+### Radio variant cores and older bootloaders (50 programs, 53,891 rows, 0 empty hashes)
+
+All unique non-DSP radio ARM payloads across the nine `zv902-*` variant sets
+(`base`, `wa020`, `wa140`, `wa233`, `wa520`, `wa521`, `wa530`, `wm1695`,
+`za530_lite`) plus the seven older `ddd-*` bootloader `BLLK` images were
+deduplicated by SHA-256 and index-swept (51 jobs including the corrected live
+CP2). The `ddd-*` non-bootloader payload hashes are all duplicates of the live
+or `zv902-*` payloads. The sweep produced 54,328 rows across 57 unique radio
+programs (7 live + 50 new) and 61,509 total radio rows.
+
+| Group | New programs | Rows | Notes |
+|---|---:|---:|---|
+| `ap_BLLK` variants | 9 | 13,647 | `base`, `wa020`, `wa140`, `wa233`, `wa520`, `wa521`, `wa530`, `wm1695`, `za530_lite` |
+| `cp_BLLK` variants | 9 | 20,551 | same nine variants |
+| `cp_CP2` variants | 7 | 977 | unique overlays; bases `0x73078000` or `0x733CA000` per `.ini` |
+| `l1c_BLLK` variants | 9 | 8,177 | same nine variants |
+| `l1c_L1C2` variants | 8 | 7,426 | eight unique overlays (two variants share a payload) |
+| `scp_BLM0` shared variant | 1 | 228 | shared by `base`, `wa020`, `wa520` etc. |
+| `ddd-*` bootloader `BLLK` (`0029`–`1300`) | 7 | 2,885 | 410–414 rows each; older radio LK images |
+
+- Manifest (51 payloads, source refs, bases, SHA-256):
+  `/home/lenny/.opendji-safe/g3-gap-2026-12-20/variants/p5_variants_manifest.json`.
+- Three CP2 failures were recovered read-only from the existing raw Thumb
+  projects with `ResidualRetry.java`, `GHIDRA_MAX_BADDATA=100000`
+  (0.37–0.38 s each):
+  `g3_1400__cp_CP2.bin` 0x733d11f4 (`dd5d9192…`),
+  `zv902-wa530__cp_CP2.bin` 0x733d11f0 (`efef5ac5…`) and
+  `zv902-za530_lite__cp_CP2.bin` 0x733d11f4 (`55860def…`).
+- All variant rows carry 64-hex normalized-body hashes; the corrected live CP2
+  rows replace the old wrong-base rows in the plus index.
 
 ### Crash kernel `Image_k2` and `ramdisk_k2.img`
 
@@ -126,12 +189,13 @@ and execution remain open.
 
 ## 3. Remaining static/hardware work
 
-- 18 documented Ghidra failures remain in the plus index (17 in `fw-1400`
-  system/vendor, 1 `.rodata` false positive in the x86-64 ramdisk busybox).
-- Radio ARM cores for the nine `zv902-*` variants and older releases are not
-  yet merged into the plus index (only the live `1400` set is indexed here).
-- G3 `01.00.16.00` system/vendor, encrypted SoC containers and standalone
-  firmware blobs remain outside this closeout.
+- Only 1 documented empty hash remains in the plus index: the non-code
+  `.rodata` false positive `usr/bin/busybox` 0x004d2065. All 17 substantive
+  `fw-1400` system/vendor failures and all 3 radio CP2 failures are recovered.
+- G3 `01.00.16.00` system/vendor, encrypted SoC containers (`normal`/`tos`/
+  `scp`/`bootarea`), standalone firmware blobs (TAs, `dspf`, Iris6, CPLD) and
+  the older-release `za530_pro` empty radio directory remain outside this
+  closeout.
 - DSP function-body recovery, CFG semantics and the load/execute path remain
   open static work.
 
@@ -140,8 +204,12 @@ and execution remain open.
 ```sh
 # Ghidra raw radio imports (ARM Thumb, bases above) -> per-program CSVs
 python3 /tmp/opencode/g3gap/scripts/p5_decompile_radio_g3.py --workers 2
-
-# System/vendor 64-hex rehash and merge with radio/core CSVs
+# Deduplicated radio variants + older ddd bootloaders -> index/p5_variants
+python3 /tmp/opencode/g3gap/scripts/p5_decompile_g3_variants.py --workers 4 --timeout 600
+# Residual retries for fw-1400 system/vendor failures (fresh no-analysis imports)
+python3 /tmp/opencode/g3gap/scripts/p5_residual_g3.py --profile analysis_off --timeout 600
+# CP2 maxBadData retry on existing p5_variants raw Thumb projects (3 rows)
+# System/vendor 64-hex rehash and merge with radio/core/variant CSVs
 python3 /tmp/opencode/g3gap/scripts/p9_rehash_g3.py
 python3 /tmp/opencode/g3gap/scripts/p9_finalize_g3.py
 # Crash kernel: SetEntryP2/FixEntryP2 import sequence + ExportIndexRetry
