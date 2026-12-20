@@ -105,8 +105,14 @@ read-only with root ADB; the package is not part of the public archive table abo
 - **Live SDR validation (2026-12-20, build 38460):** `universal`, `wa030` and `wa530` were
   staged and validated for `tune 0a3b`, `bw 4/5`, `scan 0a3b` and `restore`; stock scan record
   is slot0 `0x03fc`/bw4 + slot1 `0x0a00`/bw4 (`0x03fc <-> 0x0a00` hopping after restore).
-  Search-hold and gain/DC remain fail-closed on the new variants. See
+  Search-hold, gain/DC and the D-cache quiet-window probe were also live-verified on all three
+  (hold/gain/restore status 0; quiet window 0 changed bytes while the HARQRAM0 positive control
+  moved); detailed 1600 variant evidence is on the `research/zv902-decompilation` branch. See
   [`../sdr/sparrow2-g3-1600-variants-and-selinux.md`](../sdr/sparrow2-g3-1600-variants-and-selinux.md).
+- **Live SD-card OS test (2026-12-20, build 38460):** after backing up the 10 existing SD-card
+  MOV clips to host storage, the external SD card was formatted and provisioned with the
+  second-sight 38460 bundle; the G3 booted the SD OS (`G3SDADB`, root ADB, G3ROOT/G3VENDOR/
+  G3VIDEO mounts, internal eMMC disabled, stock services running).
 - **1400 baseline:** live inventory, root method, RXDFE captures and analog receive cycle are in
   [`../sdr/sparrow2-g3-live-surface-scan.md`](../sdr/sparrow2-g3-live-surface-scan.md),
   [`../sdr/rxdfe-and-iq-streaming.md`](../sdr/rxdfe-and-iq-streaming.md) and
