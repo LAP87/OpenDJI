@@ -9,7 +9,7 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 | Finding | Status | Source |
 |---|---|---|
 | G3 DSP static segmentation across ten `dsp_BLLK` images: line classes, code-end/data-region split, control-transfer/function-candidate maps (1,972 calls / 353 primary targets for `g3-1400-live`), ten-variant summary table. | ⚠️ Static (offline) | [G3 DSP segmentation](dsp/g3-segmentation.md), [variant table](dsp/data/g3-dsp-variants.csv) |
-| G3 fw `1400` static closeout index: 859 system/vendor ELF programs + 7 raw ARM radio cores/LK merged into additive `zv902-1400-plus.csv.gz` (**866 programs, 555,683 rows, 17 documented empty hashes**; radio 7,618 rows / 0 empty). | ⚠️ Static (offline) | [G3 closeout](firmware/zv902-decompilation-closeout.md), [`zv902-1400-plus.csv.gz`](reversing/index/zv902-1400-plus.csv.gz) |
+| G3 fw `1400` static closeout index: 859 system/vendor ELF programs + 7 raw ARM radio cores/LK + G3 crash kernel `Image_k2` (17,154 rows / 0 fail) + ramdisk x86-64 busybox (2,929 rows) merged into additive `zv902-1400-plus.csv.gz` (**868 programs, 575,766 rows, 18 documented empty hashes**; radio 7,618 rows / 0 empty). | ⚠️ Static (offline) | [G3 closeout](firmware/zv902-decompilation-closeout.md), [`zv902-1400-plus.csv.gz`](reversing/index/zv902-1400-plus.csv.gz) |
 
 ## 2026-12-18
 

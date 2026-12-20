@@ -44,7 +44,8 @@ $SAFE/g3-decomp-audit-2026-12-17/g3_failed_functions_unique.csv
 | Unreadable `bin/secilc`, `bin/logd`, `xbin/su` in `0029`–`1300` | Decompiled with zero failures: `secilc` 851 functions, `logd` 643 (two variants), `su` 50 (two variants); outputs and inventory entries added to all seven releases |
 | 14 ELF32 ARM binaries per release | Decompiled once for the identical binaries and copied to all 8 releases: **18,074 / 18,076 functions ok**; residual failures `iotop` `0x0008faec` `FUN_0008faec` (7,434 B) and `xbin/busybox` `0x001292ec` `FUN_001292ec` (96 B) |
 | G3 CEVA-X DSP plaintext images | Disassembled and line-segmented with E420Z SDK commit `71dff17` (`../dsp/g3-verification.md`, `../dsp/g3-segmentation.md`): G3 `1400` live is byte-identical to G3 `1600` (SHA-256 `7d2e6990…`); 45,889 recognized / 66,924 unknown `.cells` for the `1400` image; ten G3 images have code/data masks, 1,972 calls and 353 primary function candidates for `1400`; full function bodies, CFG semantics and execution still open |
-| Sparrow2 G3 `1400` ARM radio cores + LK (Ghidra) | AP 1,707 / CP 2,687 / CP2 437 / L1C 976 / L1C2 1,207 / SCP 190 / LK 414 rows (**7,618 rows, 0 empty hashes**); merged with the 859-program system/vendor closure into additive `zv902-1400-plus.csv.gz` (**866 programs, 555,683 rows, 17 documented system failures**; `../firmware/zv902-decompilation-closeout.md`) |
+| Sparrow2 G3 `1400` ARM radio cores + LK (Ghidra) | AP 1,707 / CP 2,687 / CP2 437 / L1C 976 / L1C2 1,207 / SCP 190 / LK 414 rows (**7,618 rows, 0 empty hashes**); merged with the 859-program system/vendor closure into additive `zv902-1400-plus.csv.gz` (`../firmware/zv902-decompilation-closeout.md`) |
+| G3 crash kernel + ramdisk (`Image_k2`, `ramdisk_k2`) | `Image_k2` (G3-specific AArch64 crash kernel, base `0xffffffc010080000`) indexed: **17,154 rows, 0 failures**; ramdisk identical to N3, x86-64 `usr/bin/busybox` indexed 2,929 rows / 1 documented non-code `.rodata` false positive; final G3 plus tag **868 programs, 575,766 rows, 18 documented empty hashes** |
 
 Updated per-release totals after these closures (binary count = decompile
 directories; `fw-0200` has two zero-body programs, `sgdisk` and `test_audio`,
@@ -211,6 +212,11 @@ directories and added to the inventories. Residual failures: `iotop`
 ---
 
 ## 5. Nested code and non-ELF system files
+
+**Closure update (2026-12-20):** `Image_k2` was imported into Ghidra (17,154
+rows, 0 failures) and `ramdisk_k2.img` was classified; the x86-64 busybox was
+indexed from its byte-identical N3 copy (2,929 rows, 1 documented `.rodata`
+false positive). See `../firmware/zv902-decompilation-closeout.md`.
 
 - **`root/bin/Image_k2`** (5,212,168 B): raw ARM64 Linux Image (the kexec crash
   kernel, not an ELF). Not imported into Ghidra.
