@@ -100,7 +100,10 @@ All unique non-DSP radio ARM payloads across the nine `zv902-*` variant sets
 deduplicated by SHA-256 and index-swept (51 jobs including the corrected live
 CP2). The `ddd-*` non-bootloader payload hashes are all duplicates of the live
 or `zv902-*` payloads. The sweep produced 54,328 rows across 57 unique radio
-programs (7 live + 50 new) and 61,509 total radio rows.
+programs (7 live + 50 new) and 61,509 total radio rows. A separate 2026-12-20
+inventory found 47 unique historical `ddd-*` non-bootloader ARM payloads outside
+that sweep (11 AP, 18 CP incl. CP2, 18 L1C incl. L1C2); they are inventoried in
+the gaps doc and are not counted in the 57 programs above.
 
 | Group | New programs | Rows | Notes |
 |---|---:|---:|---|
@@ -240,9 +243,11 @@ fw-1400 tree recovery reproduces the published plus-index content exactly
   `fw-1400` system/vendor failures, all 3 radio CP2 failures and all older
   `g3-matrix` system failures are recovered.
 - G3 `01.00.16.00` system/vendor, encrypted SoC containers (`normal`/`tos`/
-  `scp`/`bootarea`), standalone firmware blobs (TAs, `dspf`, Iris6, CPLD) and
-  the older-release `za530_pro` empty radio directory remain outside this
-  closeout.
+  `scp`/`bootarea`) and standalone firmware blobs (TAs, `dspf`, Iris6, CPLD)
+  remain outside this closeout. The older-release `za530_pro` radio variant is
+  not missing: its ciphertext duplicates `g3-1400-live` (manifest `dup_of`), so
+  `decrypted-all/zv902-za530_pro/` is empty only by ciphertext dedupe; older
+  `ddd-*`/`fw1000-za530_pro` decrypted outputs also exist locally.
 - DSP function-body recovery, CFG semantics and the load/execute path remain
   open static work.
 

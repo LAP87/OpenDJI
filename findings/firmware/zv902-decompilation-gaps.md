@@ -88,7 +88,7 @@ listed there are open unless marked closed here or inline.
 | Nested AP code | `root/bin/Image_k2`, `root/bin/ramdisk_k2.img` | Crash kernel indexed 17,154 rows/0 fail; ramdisk x86-64 busybox indexed 2,929 rows (2026-12-20) | Closed except documented non-code `.rodata` false positive `0x004d2065` |
 | Production kernel / SoC containers | `ota/normal.img`, `tos.img`, `scp.img`, `bootarea.img`; local `g3-normal-1400.img` | Container headers only | Inner-layer encrypted/outer-container unparsed; production kernel not decompiled |
 | Vendor partition | `fw-1400` `root_vendor`; older vendor images rebuilt and extracted 2026-12-20 | 8 unique AArch64 vendor ELFs covered; 3 more are duplicates of system copies; older vendor ELFs 18/19 already covered + old `iriscfg` indexed | Closed 2026-12-20; firmware blobs inventoried (TAs/radio/dspf/Iris6/CPLD still not decompiled) |
-| Sparrow2 radio | 102 files / 64 unique hashes in 1400 `root_vendor` across 9 variants; 261 unique verified plaintexts in `SAFE/decrypted-all` | **All 57 unique non-DSP ARM payloads indexed (7 live + 43 `zv902-*` variant + 7 `ddd-*` bootloader LKs): 61,509 rows, 0 empty hashes**; ten G3 DSP plaintexts parsed as DJI CEVA record containers and type-1 code segmented with CEVA-X SDK (`../dsp/g3-verification.md`, `../dsp/g3-segmentation.md`) | **DSP function bodies/CFG open** (no Ghidra processor; record-aware `1400` has 103/361 primary entries undecodable at first cell, 93 after bit-14, 74 after width-aware traversal; 19 complete / 263 partial `wv` bodies); LK per-function `.c` files still only 39 in raw tree though index has 414 hashes; `bootarea.img` outer container unresolved; older release `za530_pro` variant dir empty |
+| Sparrow2 radio | 102 files / 64 unique hashes in 1400 `root_vendor` across 9 variants; 261 unique verified plaintexts in `SAFE/decrypted-all` | **All 57 unique non-DSP ARM payloads indexed (7 live + 43 `zv902-*` variant + 7 `ddd-*` bootloader LKs): 61,509 rows, 0 empty hashes**; ten G3 DSP plaintexts parsed as DJI CEVA record containers and type-1 code segmented with CEVA-X SDK (`../dsp/g3-verification.md`, `../dsp/g3-segmentation.md`) | **DSP function bodies/CFG open** (no Ghidra processor; record-aware `1400` has 103/361 primary entries undecodable at first cell, 93 after bit-14, 74 after width-aware traversal; 19 complete / 263 partial `wv` bodies); LK per-function `.c` files still only 39 in raw tree though index has 414 hashes (full export available from existing project); `bootarea.img` outer container parsed as `IM*H` at `+0x400` (inner keyed layer blocked); older release `za530_pro` is a ciphertext duplicate of `g3-1400-live` (dedupe, not missing); 47 unique historical `ddd-*` non-DSP ARM payloads exist outside the 57-program sweep |
 | Other G3 firmware | GFSK `1403`, CPLD `2803`/`cpld.bit`/`top.bin`, GNSS `gnssmodem.bin`, WCN `wcnmodem.bin`, 6 `dspf` files, 13 Iris6 files, 2 TEE TAs | Classified by container/magic only | **Not Ghidra-decompiled**; `dspf`/TA containers not opened; CPLD is a bitstream; Iris6 is proprietary display-processor firmware |
 | G3 `01.00.16.00` (build 38460) | Live findings and hook offsets only | No extracted system/vendor | **No inventory or Ghidra sweep exists** |
 | Public indexes | `findings/reversing/index/fw-1400zv902.csv.gz`; additive `zv902-1400-plus.csv.gz` (2026-12-20); rebuilt `g3-matrix/index/*.json` (local) | 845 programs/509,400 named rows in original; plus index **919 programs / 629,716 rows / 522,374 named / 1 empty hash**; g3-matrix 8-release JSONs total 4,153,305 functions | No published CSV for `0029`–`1300` system partitions, `1600`, or older-release radio variants beyond the additive plus index |
@@ -335,13 +335,13 @@ three CP2 failures (`0x733d11f4`, `0x733d11f0`) were recovered with
 
 | File | Size (B) | Status |
 |---|---:|---|
-| `ota/normal.img` | 30,196,960 | `IM*H`/`PRAK`/`TBIE`, different key layer; production kernel not decrypted/decompiled |
-| `SAFE/g3-normal-1400.img` | 33,554,527 | `IM*H` container, encrypted |
-| `ota/tos.img` | 516,480 | `IM*H`/`PRAK`/`TBIE`, not decrypted/decompiled |
-| `ota/scp.img` | 81,952 | `IM*H`/`PRAK`/`TBIE`, not decrypted/decompiled |
-| `ota/bootarea.img` | 1,173,344 | custom outer header, not parsed/decrypted |
-| `zv902_1403_v48.00.00.84_…fw_1403.bin` | 67,652 | raw ARM Thumb GFSK MCU (SP `0x20005678`, reset `0x1214`), not Ghidra-decompiled |
-| `zv902_2803_v22.11.11.52_…fw_2803.bin` | 145,944 | CPLD bitstream, not software |
+| `ota/normal.img` | 30,196,960 | `IM*H` v2 `PRAK`/`TBIE`, 24 chunks (`KERN`, `KN01`–`KN16`, `LRFS`, `LDTB`, `DTB2`–`DTB6`, loads `0x80000`–`0x4140000`, `plain_cksum 0x4af015c5`); production kernel not decrypted/decompiled |
+| `SAFE/g3-normal-1400.img` | 33,554,527 | `IM*H` v2 `PRAK`/`TBIE`, 25 chunks (`KERN`, `KN01`–`KN17`, `LRFS`, `LDTB`, `DTB2`–`DTB6`, `plain_cksum 0x4877130b`); encrypted |
+| `ota/tos.img` | 516,480 | `IM*H` v2 `PRAK`/`TBIE`, 2 chunks (`LATF` @`0x3ee00000`, `TZOS` @`0x3f000000`, `plain_cksum 0xafb614e0`); not decrypted/decompiled |
+| `ota/scp.img` | 81,952 | `IM*H` v2 `PRAK`/`TBIE`, 1 chunk (`BLM0` @`0xf5e00000`, `plain_cksum 0xb8253b3c`); not decrypted/decompiled |
+| `ota/bootarea.img` | 1,173,344 | outer file; `IM*H` at `+0x400` (`TBLD`/`bootloader`, parsed 221,952 B: `BLLK` `0x36000` @`0xfffb0000`, `BLFA` `0x80` @`0xfffea000`, `plain_cksum 0xf0343270`); inner keyed layer not decrypted |
+| `zv902_1403_v48.00.00.84_…fw_1403.bin` | 67,652 | raw ARM Thumb GFSK MCU (SP `0x20005678`, reset `0x1214`; `.sig` `GFSKT` chunk `0x10844`), not Ghidra-decompiled |
+| `zv902_2803_v22.11.11.52_…fw_2803.bin` | 145,944 | CPLD bitstream (`CPLD` chunk `0x23a18`; `top.bin` differs in 75,719 bytes); not software |
 
 ### 6.4 Other `root_vendor` firmware substructures (`fw-1400`)
 
@@ -357,6 +357,29 @@ three CP2 failures (`0x733d11f4`, `0x733d11f0`) were recovered with
 
 Older vendor images additionally contain 7 “other key layer” containers per
 release (`djita`, `teeta`, `dspimage` ×5) that are not decrypted or decompiled.
+
+**Parsed container metadata (2026-12-20):** `pigeon_unpack.py list` now confirms
+the chunk tables for the remaining G3 containers:
+
+- Radio `bootarea.img` (131,072 B) contains `IM*H` at `+0x400` (`TBLD`,
+  `plain_cksum 0x60f8d0d8`, parsed 87,872 B: `BLLK` `0x15430` @`0x61100000`,
+  `BLFA` `0x80` @`0x57000`); older releases differ.
+- `dspf` is `IM*H` v2 `DIMG`/`PRAK`/`TBIE`: `ss_dsp0.fw`/`ss_dsp1.fw` (each
+  4,385,120 B, 6 chunks `DATE`×3, `CODE`, `DATI`, `CODI`, `plain_cksum
+  0xcc748e89`/`0x4287d689`, dated 20260609; `ss_dsp0` checksum matches fw-1300);
+  `*_no_EC.fw` (315,264 B, 5 chunks); `dsp_bandwidth_fw/ss_dsp0/1.fw` (35,968 B,
+  `plain_cksum 0x84d51242`, date 20230911, checksum/date match N3).
+- TEE TAs are `IM*H` v2 `TZTA`/`PRAK`/`TBIE`: `09db16c0-…ta` (`djita`, payload
+  202,688 B, `plain_cksum 0xbfc256a7`, 2023-07-17, `fw_util` TA commands 0–6)
+  and `e91c9402-…ta` (`teeta`, payload 283,776 B, `plain_cksum 0x3d519b1f`,
+  2025-04-11, keyrepo/AMT TA commands `0x40`–`0x43`); G3/N3 checksums match,
+  only encrypted bytes/nonces differ. Prior N3 closure tested 624 candidate keys
+  against 4 targets with 0 checksum passes, so these inner-layer payloads remain
+  blocked on key/TEE/OTP material rather than missing parsing.
+- Iris6 `firmware/iris/*.fw` (13 files, 8 unique hashes, e.g. `iris6.fw`
+  57,284 B, `*_ccf1b.fw` 141,568 B) are raw Pixelworks-format blobs (`29 00 00
+  00 …`), not `IM*H`; `cpld.bit` is a Lattice LIF-MD6000 bitstream (design
+  `lcd_prj_impl1.ncd`, 2022-02-14), not code.
 
 ---
 
