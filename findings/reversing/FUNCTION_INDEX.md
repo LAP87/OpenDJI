@@ -39,6 +39,12 @@ false positive in x86-64 `usr/bin/busybox`) — all 17 substantive `fw-1400`
 failures and 3 radio CP2 failures were recovered on 2026-12-20
 ([`../firmware/zv902-decompilation-closeout.md`](../firmware/zv902-decompilation-closeout.md)).
 
+The local `g3-matrix` per-release system JSON indexes for all eight G3 releases
+were also repaired and rebuilt on 2026-12-20 (120 disk-full-corrupted exports
+restored/re-exported; 138 remaining failures recovered): **6,758 binaries,
+4,153,305 functions, 0 failed rows**; these JSONs remain local artifacts and
+are not published as per-release CSVs here.
+
 The ZV900 binaries come from one device build. The public packages examined
 were sealed with `UFIE`. With only one ZV900 build indexed, comparisons across
 G2 releases remain open. The same normalization supports comparison with

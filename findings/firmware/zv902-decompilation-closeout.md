@@ -189,9 +189,35 @@ and execution remain open.
 
 ## 3. Remaining static/hardware work
 
+### Closed 2026-12-20: older-release system matrices
+
+The 2026-12-12/13 disk-full incident (`Enheten är full`) left 120 older
+`g3-matrix` exports truncated/corrupted across `0029` (26), `0100` (34),
+`0200` (59) and `0300` (1). **91 exports** were restored byte-for-byte from
+clean same-SHA sibling releases; **29 exports** with no clean sibling were
+cleanly re-exported with full Ghidra analysis + `ExportDecomp`. The remaining
+**138 failed rows** across all 8 releases (121 older + 17 `fw-1400`) were
+recovered from verified bodies: 88 from fw-1400/N3/residual donor bodies, 42
+via targeted `ResidualRetry` jobs (including older `libLLVM_android.so`
+`visit` 44 B via a full-analysis project and `fw-0200` `libaaa.so`
+`init_lens_parameters`), and 8 from same-SHA sibling bodies. All
+`index.csv` `ok=1` rows now have matching `decomp.c` headers.
+
+Rebuilt `artifacts/g3-matrix/index/*.json` + `matrix.json`: **8 versions, 6,758
+binaries, 4,153,305 functions/rows, 0 failed rows** (+4,753 ok functions versus
+the pre-repair totals: +3,912 previously missing rows in repaired exports +
+841 previously failed rows). Originals, repair manifests and before/after
+counts are in `/home/lenny/.opendji-safe/g3-gap-2026-12-20/`
+(`older-g3matrix-diskfull-originals.tar.gz`, `older-g3matrix-recovery/`,
+`g3-matrix-index-before/`, `g3-matrix-index-after/`). Re-running
+`p9_rehash_g3.py`/`p9_finalize_g3.py` after the
+fw-1400 tree recovery reproduces the published plus-index content exactly
+(919 programs / 629,716 rows / 522,374 named / 1 empty hash).
+
 - Only 1 documented empty hash remains in the plus index: the non-code
   `.rodata` false positive `usr/bin/busybox` 0x004d2065. All 17 substantive
-  `fw-1400` system/vendor failures and all 3 radio CP2 failures are recovered.
+  `fw-1400` system/vendor failures, all 3 radio CP2 failures and all older
+  `g3-matrix` system failures are recovered.
 - G3 `01.00.16.00` system/vendor, encrypted SoC containers (`normal`/`tos`/
   `scp`/`bootarea`), standalone firmware blobs (TAs, `dspf`, Iris6, CPLD) and
   the older-release `za530_pro` empty radio directory remain outside this
@@ -216,4 +242,9 @@ python3 /tmp/opencode/g3gap/scripts/p9_finalize_g3.py
 # (base 0xffffffc010080000, entries 0xffffffc010080000 and 0xffffffc0104f0000)
 # Older vendor images: sdat4img.py + debugfs rdump to root_vendor/;
 # old vendor iriscfg exported as g3_vendor_0029__iriscfg (59 rows)
+# Older-release system repair/recovery (2026-12-20): restore 91 disk-full
+# exports from clean same-SHA siblings, re-export 29 with ExportDecomp,
+# recover 138 failed rows, then rebuild all 8 g3-matrix JSON indexes:
+cd /home/lenny/Projekt/opendji-archive
+python3 tools/rev/build_index.py --base artifacts/g3-matrix
 ```
