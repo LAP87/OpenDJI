@@ -408,4 +408,4 @@ for cleanup after the investigation.
   tests.
 - `python3 -m unittest discover -s tools/headtrack -p 'test_*.py'` — 12 tests.
 - `sh tools/headtrack/mod_headtrack_probe/test_host.sh` — parser/decoder test.
-- `tools/headtrack/gfly_shim.c` — root TCP pose-shim prototype validated at ~200 Hz over `adb forward`.
+- `tools/headtrack/gfly_shim.c` — root TCP pose-shim prototype validated at ~200 Hz over `adb forward`; the host VR bridge and self-contained G2 helper now live in the local MIT repo [`odji-vr-shim`](../mods-and-ui/odji-vr-shim.md).
