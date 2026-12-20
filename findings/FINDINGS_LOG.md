@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-20
+
+| Finding | Status | Source |
+|---|---|---|
+| G3 DSP static segmentation across ten `dsp_BLLK` images: line classes, code-end/data-region split, control-transfer/function-candidate maps (1,972 calls / 353 primary targets for `g3-1400-live`), ten-variant summary table. | ⚠️ Static (offline) | [G3 DSP segmentation](dsp/g3-segmentation.md), [variant table](dsp/data/g3-dsp-variants.csv) |
+
 ## 2026-12-18
 
 | Finding | Status | Source |

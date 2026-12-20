@@ -43,7 +43,7 @@ $SAFE/g3-decomp-audit-2026-12-17/g3_failed_functions_unique.csv
 | Stale `g3-matrix` JSON indexes (`0029`–`0300`) | Regenerated 2026-12-18 from completed exports |
 | Unreadable `bin/secilc`, `bin/logd`, `xbin/su` in `0029`–`1300` | Decompiled with zero failures: `secilc` 851 functions, `logd` 643 (two variants), `su` 50 (two variants); outputs and inventory entries added to all seven releases |
 | 14 ELF32 ARM binaries per release | Decompiled once for the identical binaries and copied to all 8 releases: **18,074 / 18,076 functions ok**; residual failures `iotop` `0x0008faec` `FUN_0008faec` (7,434 B) and `xbin/busybox` `0x001292ec` `FUN_001292ec` (96 B) |
-| G3 CEVA-X DSP plaintext images | Disassembled with E420Z SDK commit `71dff17` (`../dsp/g3-verification.md`): G3 `1400` live is byte-identical to G3 `1600` (SHA-256 `7d2e6990…`); 45,889 recognized / 66,924 unknown `.cells` for the `1400` image and nine variant plaintexts measured; code/data segmentation and CFG still open |
+| G3 CEVA-X DSP plaintext images | Disassembled and line-segmented with E420Z SDK commit `71dff17` (`../dsp/g3-verification.md`, `../dsp/g3-segmentation.md`): G3 `1400` live is byte-identical to G3 `1600` (SHA-256 `7d2e6990…`); 45,889 recognized / 66,924 unknown `.cells` for the `1400` image; ten G3 images have code/data masks, 1,972 calls and 353 primary function candidates for `1400`; full function bodies, CFG semantics and execution still open |
 
 Updated per-release totals after these closures (binary count = decompile
 directories; `fw-0200` has two zero-body programs, `sgdisk` and `test_audio`,

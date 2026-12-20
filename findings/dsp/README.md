@@ -27,6 +27,7 @@ Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / p
 | [`examples.md`](examples.md) | All 35 device-verified example programs, grouped by property, with their checks | ⚠️ device |
 | [`n3-live-verification.md`](n3-live-verification.md) | Our live N3 `dsp.img` pull, container/plaintext hashes, N3↔G3 image comparison, disassembly coverage and what was not executed | ✅ live (read-only) |
 | [`g3-verification.md`](g3-verification.md) | Offline G3 `1400`/`1600` and variant `dsp_BLLK` disassembly with SDK commit `71dff17`: hashes, coverage tables, vector-table checks, G3 silicon latency/cold-boot notes | ⚠️ static (offline) + EXTERNAL device notes |
+| [`g3-segmentation.md`](g3-segmentation.md) | G3 DSP line segmentation, code/data split, control-transfer/function-candidate maps for ten G3 `dsp_BLLK` images (2026-12-20); per-variant table in [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | ⚠️ static (offline) |
 
 Data tables:
 
