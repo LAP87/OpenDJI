@@ -15,9 +15,10 @@
 
 ## What was built
 
-A new clean-room MIT repository, **odji-vr-shim**, provides one host-side pose
-bridge for both headsets while keeping the device-specific acquisition paths
-separate:
+A new clean-room MIT repository, **odji-vr-shim** (commit `93afa3a` after
+adding the offline decoder/live diagnostic/capture tools), provides one
+host-side pose bridge for both headsets while keeping the device-specific
+acquisition paths separate:
 
 ```text
 G2: M7 GFLY log -> gfly_shim (root, 200 Hz) --TCP Q lines--> odji-vr-shim --+
@@ -35,11 +36,16 @@ G3: tinkerglass/eyepiece-pc --OpenTrack UDP----------------> odji-vr-shim --+-->
   - Shared output: the same six-double OpenTrack UDP packet, positions zero,
     degrees with `+yaw` right / `+pitch` up / `+roll` right ear down; default
     `127.0.0.1:4242`, or `4243` to feed external `eyepiece-xr` into Monado.
-- **G2 device helper** (`device/g2/gfly_shim.c`): root userspace tailer of
-  `/blackbox/gls_flyctrl/GFLY*.DAT`, decoding `0x4A4D` records and serving
-  localhost TCP pose lines; optional `gfly_keepalive.sh` restarts
+- **G2 device helpers** (`device/g2/`): `gfly_shim.c` is the root userspace
+  tailer of `/blackbox/gls_flyctrl/GFLY*.DAT`, decoding `0x4A4D` records and
+  serving localhost TCP pose lines; `gfly_live.c` is a standalone diagnostic
+  printer for one GFLY file. Optional `gfly_keepalive.sh` restarts
   `dji_glasses` every ~40 s to keep M7/ICC alive past the 300 s auto-disable.
-  Build instructions and ADB transport selection are in the repo README.
+  `build.sh` builds both helpers.
+- **Offline GFLY decoder and capture tools** (`odji_vr_shim.gfly`, CLI
+  `--csv`/`--print-rate`): record/print live pose and decode GFLY logs offline
+  (`summary`/`last`/`text`), used for the 25 s roll capture (`/tmp` CSV) and
+  smoke-tested live at 400 packets in 2.01 s with 401 CSV lines.
 
 ## Live verification
 
@@ -52,10 +58,13 @@ G3: tinkerglass/eyepiece-pc --OpenTrack UDP----------------> odji-vr-shim --+-->
 - G3/OpenTrack UDP CLI path: five synthetic OpenTrack UDP packets were
   forwarded unchanged (`yaw=12.50, pitch=-3.25, roll=4.75`). The physical G3
   connected to the bench was not modified or driven at that time.
-- Offline suite: **12/12 tests pass**, covering quaternion/Euler math,
+- Offline suite: **15/15 tests pass**, covering quaternion/Euler math,
   recentering/signs, G2 line parsing, OpenTrack packet codec, fake-G2 TCP to
-  UDP and G3/UDP to UDP end-to-end loops.
-- AArch64/bionic build of `device/g2/gfly_shim.c` with NDK r27c passed.
+  UDP, G3/UDP to UDP end-to-end loops, CSV/print capture and the offline GFLY
+  decoder.
+- AArch64/bionic builds of both `device/g2/gfly_shim.c` and
+  `device/g2/gfly_live.c` with NDK r27c passed; top-level `./build.sh` builds
+  both and runs the tests.
 
 ## G3 VR shim landscape (reference review)
 

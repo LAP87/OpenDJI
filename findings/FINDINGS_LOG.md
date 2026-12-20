@@ -8,7 +8,7 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 | Finding | Status | Source |
 |---|---|---|
-| New local MIT repo `odji-vr-shim` provides a unified host pose bridge for G2 (root GFLY TCP helper, 200 Hz quaternion) and G3 (OpenTrack UDP adapter), with shared recentering/signs and OpenTrack UDP output (4242 games, 4243 Monado/`eyepiece-xr`). Live G2 test delivered 1,000 packets in 5.00 s (200.0 Hz); 12/12 tests and AArch64 build pass. | ✅ live G2 + host tests; G3 UDP path host-tested | [odji-vr-shim](mods-and-ui/odji-vr-shim.md), [20 December log](log/2026-12-20.md) |
+| New local MIT repo `odji-vr-shim` provides a unified host pose bridge for G2 (root GFLY TCP helper, 200 Hz quaternion) and G3 (OpenTrack UDP adapter), with shared recentering/signs and OpenTrack UDP output (4242 games, 4243 Monado/`eyepiece-xr`). Live G2 test delivered 1,000 packets in 5.00 s (200.0 Hz); offline GFLY decoder, `gfly_live` diagnostic and CSV/print capture tools added (15/15 tests, AArch64 builds pass). | ✅ live G2 + host tests; G3 UDP path host-tested | [odji-vr-shim](mods-and-ui/odji-vr-shim.md), [20 December log](log/2026-12-20.md) |
 | G3 VR reference review: tinkerglass hub uses DUSS `0x15/0x31` start and 100 Hz `0x15/0x32` quaternion stream via `dji_media_server`/`test:3`; eyepiece-pc/eyepiece-xr export OpenTrack UDP/Monado OpenXR; G2 lacks this path and uses GFLY. AGPL-3.0 reference projects are not copied into the MIT shim. | ⚠️ static/external reference; no G3 device test | [odji-vr-shim § G3](mods-and-ui/odji-vr-shim.md#g3-vr-shim-landscape-reference-review), [20 December log](log/2026-12-20.md) |
 
 ## 2026-12-18
