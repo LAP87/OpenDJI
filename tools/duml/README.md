@@ -109,6 +109,8 @@ tests/             unittest suite (no hardware; pins LIVE transcript bytes)
 ```
 
 Related repo tools (not part of this package): `tools/root/adb_enable.py`
-(session ADB enable scan, guarded), `tools/duml/exp_blackbox_rce.py` (N3 fw 0900
-blackbox RCE client), `tools/duml/perma_root_fast.py` (sys_perf hook armer),
-and `tools/root/die_status.py` (read-only Sparrow2 die status reader).
+(session ADB enable scan, guarded), `tools/duml/exp_blackbox_rce.py` (blackbox
+`19/31` client: N3 default, retargetable to O4 air units with `--dst 0x1D`, plus
+`--dst-scan` to locate the blackbox pack-id on an unknown build),
+`tools/duml/perma_root_fast.py` (sys_perf hook armer), and
+`tools/root/die_status.py` (read-only Sparrow2 die status reader).

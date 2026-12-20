@@ -8,6 +8,7 @@
 | What did third-party receivers observe? | [Video-link measurements](o4-link-phy.md) · [CSV](data/o4-phy.csv) | Aircraft IQ recordings |
 | Why might recorded motion jump? | [Gyro metadata](o4-gyro-telemetry.md) | External reports about air-side MP4 files |
 | Can other video reach the display? | [Digital video paths](../digital-video/README.md) | Receiver and display evidence by model |
+| Can the Air Unit be rooted? | [Air-unit attack plan](../root-and-security/o4-airunit-attack-plan.md) | External report plus static derivation; no air-unit test |
 
 Keep the aircraft, FPV Air Unit and headset firmware identities separate.
 The [SDR Transmission 2 case study](https://github.com/LAP87/OpenDJI/blob/7c8c744/findings/o4/sdr-transmission-2.md)
