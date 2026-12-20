@@ -13,6 +13,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: offline backup and recovery tests
+        run: |
+          python3 -B -m unittest discover -s tools/safe-restore -p 'test_*.py' -v
+          python3 -B tools/safe-restore/safe_restore.py selftest
+          python3 -B tools/safe-restore/recovery_simulator.py --require-ext4
       - name: mod control-plane tests
         run: python3 -m unittest discover -s mods/tests -p 'test_odji_ctl.py' -v
       - name: sdr host tests

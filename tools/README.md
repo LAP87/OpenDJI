@@ -26,7 +26,8 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 
 ### `tools/safe-restore/` — Partition Backup & BootROM Die Rescue
 - [`tools/safe-restore/README.md`](safe-restore/README.md) — 9 safety gates and brick recovery matrix.
-- `tools/safe-restore/safe_restore.py` — double-verified SHA-256 partition `backup` (`--all` = 24 GPT partitions + boot0/boot1), `verify --complete`, multi-gated `restore`, live `rehearse` (write-path proof on `panic`), and offline `selftest`. Live-verified on N3 `fw 0900` 2026-12-12 (toybox `dd` needs numeric `bs`, no `conv=`; `su:s0` cannot open block devices under enforcing SELinux, so `restore --auto` uses the `dji_services` `19/31` RCE with chunked staging).
+- [safe_restore.py](safe-restore/safe_restore.py) checks 15, 21 or 26 selected images and applies restore gates. Version 2.1 has offline coverage only. Historical live results used version 2.0.
+- [recovery_simulator.py](safe-restore/recovery_simulator.py) exercises interrupted restores, readback failures and ext4 corruption on disposable host files.
 - `tools/safe-restore/rescue_die.py` — automated BootROM (`gpio0` → `2ca3:0040`) → `brload` → LK (`18d1:d00d`) rescue confirmation for Sparrow2.
 
 ### `tools/rescue/` — Triage & Recovery for Bricked Units

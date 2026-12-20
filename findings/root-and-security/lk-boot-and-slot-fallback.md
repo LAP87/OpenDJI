@@ -386,5 +386,5 @@ Each KV item at `0x24+`: `[type u8][flags u8][klen u16][vlen u32]` + 32-byte key
 
 #### 4. Safe Backup, Restore & Die Rescue
 
-- [`tools/safe-restore/safe_restore.py`](../../tools/safe-restore/safe_restore.py) implements double-verified SHA-256 partition backups and a **9-gate** restore flow (`--write`, SHA-256/size/SKU checks, active-slot guard, `--allow-bootloader`, `--allow-env`, hard `rpmb` block, rw-mount check, and mandatory post-write readback).
+- [Restore policy 2.1](../../tools/safe-restore/README.md) refuses boot areas, active or ambiguous slots, mounted targets and unknown identities. Only the earlier version has live readback evidence.
 - [`tools/safe-restore/rescue_die.py`](../../tools/safe-restore/rescue_die.py) automates the volatile BootROM → LK rescue verification for a looping or unresponsive Sparrow2 die.

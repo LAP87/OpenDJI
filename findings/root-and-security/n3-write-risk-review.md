@@ -51,8 +51,7 @@ disconnect and permanent loss of boot are different failure classes.
 
 ## Restore-tool audit
 
-The [restore code](../../tools/safe-restore/safe_restore.py) in this
-checkout matches the version reviewed in R5. The following findings are
+The original audit used version 2.0 at `9788f53`, matching the tool reviewed in R5. The following findings are
 reasons to stop before internal writes.
 
 | Guard | Offline result | Required safety property |
@@ -64,6 +63,28 @@ reasons to stop before internal writes.
 
 G5 and G9 were reproduced by executing just the two parsing methods
 against in-memory strings, with no transport or write functions.
-G4 and G6 are source observations. No changes were made to the tool.
+G4 and G6 are source observations. The 19 December review left the tool unchanged.
 Until these checks and an independent recovery route are verified, a
 passing preflight cannot establish that an internal write is safe.
+
+## Offline follow-up on 20 December 2026
+
+The [2.1 policy and commands](../../tools/safe-restore/README.md) apply to
+the current checkout. The baseline was `9788f53`. No N3, Orange Pi, ADB
+session or live storage was used. The recorded N3 example remains
+ZV300 / E3T, firmware 01.00.0900, build 29024.
+
+| Work | Offline result |
+|---|---|
+| SAFE-01 | Both kernel slot spellings were replayed with numeric values. Missing, malformed and conflicting inputs stopped slot writes. Legacy flags could not bypass this decision. |
+| SAFE-02 | Mocked kernel device numbers, by-name links, direct vendor nodes, nested device-mapper holders, model and serial mismatches, and unavailable observations exercised G4 and G9. G6 now refuses either boot region. The previous fallback transport and automatic rewrite on failed readback were retired. |
+| SAFE-03 | Restored the [16 original host tests](../../tools/safe-restore/test_backup_integrity.py) and media helper from `1c9fd0a`. The baseline had 11 failures and 2 errors. All 16 now pass. Local size and hash verification passed again for the 26-image 2.0 kit. Its manifest did not change. |
+| SAFE-04 | [Fault injection](../../tools/safe-restore/recovery_simulator.py) stopped six interrupted writes, including a failure after the final byte. Each separately initiated restore recovered the original bytes. Lost or damaged readback stopped the batch before the second target. A damaged backup failed preflight. |
+
+The ext4 case flipped one allocation bit in an unmounted 8 MiB host image.
+A fresh backup of that damaged filesystem passed byte verification.
+Read-only `e2fsck` reported uncorrected errors. Restoring the original image
+recovered the saved digest and passed the filesystem check. This demonstrates
+the difference between byte integrity and filesystem integrity. No evidence
+here establishes bootability, device-wide mount visibility, protection against
+concurrent writers or recovery after a real power cut.

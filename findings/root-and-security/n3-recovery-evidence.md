@@ -40,8 +40,9 @@ For future profiles, limit the format to versioned, non-executable settings. An 
 ## Historical host checks
 
 The original run used local helpers including `tools/safe-restore/test_backup_integrity.py`
-and `tools/safe-restore/media_roundtrip.py`. They are absent from this checkout. The following
-observations document that session only.
+and `tools/safe-restore/media_roundtrip.py`. Both files were recovered from `1c9fd0a` for the
+[20 December offline checks](n3-write-risk-review.md#offline-follow-up-on-20-december-2026).
+The following observations document the original session only.
 
 All 16 integrity tests and the existing offline self-test passed on Linux with Python 3.14.10. Tests cover partial and empty runs, an interrupted copy, failed snapshot reads, stale local reuse, legacy manifests, corruption, missing images, selected coverage and ordinary file replacement.
 
