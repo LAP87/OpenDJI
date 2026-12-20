@@ -23,6 +23,18 @@ the model, firmware and test conditions in its source.
 | DJI Goggles 3 (G3) | `ZV902` | Sparrow2 | [Quick start](#quick-start) · [Firmware matrix](findings/firmware/zv902-firmware-matrix.md) · [Build requirements](findings/firmware/g3-build-support-requirements.md) |
 | DJI Goggles N3 | `ZV300` | Sparrow2 | [Quick start](#quick-start) · [Firmware matrix](findings/firmware/zv300-firmware-matrix.md) |
 
+### Compatibility matrix
+
+| Capability | DJI Goggles 2 (`ZV900`) | DJI Goggles 3 (`ZV902`) | DJI Goggles N3 (`ZV300`) |
+|---|---|---|---|
+| **Radio die** | Pigeon | Sparrow2 | Sparrow2 |
+| **Verified FW baseline** | `10.00.81.84` (build `19109`) | `01.00.1400` | `01.00.0900` (`01.00.1300` UFIE-blocked) |
+| **ADB root** | ✅ `LIVE` (SD / permissive) | ✅ `LIVE` (`adb_enable.py`) | ✅ `LIVE` (`dji_blackbox` `19/31`) |
+| **5.8 GHz analog / SDR** | ✅ `LIVE` Pigeon NTSC colour + `g2-video0` | ✅ `LIVE` Sparrow2 OTA NTSC + 67-ch scanner | ✅ `LIVE` Sparrow2 IQ + NEON CVBS pipeline |
+| **UI mod framework** | ✅ `LIVE` `g2-video0` | ✅ `LIVE` `analog-menu`, `sdr-view`, `display-hook` | ✅ `LIVE` `analog-menu`, `sdr-view` |
+| **Head tracking** | ✅ `LIVE` GFLY `0x4A4D` 200 Hz IMU + [`tools/headtrack`](tools/headtrack/README.md) | Open | Open |
+| **Backup & rescue** | ⚠️ `PARTIAL` (`safe_restore.py`, G2 `19109` partial profile) | ⚠️ `SELFTEST` (`safe_restore.py` + `rescue_die.py`) | ⚠️ `SELFTEST` (9-gate `safe_restore.py` + [`arm_upgrade_test.py`](tools/rescue/arm_upgrade_test.py)) |
+
 > **Scope & Safety:** Strictly for **personally owned hardware**, **receive-only** RF operation (TXDFE register space is hard-blocked in software), and **interoperability/repair**. No DJI firmware binaries, proprietary tools, keys, or flight logs are included in this repository.
 
 ---
@@ -85,6 +97,7 @@ Explore [analog video on Pigeon](https://lap87.github.io/OpenDJI/#g2-analog),
 |---|---|
 | [`sdr/`](sdr/README.md) | [G2 Pigeon receiver](docs/guides/g2-analog.md) and G3/N3 Sparrow2 stack including Cortex-M7 hook, ARM64 `s2_sdr_daemon`, freestanding `fm_cvbs_demod`, `usbfs`-only `die_probe`, LK dumper, and one-command launcher |
 | [`apps/`](apps/README.md) | Application layer on the `odji-sensor-v1` API: live antenna heatmap, coarse direction finder, passive motion score and host-side black-box ring |
+| [`contract/`](contract/README.md) | Single-source-of-truth device runtime contract (`device.json`), drift validator (`check_contract.py`), and unit tests |
 | [`docs/`](docs/README.md) | [G2 analog video](docs/guides/g2-analog.md), [G2 media](findings/mods-and-ui/g2-media.md) and the `odji-sensor-v1` contract between the sensor core and applications |
 | [`mods/`](mods/README.md) | MIT `LD_PRELOAD` mod loader, crash guard, UI/SDR companion mods (`g2-video0`, `analog-menu`, `sdr-view`, `display-hook`, `menu-inject`, `input-guard`), and host tools |
 | [`tools/`](tools/README.md) | [G2 Pigeon tools](tools/pigeon/README.md), host toolbox for DUML protocol (`tools/duml/`), N3/G3 ADB root & die status (`tools/root/`), and multi-gated partition backup/recovery (`tools/safe-restore/`) |

@@ -12,6 +12,7 @@ Start with the [model selector](../README.md) or go to [research by device](../f
 ## Application development
 
 Use the [sensor API](reference/odji-sensor-api.md) with the [example apps](../apps/README.md).
+The [device contract](../contract/README.md) pins runtime paths, IPC files, kill switches and shared-memory layout.
 The [mod catalog](../mods/README.md#mod-catalog) covers on-device components.
 
 ## Flow index
