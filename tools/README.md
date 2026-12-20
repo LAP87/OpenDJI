@@ -43,3 +43,6 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 
 ### `tools/opendji-web/`
 - [`tools/opendji-web/README.md`](opendji-web/README.md) — field client (WebUSB + in-page ADB).
+
+### `tools/ghidra/` — Headless Export & Function-Index Scripts
+- [`tools/ghidra/README.md`](ghidra/README.md) — Ghidra 12.2 headless export and indexing scripts (`ExportSummary.java`, `ExportIndex.java`, `DecompSelected.java`).
