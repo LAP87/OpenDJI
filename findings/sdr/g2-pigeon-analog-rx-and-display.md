@@ -160,3 +160,55 @@ path analysis is in [pigeon-sdr-command-map.md](pigeon-sdr-command-map.md).
   launch, otherwise it exits `rc=1` with an empty `glasses.log`). `ui_held=1`
   plus the fullscreen canvas removes the stock UI flicker; captures of both
   1920×1080 dmabufs contain only the analog canvas.
+
+## 2026-12-20 follow-up: hook `.bss` root cause, manual AMT gain and 7m68 copy
+
+**Device:** Goggles 2 (`e3t_zv900`, build `10.00.81.84`), Pigeon `2ca3:5002`,
+volatile LK mode-0 boot. **Methods:** LIVE on the unit plus REPLAY
+(`qemu-arm`) for the NEON copy.
+
+- **Hook `.bss` aliasing was corrupting RX config (LIVE / STATIC):** the hook
+  is linked as a raw binary at `0x10230c00`; its linker script did not include
+  `.bss`. The zero-initialized `g_pin_gain_val/g_pin_gain_on` symbols at
+  `0x102319ec` therefore aliased unrelated `cp_RTOS` code bytes
+  (`0xe5906018` and `0xe1560004`), so the hook saw `g_pin_gain_on != 0` and
+  called `pin_gain_apply(0x6018)` on every RTA7 message. With the old offsets
+  this wrote `0x6018` into the band/nf fields; with the corrected gain
+  offsets it overwrote gain fields every tick. Both explain earlier
+  intermittent CP resets and unstable gain measurements. Fix: no mutable
+  globals in the hook; pin state lives in reserved mailbox words `mb[16]`
+  (`PINO`/`PIN1`) and `mb[17]` (gain). The hook binary shrank to 3340 B and
+  `nm` shows no `.bss`.
+- **RX context layout (STATIC / LIVE via `peek`):** `ctx = *(0x101d6a74) =
+  0x110563b8`; `puVar4 = FUN_101d7b98() = ctx + 0x20F1C = 0x110772D4`. The
+  manual-gain fields `puVar4[6]/[7]` are at `0x110772E0/E2` (byte offsets
+  `+0x0C/+0x0E`); `+0x10/+0x12` are the nf and bandwidth fields. A corrected
+  `pin` command (`0xffec`, -20) writes `0x110772E0/E2` and keeps the CP alive,
+  but in SEARCH mode the peak still swings (pin does not disable the search
+  AGC).
+- **AMT mode 3 works with the fixed hook (LIVE):** fresh volatile bringup,
+  `pigeon_amt_rx rx 0a3a 4 3 <gain>` (`0x0608`, bw=4), daemon + `pigeon_iq_tx`.
+  `busybox devmem 0xFFFC111C` shows `cp_state` low byte 6 (AMT). With gain
+  `-25`: `iq_tx` `pk≈97–180` steady, daemon `fps=11–17`, `rows=162–193`,
+  `locked=1`, CP alive across the run. Gain `-20` gives `pk≈3809` (clipped),
+  gain `-27` gives `pk≈29–39` (too weak). The canvas in AMT still shows
+  horizontal banding from RXDFE free-run overwrite; mode-3 runs also still
+  reset the CP intermittently after seconds/tens of seconds, so this is not
+  yet a stable picture path.
+- **NEON 7.68 MSPS decimating copy (REPLAY / LIVE):** `copy_half_iq8_7m_sh*`
+  now uses `vld2.32 {q0,q1}` (32 B → four even complex samples in `q0`),
+  `vshr.u16` + `vmovn.u16` + `vst1.8` (8 B per iteration, 2880 iterations =
+  92,160 B → 23,040 B). Byte-identical to the scalar `ubfx` reference for all
+  five shift tiers under `qemu-arm`; hook binary 3340 B. Live AMT bw=4 gain
+  `-25` with `pigeon_iq_tx 120 7m` and daemon `--7m68` kept `pk≈65` and
+  `zw=119`, `rows≈146–179`, but the canvas was still banded; capture coherence
+  in AMT remains unresolved.
+- **Tooling:** `pigeon_amt_rx` gained `peek <va_hex> [count_hex]` (VBAR-guarded
+  `CMD_PEEK32`, up to 64 words) and a 1 s `pin` wait. `pigeon_amt_rx exit`
+  returns the CP to SEARCH (`cp_state` low byte 7), but re-entering AMT
+  without a fresh bringup is unreliable; stopped daemon/iq is required before
+  the 0x0608 frame.
+- **Hardware limit:** the G2 USB device disappeared during the final
+  stability run (only the separate G3 ADB device remained on host USB); the
+  next live test requires a charged/reconnected G2 and a fresh volatile
+  bringup.

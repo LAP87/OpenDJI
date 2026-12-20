@@ -47,11 +47,13 @@ Frequency, standard and received strength were not measured.
   relax the publish gate for AMT partial fields.
 - **Current picture limit:** SEARCH mode self-paces contiguous fields but the
   CP AGC hunts between saturation and near-zero (`pk` 4095 / ~100–280 / ~2–11);
-  AMT mode 2 saturates the ADC and AMT mode 3 manual gain gives clean levels
-  (`-34` → `pk≈188`) but the CP resets intermittently. Hook-side gain pinning
-  is also unsafe (CP reset). The CP SDR `SET_ANALOG_MODE` command (`set=1,
-  id=0x2e`) is a log-only stub on this firmware and does not change gain or
-  mode. Bench measurements and CP dispatch analysis:
+  AMT mode 2 saturates the ADC and AMT mode 3 manual gain (with the fixed
+  hook, `-25` → steady `pk≈97–180`, `fps 11–17`, `locked=1`) still shows
+  RXDFE free-run capture banding and occasional CP resets. Hook-side gain
+  pinning is safe after the `.bss` aliasing fix but does not disable the
+  SEARCH AGC. The CP SDR `SET_ANALOG_MODE` command (`set=1, id=0x2e`) is a
+  log-only stub on this firmware and does not change gain or mode. Bench
+  measurements and CP dispatch analysis:
   [`findings/sdr/g2-pigeon-analog-rx-and-display.md`](../../findings/sdr/g2-pigeon-analog-rx-and-display.md)
   and
   [`findings/sdr/pigeon-sdr-command-map.md`](../../findings/sdr/pigeon-sdr-command-map.md).
