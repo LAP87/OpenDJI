@@ -170,9 +170,19 @@ The same stock recorder surface exists on G3 (`e3t_zv902`, tested
   checks must remain profile/config driven.
 
 Therefore this is **not N3-only**; G3 is a compatibility candidate with the
-same API. No live G3 recording test has been run yet with our tooling, and
-G3 storage routing (SD `sdcard0` vs internal eMMC) and SELinux/Enforcing
-behaviour still need confirmation on a test session.
+same API. `libMediaRecorderClient.so` and `libMediaRecorderServer.so` are
+byte-identical between G3 1400 and 1600, and G3 1400 has the same
+`RecordManager` layout/symbols despite a different `libapp_util.so`. A quick
+G3 1600 stock Enforcing attempt from root ADB (`su:s0`) reached the library but
+got `RecorderService unavailable (ret -1004)`: `MediaRecorderClient::start()`
+returns success even when its `RecorderService` lookup fails, and `su:s0` has
+no `service_manager find` for `default_android_service`, so the binder handle
+stays NULL. That is the expected SELinux domain boundary, not an API gap.
+No live G3 recording test has been run yet with our tooling; the recommended
+minimal live test is a G3 second-sight SD OS (Permissive, eMMC disabled,
+`sdcard0 -> emulated` on the SD media partition) running the helper from
+`/data/local/tmp`, or a `dji_services` hook inside `dji_glasses`; G3 storage
+routing and Enforcing hook labels still need confirmation.
 
 ## 6. Open questions / limits
 
