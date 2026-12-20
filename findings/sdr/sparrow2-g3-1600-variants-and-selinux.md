@@ -1,11 +1,20 @@
 # Sparrow2 G3 `01.00.16.00` (`38460`) Variants, `wm1695` Target & SELinux Path Matrix
 
-**Status:** ✅ live-verified on hardware (`e3t_zv902`, build `38460`, volatile RAM only — zero flash writes)
+**Status:** ✅ live-verified on hardware (`e3t_zv902`, build `38460`, volatile RAM only — zero flash writes);
+`universal`/`wa030`/`wa530` SDR profiles and `wm1695`-style static derivation added 2026-12-20,
+then live-validated for tune/scan/bw/restore, search-hold, gain/DC and the D-cache quiet-window
+probe on all three variants (packed L1C scan record, hold/clamp words, gain/DC DTCM tables — see §4).
 **Companion docs:** [`sparrow2-g3-live-surface-scan.md`](sparrow2-g3-live-surface-scan.md) (`32055` / `01.00.14.00` baseline),
 [`rxdfe-and-iq-streaming.md`](rxdfe-and-iq-streaming.md) (RXDFE + Band 4 expansion),
 [`sparrow2-firmware-map.md`](sparrow2-firmware-map.md) (static census),
-[`../firmware/zv902-firmware-matrix.md`](../firmware/zv902-firmware-matrix.md) (G3 release matrix),
+[`../firmware/zv902-1600-radio.md`](../firmware/zv902-1600-radio.md) (offline 1600 container decryption, plaintext dedupe, new ARM/DSP index),
+[`../firmware/zv902-1600-port.md`](../firmware/zv902-1600-port.md#4b-sd-card-os-live-boot-2026-12-20) (1600 port and live SD-card OS boot),
 [`selinux-and-injection.md`](../root-and-security/selinux-and-injection.md) (`su` / `dji_services` boundaries).
+
+**Sync note (2026-12-20):** these findings were verified on the `research/zv902-decompilation`
+branch (commit `e51a4cc`); script/profile implementation changes live there until code lands on
+`main`. Detailed local artifacts and per-track reports remain outside the repository under
+`/home/lenny/.opendji-safe/g3-1600-live/` and `/home/lenny/.opendji-safe/g3-1600-port/`.
 
 ---
 
@@ -19,6 +28,12 @@ Inspected read-only on a live Goggles 3 unit running build `38460`:
 
 Subdirectories present under `/vendor/modem_firmware/sparrow2/`:
 `universal`, `wa020`, `wa030`, `wa140`, `wa233`, `wa520`, `wa521`, `wa530`, `wm1695`, `za530_lite`, `za530_pro`.
+
+Offline decryption of all 60 IM*H/TBIE containers from the pulled 1600 tree
+confirms these relations: root/`za530_pro` plaintexts equal 1400-live, `wm1695`
+and six other variants reproduce their 1400 plaintexts, while
+`universal`/`wa030` are new and `wa530` changed; all three add `L1C3`
+(`0x731D8000`). See [`../firmware/zv902-1600-radio.md`](../firmware/zv902-1600-radio.md).
 
 In the root `/vendor/modem_firmware/sparrow2/` directory, the 10 modem/NVRAM files match `/vendor/modem_firmware/sparrow2/za530_pro/` byte-for-byte via hard links (`link count = 2`), while `wm1695/` contains a completely distinct AP/CP/DSP/IPC/L1C build and regulator `pwr.bin`:
 
@@ -39,7 +54,12 @@ In the root `/vendor/modem_firmware/sparrow2/` directory, the 10 modem/NVRAM fil
 
 Staged in volatile LK RAM (`fbflash modem-pub_key`, `modem-sparrow-ap`, `modem-sparrow-l1c`), build `38460` `za530_pro` matches the verified `01.00.14.00` (`TARGET_G3_1400`) hook slot and Band 4 offsets verbatim:
 
-- `dw 0x894 8` -> `0x00000894: 0004b95c 0000a625` (`omc_slot = 0x898`, `STOCK_OMC_INIT = 0x0000a625`)
+- `dw 0x894 8` -> `0x00000894: 0004b95c 0000a625` (`slot = 0x898`, stock `0x0000a625`). Table
+  entry audit: the `do_system_init` table is `{name_ptr, func_ptr}`; `0x894` is name
+  `"bsp_version_init"` and `0x898` is its function `0x0000a625`. This is the live-proven
+  slot historically labelled `STOCK_OMC_INIT` / `omc_slot = 0x898`; it is kept unchanged
+  for live compatibility (the true `omc_init` row is name `0x89c`, func slot
+  `0x8a0` = `0x00022d91`, NOT patched).
 - `dw 0x71047080 6` -> `0x71047080: 000003e8 0a8009eb` (`l1c_band4_check = 0x71047084`)
 - `dw 0x710493f4 8` -> `0x710493f4: 08ec0888 0a8109eb`
 
@@ -141,3 +161,174 @@ Relevant CIL rules (`plat_sepolicy.cil` / `vendor_sepolicy.cil`):
 
 1. **`adbd` cannot write `system_data_file`:** `adb push ... /data/local/odji/...` fails with Permission denied on SELinux-enforcing builds because `adbd` only has write grants on `shell_data_file` and `media_rw_data_file`. Staging into `system_data_file` works cleanly by streaming over `adb shell` (`u:r:su:s0`, `base64 -d > ...`).
 2. **`su` and `dji_services` have zero rules on `shell_data_file`:** On SELinux-enforcing root sessions, binaries staged in `/data/local/tmp` (`shell_data_file`) are unreadable/unexecutable from `u:r:su:s0` and unreachable from `u:r:dji_services:s0`. Placing both staged tools (`--stage-dir /data/local/odji`) and daemon/mod IPC (`--dir /data/local/odji`, directory pre-created by `su:s0` since `dji_services` lacks `dir create` on `system_data_file_28_0`) under `system_data_file` satisfies `su:s0` execution (`die_probe`, `s2_usb3_ctl`, `s2_sdr_daemon`) and `dji_services` UI/mod IPC in one location without touching `/vendor`.
+3. **Script defaults (2026-12-20):** `s2_ap_bringup.py` and `odji_analog_start.sh` now auto-select
+   `/data/local/odji` for both the helper stage and ODJI IPC/state dir on G3 `01.00.1600`
+   (build `38460`) / SELinux-enforcing units; N3 (`e3t_zv300`) keeps `/data/local/tmp` and
+   `/data/local/tmp/odji`. Explicit `--stage-dir` / `ODJI_STAGE_DIR` / `--dir` / `ODJI_DIR` still
+   win. The launcher exports `ODJI_STATE_DIR=$ODJI_DIR` and `ODJI_MODS_DIR=$ODJI_DIR/mods` in the
+   UI launch command so mods and the loader resolve state under `/data/local/odji`.
+
+## 4. New G3 1600 variants `universal`, `wa030`, `wa530` — derivation (STATIC) + live SDR validation
+
+**Evidence:** STATIC from the decrypted plaintexts under
+`/home/lenny/.opendji-safe/g3-1600-full/radio-analysis/decrypted/{universal,wa030,wa530}/`
+(`ap_BLLK.bin`, `ap_head.ini`, `l1c_BLLK.bin`, `l1c_L1C2.bin`) + Ghidra per-program indexes
+under `.../index/`; §4.3 scan/NF mapping and all §4.5 command results are LIVE on G3
+`01.00.16.00` (`38460`, volatile RAM only). Firmware head dates: `universal` 2026-07-29,
+`wa030` 2026-09-03, `wa530` 2026-09-07 (all newer L1C builds than `wm1695` 2024-10-12 and
+`za530_pro` 2026-04-01). Container relations are in
+[`../firmware/zv902-1600-radio.md`](../firmware/zv902-1600-radio.md).
+
+### 4.1 Derived AP Thumb-2 symbols (`bit0 = 1`)
+
+| Symbol | `universal` | `wa030` | `wa530` |
+|---|---:|---:|---:|
+| `STOCK_OMC_INIT` (actual `omc_init` entry) | `0x0002a4d5` | `0x000260f5` | `0x0002a431` |
+| `AP_LOG` | `0x00006811` | `0x000064f9` | `0x00006811` |
+| `KAL_TASK_CREATE` | `0x000247f1` | `0x000211f5` | `0x00024791` |
+| `VTASK_DELAY` | `0x0003b9ed` | `0x000356ed` | `0x0003b701` |
+| `XTASK_GET_TICK` | `0x0003f871` | `0x00039469` | `0x0003f585` |
+| `DEV_FIND_NAME` | `0x00011255` | `0x0000f5bd` | `0x00011255` |
+| `DEV_OPEN_ID` | `0x000112b1` | `0x0000f619` | `0x000112b1` |
+| `DEV_READ` | `0x000112dd` | `0x0000f645` | `0x000112dd` |
+| `DEV_WRITE` | `0x00011369` | `0x0000f6d1` | `0x00011369` |
+
+OMC slot/check words (AP `do_system_init` table is `{name_ptr, fn_ptr}` entries from `0x400`
+load base): `universal`/`wa530`: check `0x8ac`, slot `0x8b0` (name `"omc_init"`, stock
+`0x0002a4d5` / `0x0002a431`); `wa030`: check `0x8a4`, slot `0x8a8` (stock `0x000260f5`).
+`DEV_*` and `XTASK_GET_TICK` bodies are byte-identical to the 1400/`wm1695` patterns;
+`AP_LOG` (168 B), `KAL_TASK_CREATE` (322 B), `VTASK_DELAY` (64 B) match by Thumb-2
+instruction-token similarity ≥0.98/1.0; `STOCK_OMC_INIT` matches the `wm1695`/1400
+`omc_init` body shape (168 B). Naming/slot correction (confirmed by Track 5 audit): the
+live-proven G3 1400/1600 `za530_pro` profile's row `0x894/0x898` (stock `0x0000a625`) is
+`bsp_version_init` (name `"bsp_version_init"` at `0x894`, func at `0x898`) — historically
+called `STOCK_OMC_INIT`/`omc_check_addr=0x894`/`omc_slot=0x898` in code. It is kept
+unchanged for live compatibility and now labelled `slot_symbol="bsp_version_init"` in
+`sdr/s2_ap_bringup.py` and in the hook comment. The true `za530_pro`/1400 `omc_init` row
+is name `0x89c`, func slot `0x8a0` = `0x00022d91` (Thumb aligned code `0x22d90`), and is
+intentionally NOT patched blindly. The `wm1695` and new `universal`/`wa030`/`wa530`
+profiles patch their actual `omc_init` last rows (`slot_symbol="omc_init"`).
+
+### 4.2 Derived L1C Band-4 check/patch tables
+
+The newer L1C BLLK carries two identical-layout copies of the band start/count table
+(15 bands each) and a third `L1C3` (`0x731d8000`) data chunk; both start/count copies are
+patched. Aligned 32-bit patch words (stock verified against each plaintext):
+
+| Variant | Range check | Range patches (`entry[3]=0`, `nf 0x08ec..0x0adf`, `base_khz=5470500`, `entry[5]=0`) | Start/count table copies (`T0`, `T1`) |
+|---|---|---|---|
+| `universal` | `0x71041da0` | `0x71041d94=0`, `0x71041da0=0x0adf08ec`, `0x71041da4=0x00537924`, `0x71041dac=0` | `0x71043036`, `0x71043072` |
+| `wa030` | `0x71041dd4` | `0x71041dc8=0`, `0x71041dd4=0x0adf08ec`, `0x71041dd8=0x00537924`, `0x71041de0=0` | `0x71043066`, `0x710430a2` |
+| `wa530` | `0x71041d4c` | `0x71041d40=0`, `0x71041d4c=0x0adf08ec`, `0x71041d50=0x00537924`, `0x71041d58=0` | `0x71042fde`, `0x7104301a` |
+
+For each copy `T`: `T+6 = 0x08ec0000` (start[3]=0, start[4]=2284), `T+10 = 0x001e0000`
+(start[5]=0, preserve start[6]), `T+34 = 0x00000064` (count[2]=0x64, count[3]=0),
+`T+38 = 0x000001f4` (count[4]=500, count[5]=0). Resulting band[2..6]: starts
+`0888,0,08ec,0,001e`; counts `0064,0,01f4,0,0227` (band[3]/[5] disabled, band[4] expanded
+to `0x08ec..0x0adf` = 5470.5–5969.5 MHz with exact 5725.5 MHz match at `0x09eb`). The
+host test `sdr/test_s2_ap_bringup_1600_variants.py` locks all 12 aligned words per variant.
+
+### 4.3 L1C runtime map and live-verified packed scan/NF layout
+
+- `L1C_DUMP_BASE_PTR = 0x7120183c` (local `0x2000183c`): the 162 B L1C2 accessor at
+  `0x7302e614` (same shape as 1400 `0x730191ae` / `wm1695` `0x73191794`) loads this DTCM
+  pointer; identical in all three variants.
+- `L1C_RXDFE_DUMP_CTL = 0x71201edc` (local `0x20001edc`): the 178 B L1C2 accessor at
+  `0x7302f56a` is instruction-identical to 1400 `0x7301e52a` and loads this pointer
+  (fields `+0x14/+0x22/+0x23/...` match the dump-control layout); identical in all three.
+- **L1C2 link context (`g_link_ctx`-equivalent):** base literal `0x20075c98` (AP
+  `0x71275c98`) on `universal`/`wa030`, and `0x20075c48` (AP `0x71275c48`) on `wa530`;
+  stride `0x59d0`, two contexts (index 0 is the active 5 GHz scan link). The L1C2
+  accessor returns `ctx + 0x11da` (`FUN_73063f64` universal, `FUN_73063edc` wa530).
+  The scan record is **byte-packed unaligned** (so the hook touches aligned 32-bit words
+  `entry+0x02..entry+0x19`):
+  `+0x03 count=2; +0x04 flag0=1; +0x05 u16 nf0; +0x07 u8 bw0; +0x0b flag1=1;
+  +0x0c u16 nf1; +0x0e u8 bw1; +0x12 mirror count=2; +0x13 u16 nf0 mirror;
+  +0x15 u8 bw0 mirror; +0x16 u16 nf1 mirror; +0x18 u8 bw1 mirror`.
+  - Scan record base (`L1C_SCAN_ENTRY`): `0x71276e72` (`universal`/`wa030`),
+    `0x71276e22` (`wa530`). Stock aligned words on all three at fresh boot:
+    `W0=0xfc010200, W1=0x00000403, W2=0x0a000100, W3=0x00000004, W4=0x0403fc02,
+    W5=0x00040a00` -> slot0 NF `0x03fc`/bw4, slot1 NF `0x0a00`/bw4 (also what L1C2
+    static init `FUN_7306e446` writes). Stock hopping observed `0x03fc <-> 0x0a00`.
+  - Current RF NF poll (`L1C_RF_CUR_NF`, high 16 bits): `0x7124a234`
+    (`universal`/`wa030`), `0x7124a22c` (`wa530`, the `0x2004a...` global cluster shifts
+    -8 bytes). Active-slot mirrors `0x71214138`/`0x7122e498` hold `bw<<16 | nf`.
+  - `CMD_TUNE_5G` writes `nf` to the four packed NF fields (slot0/slot1 + mirrors),
+    preserving flags/bw, and polls `L1C_RF_CUR_NF >> 16`; `CMD_SET_BW` updates the four
+    packed `bw` bytes; `CMD_RESTORE_DIGITAL` writes the six stock words above.
+  - Search-hold and gain/DC were ported from the 1600 L1C2 plaintexts and live DTCM
+    dumps, then live-verified on all three variants:
+    - hold branch word: `universal`/`wa030` `0x7303ba04`, `wa530` `0x7303b9c8`;
+      stock `0xe02de140` -> patch `0xe115e116` (tbb cases 2/3 redirected to the
+      keep-window block `0x7303bc34` / `0x7303bbf8`).
+    - ANT clamp: `universal`/`wa030` `0x7303f466` stock `0xfb6af7fd`; `wa530`
+      `0x7303f3ee` stock `0xfb88f7fd`; both -> patch `0xbf004608` (`mov r0,r1` + NOP).
+    - gain-control tables: `0x7121cb68`, stride `0x1b4`, 5 records; word `a` at `+0`
+      stock `0x0aec1900`; aligned word at `+4` stock `0x2d1e082d` (table 4
+      `0x281e0828`), gain byte `g2` in its high byte (`+7`); patch sets bytes `+2/+3`
+      and the high byte of `+4`.
+    - DC-correction records: `0x71226e76` (2-byte aligned), stride `0x1c`, 16 records
+      (4 antennas x 4 bandwidths). Stock first word `0x01000100`, records 4-7
+      `0x01000001`; slow tracking `0x00000100`. The hook uses 16-bit stores for the
+      unaligned control word and restores each record's saved original.
+    - `ODJI_HOLD_GAIN_UNSUPPORTED=0`; runtime validators still fail closed
+      (`ODJI_ERR_UNSUPPORTED_LAYOUT = 0xe0000005`) on any stock/layout mismatch
+      (e.g. N3 `0900` or `wm1695`).
+  - Hook size note: AP hook lives at `0x51000`; on `wa030` AP rodata/init tables start at
+    `0x53000`, so the new-variant hooks must stay below `0x2000` bytes. Enabling packed
+    scan + tune/bw/scan/restore initially pushed `wa030` to 8409 B and overwrote the
+    AP `omc_init` table (hardfault at `pc=0xeef41f2e`); adding hold/gain/DC took the
+    non-LTO build to 8765 B. Final LTO hooks are `8111/8107/8111` B
+    (`universal`/`wa030`/`wa530`) with `-flto`, `-ffunction-sections -fdata-sections
+    -Wl,--gc-sections` and the single weak `odji_atan_q8` LUT; `sdr/build.sh` now
+    rejects any new-variant hook above 8192 B.
+- `s2_ap_bringup.py` sets `scan_layout_supported=True` for all three live-validated
+  profiles and still rejects unprofiled G3 variants (`wa020`, `wa140`, `wa233`, `wa520`,
+  `wa521`, `za530_lite`) instead of silently using the base G3 hook.
+
+### 4.4 D-cache / ring policy and target labels
+
+| Target | Hook binary | Quiet ring `0x73340000` | D-cache window (`ODJI_M7_DCACHE=1`) |
+|---|---|---|---|
+| N3 `0900` | `s2_ap_hook.bin` | always (unless `ODJI_RING_QUIET=0`) | `M7C_TARGET_N3_0900` |
+| G3 `1400` / `1600 za530_pro` | `s2_ap_hook_g3.bin` | forced off (old `0x731d8000`) | refused (`M7C_TARGET_G3_1400`) |
+| G3 `1600 wm1695` | `s2_ap_hook_g3_wm1695.bin` | only with `ODJI_M7_DCACHE=1` | `M7C_TARGET_G3_1600` (live-probed window) |
+| G3 `1600 universal`/`wa030`/`wa530` | `s2_ap_hook_g3_{universal,wa030,wa530}.bin` | only with `ODJI_M7_DCACHE=1` | `M7C_TARGET_G3_1600` (same policy; live-probed 2026-12-20) |
+
+`EXPECTED_AP_SIZES` updated for container `ap.img` sizes: `universal=390336`,
+`wa030=345024`, `wa530=388992` (plus existing `za530_pro=317344`, `wm1695=309600`,
+N3 `298688`); host tests cover stage redirection of the 7 modem files and preflight.
+The quiet-window question is cleared for all three, but a D-cache-enabled build of
+these hooks is ~9.0 KB (>8 KiB) and is refused by `build.sh` until code size is reduced;
+`ODJI_M7_DCACHE=1` remains off by default.
+
+### 4.5 Live validation (2026-12-20, G3 build 38460, volatile RAM)
+
+Each variant was staged with `python3 sdr/s2_ap_bringup.py --product e3t_zv902
+--variant <name> --stage-dir /data/local/odji` (pre/post `PING OK`, dump base
+`0x50020000`), then exercised with `/data/local/odji/s2_usb3_ctl`:
+
+| Command | `universal` | `wa030` | `wa530` |
+|---|---|---|---|
+| fresh scan record | `W0..W5` stock 03fc/0a00 bw4 | same | same |
+| `tune 0a3b` | `status=0 cur_nf=0x0a3b lock_ms=141` | `status=0 cur_nf=0x0a3b lock_ms=118` | `status=0 cur_nf=0x0a3b lock_ms=144` |
+| active mirror after tune | `0x71214138=0x00040a3b` | `0x00040a3b` | `0x00040a3b` |
+| `bw 4` / `bw 5` | `reg=0x00040a3b` / `0x00050a3b` | same | same |
+| `scan 0a3b` | `nsamp=16384 rms2=258.68 rms3=85.12 dt_ms=9` | `rms2=13.16 rms3=4.08 dt_ms=10` | `rms2=1512.80 rms3=1330.04 dt_ms=8` |
+| `hold status` (stock) | `status=0 active=0 branch=0xe02de140 clamp=0xfb6af7fd` | same | `status=0 active=0 branch=0xe02de140 clamp=0xfb88f7fd` |
+| `hold on` | `status=0 active=1 branch=0xe115e116 clamp=0xbf004608`; `scan 0a3b` rises from ~273–299 to ~1199–1757 RMS2 | `status=0 active=1`; `scan 0a3b` ~1379 RMS2 | `status=0 active=1`; `scan 0a3b` ~1502 RMS2 |
+| `gain 44 slowdc` | `status=0 tbl0_a=0x2c2c1900 tbl0_b=0x2c1e082d`; all 16 DC words `0x00000100` | same | same |
+| `gain 20 slowdc` / `gain stock` | `status=0`, then restored `tbl0_a=0x0aec1900 tbl0_b=0x2d1e082d`; DC originals restored (records 4–7 `0x01000001`) | same | same |
+| `hold off` | `status=0 active=0` stock branch/clamp words | same | same |
+| `restore` | `status=0 scan_bw=0x000403fc`, stock record restored, `0x71214138` hops `0x03fc <-> 0x0a00` | same | same |
+| post-commands `ping` | `PONG ... dump_base 0x50020000` | same | same |
+
+Quiet-window probes (`sdr/quiet_window_probe.py --adb G3SDADB --tool
+/data/local/odji/s2_usb3_ctl --samples 30 --interval-ms 100`) returned `CONFIRMED`
+on all three new variants: the `0x73340000` quiet window changed 0 bytes while
+the `HARQRAM0` positive control changed 11,686,964 (`universal`), 11,592,470
+(`wa030`) and 11,329,697 (`wa530`) bytes across 29/30 sample pairs; the old-ring
+negative control changed 0 bytes. `ODJI_M7_DCACHE=1` stays off by default.
+A `za530_pro` regression with the same hook build also passed hold/gain/restore
+(`hold status` stock `branch=0xe027e146 clamp=0xfe1ff7fb`, `gain stock`
+`tbl0_a=0x0aec1900 tbl0_b=0x06121e2d`, `restore` OK).

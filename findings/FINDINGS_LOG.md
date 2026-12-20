@@ -4,6 +4,13 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-20
+
+| Finding | Status | Source |
+|---|---|---|
+| **G3 `01.00.16.00` live SDR variants `universal`/`wa030`/`wa530`:** decrypted 1600 L1C2/AP plaintexts give per-variant AP symbols, true `omc_init`/`bsp_version_init` slot distinction, 12-word Band-4 patches (both table copies), packed L1C2 scan/NF record, hold/clamp words and gain/DC DTCM layouts; live-validated on G3 build `38460` for tune/scan/bw/restore, hold on/off, gain/DC and restore, with quiet-window probes CONFIRMED on all three (0 changed quiet bytes; `HARQRAM0` positive control moving). D-cache build is ~9.0 KB and rejected by the 8 KiB hook guard, so `ODJI_M7_DCACHE=1` stays off by default. | ✅ LIVE + ⚠️ STATIC | [1600 variants & SELinux](sdr/sparrow2-g3-1600-variants-and-selinux.md), [D-cache quiet-window](sdr/m7-dcache.md#231-g3-1600-universalwa030wa530--measured-2026-12-20), [receive cycle](sdr/analog-receive-cycle.md) |
+| **G3 `01.00.16.00` radio closure and SD-card OS live boot:** all 60 IM\*H/TBIE containers across root + 11 variants decrypted (86 chunks, both DJI checksums verified); 68 unique plaintexts with 17 new ARM/Thumb and 3 new DSP payloads; `root`/`za530_pro` equal 1400-live, six other variants match 1400, `universal`/`wa030` new and `wa530` changed, all three add `L1C3`; 17-program ARM index 23,589 rows / 0 failures. After backing up the card, build `38460` was provisioned and booted into the second-sight SD OS (`G3SDADB`, `G3ROOT`/`G3VENDOR`/`G3VIDEO`, internal eMMC disabled, stock services running, card-present autoboot installed). | ✅ LIVE + ⚠️ STATIC | [1600 radio](firmware/zv902-1600-radio.md), [1600 port §4b](firmware/zv902-1600-port.md#4b-sd-card-os-live-boot-2026-12-20), [firmware matrix](firmware/zv902-firmware-matrix.md) |
+
 ## 2026-12-18
 
 | Finding | Status | Source |

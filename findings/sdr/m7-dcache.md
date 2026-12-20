@@ -1,5 +1,17 @@
 # D-cache for the M7 phase packer: mechanism, ring placement, bench plan
 
+> **2026-12-20 status update:** The G3 1600 Sparrow2 plaintexts are now decrypted and
+> indexed (see [`../firmware/zv902-1600-radio.md`](../firmware/zv902-1600-radio.md)).
+> The live probe on G3 `01.00.1600` made the quiet window eligible for `wm1695` and the
+> shared `za530_pro`/1600 layout; `TARGET_G3_1400` remains excluded. The new 1600 variants
+> `universal`/`wa030`/`wa530` follow the same compile-time 1600 ring/D-cache policy
+> (`ODJI_RING_QUIET=0` when D-cache is off, `M7C_TARGET_G3_1600` when on); their packed
+> scan/NF, search-hold and gain/DC layouts are live-validated, and their own live
+> quiet-window probes returned `CONFIRMED` on 2026-12-20 (quiet window 0 changed bytes;
+> `HARQRAM0` positive control moving; §2.3.1). `ODJI_M7_DCACHE=1` remains off by default.
+> Historical statements below that "G3 images are encrypted / cannot be analysed" refer to
+> the pre-decryption state.
+
 Port of the Tinkerglass D-cache technique into our AP hook, done offline: no hardware, no
 adb, no network.  Everything below is either **read from source/images we have**
 (`[static]`), **measured earlier on our own hardware** (`[measured]`, with the memo it
@@ -269,6 +281,25 @@ Still not established:
   1 ms of contiguous phase per iteration instead of 4 ms on the old 16-subframe ring.
   With the cache on (≈15.36 MB/s of phase) the reader keeps up and the duty recovers;
   uncached it drops more often.  That trade is measurable in step 2, not offline.
+
+### 2.3.1 G3 1600 `universal`/`wa030`/`wa530` — measured 2026-12-20
+
+Probe run on the G3 in SD-OS root ADB with each new-variant hook staged at
+`/data/local/odji`, after `s2_ap_bringup.py` and with no daemon running,
+`s2_usb3_ctl` read via `quiet_window_probe.py --adb G3SDADB --tool
+/data/local/odji/s2_usb3_ctl --samples 30 --interval-ms 100`:
+
+| Variant | Quiet `0x73340000..0x733bffff` changed | `HARQRAM0` changed / pairs | Old-ring negative control | Verdict |
+|---|---:|---:|---:|---|
+| `universal` | **0** | 11,686,964 / 29 | 0 | **CONFIRMED** |
+| `wa030` | **0** | 11,592,470 / 29 | 0 | **CONFIRMED** |
+| `wa530` | **0** | 11,329,697 / 29 | 0 | **CONFIRMED** |
+
+All three have the same `M7C_TARGET_G3_1600` window policy as `wm1695`. The
+quiet-window question is cleared; shipping `ODJI_M7_DCACHE=1` on these variants
+still needs ~0.9 KB of code-size reduction to fit the 8 KiB hook slot (the
+current D-cache build is ~9.0 KB and `build.sh` rejects it), so the option stays
+off by default.
 
 ### 2.4 G3 1400 — nothing established
 

@@ -10,6 +10,8 @@ build, and the Sparrow2 radio/SDR evolution across builds.
 **Related:** [Build requirements](g3-build-support-requirements.md) ·
 [Sparrow2 architecture](../sdr/sparrow2-architecture.md) ·
 [Sparrow2 G3 variants & SELinux](../sdr/sparrow2-g3-1600-variants-and-selinux.md) ·
+[1600 radio images](zv902-1600-radio.md) ·
+[1600 port & SD-card OS](zv902-1600-port.md) ·
 [G3 live surface scan](../sdr/sparrow2-g3-live-surface-scan.md) ·
 [G3 root and comparison](../root-and-security/g3-root-and-comparison.md) ·
 [RXDFE and I/Q streaming](../sdr/rxdfe-and-iq-streaming.md) ·
@@ -101,18 +103,26 @@ read-only with root ADB; the package is not part of the public archive table abo
 - **1600 radio closure:** all 60 IM\*H/TBIE containers across root + 11 variants were decrypted
   (86 chunks, both DJI checksums verified); 68 unique plaintexts, 17 new ARM/Thumb payloads +
   3 new DSP payloads (`universal`, `wa030`, `wa530`). `universal`/`wa030` are new; `wa530`
-  changed 7 data chunks; all three add `L1C3` and a newer packed L1C scan layout.
+  changed 7 data chunks; all three add `L1C3` and a newer packed L1C scan layout. See
+  [1600 radio images](zv902-1600-radio.md) for the plaintext relations and variant table.
 - **Live SDR validation (2026-12-20, build 38460):** `universal`, `wa030` and `wa530` were
   staged and validated for `tune 0a3b`, `bw 4/5`, `scan 0a3b` and `restore`; stock scan record
   is slot0 `0x03fc`/bw4 + slot1 `0x0a00`/bw4 (`0x03fc <-> 0x0a00` hopping after restore).
   Search-hold, gain/DC and the D-cache quiet-window probe were also live-verified on all three
   (hold/gain/restore status 0; quiet window 0 changed bytes while the HARQRAM0 positive control
-  moved); detailed 1600 variant evidence is on the `research/zv902-decompilation` branch. See
-  [`../sdr/sparrow2-g3-1600-variants-and-selinux.md`](../sdr/sparrow2-g3-1600-variants-and-selinux.md).
+  moved). Packed scan/hold/gain/DC layouts and quiet-window details are in
+  [`../sdr/sparrow2-g3-1600-variants-and-selinux.md`](../sdr/sparrow2-g3-1600-variants-and-selinux.md)
+  §4 and [`../sdr/m7-dcache.md`](../sdr/m7-dcache.md#231-g3-1600-universalwa030wa530--measured-2026-12-20);
+  implementation and generated metadata live on the `research/zv902-decompilation` branch
+  (`e51a4cc`) until the code lands on `main`.
 - **Live SD-card OS test (2026-12-20, build 38460):** after backing up the 10 existing SD-card
   MOV clips to host storage, the external SD card was formatted and provisioned with the
-  second-sight 38460 bundle; the G3 booted the SD OS (`G3SDADB`, root ADB, G3ROOT/G3VENDOR/
-  G3VIDEO mounts, internal eMMC disabled, stock services running).
+  second-sight 38460 bundle (`NATARTOS`, `G3ROOT`, `G3VENDOR`, `G3VIDEO`); the G3 booted the
+  SD OS (`G3SDADB`, root `u:r:su:s0`, kernel `5.4.123-rt59-g4d0cc6697013-ab38460`,
+  `/vendor` on `G3VENDOR`, `/mnt/media_rw/emulated` on `G3VIDEO`, internal eMMC disabled) with
+  `dji_sys`, `dji_glasses`, `dji_media_server`, camera, DSP, `interconnect_service` and
+  `dji_sdrs_agent` running. Stock-card-present autoboot is installed in `/vendor/g3_sd_boot`
+  and `/data/g3_sd_boot`. Details and hashes are in [1600 port §4b](zv902-1600-port.md#4b-sd-card-os-live-boot-2026-12-20).
 - **1400 baseline:** live inventory, root method, RXDFE captures and analog receive cycle are in
   [`../sdr/sparrow2-g3-live-surface-scan.md`](../sdr/sparrow2-g3-live-surface-scan.md),
   [`../sdr/rxdfe-and-iq-streaming.md`](../sdr/rxdfe-and-iq-streaming.md) and
@@ -125,8 +135,12 @@ read-only with root ADB; the package is not part of the public archive table abo
 - [G3 build support requirements](g3-build-support-requirements.md) compares the `35808`/`01.00.1500`
   second-sight profile with a stock `32055`/`01.00.1400` unit and lists stable vs per-build files.
 - [Sparrow2 G3 variants & SELinux](../sdr/sparrow2-g3-1600-variants-and-selinux.md) covers the
-  `za530_pro` / `wm1695` / new 1600 variant inventory, L1C Band-4 expansion and the
-  `/data/local/odji` vs `/data/local/tmp` path matrix.
+  `za530_pro` / `wm1695` / new 1600 variant inventory, L1C Band-4 expansion, packed scan and
+  hold/gain/DC layouts and the `/data/local/odji` vs `/data/local/tmp` path matrix.
+- [1600 radio images](zv902-1600-radio.md) records the 60-container decryption/dedupe and the
+  new `universal`/`wa030`/`wa530` payloads; [1600 port & SD-card OS](zv902-1600-port.md)
+  records the live stock extraction, `.init` capture, second-sight PR, tools/mods port and
+  live SD-card OS boot.
 - [G3 root and comparison](../root-and-security/g3-root-and-comparison.md) documents the root
   surface, SELinux state and radio/display comparison with N3.
 - [O3 and O4 compatibility](o3-compat-on-goggles.md) compares official support with firmware
