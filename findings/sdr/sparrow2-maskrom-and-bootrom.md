@@ -4,14 +4,16 @@ Scope: the S2 ("Sparrow2") SDR die used in the Goggles 3 (`zv902`) and Goggles N
 (`zv300`). This note records which memory can be read without desoldering, what the
 firmware says about the on-chip mask ROM, and the tests that were run on hardware.
 
-Short version: **the AP's DRAM is readable; the on-chip mask ROM is not reachable in
+Short version: **the N3 AP's System RAM is readable read-only through `/dev/fmem`;
+`/dev/mem` System-RAM reads return `EPERM`; the on-chip mask ROM is not reachable in
 software on either unit.**
 
 Scope: the Ghidra analysis was run on the **G3** LK (`g3-lk.bin`); the N3 LK was then
 compared against it byte for byte (see *N3 parity* below) rather than analysed
-separately. The live memory-probe tests were run on a **G3**; the AP DRAM read was
-verified on an **N3**. The BootROM USB interface only accepts firmware downloads,
-and the LK build has no ROM read primitive.
+separately. The live memory-probe tests were run on a **G3**; the N3 `/dev/fmem`
+read was verified on an **N3** (`e3t_zv300`, fw `01.00.0900`, build `29024`). The
+BootROM USB interface only accepts firmware downloads, and the LK build has no ROM
+read primitive.
 
 ## Address map (G3 `zv902`, fw 01.00.1400 / N3 `zv300`, fw 01.00.0900)
 
@@ -109,16 +111,27 @@ mtests chain sleep sleepm hexdump hexdump8_ex`. None of them reaches ROM.
 
 ## What is readable
 
-The AP's DRAM is a plain `/dev/mem` read on a root shell. On the N3 the kernel exposes
-a single region:
+On the N3 (`e3t_zv300`, fw `01.00.0900`, build `29024`) the System-RAM map is:
 
 ```
 00000000-3b9fffff : System RAM        (954 MiB)
 ```
 
-`dd if=/dev/mem bs=1M iflag=skip_bytes,count_bytes skip=<off> count=<len>` returns real
-data (`count=1` → md5 `717243246011906980020486a7ab4185`). `/proc/kcore` does not exist
-on these builds, so `/dev/mem` is the only path.
+`/dev/mem` opens, but every System-RAM read returns `EPERM` (from both `su:s0` and
+`dji_services`; the N3 kernel's custom `devmem limit`). `/proc/kcore` and `/dev/kmem`
+do not exist. The kernel also exposes a read-only `/dev/fmem` device (`crw------- root
+root`, `u:object_r:device:s0`) that maps physical System RAM; it is readable from a
+root shell (`su:s0`), and SELinux policy also allows `dji_domain`/`dji_services` read:
+
+```
+dd if=/dev/fmem bs=4096 skip=128 count=1 2>/dev/null | od -An -tx1 -N64
+```
+
+This reads physical `0x80000`; it begins with the ARM64 Linux Image header
+(`image_size=0x1c75000`, `text_offset=0x80000`, `ARMd` magic at offset `0x38`).
+Toybox `dd` does not accept `bs=1M` (`dd: block size '1M': illegal number`); the
+earlier `count=1` md5 `717243246011906980020486a7ab4185` is the md5 of that error
+message, not memory. `/dev/fmem` writes return `EINVAL`.
 
 The AP is reachable over the die's RNDIS interface: the goggles configure
 `192.168.60.2` on `rndis0`, and a root shell can be opened through the blackbox
@@ -131,8 +144,9 @@ not work there.
 
 - Mask ROM needs SWD/JTAG, or a read primitive inside the CP/L1C/SCP bus views (their
   ROM window is probably `0x0`, per the vector tables above).
-- The AP DRAM dump is obtainable now on the N3 and is the only software-only capture
-  available on either unit.
+- The AP DRAM dump is obtainable now on the N3 through read-only `/dev/fmem`, and is
+  the only software-only capture available on either unit. `/dev/fmem` on G3 is not
+  recorded here.
 
 ## N3 parity
 
@@ -149,7 +163,7 @@ conclusion are **byte-identical**:
 
 So the efuse/OTP and hardware-AES finding holds for the N3 LK by byte equality, not by
 assumption. The live hard-fault tests were not repeated on the N3; what was verified
-there is that `/dev/mem` reads AP DRAM.
+there is that `/dev/fmem` reads AP System RAM read-only.
 
 ## Raw analysis output
 
@@ -164,6 +178,6 @@ callees, and one file per decompiled function.
 # static
 ghidra_headless ghidra-proj g3-lk -import g3-lk.bin -processor ARM:LE:32:v7 \
     -loader BinaryLoader -loader-baseAddr 0x61100000
-# live, AP DRAM (root shell required)
-dd if=/dev/mem bs=1M iflag=skip_bytes,count_bytes skip=0 count=1 2>/dev/null | md5sum
+# live, N3 AP System RAM at physical 0x80000 (root shell required, read-only)
+dd if=/dev/fmem bs=4096 skip=128 count=1 2>/dev/null | od -An -tx1 -N64
 ```

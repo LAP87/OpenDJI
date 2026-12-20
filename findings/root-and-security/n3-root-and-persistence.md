@@ -34,36 +34,52 @@
 
 ## 3. Vendor `.so` `DT_NEEDED` carrier survey (2026-12-08)
 
-**Reassessment, 18 December 2026.** The original N3 survey did not
-find a loader edge. Two later reports cover firmware 0900, build 29024:
+**Reassessment, 18 December 2026.** The original N3 survey did not find a loader
+edge; host inspection of the stock N3 `0900` archive settles it.
 
-- A [single-unit compatibility report](https://github.com/tinkerglass-org/tinkerglass/blob/e4408c672085e3e9e32d95011f2f15edf81969d3/docs/safety.md)
-  describes a vendor-library integration and three successful cold starts.
-  Uninstall, web installation and other devices were outside the trial.
+- **Loader edge confirmed (static, N3 `0900`).** `/system/lib64/libduml_hal.so`
+  (`944,976 B`, SHA-256 `3df35f7d26cfa6db2a18d8db5291bfecd341833c7eb001819ede14aa33b6ef41`)
+  contains the full-path literal `/vendor/lib64/gps.default.so`, imports
+  `dlopen`/`dlsym`, and carries `Opening GNSS lib ...`, `Open GNSS lib success - %s`,
+  `Open GNSS lib fail! %s` and `Close GNSS lib ...`. The loader call is in
+  `libduml_hal`, not in `dji_sys` itself; the December 8 on-device grep missed it
+  (on-device `toybox grep -a` under-reports; host extraction finds it).
+- **N3 carrier and swap.** `/vendor/lib64/` contains only `gps.default.so`
+  (`130,936 B`, `u:object_r:vendor_file:s0`, stock MD5
+  `3d16501de7a4ed0d7232eb4611dccd03`). `TamairNV/analog-n3`
+  (`n3boot/patch_gps_hook.py`) turns its `DT_SONAME` entry into `DT_NEEDED`: the
+  15-byte slot `gps.default.so\0` becomes `/vendor/b.so\0\0\0` (14 changed bytes,
+  file size unchanged), accepting only stock MD5 and verifying patched MD5
+  `18512db0aee96d3ad6d94292423e35f3`. Its `b.so` constructor runs in `dji_sys`
+  (`u:r:dji_services:s0`), checks a kill switch, and double-forks
+  `/vendor/odji_boot.sh`. The tinkerglass N3 port (`host/core/src/gpshook.ts`,
+  [PR #228](https://github.com/tinkerglass-org/tinkerglass/blob/e4408c672085e3e9e32d95011f2f15edf81969d3/docs/safety.md))
+  uses the same swap, backs up the stock file under `/data/tinkerglass/orig`, and
+  records cold starts on N3 `0900`/build `29024`; the author's issue #187 report
+  names three successful cold starts with core and the analog mod healthy.
+  OpenDJI has verified the loader edge and MD5s on the artifact and live device;
+  it has not independently booted a patched `gps.default.so`.
 - A [separate boot lifecycle report](https://github.com/raven-analog/raven/blob/e411663bcc9d41129eede4f6e5df1ef04aa383ee/docs/N3-PORT.md)
-  records a service starting after a cold boot and successful return to
-  the stock receiver. It describes saved state under `/cache`. That
-  observation does not identify a library loader.
+  records a service starting after a cold boot and successful return to the stock
+  receiver. It describes saved state under `/cache`; that observation does not
+  identify a library loader.
 
-Both are external results. OpenDJI has not reproduced either in this
-review. Retain the December 8 observations below as a snapshot. Static
-imports alone cannot rule out indirect loading. The distinction matters
-for firmware integrity checks and recovery planning.
+The December 8 observations below are retained as a snapshot, with corrections:
 
 - `/vendor/lib64/` contains a single file, `gps.default.so` (`130,936 B`, `u:object_r:vendor_file:s0`).
-- No loader edge was found by the following checks on `fw 0900`: the literal string `gps.default` appears in no file under
+- The December 8 checks found no loader edge: the literal string `gps.default` appeared in no file under
   `/system/bin`, `/system/lib64`, `/vendor/lib64`, or `/data/dji` (on-device grep); no decompiled
   N3 `0900` binary imports `hw_get_module` (implementation only, in `libhardware.so`, probing
   `/odm/lib64/hw`, `/vendor/lib64/hw`, `/system/lib64/hw` — none of these directories exist on N3);
-  `dji_sys` contains zero `dlopen` calls.
-- GNSS is reached through a kernel node instead: `dji_sys` `gnss_enable_loop` calls
+  `dji_sys` itself contains zero `dlopen` calls. The `libduml_hal` edge above supersedes the negative conclusion.
+- GNSS is also reached through a kernel node: `dji_sys` `gnss_enable_loop` calls
   `duss_hal_device_open("/dev/gps_dev", ...)` (decompiled source path
-  `device/dji/e3t/e3t_zv300/source/system/product.c`). This identifies one GNSS path. Other consumers were outside that trace.
+  `device/dji/e3t/e3t_zv300/source/system/product.c`). Both paths exist; `gps.default.so` is still loaded explicitly.
 - `dji_glasses` (`26` `DT_NEEDED`) links only `/system/lib64` libraries (`libduml_*`, `libew_gls.so`,
   `libapp_util.so`, ...); `/system` is `dm-verity` (§2), which limits changes to those direct dependencies.
-- Window analysis for any future carrier: N3 `gps.default.so` `.dynstr` has zero slack; the largest
-  `DT_NEEDED` string `libduml_util.so\0` (`16 B`) would swap byte-exact to `libodji_boot.so\0`
-  (`16 B`) if a boot-loaded vendor library ever needs a module.
+- Carrier swap: N3 `gps.default.so` `.dynstr` has zero slack; the existing 15-byte
+  `DT_SONAME` slot `gps.default.so\0` is the one `analog-n3` turns into `DT_NEEDED /vendor/b.so`;
+  the earlier `libduml_util.so\0` (16 B) swap was a hypothetical alternative, not the used one.
 - Remaining cold-boot surfaces probed 2026-12-08 (all negative for code persistence):
   - `env` partition (`/dev/block/by-name/env`, UNR0): keys are A/B slot bookkeeping only —
     `boot_partition{1,2}.slot`, `uuid`, `slot_{1,2}.system_{new,zero}_ranges/sha1`,
