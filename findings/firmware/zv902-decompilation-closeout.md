@@ -206,8 +206,13 @@ patterns (top `F800` 2,551, `8737 E01E` 1,551, `3C81` 1,074, `CFEA` 797,
 variants, lead-width validation on 145,386 one-cell and 14,050 two-cell
 SDK-decoded entries found 0 violations (`1400`: 15,688 / 1,473 / 0); verified
 widths classify `8737 E01E`/`873A 49E6`/`873A 69E6`/`8FEA`/`B3C8` as 2-cell and
-`3C81`/`4C0B` as 1-cell, while `CFEA`/`C728`/`C72C` and `0x3Dxx`/`F4xx`–`FBxx`
-remain unresolved. The earlier flat-file-offset DSP figures (45,889 / 66,924 /
+`3C81` as 1-cell, while `CFEA`/`C728`/`C72C` remain width-ambiguous. A motif
+follow-up (`../dsp/g3-motif-encodings.md`) solves the `0x3Dxx` packet-header
+grammar (15,469/15,469 starts), retires the `F4xx`–`FBxx` packet-control label
+(`F8xx`/`F9xx` 4-cell prefixes; `F5xx`/`F6xx`/`F7xx`/`FBxx` ordinary 2/3-cell),
+validates the `8FEA` operand layout, finds `4C0B` is never an instruction start,
+and identifies extension-only cells (`3BFE`/`3801`/etc.). The earlier
+flat-file-offset DSP figures (45,889 / 66,924 /
 1,972 / 353) are superseded by this record-container correction. A historical
 container sweep over all 56 `dsp` plaintexts in `ddd-*`/`g3-1400-live`/`zv902-*`
 yields 21 unique hashes = 10 covered G3 + 9 additional G3-layout images (each

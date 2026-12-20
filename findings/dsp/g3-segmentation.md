@@ -287,20 +287,20 @@ count in parentheses):
 
 | Pattern | Total | Variants | `g3-1400-live` | Verified width | Context / external X1622 hint |
 |---|---:|---:|---:|---:|---|
-| `F800` | 2,551 | 10 | 267 | unresolved control | `F4xx`–`FBxx` packet-control range (X1622) |
+| `F800` | 2,551 | 10 | 267 | **4 cells** | `F8xx`/`F9xx` 4-cell prefix family; **not** packet-control (X1622 label retired) |
 | `8737 E01E` | 1,551 | 10 | 161 | **2 cells** | epilogue-like; immediately before `LS0.pop lr` / `SQ.ret`; X1622 `LS0.ld{b,u} (r0)+#0x18,s0l` |
-| `3C81` | 1,074 | 10 | 107 | **1 cell** | single-cell unknown, SQ-family vicinity; X1622 `SQ.modlci lci0-1` |
-| `CFEA` | 797 | 10 | 80 | unresolved | bits 15:14 = `11` (2/3/4-cell ambiguity); X1622 `A.L.clr a0` |
+| `3C81` | 1,074 | 10 | 107 | **1 cell** | strongly supported `SQ.modlci lci0-1` (loop setup context + X1622 exact hint) |
+| `CFEA` | 797 | 10 | 80 | unresolved | bits 15:14 = `11`; bit-14-set sibling of `8FEA`; relation/mnemonic open |
 | `873A 49E6` | 796 | 10 | 79 | **2 cells** | prologue-like; right after `LS0.push lr`; X1622 `LS0.ld{b} (r0)+#-0x16,modu2h` |
-| `8FEA` | 770 | 10 | 76 | **2 cells** | X1622 `A.L.clr a4` |
+| `8FEA` | 770 | 10 | 76 | **2 cells** | operand model validated (sub-op/accumulator/immediate); X1622 `A.L` family hint |
 | `C728` / `C72C` | 737 / 585 | 10 | 71 / 62 | unresolved | bits 15:14 = `11`; X1622 `undef 0x8728…` / `undef 0x872C…` |
-| `3D09 C9D2` | 584 | 10 | 60 | unresolved control | `0x3Dxx` packet-control family |
-| `3BFE` / `3BFC` | 550 / 523 | 10 | 55 / 50 | **1 cell** | X1622 `undef 0x3BFE` / `undef 0x3BFC` |
-| `3820` | 450 | 10 | 45 | **1 cell** | X1622 `undef 0x3820` |
-| `B3C8` | 434 | 10 | 47 | **2 cells** | X1622 `LS1.st{b} a0h,(g0+r0),?prs3` |
+| `3D09 C9D2` | 584 | 10 | 60 | **header (1) + 4-cell body** | `0x3Dxx` packet header `B=4` for low6=9; `C9D2 …` is body, not a 2-cell instruction |
+| `3BFE` / `3BFC` | 550 / 523 | 10 | 55 / 50 | extension-only | 0 parsed starts for `3BFE` (and near-0 for `3BFC`); extensions of wide instructions, not standalone |
+| `3820` | 450 | 10 | 45 | extension-only | 0 parsed starts in `1400`; extension cell of a wide instruction |
+| `B3C8` | 434 | 10 | 47 | **2 cells** | candidate register/class fields; X1622 `LS1.st{b}` hint only |
 | `8DFA` | 430 | 10 | 43 | **2 cells** | X1622 `undef 0x8DFA0300` |
 | `89D6` | 428 | 10 | 43 | **2 cells** | X1622 `A.M0.cmp{dw,u,eq} a0,#0x0,pra0` |
-| `3D0A` / `3D08` | 410 / 312 | 10 | 41 / 31 | unresolved control | `0x3Dxx` packet-control family |
+| `3D0A` / `3D08` | 410 / 312 | 10 | 41 / 31 | **header + body** | `0x3D0A` low6=0x0A -> `B=6`; `0x3D08` -> `B=2`; headers land on next parsed start |
 
 Record-aware counting shifts the occurrence counts and example addresses
 relative to the superseded flat sweep (`F800` 2,575→2,551, `8737 E01E`
@@ -309,10 +309,13 @@ relative to the superseded flat sweep (`F800` 2,575→2,551, `8737 E01E`
 never form standalone unknown runs in the record-aware decode) and are replaced
 by `CDDE` and `CDFA` (50 occurrences each). All top-150 examples resolve to
 `g3-1400-live` logical addresses, except loader pattern `8DC2 2708` at
-`0x733400D8` (the same loader is present in every variant). These motifs are
-consistent with missing instruction forms (prologue/epilogue 2-cell forms,
-parallel-bit variants and packet-control cells), not random padding; no mnemonic
-is assigned without an encoding source.
+`0x733400D8` (the same loader is present in every variant). These linear-sweep
+runs mix genuine 1/2-cell motifs, `0x3Dxx` packet headers plus body cells, and
+extension cells of wide instructions; they are not all standalone instructions.
+See [`g3-motif-encodings.md`](g3-motif-encodings.md) for the boundary-parsed
+reclassification (solved `0x3Dxx` formula, extended `F4xx`–`FBxx`, validated
+`8FEA` operands and extension-only cells); the linear-run table in
+`data/g3-dsp-unknown-runs.csv` is annotated accordingly.
 
 ### Bit-14 parallel-mask fallback
 
@@ -333,7 +336,6 @@ device-tested SDK forms obeys the lead-width rule with **zero violations**:
 | bits 15:14 = `00` or `01` (`0x0000`–`0x7FFF`) | 145,386 | 1 cell (16-bit) | 0 |
 | bits 15:14 = `10` (`0x8000`–`0xBFFF`) | 14,050 | 2 cells (32-bit) | 0 |
 | bits 15:14 = `11` (`0xC000`–`0xFFFF`) | 44,498 (3,822 2-cell + 644 3-cell + 40,032 4-cell) | ambiguous | n/a |
-| `0x3Dxx` / `0xF4xx`–`0xFBxx` | packet-control range, unresolved width | — | — |
 
 The 145,386 + 14,050 + 44,498 counts sum to 203,934 recognized linear entries
 across the ten type-1 code segments. For `g3-1400-live` alone the validated counts
@@ -343,15 +345,22 @@ were computed over raw file offsets). The rule matches the XC4500 endpoint-closu
 proof in the external FreeFPV research (`bit15=1` → 2-cell walk between clean
 returns), but the local validation is against the G3 SDK forms.
 
-The dominant unknown motifs still have the same verified widths (record-aware
-occurrence counts in §4): `8737 E01E`, `873A 49E6`, `873A 69E6`, `8FEA`, `B3C8`
-are 2-cell; `3C81` and `4C0B` are 1-cell; `CFEA`/`C728`/`C72C` and
-`0x3Dxx`/`F4xx`–`FBxx` remain unresolved (2/3/4-cell ambiguity or packet-control
-range). External X1622 TRACE32 table hints are recorded only as external family
-evidence: the same word can decode differently on G3 and X1622 (e.g. `0x5C10` is
-`LS0.pop lr` in the G3 SDK but `LS0.modr (r1)+#0x0` in X1622; `0x0515` is
-`SC.adds r5,#0x5,r1` in the G3 SDK vs `SC.cmps{eq} r5,#-0x6,prg0` in X1622), so
-they are not adopted as G3 mnemonics.
+The boundary-parsed follow-up in [`g3-motif-encodings.md`](g3-motif-encodings.md)
+resolves what the lead-width table leaves ambiguous: `0x3Dxx` is a packet header
+with `B = 2*(low6&7)+((low6>>3)&7)+1` body cells (`low6 = header & 0x3F`, total
+bytes `2*(B+1)`), verified on 15,469/15,469 starts; `F4xx`–`FBxx` is **not**
+packet-control in G3 (`F8xx`/`F9xx` are 4-cell prefix instructions; `F5xx`/`F6xx`/
+`F7xx`/`FBxx` ordinary 2/3-cell instructions); `8FEA` has a validated second-cell
+operand layout (`bits13:12` sub-op, `bits11:8` accumulator, immediate from
+`bits15:14`+`bits7:0`) and `CFEA` is its bit-14-set sibling. `8737 E01E`, `873A
+49E6/69E6` remain verified 2-cell; `3C81` is 1-cell (`SQ.modlci lci0-1` strongly
+supported); `4C0B` is never an instruction start (operand/extension only);
+`3BFE`/`3BFC`/`3800`/`3801`/`3820` etc. are extension-only cells, not standalone
+instructions. External X1622 TRACE32 table hints are recorded only as external
+family evidence: the same word can decode differently on G3 and X1622 (e.g.
+`0x5C10` is `LS0.pop lr` in the G3 SDK but `LS0.modr (r1)+#0x0` in X1622;
+`0x0515` is `SC.adds r5,#0x5,r1` in the G3 SDK vs `SC.cmps{eq} r5,#-0x6,prg0` in
+X1622), so they are not adopted as G3 mnemonics.
 
 ### Width-aware CFG traversal
 
@@ -379,9 +388,13 @@ exact function boundaries.
   decoded mnemonic.
 - `bits15:14=11` unknown leads (`0xC000`–`0xFFFF`) remain width-ambiguous
   (44,498 SDK-decoded entries use 2/3/4-cell forms in SDK forms, unconstrained by
-  the two-bit lead rule); `0x3Dxx` and `0xF4xx`–`0xFBxx` packet-control words
-  remain unresolved. The X1622 public hints are external and cannot replace G3
-  validation.
+  the two-bit lead rule); boundary parsing in
+  [`g3-motif-encodings.md`](g3-motif-encodings.md) resolves `0x3Dxx` as a packet
+  header+body grammar (15,469/15,469 verified) and retires the `F4xx`–`FBxx`
+  packet-control label (`F8xx`/`F9xx` 4-cell prefixes; `F5xx`/`F6xx`/`F7xx`/`FBxx`
+  ordinary 2/3-cell instructions), but top2=11 widths remain partly heuristic and
+  extension cells must be absorbed into owners. The X1622 public hints are
+  external and cannot replace G3 validation.
 - Zero-filled cells decode as the valid `SC.adds r0,#0,#0` instruction and are
   traversed like any other instruction; e.g. the reset entry `0x2D0` `wr` body
   counts 134 recognized instructions including 85 zero-decoded ones, and the
@@ -391,12 +404,13 @@ exact function boundaries.
   all 9 loader primaries per variant are traversed within the loader segment;
   `other=5` in every variant is the 5 self-branch vector loops. The record-aware
   bit-14 fallback resolves 100 / 3,501 primary entries aggregate (10 per variant).
-- Next static steps: recover G3-specific encodings/operands for the remaining
-  verified-width motifs (`8737 E01E` epilogue-like, `873A 49E6` prologue-like,
-  `873A 69E6`, `3C81`, `8FEA`), resolve the `0x3Dxx`/`0xF4xx`–`0xFBxx`
-  packet-control grammar and `bits15:14=11` widths, map vector/entry stubs to API
-  symbols, then attempt an offline load/entry model for the SDK's `0x73340000`
-  cold-boot loader (now confirmed as the container's type-1 loader segment).
+- Next static steps: refine the top2=11 boundary-width rule using extension cells
+  and absorb extension cells into owner instructions; recover `B3C8` low-byte
+  fields and the `8737`/`873A` offset/direction fields; keep `3C81`/`8FEA` as
+  externally hinted/structurally supported decodings pending a hardware or
+  simulator probe; map vector/entry stubs to API symbols; then attempt an
+  offline load/entry model for the SDK's `0x73340000` cold-boot loader (now
+  confirmed as the container's type-1 loader segment).
 
 ## 6. Historical G3 `dsp_BLLK` containers in `ddd-*` (2026-12-20)
 

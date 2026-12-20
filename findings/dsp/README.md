@@ -27,7 +27,8 @@ Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / p
 | [`examples.md`](examples.md) | All 35 device-verified example programs, grouped by property, with their checks | ⚠️ device |
 | [`n3-live-verification.md`](n3-live-verification.md) | Our live N3 `dsp.img` pull, container/plaintext hashes, N3↔G3 image comparison, disassembly coverage and what was not executed | ✅ live (read-only) |
 | [`g3-verification.md`](g3-verification.md) | Offline G3 `1400`/`1600` and variant `dsp_BLLK` disassembly with SDK commit `71dff17`: record-container format, hashes, type-1 code coverage tables, vector-table checks, G3 silicon latency/cold-boot notes | ⚠️ static (offline) + EXTERNAL device notes |
-| [`g3-segmentation.md`](g3-segmentation.md) | Record-aware G3 DSP container parsing, type-1 code segment segmentation, control-transfer/function-candidate maps, primary-function classification and unknown-pattern/bit-14/width-aware boundary analysis for ten G3 `dsp_BLLK` images (2026-12-20 corrected); per-variant table in [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | ⚠️ static (offline) |
+| [`g3-segmentation.md`](g3-segmentation.md) | Record-aware G3 DSP container parsing, type-1 code segment segmentation, control-transfer/function-candidate maps, primary-function classification and unknown-pattern/bit-14/width-aware boundary analysis for ten G3 `dsp_BLLK` images plus historical container sweep (2026-12-20 corrected); per-variant table in [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | ⚠️ static (offline) |
+| [`g3-motif-encodings.md`](g3-motif-encodings.md) | G3 motif/control analysis: solved `0x3Dxx` packet-header grammar, `F4xx`–`FBxx` reclassification, validated `8FEA` operand layout, `8737`/`873A` structural fields, `B3C8`/`3C81` candidates, `4C0B` negative result and top2=11 extension-cell analysis | ⚠️ static (offline); X1622 hints EXTERNAL |
 
 Data tables:
 
@@ -47,6 +48,12 @@ Data tables:
 | [`data/g3-dsp-unknown-runs.csv`](data/g3-dsp-unknown-runs.csv) | Top 150 repeated record-aware linear-sweep unknown `.cells` run patterns with verified-width classes and EXTERNAL X1622 TRACE32 family hints (hints only; X1622 differs from G3) |
 | [`data/g3-dsp-historical-summary.csv`](data/g3-dsp-historical-summary.csv) | Nine additional historical G3-layout `dsp_BLLK` containers from `ddd-*`: container/code/width/traversal metrics (each matches a covered main-code twin; 1-byte type-2 diffs) |
 | [`data/g3-dsp-historical-variants.csv`](data/g3-dsp-historical-variants.csv) | Relationship/diff map of the 9 historical G3 `dsp_BLLK` containers to covered variants (matching main code, exact 1-byte type-2 offset, primary-set identity) |
+| [`data/g3-dsp-motif-summary.csv`](data/g3-dsp-motif-summary.csv) | Parsed-start counts, lengths, second-cell variety and top values for the recovered G3 motifs (`8737`, `873A`, `C73A`, `8FEA`, `CFEA`, `B3C8`, `3C81`) |
+| [`data/g3-dsp-3dxx-value-summary.csv`](data/g3-dsp-3dxx-value-summary.csv) | All 55 observed `0x3Dxx` packet header values with body size, crossing code and 15,469/15,469 verification counts |
+| [`data/g3-dsp-8fea-second-cell-model.csv`](data/g3-dsp-8fea-second-cell-model.csv) | Validated `8FEA` second-cell operand model (112 values: sub-op, accumulator, immediate, low byte) |
+| [`data/g3-dsp-f4fb-range-summary.csv`](data/g3-dsp-f4fb-range-summary.csv) | Per-variant `F4xx`–`FBxx` start/length breakdown retiring the X1622 packet-control label |
+| [`data/g3-dsp-wide-top2-3-summary.csv`](data/g3-dsp-wide-top2-3-summary.csv) | Per-variant `bits15:14=11` recognized/unknown width split and extension-cell counts |
+| [`data/g3-dsp-4c0b-contexts.csv`](data/g3-dsp-4c0b-contexts.csv) | All 54 raw `4C0B` occurrences with owning instruction (0 parsed starts) |
 
 ---
 
