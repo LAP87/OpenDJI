@@ -124,7 +124,8 @@ The same logic is why an alternative operating system belongs on the card: the
 external SD rootfs leaves eMMC untouched, is re-creatable if it breaks, and
 cannot brick the boot medium by filling it. See
 [`earlynerd/second-sight`](https://github.com/earlynerd/second-sight) for a G3
-implementation of that approach.
+implementation of that approach; the N3 port assessment is in
+[n3-sd-card-os.md](n3-sd-card-os.md).
 
 ## Historical picture-slot implementation
 
