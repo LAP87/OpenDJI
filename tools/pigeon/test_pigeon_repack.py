@@ -142,6 +142,34 @@ class TestPigeonRepack(unittest.TestCase):
             chk = (pr._fast_sum32(bytes(hdr_copy)) + pr._fast_sum32(c2.payload) + c2.encr_cksum) & 0xFFFFFFFF
             self.assertEqual(chk, 0)
 
+    def test_verify_encrypted_checksum_keyless(self) -> None:
+        try:
+            pu._aes_ecb_decrypt(b"\x00" * 16, b"\x00" * 16)
+        except RuntimeError:
+            self.skipTest("AES backend unavailable")
+
+        key = bytes.fromhex("00112233445566778899aabbccddeeff")
+        with tempfile.TemporaryDirectory() as td:
+            src = _make_synthetic_container(
+                Path(td) / "normal.img",
+                key,
+                [("KERN", b"D" * 97, 0x05000000)],
+            )
+            c = pu.parse_container(src)
+            self.assertEqual(
+                pu.verify_encrypted_checksum(c), (True, c.encr_cksum, c.encr_cksum)
+            )
+            # Flipping a ciphertext byte must fail the keyless check.
+            tampered = Path(td) / "tampered.img"
+            data = bytearray(src.read_bytes())
+            data[-1] ^= 0x01
+            tampered.write_bytes(data)
+            c2 = pu.parse_container(tampered)
+            matches, expected, computed = pu.verify_encrypted_checksum(c2)
+            self.assertFalse(matches)
+            self.assertEqual(expected, c2.encr_cksum)
+            self.assertNotEqual(computed, expected)
+
     def test_patch_analog_synthetic(self) -> None:
         self.assertEqual(pa.freq_mhz_to_nf(5804), 0x0A3A)
         self.assertEqual(pa.freq_mhz_to_nf(5806), 0x0A3C)

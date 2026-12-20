@@ -139,7 +139,12 @@ cross-version `FUNCTION_INDEX` totals). Per-ELF exports and the 13 read-only
 Ghidra projects remain under the local evidence directory above
 (`artifacts/<binary>/{index.csv,decomp.c,<binary>.csv}` and `projects/`).
 
-## 5. What remains blocked / not verified
+## 5. What remained blocked / not verified in this partial snapshot
+
+> **Historical snapshot (superseded by [`zv902-1600-full.md`](zv902-1600-full.md)):**
+> the full 1600 `/system` + `/vendor` tree, radio plaintexts and 135-ELF index
+> were completed 2026-12-20. The items below describe only this earlier
+> partial subset.
 
 - Full 1600 `system`/`vendor` tree/inventory: only the partial dump, 12 media
   ELFs/configs and 4 WLM files exist locally; text inventories name ~800+
@@ -148,7 +153,7 @@ Ghidra projects remain under the local evidence directory above
   local 1400 vendor tree for comparison.
 - 1600 `wm1695` radio files: 0 local hits (device-only paths in
   `radio_files.txt`); 1600 `za530_pro` AP/SCP plaintext not available.
-- No 1600 hardware verification was performed.
+- No 1600 hardware verification was performed in this partial pass.
 - Reproduction: `scripts/{inventory_1600.py,run_1600_decomp.py,postprocess.py,`
   `radio_compare.py,make_report.py}` and `Export1600.java` under
   `/home/lenny/.opendji-safe/g3-1600-2026-12-20/`; full narrative report at

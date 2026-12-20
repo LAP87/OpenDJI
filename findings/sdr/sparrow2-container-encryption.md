@@ -141,8 +141,12 @@ RAM table (stride `0x340`) filled by boot-time latched reads. Window dump semant
 ## 6. Scope boundaries
 
 This covers the radio-layer TBIE container only. Out of scope, by layer: SoC-side TBIE
-(`normal/tos/scp`) for either product; TA files; UFIE `2805` modules (fw `1100`/`1300`); the
-`bootarea.img` outer BootROM container (custom header, not `IM*H`; separate parser needed);
-N3-generation radio-layer containers; and RF air-interface (link-layer AES-CCM) keys —
-a separate layer, out of scope for this document; scope for transmit work now lives with
-[`tx-path.md`](tx-path.md).
+(`normal`/`tos`/`scp`) for either product, TEE TAs (`TZTA`), DSPF (`DIMG`) payloads and the
+`bootarea.img` inner layer — all blocked on the SoC-generation key/TEE/OTP material; UFIE
+`2805` modules (fw `1100`/`1300`); N3-generation radio-layer containers; and RF
+air-interface (link-layer AES-CCM) keys — a separate layer, out of scope for this document;
+scope for transmit work now lives with [`tx-path.md`](tx-path.md). The `bootarea.img` outer
+file has a custom `0x400` head followed by an `IM*H`/`TBLD` container at `+0x400`;
+`pigeon_unpack.py` parses its header/chunk table and keyless `encr_cksum`, while the
+keyed payload remains blocked (see
+[`../firmware/zv902-blockers-closeout.md`](../firmware/zv902-blockers-closeout.md)).

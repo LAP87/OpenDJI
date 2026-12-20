@@ -40,9 +40,13 @@ Additional G3-generation variant plaintexts in the local archive:
 > covered images; the earlier `zv902-wa530` 255,168 B payload is still a
 > historical `ddd-*`/1400-lineage variant, while 1600 `wa530` changed. All
 > three new payloads parse as 66-record containers (44 type-1 / 21 type-2
-> records, 2/6 segments, main 173,056/173,056/172,800 B) and carry the same
-> 1,312 B loader at `0x73340000`. Their record-aware metrics are in
-> [`g3-segmentation.md`](g3-segmentation.md) §7 and
+> records, 2/6 segments, main 173,056/173,056/172,800 B) and carry a shared
+> 1,312 B loader at `0x73340000` (`sha256 e3335f60…`, 10 bytes different from
+> the `35eb2ce4…` loader of the eight 1400-lineage payloads; same decoded
+> metrics). `universal`/`wa030` share main code and loader and differ by one
+> type-2 byte at logical `0x549C`. Their record-aware, boundary-v2 and
+> primary-v2 metrics are in [`g3-segmentation.md`](g3-segmentation.md) §7,
+> [`g3-dsp-boundary-v2.md`](g3-dsp-boundary-v2.md) §4 and
 > [`data/g3-dsp-1600-record-analysis.csv`](data/g3-dsp-1600-record-analysis.csv);
 > decryption/index context is in
 > [`../firmware/zv902-1600-radio.md`](../firmware/zv902-1600-radio.md).
@@ -90,10 +94,16 @@ container was identified. The live N3 plaintext
 (`/home/lenny/Projekt/opendji-archive/artifacts/sparrow2-plaintext/dsp_bllk.bin`,
 244,800 B) actually parses as the same record-container format (64 records: 43
 type-1 + 20 type-2 + terminator, type-1 main 168,160 B at `0x0` plus the same
-1,312 B loader at `0x73340000`; 84,736 code cells, 20,281 recognized, 50,394
-unknown `.cells`, and the same true vector stub positions). Its pre-record table is
-therefore also superseded, but the full N3 recount is outside this G3 record-aware
-pass and is left as a follow-up; it is intentionally not mixed into the G3 table.
+1,312 B loader `35eb2ce4…` at `0x73340000`; 84,736 code cells). The record-aware
+recount is now closed and kept separate from the G3 table: 70,691 linear entries
+= **20,265 recognized + 50,426 unknown `.cells`**; 1,964 calls, 1,625 branches,
+120 loops, 320 returns, 668 stack ops; 358 in-code primary call/vector targets,
+1,237 branch-only, 59 out-of-code, 15 vector stubs (identical addresses/targets
+to G3), 254/103/1 primary entry start/unknown/missing (`in-code`); loader 451
+entries / 282 recognized / 169 unknown / 10 calls / 21 branches / 8 returns.
+See [`n3-live-verification.md`](n3-live-verification.md) §4 and
+[`data/n3-dsp-record-analysis.csv`](data/n3-dsp-record-analysis.csv). The
+earlier N3 flat-file table is superseded.
 
 For the G3 `1400` image, 14,648 recognized entries are neither zero-decoded nor `nop`.
 Most common decoded mnemonics (including the `||` parallel prefix): `SC.adds` 3,450,
@@ -161,7 +171,9 @@ These updates are reflected in [`core.md`](core.md), [`pitfalls.md`](pitfalls.md
 - No DSP instruction was executed by us; the G3 silicon observations above are EXTERNAL.
 - Record-aware code/data segmentation, primary-function classification,
   unknown-cell patterns, lead-width validation and exact/bit-14/width-aware/resync
-  boundary analysis are reported in [`g3-segmentation.md`](g3-segmentation.md); full
+  boundary analysis are reported in [`g3-segmentation.md`](g3-segmentation.md);
+  the three new 1600 payloads have the same boundary-v2/primary-v2 heuristic
+  metadata ([`g3-dsp-boundary-v2.md`](g3-dsp-boundary-v2.md) §4). Full
   function-body recovery (93/361 `g3-1400-live` in-code primary entries still
   undecodable at the first cell after bit-14 fallback, 74 after width-verified opaque
   traversal, 8 after optimistic resync; resync bodies are heuristic bounds) and

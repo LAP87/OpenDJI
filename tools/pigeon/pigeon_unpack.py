@@ -276,6 +276,26 @@ def parse_container(path: os.PathLike | str) -> Container:
     )
 
 
+def calculate_encrypted_checksum(container: Container) -> int:
+    """Return the IM*H v2 encrypted payload checksum (``encr_cksum``).
+
+    The value is the two's complement of the little-endian 32-bit word sum of
+    the header (with ``encr_cksum`` zeroed) and the encrypted payload.  Unlike
+    ``plain_cksum`` this check needs no key, so it can verify that a blocked
+    container is structurally intact before key recovery.
+    """
+    header = bytearray(container.data[: container.header_size])
+    struct.pack_into("<I", header, 108, 0)
+    total = (_sum32(bytes(header)) + _sum32(container.payload)) & 0xFFFFFFFF
+    return (-total) & 0xFFFFFFFF
+
+
+def verify_encrypted_checksum(container: Container) -> tuple[bool, int, int]:
+    """Return ``(matches, expected, computed)`` for the keyless encrypted check."""
+    computed = calculate_encrypted_checksum(container)
+    return computed == container.encr_cksum, container.encr_cksum, computed
+
+
 def derive_content_key(container: Container, tbie_key: bytes) -> bytes:
     """AES-ECB-decrypt the per-image scram key with the published TBIE key."""
     return _aes_ecb_decrypt(tbie_key, container.scram_key)
@@ -432,6 +452,33 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_verify_encrypted(args: argparse.Namespace) -> int:
+    """Verify IM*H v2 ``encr_cksum`` without decrypting or touching a key."""
+    container = parse_container(args.image)
+    matches, expected, computed = verify_encrypted_checksum(container)
+    if args.json:
+        print(json.dumps({
+            "path": str(container.path),
+            "base_offset": container.base_offset,
+            "header_version": container.header_version,
+            "name": container.name,
+            "type": container.type,
+            "auth_key": container.auth_key,
+            "enc_key": container.enc_key,
+            "encr_cksum": expected,
+            "encr_cksum_computed": computed,
+            "encr_cksum_match": matches,
+        }, indent=2))
+    else:
+        status = "MATCH" if matches else "MISMATCH"
+        print(
+            f"{container.path}  {container.name}/{container.type}  "
+            f"IM*H v{container.header_version}  enc={container.enc_key}  "
+            f"encr_cksum={expected:#010x} computed={computed:#010x} {status}"
+        )
+    return 0 if matches else 1
+
+
 def cmd_extract(args: argparse.Namespace) -> int:
     container = parse_container(args.image)
     key = _load_key(args)
@@ -501,11 +548,14 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
     hdr[64:70] = b"normal"
     struct.pack_into("<II", hdr, 152, plain_cksum, len(chunks))
     hdr[160:192] = hashlib.sha256(enc_payload).digest()
+    sum_all = (_sum32(bytes(hdr)) + _sum32(bytes(chunk_hdrs)) + _sum32(enc_payload)) & 0xFFFFFFFF
+    struct.pack_into("<I", hdr, 108, (-sum_all) & 0xFFFFFFFF)
 
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "selftest.img"
         p.write_bytes(bytes(hdr) + bytes(chunk_hdrs) + b"\x00" * sig_size + enc_payload)
         c = parse_container(p)
+        assert verify_encrypted_checksum(c)[0] is True
         dec = decrypt_container(c, tbie_key, verify=True)
         for cid, blob, _ in chunks:
             assert dec[cid] == blob, f"{cid} round-trip mismatch"
@@ -521,6 +571,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument("image", type=Path)
     p_list.add_argument("--json", action="store_true")
     p_list.set_defaults(func=cmd_list)
+
+    p_ve = sub.add_parser(
+        "verify-encrypted",
+        help="Verify the keyless IM*H v2 encrypted payload checksum (encr_cksum)",
+    )
+    p_ve.add_argument("image", type=Path)
+    p_ve.add_argument("--json", action="store_true")
+    p_ve.set_defaults(func=cmd_verify_encrypted)
 
     p_ext = sub.add_parser("extract", help="Decrypt and extract chunks")
     p_ext.add_argument("image", type=Path)

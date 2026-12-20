@@ -122,8 +122,9 @@
  },
  "blocked_or_remaining": [
   "1920 unchanged/materialized paths covered by 1400 index; not re-decompiled",
-  "14 unchanged ARM32 ELFs not indexed",
-  "Image_k2 raw kernel image changed but non-ELF",
-  "2 TA files, 6 DSP FWs, 121 sparrow2 radio images are IM*H container blobs; hash comparison only"
+  "14 unchanged ARM32 ELFs byte-identical to 1400 and covered by the 1400 index; not re-exported",
+  "Image_k2 changed raw kernel non-ELF; analyzed separately in zv902-1600-image-k2.md",
+  "2 TA files and 6 DSPF files are IM*H container blobs; headers/chunk tables parsed and keyless encr_cksum verified, inner payloads key/TEE/OTP-blocked (see zv902-blockers-closeout.md)",
+  "Sparrow2 radio: 60/60 containers decrypted and 17 new ARM payloads indexed; 3 new DSP payloads parsed as record containers (see zv902-1600-radio.md)"
  ]
 }

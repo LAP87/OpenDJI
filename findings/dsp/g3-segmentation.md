@@ -410,7 +410,10 @@ exact function boundaries.
   externally hinted/structurally supported decodings pending a hardware or
   simulator probe; map vector/entry stubs to API symbols; then attempt an
   offline load/entry model for the SDK's `0x73340000` cold-boot loader (now
-  confirmed as the container's type-1 loader segment).
+  confirmed as the container's type-1 loader segment). The 1600 new-payload
+  boundary-v2/primary-v2 extension is reported in
+  [`g3-dsp-boundary-v2.md`](g3-dsp-boundary-v2.md) §4; the N3 record-aware
+  recount is closed in [`n3-live-verification.md`](n3-live-verification.md) §4.
 
 ## 6. Historical G3 `dsp_BLLK` containers in `ddd-*` (2026-12-20)
 
@@ -478,16 +481,34 @@ DSP payloads parse completely as record containers; 8 are the existing
 The new 1600 66-record family differs from the existing 66-record family
 (`g3-1400-live`: 45/20 records, 179,872/73,056 B, 2/5 segments): one record
 moves from data to code and there is a sixth type-2 segment; main code is
-~5.5 KiB smaller. `universal` and `wa030` have distinct SHA-256 but identical
-container/metrics; `wa530` has 128 fewer type-1 bytes and slightly different
-control-flow counts (calls 2,021, branches 1,668, returns 320 vs 2,021/1,669/323
-for universal/wa030). All keep the byte-identical 1,312 B loader at
-`0x73340000` (442 entries / 291 recognized / 151 unknown; 10 calls / 21 branches
-/ 8 returns) and the same 15 vector stubs. Primary entry classification for the
-new payloads: 392 (universal/wa030) or 391 (wa530) `primary_call_or_vector`
+~5.5 KiB smaller. `universal` and `wa030` have distinct SHA-256 but
+byte-identical main code (`sha256 df620043…`) and loader; they differ by exactly
+one byte in type-2 data at logical `0x549C` (`0x70` vs `0x88`, segment `0x2400`
+offset 12,444). `wa530` has distinct main code (`eea1a361…`) and 128 fewer
+type-1 bytes and slightly different control-flow counts (calls 2,021, branches
+1,668, returns 320 vs 2,021/1,669/323 for universal/wa030).
+
+**Loader correction:** the three new 1600 payloads carry a shared 1,312 B
+loader at `0x73340000` with `sha256 e3335f60a530…` (10 bytes different from the
+`35eb2ce4190d…` loader shared by the eight 1400-lineage 1600 payloads; same
+decoded metrics: 442 entries / 291 recognized / 151 unknown; 10 calls / 21
+branches / 8 returns). All keep the same 15 vector stubs.
+
+Record-analysis fields for the new payloads (these include out-of-code primary
+candidates): 392 (universal/wa030) or 391 (wa530) `primary_call_or_vector`
 targets, 1,283/1,282 branch-only, 56 out-of-code, 257/255 entry-start decoded
-with 107 unknown and 28/29 missing. Full 11-row table (all unique 1600 DSPs
-incl. old ones) and per-variant SDK exports:
+with 107 unknown and 28/29 missing. In-code primary targets are 364 / 364 / 363
+(5 vector stubs each); boundary-v2/primary-v2 metadata (heuristic upper bound,
+see [`g3-dsp-boundary-v2.md`](g3-dsp-boundary-v2.md) §4) gives targeted
+entry recognized 257/257/255, unknown 107/107/108, bit-14 resolved 11/11/11
+(undecodable 96/96/97), width rule 14,736/14,736/14,707 one-cell +
+1,408/1,408/1,408 two-cell (0 violations), and `wv == wr` complete 359/359/358
++ 5 self-branch `other` bodies each (17,242/17,242/17,278 decoded instructions;
+28,973/28,973/29,126 opaque instructions). Full tables:
 [`data/g3-dsp-1600-record-analysis.csv`](data/g3-dsp-1600-record-analysis.csv)
-and local `/home/lenny/.opendji-safe/g3-1600-full/radio-analysis/dsp/`.
+(with per-variant `main_code_sha256`/`loader_sha256`),
+[`data/g3-dsp-1600-boundary-v2.csv`](data/g3-dsp-1600-boundary-v2.csv) and
+[`data/g3-dsp-1600-primary-v2.csv`](data/g3-dsp-1600-primary-v2.csv). Per-variant
+SDK exports remain under local
+`/home/lenny/.opendji-safe/g3-1600-full/radio-analysis/dsp/`.
 
