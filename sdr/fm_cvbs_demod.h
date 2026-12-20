@@ -228,6 +228,12 @@ typedef struct {
      * gap_samples / nom_line_samples, so a 4 ms window can be placed without
      * waiting for a V-sync. */
     uint32_t gap_missing_samples;
+
+    /* Opt-in torn-line guard (default 0 preserves legacy output bit-for-bit).
+     * When enabled on a locked placed line, truncated lines or extreme sync
+     * heights are dropped so interpolate_missing() rebuilds them cleanly. */
+    int      torn_line_guard;
+    uint32_t torn_lines_dropped;
 } fm_cvbs_demod_t;
 
 /* Initialize demodulator state for a given sample rate (e.g. 15360000 or 7680000). */
@@ -273,6 +279,17 @@ int fm_cvbs_push_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t coun
 
 /* Convenience helper: scale active field (640 x out_h) into a target 640x360 ARGB canvas. */
 void fm_cvbs_blit_640x360(const fm_cvbs_demod_t *d, uint32_t *dst_argb, int dst_stride_px);
+
+/* Opt-in torn-line guard: drop short/corrupt locked lines for neighbor interpolation. */
+void fm_cvbs_set_torn_line_guard(fm_cvbs_demod_t *d, int enable);
+
+/* Quality mode helper: fast_bw=1 selects luma-only decode, fast_bw=0 enables color. */
+void fm_cvbs_set_quality_mode(fm_cvbs_demod_t *d, int fast_bw);
+
+/* Aspect-aware blit: aspect 0 = 4:3 (centered 480x360 w/ pillars), 1 = 16:9 stretch,
+ * 2 = ZOOM (center 75% vertical crop filling 640x360). */
+void fm_cvbs_blit_640x360_aspect(const fm_cvbs_demod_t *d, uint32_t *dst_argb,
+                                 int dst_stride_px, int aspect);
 
 #ifdef ODJI_FM_CVBS_TEST
 /* Host-test hook: render the current line_buf as one scanline.  Not built into the daemon. */

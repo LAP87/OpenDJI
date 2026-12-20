@@ -593,6 +593,12 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
         return;
     }
 
+    if (d->torn_line_guard && !d->line_unplaced && d->hsync_locked &&
+        d->line_len < (int)(0.85f * d->nom_line_samples)) {
+        d->torn_lines_dropped++;
+        return;
+    }
+
     const float fs = (float)d->sample_rate_hz;
     const float us_to_s = d->us_to_s;
 
@@ -655,6 +661,13 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
     /* Sync pulse height = 0.2857 of full composite swing (40 IRE / 140 IRE).
      * Blend per-line sync height with global envelope for noise immunity. */
     float line_sync_h = blank_avg - sync_avg;
+    if (d->torn_line_guard && !d->line_unplaced && d->hsync_locked &&
+        d->sync_height_avg > 0.05f &&
+        (line_sync_h < 0.25f * d->sync_height_avg ||
+         line_sync_h > 2.5f * d->sync_height_avg)) {
+        d->torn_lines_dropped++;
+        return;
+    }
     float glob_span   = d->white_level - d->sync_level;
     if (glob_span < 0.05f) glob_span = 0.05f;
     /* Estimate the 40 IRE reference across lines. A single noisy porch
@@ -1435,6 +1448,58 @@ void fm_cvbs_blit_640x360(const fm_cvbs_demod_t *d, uint32_t *dst_argb, int dst_
     int src_h = d->out_h > 0 ? d->out_h : 240;
     for (int y = 0; y < 360; y++) {
         int sy = (y * src_h) / 360;
+        if (sy >= src_h) sy = src_h - 1;
+        const uint32_t *src = &d->fb[sy * CVBS_OUT_W];
+        uint32_t *dst = &dst_argb[y * dst_stride_px];
+        for (int x = 0; x < CVBS_OUT_W; x++) {
+            dst[x] = src[x];
+        }
+    }
+}
+
+void fm_cvbs_set_torn_line_guard(fm_cvbs_demod_t *d, int enable)
+{
+    if (!d) return;
+    d->torn_line_guard = enable ? 1 : 0;
+}
+
+void fm_cvbs_set_quality_mode(fm_cvbs_demod_t *d, int fast_bw)
+{
+    if (!d) return;
+    d->enable_color = fast_bw ? 0 : 1;
+}
+
+void fm_cvbs_blit_640x360_aspect(const fm_cvbs_demod_t *d, uint32_t *dst_argb,
+                                 int dst_stride_px, int aspect)
+{
+    if (!d || !dst_argb) return;
+    if (aspect == 1) {
+        fm_cvbs_blit_640x360(d, dst_argb, dst_stride_px);
+        return;
+    }
+    int src_h = d->out_h > 0 ? d->out_h : 240;
+    if (aspect == 0) {
+        /* 4:3 pillarboxed: centered 480x360 with 80 px black pillars on left/right. */
+        for (int y = 0; y < 360; y++) {
+            int sy = (y * src_h) / 360;
+            if (sy >= src_h) sy = src_h - 1;
+            const uint32_t *src = &d->fb[sy * CVBS_OUT_W];
+            uint32_t *dst = &dst_argb[y * dst_stride_px];
+            for (int x = 0; x < 80; x++) dst[x] = 0xff000000u;
+            for (int x = 0; x < 480; x++) {
+                int sx = (x * CVBS_OUT_W) / 480;
+                dst[80 + x] = src[sx];
+            }
+            for (int x = 560; x < CVBS_OUT_W; x++) dst[x] = 0xff000000u;
+        }
+        return;
+    }
+    /* ZOOM (aspect == 2): center 75% vertical crop filling 640x360. */
+    int crop_h = (src_h * 3) / 4;
+    if (crop_h < 1) crop_h = src_h;
+    int y_off = (src_h - crop_h) / 2;
+    for (int y = 0; y < 360; y++) {
+        int sy = y_off + (y * crop_h) / 360;
         if (sy >= src_h) sy = src_h - 1;
         const uint32_t *src = &d->fb[sy * CVBS_OUT_W];
         uint32_t *dst = &dst_argb[y * dst_stride_px];
