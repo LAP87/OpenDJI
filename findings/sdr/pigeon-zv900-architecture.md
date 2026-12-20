@@ -906,7 +906,7 @@ writes flash or transmits RF.*
 
 ## 11. Offline substructure closure notes (2026-12-17)
 
-Full evidence is in the bench gap-closure run (`/home/lenny/.opendji-safe/zv900/gap_run/out/p5_report.md`).
+Full evidence is in the bench gap-closure run (`~/.opendji-safe/zv900/gap_run/out/p5_report.md`).
 
 - **Trusted Application `vendor/ta/e91c9402-64a0-470f-88e7bf5d3c606b6a.ta`**
   (175,328 B, `IM*H` v2 `djita`/`TZTA`, `TBIE-2020-02` decrypts, `PRAK` auth):

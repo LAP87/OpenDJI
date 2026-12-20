@@ -10,7 +10,7 @@
 | Target | DJI Goggles 2 (`ZV900`, build `10.00.81.84`) live; Goggles 3 (`ZV902`) reference/protocol adapter |
 | Date | 2026-12-20 |
 | Method | **LIVE** root G2 helper + host bridge over ADB/UDP; **HOST** unit and end-to-end tests; **STATIC/EXTERNAL** review of local tinkerglass/`eyepiece-pc` reference clones |
-| Repository | `/home/lenny/Projekt/odji-vr-shim` (local MIT git repo, initial commit `e40013a`; no remote configured yet) |
+| Repository | `odji-vr-shim` (local MIT git repo, initial commit `e40013a`; no remote configured yet) |
 | Status | ✅ G2 live 200 Hz OpenTrack UDP path; ✅ G3/OpenTrack UDP adapter host-tested; ⚠️ G3 hardware not driven by this test; video path separate |
 
 ## What was built
@@ -113,4 +113,4 @@ odji-vr-shim; integration is by network wire format.
   pose shim; the root diagnostic G2 USB composition currently exposes only
   `uvc,adb`, not `MI04`.
 - The new repo has no remote/push yet; it is a local git repository under
-  `/home/lenny/Projekt/odji-vr-shim`.
+  `odji-vr-shim`.

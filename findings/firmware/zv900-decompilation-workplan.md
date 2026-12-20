@@ -11,7 +11,7 @@ G2 `e3t_zv900`); P7 (Frida) was explicitly optional and not required for static
 closure. Output: [`../reversing/index/zv900-0105-plus.csv.gz`](../reversing/index/zv900-0105-plus.csv.gz)
 — **627 programs, 446,001 functions, 366,997 named, 9 documented failures**
 (including the full 926-file AP `/system`+`/vendor` pull: 486 unique ELFs indexed).
-Bench evidence is under `/home/lenny/.opendji-safe/zv900/gap_run/` (`out/*_report.md`,
+Bench evidence is under `~/.opendji-safe/zv900/gap_run/` (`out/*_report.md`,
 `out/*.log`, `index/`, `listings/`, `scripts/`, `proj/`).
 
 ---
@@ -65,8 +65,8 @@ Use the bench scratch tree, not the repository, for binaries, outputs and
 Ghidra projects:
 
 ```sh
-export W=/home/lenny/.opendji-safe/zv900
-export HT=/home/lenny/Projekt/raven-work/headtrack/g2_live
+export W="$HOME/.opendji-safe/zv900"
+export HT="$HOME/work/headtrack/g2_live"
 export DISP=$W/g2_display/system
 export GAP=$W/gap_run
 mkdir -p "$GAP"/{in,index,proj,out,listings}
@@ -241,10 +241,10 @@ Only after confirming guard state (`ro.product.device=e3t_zv900`,
 
 1. Dry-run then run the updated display puller into scratch (the updated
    puller is in the main OpenDJI checkout:
-   `/home/lenny/Projekt/OpenDJI/tools/g2/pull_display.sh`):
+   `<repo>/tools/g2/pull_display.sh`):
    ```sh
-   /home/lenny/Projekt/OpenDJI/tools/g2/pull_display.sh --dry-run
-   /home/lenny/Projekt/OpenDJI/tools/g2/pull_display.sh --out "$W/g2_display_full"
+   ./tools/g2/pull_display.sh --dry-run
+   ./tools/g2/pull_display.sh --out "$W/g2_display_full"
    ```
    This targets the 13 named missing libs (`libdji_display.so`,
    `libwlm_liveview.so`, `libOmxMdcSource.so`, `libOmxMdcSenderSink.so`,
@@ -301,7 +301,7 @@ either processed into a documented format or explicitly marked opaque.
   remains the working decoder.
 - The OpenDJI reference SDK **is already checked out locally** in the main
   OpenDJI checkout at
-  `/home/lenny/Projekt/OpenDJI/references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm`
+  `references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm`
   (AGPL-3.0, Python 3.8+ standard library, latest local commit `4f6afae`), with
   `cevadis.py`, `cevasm.py`, `cevax/` and docs. **No new download is required
   to start.** It is N3/G3-verified, and the docs already note a G2 X164 spot
@@ -310,7 +310,7 @@ either processed into a documented format or explicitly marked opaque.
   `git clone https://github.com/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm.git`.
 - Keep the AGPL tool external in `references/` (or a separate checkout); do
   **not** copy its code into the MIT repo. If an update is wanted:
-  `git -C /home/lenny/Projekt/OpenDJI/references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm pull --ff-only`
+  `git -C references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm pull --ff-only`
   and re-run `python3 tests/test_sdk.py` (`simulated 10 examples / OK`).
 
 **Baseline already measured with the local tool (base 0, `show_nops=True`):**

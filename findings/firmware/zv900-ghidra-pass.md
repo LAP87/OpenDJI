@@ -11,7 +11,7 @@ external CEVA-X SDK. Published:
 **627 programs, 446,001 functions, 366,997 named, 9 documented failures**.
 
 > **Safety:** fully offline. No USB/ADB, no flash, no vendor binaries or keys in
-> the repository. Outputs live under `/tmp/opencode/zv900/ghidra_out/` on the
+> the repository. Outputs live under `${TMPDIR:-/tmp}/zv900/ghidra_out/` on the
 > bench machine.
 
 ---
@@ -89,8 +89,8 @@ The Ghidra summaries independently confirm the hand analysis in
 Outputs (local, not committed):
 
 ```text
-/tmp/opencode/zv900/ghidra_out/<program>.summary.txt   # program, functions, symbols, interesting strings
-/tmp/opencode/zv900/ghidra_out/<program>.decomp.c      # selected decompiled functions
+${TMPDIR:-/tmp}/zv900/ghidra_out/<program>.summary.txt   # program, functions, symbols, interesting strings
+${TMPDIR:-/tmp}/zv900/ghidra_out/<program>.decomp.c      # selected decompiled functions
 ```
 
 The bench used a local post-script, `tools/ghidra/ExportSummary.java`.
@@ -102,8 +102,8 @@ the general form is:
 ```sh
 JAVA_HOME=/usr/lib/jvm/java-21-openjdk \
 PATH=/usr/lib/jvm/java-21-openjdk/bin:$PATH \
-GHIDRA_OUT=/tmp/opencode/zv900/ghidra_out \
-/opt/ghidra/support/analyzeHeadless /tmp/opencode/zv900/ghidra_proj host \
+GHIDRA_OUT="${TMPDIR:-/tmp}/zv900/ghidra_out" \
+/opt/ghidra/support/analyzeHeadless "${TMPDIR:-/tmp}/zv900/ghidra_proj" host \
   -import $(cat ghidra_host.list) \
   -postScript ExportSummary.java -scriptPath tools/ghidra \
   -analysisTimeoutPerFile 300 -deleteProject

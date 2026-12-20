@@ -48,7 +48,9 @@ public class ExportIndex extends GhidraScript {
     @Override
     public void run() throws Exception {
         String outDir = System.getenv("GHIDRA_INDEX_OUT");
-        if (outDir == null) outDir = "/home/lenny/.opendji-safe/zv900/ghidra_index";
+        if (outDir == null || outDir.isEmpty()) {
+            outDir = System.getProperty("user.home") + "/.opendji-safe/zv900/ghidra_index";
+        }
         new File(outDir).mkdirs();
 
         String bin = currentProgram.getName();

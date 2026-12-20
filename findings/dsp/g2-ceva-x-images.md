@@ -2,7 +2,7 @@
 
 **Status:** ⚠️ offline static analysis (2026-12-17). Decoder/segmentation/CFG
 inventory, **not** a full decompilation. Outputs live on the bench machine under
-`/home/lenny/.opendji-safe/zv900/gap_run/` (binaries and full listings are not
+`~/.opendji-safe/zv900/gap_run/` (binaries and full listings are not
 committed).
 
 Tooling: external AGPL-3.0 SDK
@@ -100,7 +100,7 @@ reconstructed CFG; unknown multi-cell instructions desynchronise the decoder.
 
 ## 6. Reproduction / evidence paths (bench machine)
 
-All under `$GAP=/home/lenny/.opendji-safe/zv900/gap_run`:
+All under `$GAP=~/.opendji-safe/zv900/gap_run`:
 
 - Report: `out/p6_report.md`
 - Full listings: `listings/ceva/p6_{X164,X450,X451}_base0_full.lst` (~53.3 MiB)

@@ -39,7 +39,9 @@ public class ExportSummary extends GhidraScript {
     @Override
     public void run() throws Exception {
         String outDir = System.getenv("GHIDRA_OUT");
-        if (outDir == null || outDir.isEmpty()) outDir = "/tmp/opencode/zv900/ghidra_out";
+        if (outDir == null || outDir.isEmpty()) {
+            outDir = System.getProperty("java.io.tmpdir") + "/opendji-ghidra-out";
+        }
         File dir = new File(outDir);
         dir.mkdirs();
         String name = safe(currentProgram.getName());
