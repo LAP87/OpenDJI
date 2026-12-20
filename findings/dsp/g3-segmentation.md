@@ -114,7 +114,8 @@ preceding primary entry, and out-of-code calls are kept separate.
 
 ### Per-variant primary-function summary
 
-File: [`data/g3-dsp-primary-summary.csv`](data/g3-dsp-primary-summary.csv).
+File: [`data/g3-dsp-primary-summary.csv`](data/g3-dsp-primary-summary.csv)
+(the same CSV also carries the bit-14 and resync columns described in §4).
 `mid` shows targeted-decode-resolved / total mid-linear entries; `body`
 shows complete / partial (unknown barrier) / entry-undecodable / vector-loop
 stubs.
@@ -211,19 +212,113 @@ local per-variant analysis and heuristic owner-window call-graph files are in
 reproduction script at
 `/home/lenny/.opendji-safe/g3-dsp-2026-12-20/analyze_g3_dsp_functions.py`.
 
-## 4. Limits and next static steps
+## 4. Unknown-cell patterns, bit-14 fallback and resync-aware traversal (2026-12-20)
 
-- This is disassembly/segmentation and targeted-entry analysis, not C
-  decompilation or execution; unknown `.cells` in code lines remain the main
-  decoding gap, and 210/353 `g3-1400-live` primary entries are still
-  undecodable at their first cell.
+### Repeated unknown `.cells` patterns
+
+Across the ten images there are **11,536 distinct linear-sweep unknown-run
+patterns**; per variant there are 10,851–12,111 unknown runs (3,148–3,314
+length-1 runs, 7,703–8,797 runs of length ≥2, maximum run length 179 cells).
+The top 150 aggregated patterns are in
+[`data/g3-dsp-unknown-runs.csv`](data/g3-dsp-unknown-runs.csv). Top motifs
+(occurrences summed over all ten variants; `1400` count in parentheses):
+
+| Pattern | Total | Variants | `g3-1400-live` | Likely context |
+|---|---:|---:|---:|---|
+| `F800` | 2,575 | 10 | 269 | F8xx long-instruction prefix / payload in odd contexts |
+| `8737 E01E` | 1,547 | 10 | 161 exact 2-cell runs (304 including runs) | repeatedly immediately before `LS0.pop lr` / `SQ.ret` epilogues (290/304 matches) |
+| `3C81` | 1,074 | 10 | 107 | single-cell unknown, SQ-family vicinity |
+| `CFEA` | 802 | 10 | 82 | single-cell unknown |
+| `873A 49E6` | 796 | 10 | 79 | right after `LS0.push lr` prologues in 153/159 matches |
+| `8FEA` | 770 | 10 | 76 | single-cell unknown |
+| `C728` | 737 | 10 | 71 | single-cell unknown (bit-14/parallel-like) |
+| `C72C` | 585 | 10 | 62 | single-cell unknown |
+| `3D09 C9D2` | 584 | 10 | 60 | includes documented `0x3Dxx` VLIW packet-header family |
+| `3BFE` | 554 | 10 | 55 | single-cell unknown |
+| `3D08 5C84` | 83 | 10 | 9 | `0x3Dxx` packet-header family |
+
+These motifs are consistent with missing instruction forms (prologue/epilogue
+2-cell forms, parallel-bit variants and packet-control cells), not random
+padding; however none is assigned a mnemonic here without an encoding source.
+
+### Bit-14 parallel-mask fallback
+
+`cevax.decode` enforces bit 14 (`0x4000`) = 0 in most `FORMS` masks even though
+the ISA uses bit 14 as a packet/parallel marker. A conservative fallback retries
+an otherwise-unknown cell with `cell & ~0x4000` and marks the result `|| …`:
+
+- resolves **4/353** primary entries in `g3-1400-live` (2–5 per variant):
+  `0x137C8` `.cells DE80` → `|| SQ.mov a4,lci0`, `0x1ABC0` `.cells F390` →
+  `|| SC.adds r0,#0xC,r3`, `0x21D90` `.cells F390` → `|| SC.adds r0,#0x11,r4`,
+  `0x224C6` `.cells F390` → `|| SC.adds r6,#0x18,r7`;
+- reduces `g3-1400-live` entry-undecodable from 210 to **206**, raises decoded
+  body instructions from 294 to **310** and partial bodies from 133 to 137
+  (vector loops unchanged at 5);
+- does **not** resolve the five top hubs: `8452` has bit 14 clear, while
+  `D1FF`→`91FF`, `4C0B`→`0C0B` and `DA00`→`9A00` remain `.cells`.
+
+This fallback is still a candidate decode; a set bit 14 in an unknown cell can
+also belong to an unmodelled encoding, so it is reported separately from the
+SDK-baseline columns.
+
+### Resync-aware CFG traversal
+
+To measure how far the five hub bodies extend once unknown cells are bridged,
+the traversal was extended with `resync=True`: at an unknown `.cells` cell it
+skips an unknown run of **1–4 cells** to the next recognized linear-sweep entry
+start and continues, recording `resync_steps` and `resync_skipped_cells`; paths
+that still find no recognized cell within the window remain barriers. This is
+an **optimistic resync upper bound**, not verified decoding: skipped cells may
+be multi-cell instructions or data.
+
+| Variant | Exact undecodable | Bit-14 undecodable | Resync complete / partial / undecodable / other | Resync insns / BB | Steps / skipped cells | Resync calls / returns |
+|---|---:|---:|---:|---:|---:|---:|
+| `g3-1400-live` | 210 | 206 | 79 / 201 / 68 / 5 | 2,876 / 389 | 1,168 / 2,356 | 250 / 104 |
+| `zv902-base` | 201 | 198 | 80 / 170 / 81 / 5 | 2,596 / 360 | 996 / 1,978 | 229 / 99 |
+| `zv902-wa020` | 212 | 207 | 78 / 201 / 70 / 5 | 2,714 / 368 | 1,099 / 2,235 | 231 / 104 |
+| `zv902-wa140` | 210 | 208 | 80 / 166 / 85 / 5 | 2,510 / 333 | 980 / 1,963 | 222 / 98 |
+| `zv902-wa233` | 210 | 208 | 80 / 166 / 85 / 5 | 2,510 / 333 | 980 / 1,963 | 222 / 98 |
+| `zv902-wa520` | 201 | 198 | 80 / 170 / 81 / 5 | 2,596 / 360 | 996 / 1,978 | 229 / 99 |
+| `zv902-wa521` | 196 | 193 | 79 / 182 / 72 / 5 | 2,811 / 400 | 1,120 / 2,240 | 263 / 103 |
+| `zv902-wa530` | 212 | 208 | 78 / 202 / 70 / 5 | 2,892 / 390 | 1,192 / 2,419 | 252 / 104 |
+| `zv902-wm1695` | 198 | 195 | 78 / 178 / 76 / 5 | 2,772 / 384 | 1,105 / 2,212 | 249 / 102 |
+| `zv902-za530_lite` | 210 | 206 | 79 / 201 / 68 / 5 | 2,876 / 389 | 1,168 / 2,356 | 250 / 104 |
+
+For the five top `g3-1400-live` hubs, resync extends the bodies as follows
+(each still leaves one unknown barrier):
+
+| Hub | Exact / bit-14 entry | Exact insns | Resync insns | Resync calls / returns | Resync steps / skipped cells |
+|---|---|---:|---:|---:|---:|
+| `0x2824E` | `.cells 8452` | 0 | 20 | 3 / 1 | 12 / 24 |
+| `0xAD36` | `.cells D1FF` | 0 | 18 | 0 / 0 | 14 / 27 |
+| `0xAD4A` | `SC.adds r5,#0x5,r1` (mid-linear) | 1 | 15 | 0 / 0 | 11 / 22 |
+| `0x1CB8` | `.cells 4C0B` | 0 | 1 | 0 / 0 | 1 / 1 |
+| `0x1BA6` | `.cells DA00` | 0 | 5 | 1 / 0 | 4 / 8 |
+
+Across all 353 `g3-1400-live` primary entries, **244/353** bodies use at least
+one resync step: decoded instructions rise from 294 (310 with bit-14 fallback)
+to **2,876**, complete bodies from 5 to **79**, partial bodies from 133 to
+**201**, and entry-undecodable from 210 to **68** (+5 vector loop bodies); 250
+calls and 104 returns become reachable. The same pattern holds across all ten
+variants (resync instructions 2,510–2,892; complete 78–80, partial 166–202,
+undecodable 68–85).
+
+## 5. Limits and next static steps
+
+- This is disassembly/segmentation, targeted-entry analysis and optimistic
+  resync, not C decompilation or execution; unknown `.cells` in code lines
+  remain the main decoding gap. The SDK-baseline view has 210/353
+  `g3-1400-live` primary entries undecodable at the first cell (206 with the
+  generic bit-14 fallback); the 79 complete/201 partial bodies in the resync
+  table are upper-bound coverage, not verified function boundaries.
 - The code/data boundary is "through the last control-flow instruction line";
   embedded data/constant pools inside that span remain classified as
-  `code_unknown` where decoding fails. Owner windows and mid-linear targeted
-  decodes are candidate/heuristic results, not verified body boundaries.
-- Next static steps: extend the disassembler for repeated unknown cells and
-  targeted instruction resync (priority: the five top hubs above, covering
-  ~800 call references); map the vector/entry stubs to surrounding API
-  symbols; extend the boundary traversal as decoding coverage improves; then
+  `code_unknown` where decoding fails. Owner windows, mid-linear targeted
+  decodes and resync bridges are candidate/heuristic results.
+- Next static steps: recover concrete encodings for the dominant missing motifs
+  (`8737 E01E` epilogue-like 1,547 occurrences, `873A 49E6` prologue-like 796,
+  `3D09 C9D2`/`3D49 C9D2` packet-header-like 794, `873A 69E6` 184) and validate
+  bit-14 masking against device examples; then replace resync placeholders
+  with verified instruction lengths, map vector/entry stubs to API symbols, and
   attempt an offline load/entry model for the SDK's `0x73340000` cold-boot
   sequence.

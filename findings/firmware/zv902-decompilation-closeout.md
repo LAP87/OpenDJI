@@ -189,7 +189,12 @@ primary-function classification/boundary pass resolves 35/67 mid-linear
 entries by targeted decode (143/353 primary entries recognized; 210
 entry-undecodable) and traverses 5 complete trivial paths, 133 partial paths
 stopped by unknown `.cells` and 5 vector self-branch loops; 1,250/1,832 in-code
-call refs target undecodable entries. Full function bodies and execution remain
+call refs target undecodable entries. A follow-up unknown-pattern/decoder-resync
+pass identifies 11,536 distinct unknown-run patterns (dominant epilogue-like
+`8737 E01E`, 1,547), adds a bit-14 parallel-mask fallback (resolves 4/353
+primary entries, 210→206 undecodable) and an optimistic 1–4-cell resync
+traversal (244/353 bodies extended: 79 complete / 201 partial / 68 undecodable,
+2,876 instructions, still heuristic). Full function bodies and execution remain
 open.
 
 ## 3. Remaining static/hardware work

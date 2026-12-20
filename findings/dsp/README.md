@@ -27,7 +27,7 @@ Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / p
 | [`examples.md`](examples.md) | All 35 device-verified example programs, grouped by property, with their checks | ⚠️ device |
 | [`n3-live-verification.md`](n3-live-verification.md) | Our live N3 `dsp.img` pull, container/plaintext hashes, N3↔G3 image comparison, disassembly coverage and what was not executed | ✅ live (read-only) |
 | [`g3-verification.md`](g3-verification.md) | Offline G3 `1400`/`1600` and variant `dsp_BLLK` disassembly with SDK commit `71dff17`: hashes, coverage tables, vector-table checks, G3 silicon latency/cold-boot notes | ⚠️ static (offline) + EXTERNAL device notes |
-| [`g3-segmentation.md`](g3-segmentation.md) | G3 DSP line segmentation, code/data split, control-transfer/function-candidate maps and primary-function entry/boundary analysis for ten G3 `dsp_BLLK` images (2026-12-20); per-variant table in [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | ⚠️ static (offline) |
+| [`g3-segmentation.md`](g3-segmentation.md) | G3 DSP line segmentation, code/data split, control-transfer/function-candidate maps, primary-function classification and unknown-pattern/bit-14/resync boundary analysis for ten G3 `dsp_BLLK` images (2026-12-20); per-variant table in [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | ⚠️ static (offline) |
 
 Data tables:
 
@@ -43,7 +43,8 @@ Data tables:
 | [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | Ten G3 `dsp_BLLK` segmentation summaries: line classes, unknown cells, code end, calls and primary candidates |
 | [`data/g3-dsp-primary-summary.csv`](data/g3-dsp-primary-summary.csv) | Ten-variant primary-function classification, targeted entry decode, CFG/boundary traversal and call-graph window metrics |
 | [`data/g3-dsp-primary-overlap.csv`](data/g3-dsp-primary-overlap.csv) | Pairwise primary-candidate address-set overlap across the ten G3 DSP images |
-| [`data/g3-dsp-primary-functions.csv.gz`](data/g3-dsp-primary-functions.csv.gz) | Per-primary-function rows for all ten variants (3,434 rows; entry decode, window and boundary metrics) |
+| [`data/g3-dsp-primary-functions.csv.gz`](data/g3-dsp-primary-functions.csv.gz) | Per-primary-function rows for all ten variants (3,434 rows; entry decode, bit-14 fallback, owner-window and exact/resync boundary metrics) |
+| [`data/g3-dsp-unknown-runs.csv`](data/g3-dsp-unknown-runs.csv) | Top 150 repeated linear-sweep unknown `.cells` run patterns across the ten variants (counts, variant coverage, example) |
 
 ---
 
