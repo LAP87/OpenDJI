@@ -26,8 +26,8 @@ Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / p
 | [`tooling.md`](tooling.md) | Source syntax, line/pack layouts, CLI, encoder coverage, Python API, simulator semantics and coverage | ⚠️ third-party |
 | [`examples.md`](examples.md) | All 35 device-verified example programs, grouped by property, with their checks | ⚠️ device |
 | [`n3-live-verification.md`](n3-live-verification.md) | Our live N3 `dsp.img` pull, container/plaintext hashes, N3↔G3 image comparison, disassembly coverage and what was not executed | ✅ live (read-only) |
-| [`g3-verification.md`](g3-verification.md) | Offline G3 `1400`/`1600` and variant `dsp_BLLK` disassembly with SDK commit `71dff17`: hashes, coverage tables, vector-table checks, G3 silicon latency/cold-boot notes | ⚠️ static (offline) + EXTERNAL device notes |
-| [`g3-segmentation.md`](g3-segmentation.md) | G3 DSP line segmentation, code/data split, control-transfer/function-candidate maps, primary-function classification and unknown-pattern/bit-14/resync boundary analysis for ten G3 `dsp_BLLK` images (2026-12-20); per-variant table in [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | ⚠️ static (offline) |
+| [`g3-verification.md`](g3-verification.md) | Offline G3 `1400`/`1600` and variant `dsp_BLLK` disassembly with SDK commit `71dff17`: record-container format, hashes, type-1 code coverage tables, vector-table checks, G3 silicon latency/cold-boot notes | ⚠️ static (offline) + EXTERNAL device notes |
+| [`g3-segmentation.md`](g3-segmentation.md) | Record-aware G3 DSP container parsing, type-1 code segment segmentation, control-transfer/function-candidate maps, primary-function classification and unknown-pattern/bit-14/width-aware boundary analysis for ten G3 `dsp_BLLK` images (2026-12-20 corrected); per-variant table in [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | ⚠️ static (offline) |
 
 Data tables:
 
@@ -40,11 +40,11 @@ Data tables:
 | [`data/ceva-x-vps0.csv`](data/ceva-x-vps0.csv) | `vps0` → `VA.vmpyxp` right-shift table (0..16) |
 | [`data/ceva-x-core-regs.csv`](data/ceva-x-core-regs.csv) | CPM core registers, reset values, busy bits and DMA controls |
 | [`data/ceva-x-examples.csv`](data/ceva-x-examples.csv) | The 35 example files with area, layout, property and headline result |
-| [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | Ten G3 `dsp_BLLK` segmentation summaries: line classes, unknown cells, code end, calls and primary candidates |
-| [`data/g3-dsp-primary-summary.csv`](data/g3-dsp-primary-summary.csv) | Ten-variant primary-function classification, targeted entry decode, CFG/boundary traversal, lead-width validation, width-aware/resync metrics and call-graph window metrics |
-| [`data/g3-dsp-primary-overlap.csv`](data/g3-dsp-primary-overlap.csv) | Pairwise primary-candidate address-set overlap across the ten G3 DSP images |
-| [`data/g3-dsp-primary-functions.csv.gz`](data/g3-dsp-primary-functions.csv.gz) | Per-primary-function rows for all ten variants (3,434 rows; entry decode, bit-14, owner-window, exact/resync and width-aware boundary metrics) |
-| [`data/g3-dsp-unknown-runs.csv`](data/g3-dsp-unknown-runs.csv) | Top 150 repeated linear-sweep unknown `.cells` run patterns with verified-width classes and EXTERNAL X1622 TRACE32 family hints (hints only; X1622 differs from G3) |
+| [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | Ten G3 `dsp_BLLK` record-container and type-1 code segmentation summaries: record counts, segment bytes, code coverage, control flow, loader metrics and primary candidates |
+| [`data/g3-dsp-primary-summary.csv`](data/g3-dsp-primary-summary.csv) | Ten-variant record-aware primary-function classification, targeted entry decode, bit-14 fallback, lead-width validation, width-aware/resync traversal metrics and call-graph window metrics |
+| [`data/g3-dsp-primary-overlap.csv`](data/g3-dsp-primary-overlap.csv) | Pairwise in-code primary-candidate address-set overlap across the ten G3 DSP images |
+| [`data/g3-dsp-primary-functions.csv.gz`](data/g3-dsp-primary-functions.csv.gz) | Per-primary-function rows for all ten variants (3,501 rows; entry decode, bit-14, width-aware/resync boundary and call-graph metrics) |
+| [`data/g3-dsp-unknown-runs.csv`](data/g3-dsp-unknown-runs.csv) | Top 150 repeated record-aware linear-sweep unknown `.cells` run patterns with verified-width classes and EXTERNAL X1622 TRACE32 family hints (hints only; X1622 differs from G3) |
 
 ---
 
@@ -56,6 +56,7 @@ Data tables:
 | Version register | `SC.mov version,rN` reads `0x4500131F` |
 | Location | S2 radio chip, DSP image `dsp` / `BLLK` |
 | Image container | `IM*H` v2, `PRAK` auth, `TBIE` encryption, one `BLLK` chunk |
+| Plaintext `BLLK` payload | DJI CEVA record container: 32-byte headers, type-1 program-memory segments (main `0x0` + loader `0x73340000`), type-2 data-space segments, type-0 terminator |
 | Program memory | `0x00000`–`0x3FFFF` byte addresses; data memory `0x00000`–`0x7FFFF` (512 KiB) |
 | External bus | reached via data DMA, not directly |
 | DMA | program DMA (`cpm 0x08/0x0C/0x10`) and data DMA (`cpm 0x1C/0x20/0x24`) |

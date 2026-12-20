@@ -181,29 +181,31 @@ and extracted with `debugfs rdump` into `root_vendor/` for all seven releases
 
 DSP disassembly/segmentation is separate from the Ghidra function index:
 see [`../dsp/g3-verification.md`](../dsp/g3-verification.md) and
-[`../dsp/g3-segmentation.md`](../dsp/g3-segmentation.md). Ten G3 `dsp_BLLK`
-images are segmented with the external CEVA-X SDK (commit `71dff17`);
-`g3-1400-live` has 127,520 cells, 45,889 recognized entries, 66,924 unknown
-cells, 1,972 calls and 353 primary function candidates. A 2026-12-20
-primary-function classification/boundary pass resolves 35/67 mid-linear
-entries by targeted decode (143/353 primary entries recognized; 210
-entry-undecodable) and traverses 5 complete trivial paths, 133 partial paths
-stopped by unknown `.cells` and 5 vector self-branch loops; 1,250/1,832 in-code
-call refs target undecodable entries. A follow-up unknown-pattern/decoder-resync
-pass identifies 11,529 distinct unknown-run patterns (dominant epilogue-like
-`8737 E01E`, 1,547), adds a bit-14 parallel-mask fallback (resolves 4/353
-primary entries, 210→206 undecodable) and an optimistic 1–4-cell resync
-traversal (244/353 bodies extended: 79 complete / 201 partial / 68 undecodable,
-2,887 instructions, still heuristic). Lead-width validation on 157,223
-one-cell and 14,060 two-cell SDK-decoded entries across ten variants found 0
-violations; verified widths classify `8737 E01E`/`873A 49E6`/`873A 69E6` as
-2-cell and `3C81`/`4C0B` as 1-cell, while `CFEA`/`C728`/`C72C` and
-`0x3Dxx`/`F4xx`–`FBxx` remain unresolved. Width-aware opaque traversal raises
-`g3-1400-live` complete/partial/undecodable from 5/133/210 to 32/213/103 with
-627 opaque instructions (no resync); adding resync only for remaining
-ambiguities gives 104/205/39, 3,782 recognized instructions and cuts resync
-work from 1,157/2,334 to 712/1,401 steps/skipped cells. Full function bodies
-and execution remain open.
+[`../dsp/g3-segmentation.md`](../dsp/g3-segmentation.md). All ten G3 `dsp_BLLK`
+images are DJI CEVA record containers; their type-1 code segments are reassembled
+at true logical addresses (main `0x0` plus a byte-identical 1,312 B loader at
+`0x73340000`, SHA-256 `35eb2ce4…`) and decoded with the external CEVA-X SDK
+(commit `71dff17`); type-2 data segments are kept separate. Record-aware
+`g3-1400-live` (66 records) has 89,936 code cells / 75,212 linear entries:
+21,857 recognized entries, 53,355 unknown `.cells`, 6,350 `nop`, 1,975 calls
+(1,841 in-code + 134 out-of-code), 1,728 branches, 113 loops, 323 returns, 673
+stack ops; 361 in-code primary function targets (253 linear-recognized, 103
+linear-unknown, 5 self-branch vector stubs) plus 1,329 branch-only and 56
+out-of-code targets, and 15 vector stubs. Targeted decoding recognizes 258/361
+primary entries; the bit-14 fallback resolves 10 (93 entry-undecodable);
+width-aware opaque traversal gives 15 complete / 258 partial / 74 undecodable /
+14 other bodies (1,153 recognized instructions + 525 opaque), and adding
+optimistic 1–4-cell resync gives 75/264/8/14 (4,636 instructions, 895
+steps/1,799 skipped cells). Unknown cells form 11,196 distinct record-aware run
+patterns (top `F800` 2,551, `8737 E01E` 1,551, `3C81` 1,074, `CFEA` 797,
+`873A 49E6` 796); top-150 occurrences are 55.9% verified width 1/2. Across ten
+variants, lead-width validation on 145,386 one-cell and 14,050 two-cell
+SDK-decoded entries found 0 violations (`1400`: 15,688 / 1,473 / 0); verified
+widths classify `8737 E01E`/`873A 49E6`/`873A 69E6`/`8FEA`/`B3C8` as 2-cell and
+`3C81`/`4C0B` as 1-cell, while `CFEA`/`C728`/`C72C` and `0x3Dxx`/`F4xx`–`FBxx`
+remain unresolved. The earlier flat-file-offset DSP figures (45,889 / 66,924 /
+1,972 / 353) are superseded by this record-container correction. Full function
+bodies and execution remain open.
 
 ## 3. Remaining static/hardware work
 

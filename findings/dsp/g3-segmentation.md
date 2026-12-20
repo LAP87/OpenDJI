@@ -1,424 +1,372 @@
-# G3 CEVA-X DSP static segmentation and control-flow map (2026-12-20)
+# G3 CEVA-X DSP record-container segmentation and control-flow map (2026-12-20)
 
-**Evidence:** STATIC (offline disassembly and line-classification of decrypted G3
+**Evidence:** STATIC (offline disassembly and analysis of decrypted G3
 `dsp_BLLK` images with the external CEVA-X SDK; no device access).
 **SDK revision:** `E420Z/Dji-N3-G3-ceva-x-dsp-sdk-asm-dsm` commit `71dff17`.
 
-This continues [`g3-verification.md`](g3-verification.md): it classifies every
-16-byte program-memory line, separates the code region through the last
-control-flow instruction, and extracts control-transfer/function-candidate maps
-for the ten available G3 `dsp_BLLK` images (the live `1400`/`1600` image and nine
-decrypted `zv902-*` variant images).
+This continues [`g3-verification.md`](g3-verification.md): it parses the DJI CEVA
+record container of each plaintext G3 `dsp_BLLK` image, reassembles the type-1
+program-memory segments at their logical addresses, decodes them with the G3 SDK
+and maps control flow, primary function candidates and boundary traversal for the
+ten available G3 images (the live `1400`/`1600` image and nine decrypted
+`zv902-*` variant images).
 
-Method: `cevax.disassemble(cells, base=0, show_nops=True)` with 16-bit
-little-endian memory-order cells and the 16-byte line-reversal rule. Line
-classes are heuristic (`code`, `code_unknown`, `data`, `data_table`, `string`,
-`sparse_data`, `zero_padding`, `nop_padding`, `header`, `vector_stub`,
-`vector_padding`). Unknown `.cells` entries include data embedded in the code
-span and unsupported encodings; they are not all undecodable instructions.
-Local raw outputs (listings, line TSV, calls, function candidates, CFG summaries
-and unknown-cell counts) are preserved outside the repository at
-`/home/lenny/.opendji-safe/g3-dsp-2026-12-20/`.
+> **Correction (2026-12-20):** the earlier revision of this page treated
+> `dsp_BLLK` as a flat 16-bit image at raw file offsets. That sweep included the
+> 32-byte record headers and anchored the 16-byte line reversal at file offset 0
+> instead of each type-1 segment start, so its addresses, instruction texts and
+> counts were wrong. It is superseded by the record-aware results below; the old
+> flat-file figures are kept only in the local evidence directories for audit.
+> The old flat-file numbers for `g3-1400-live` (45,889 recognized entries, 66,924
+> unknown cells, 1,972 calls, 353 primary targets) are replaced by **21,857
+> recognized entries, 53,355 unknown cells, 1,975 calls and 361 in-code primary
+> targets**. The record-aware loader segment at `0x73340000` also corroborates the
+> SDK cold-boot loader address.
 
-## 1. Per-variant summary
+Local raw outputs (listings, calls, functions, primary and width analyses) and
+reproduction scripts are preserved outside the repository at
+`/home/lenny/.opendji-safe/g3-dsp-2026-12-20/` (`record-analysis/`,
+`record-primary/`, `analyze_g3_dsp_records.py`,
+`analyze_g3_dsp_records_primary.py`, `record_unknown_runs.py`). Legacy flat-file
+outputs remain under the earlier subdirectories for provenance.
 
-Machine-readable table: [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv).
+## 1. Container format and record-aware method
 
-| Variant | Size (B) | Cells | Recognized entries | Unknown cells | Code end | Code / code-unknown lines | Data/string/table lines | Calls | Primary function candidates |
-|---|---:|---:|---:|---:|---|---:|---:|---:|---:|
-| `g3-1400-live` | 255,040 | 127,520 | 45,889 | 66,924 | `0x2C440` | 8,600 / 2,626 | 2,047 | 1,972 | 353 |
-| `zv902-base` | 357,824 | 178,912 | 104,042 | 61,511 | `0x27C60` | 7,857 / 2,224 | 2,021 | 1,860 | 336 |
-| `zv902-wa020` | 254,368 | 127,184 | 45,819 | 66,730 | `0x2C180` | 8,577 / 2,606 | 2,047 | 1,957 | 354 |
-| `zv902-wa140` | 358,176 | 179,088 | 104,075 | 61,620 | `0x27DC0` | 7,876 / 2,227 | 2,021 | 1,880 | 336 |
-| `zv902-wa233` | 358,176 | 179,088 | 104,075 | 61,620 | `0x27DC0` | 7,876 / 2,227 | 2,021 | 1,880 | 336 |
-| `zv902-wa520` | 357,824 | 178,912 | 104,042 | 61,511 | `0x27C60` | 7,857 / 2,224 | 2,021 | 1,860 | 336 |
-| `zv902-wa521` | 359,008 | 179,504 | 104,151 | 61,933 | `0x2B220` | 8,002 / 2,255 | 1,918 | 1,880 | 338 |
-| `zv902-wa530` | 255,168 | 127,584 | 45,903 | 66,940 | `0x2C4C0` | 8,613 / 2,622 | 2,047 | 1,976 | 355 |
-| `zv902-wm1695` | 359,040 | 179,520 | 104,161 | 61,929 | `0x280E0` | 7,949 / 2,203 | 2,025 | 1,880 | 337 |
-| `zv902-za530_lite` | 255,040 | 127,520 | 45,889 | 66,924 | `0x2C440` | 8,600 / 2,626 | 2,047 | 1,972 | 353 |
+Each plaintext G3 `dsp_BLLK.bin` is a deterministic DJI CEVA record container:
+every non-terminal record has a 32-byte little-endian header — `type`, `size`,
+`address` and five zero reserved words — followed by `size` payload bytes; a
+type-0 terminator record at EOF closes the file. Both the local parser and the
+external FreeFPV `tools/ceva_record_container.py` accept all ten images with no
+trailing bytes and zero reserved words.
 
-Two size classes are obvious:
+- **Type-1 records are program memory.** Contiguous type-1 records are coalesced
+  by logical address. Every variant has two type-1 segments: the **main** segment
+  at `0x00000000` and a **loader** segment at `0x73340000` (1,312 bytes, one
+  record) whose bytes are identical in all ten variants (SHA-256
+  `35eb2ce4190da3bb9ac44a7721106aeafa234e6dc8d0da6f57e501cbbf1b6bf3`).
+  For `g3-1400-live` the main segment is 178,560 bytes (`0x0`–`0x2B980`, 44
+  records); the reset path calls into the loader at `0x733403C2`.
+- **Type-2 records are data space.** They are not decoded as instructions. For
+  `g3-1400-live` there are 20 type-2 records in five coalesced segments
+  (73,056 bytes total): `0x00000000` (4,096 B, 1 record), `0x00002400`
+  (12,480 B, 4), `0x00015200` (29,856 B, 8), `0x0007F000` (4,096 B, 1) and
+  `0x733EF000` (22,528 B, 6). The larger ~358–359 KiB variants carry 48–49
+  type-2 records (193,344–193,376 B) in six segments.
+- **Decoding:** each coalesced type-1 segment payload is unpacked as 16-bit
+  little-endian memory-order cells, line-reversed per 16-byte line relative to
+  the segment start, and passed to
+  `cevax.disassemble(cells, base=segment_address, show_nops=True)`. Unknown SDK
+  encodings are printed as `.cells`; zero words decode as the valid
+  `SC.adds r0,#0,#0` instruction and are reported separately as zero-decoded.
+
+## 2. Per-variant summary
+
+Machine-readable tables: [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv)
+(record layout, code coverage, control flow, loader) and
+[`data/g3-dsp-primary-summary.csv`](data/g3-dsp-primary-summary.csv)
+(primary-function and traversal metrics).
+
+### 2.1 Record container and code coverage
+
+| Variant | Size (B) | Records (T1/T2) | Type-1 B (main+loader) | Type-2 B / segs | Code cells | Linear entries | Recognized | Unknown `.cells` | `nop` | Zero cells |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `g3-1400-live` | 255,040 | 66 (45/20) | 179,872 (178,560+1,312) | 73,056 / 5 | 89,936 | 75,212 | 21,857 | 53,355 | 6,350 | 3,189 |
+| `zv902-base` | 357,824 | 90 (41/48) | 161,600 (160,288+1,312) | 193,344 / 6 | 80,800 | 67,427 | 19,393 | 48,034 | 4,846 | 2,966 |
+| `zv902-wa020` | 254,368 | 66 (45/20) | 179,168 (177,856+1,312) | 73,088 / 5 | 89,584 | 74,937 | 21,769 | 53,168 | 6,324 | 3,158 |
+| `zv902-wa140` | 358,176 | 90 (41/48) | 161,952 (160,640+1,312) | 193,344 / 6 | 80,976 | 67,571 | 19,421 | 48,150 | 4,851 | 2,963 |
+| `zv902-wa233` | 358,176 | 90 (41/48) | 161,952 (160,640+1,312) | 193,344 / 6 | 80,976 | 67,571 | 19,421 | 48,150 | 4,851 | 2,963 |
+| `zv902-wa520` | 357,824 | 90 (41/48) | 161,600 (160,288+1,312) | 193,344 / 6 | 80,800 | 67,427 | 19,393 | 48,034 | 4,846 | 2,966 |
+| `zv902-wa521` | 359,008 | 91 (41/49) | 162,720 (161,408+1,312) | 193,376 / 6 | 81,360 | 67,935 | 19,471 | 48,464 | 4,852 | 2,980 |
+| `zv902-wa530` | 255,168 | 66 (45/20) | 180,000 (178,688+1,312) | 73,056 / 5 | 90,000 | 75,256 | 21,872 | 53,384 | 6,354 | 3,186 |
+| `zv902-wm1695` | 359,040 | 91 (41/49) | 162,752 (161,440+1,312) | 193,376 / 6 | 81,376 | 67,940 | 19,480 | 48,460 | 4,855 | 2,982 |
+| `zv902-za530_lite` | 255,040 | 66 (45/20) | 179,872 (178,560+1,312) | 73,056 / 5 | 89,936 | 75,212 | 21,857 | 53,355 | 6,350 | 3,189 |
+
+Every image has 15 vector-table `SQ.brr` stubs (identical addresses/targets, see
+§2.4) and the same loader decoded metrics: 442 entries, 291 recognized, 151
+unknown `.cells`, 10 calls, 21 branches and 8 returns. Two size classes remain
+obvious:
 
 - **~254–255 KiB images** (`g3-1400-live`, `wa020`, `wa530`, `za530_lite`):
-  code ends around `0x2C180..0x2C4C0`, ~45.8–45.9k recognized entries,
-  ~1.96–1.98k calls, 353–355 primary function targets.
+  177,856–178,688 B of main code, ~89.6–90.0k code cells, ~21.8–21.9k
+  recognized entries, ~1.96–1.98k calls and 360–361 in-code primary targets.
 - **~358–359 KiB images** (`base`, `wa140`, `wa233`, `wa520`, `wa521`,
-  `wm1695`): code ends earlier around `0x27C60..0x2B220`, ~104.0–104.2k
-  recognized entries, ~1.86–1.88k calls, 336–338 primary function targets,
-  and a much larger zero/data region (85.8k zero cells vs ~25.3k).
+  `wm1695`): 160,288–161,440 B of main code, ~80.8–81.4k code cells, ~19.4–19.5k
+  recognized entries, ~1.86–1.88k calls and 343 in-code primary targets, plus a
+  much larger type-2 data space (193,344–193,376 B across six segments).
 
-For `g3-1400-live` (`255,040 B`, SHA-256
-`7d2e69901d2ea85a7e6bfcfff617315cd75fb29d950b46d2159a30ed77adef61`):
+### 2.2 Control transfer, function targets and loader (`g3-1400-live`)
 
-- 127,520 cells; 112,813 decoded entries; 45,889 recognized entries;
-  66,924 unknown `.cells`; 6,350 `nop`; 25,340 raw zero cells.
-- Code region through `0x2C440` (181,312 B): 8,600 `code` lines (68,800 cells)
-  and 2,626 `code_unknown` lines (21,008 cells); data/string/table lines 2,047;
-  zero-padding lines 2,617; trailing zero bytes after last non-empty line
-  (`0x3DC00`): 2,096.
-- Unknown cells split: 53,455 in code/code-unknown lines, 13,469 in
-  data/padding/header lines.
-- Control flow in the code region: 1,972 calls, 1,841 branches/loops,
-  323 returns, 673 stack push/pop; 339 unique in-code call targets,
-  3,289 target refs landing at entry starts, 355 mid-linear-entry, 168
-  out-of-image, and 1 target line in the data region (`0x39AB0`, 1 ref).
-- Function candidates: 1,700 targets total: 353 primary call/vector candidates
-  (286 at linear entry starts, 67 mid-entry), 1,346 branch-only targets,
-  1 out-of-code target; confidence high 286, medium 67, low 1,346,
-  spurious/data-target 1.
+- Code segments: 89,936 cells; 75,212 linear entries; 21,857 recognized entries
+  consuming 36,581 cells; 53,355 unknown `.cells`; 6,350 `nop`; 3,189 raw zero
+  cells; 859 zero-decoded entries (`SC.adds r0,#0x0,r0`).
+- Control flow: **1,975 calls** (`1,962 call_abs` + `13 call_rel`), **1,728
+  branches** (`1,688 br_rel` + `40 br_abs`), **113 loops** (`SQ.bkrep`), **323
+  returns**, and **673 stack push/pop** instructions.
+- Call targets: **346 unique in-code call targets**; 1,841 in-code call refs and
+  **134 call refs outside the type-1 code segments** (27 unique out-of-image
+  targets). Out-of-image targets are treated as decode artifacts, not real
+  external calls.
+- Function-target table: 1,746 targets total — **361 in-code primary
+  call/vector candidates**, **1,329 in-code branch-only targets**, and **56
+  out-of-code targets** (27 with call/vector refs, 29 with other refs). Before
+  in-code filtering, 388 targets have call/vector refs (361 in-code + 27
+  out-of-image).
+- Vector table: 15 `SQ.brr` stubs in `0x0`–`0x2FF` (15 in every variant):
+  `0x00→0x2D0`, `0x20→0x20` (self), `0x40→0x5E4`, `0x60→0x5E8`, `0x80→0x6484`,
+  `0xC0→0xC0` (self), `0x100→0x100` (self), `0x140→0x68A6`, `0x180→0x68AA`,
+  `0x1C0→0x1C0` (self), `0x200→0x5EC`, `0x240→0x618`, `0x280→0x644`,
+  `0x2C0→0x2C0` (self) and `0x2E4→0x322,?prg0` (predicated). The reset target
+  `0x2D0` starts with unknown `.cells` (`F9CC FCA3 8731 8146`), then `nop`,
+  `.cells C9D4 C420 3943`, `nop`, and the predicated branch at `0x2E4` to `0x322`;
+  the bootstrap at `0x30A`/`0x312` calls `0x486E`, the loader at `0x733403C2`,
+  and `0x4684`.
+- Loader segment (`0x73340000`, 1,312 B): 442 entries, 291 recognized, 151
+  unknown `.cells`, 10 calls, 21 branches, 8 returns; identical SHA-256 across
+  all ten images.
 
-## 2. Control-flow observations
+### 2.3 Superseded flat sweep versus record-aware (`g3-1400-live`)
 
-The top in-code call targets for `g3-1400-live` (full per-variant tables in the
-local CFG outputs) are:
+| Metric | Superseded flat-file sweep | Record-aware |
+|---|---:|---:|
+| Container parse | none (raw file offsets) | 66 records (45 type-1 / 20 type-2 + terminator) |
+| Program address space | raw file offsets incl. 32-byte headers | 2 type-1 segments: `0x0` (178,560 B) + `0x73340000` (1,312 B) |
+| Code cells | 127,520 (whole file) | 89,936 (type-1 only) |
+| Recognized entries | 45,889 | 21,857 |
+| Unknown `.cells` | 66,924 | 53,355 |
+| Calls | 1,972 | 1,975 |
+| In-code primary candidates | 353 | 361 |
+| Top hub `0x2824E` entry decode | `.cells 8452` | `.cells F802` |
+| Reset/vector layout | `0x20→0x2F0` (shifted by header) | `0x00→0x2D0`, `0x20→0x20`, ... |
 
-| Target | Call refs | Decode at target |
-|---|---:|---|
-| `0x2824E` | 181 | `.cells 8452` |
-| `0xAD36` | 162 | `.cells D1FF` |
-| `0xAD4A` | 161 | mid `M0.sub a5,a1,a5` |
-| `0x1CB8` | 149 | `.cells 4C0B` |
-| `0x1BA6` | 145 | `.cells DA00` |
-| `0x71AA` | 57 | `.cells C990` |
-| `0x11CB0` | 46 | `nop` |
-| `0x12230` | 41 | `.cells 3801` |
-| `0x57E` | 32 | `SC.mov a3,r3` |
-| `0x11F30` | 25 | mid `\|\| SQ.brr{nt,ext,ds4} 0x12000,?prg0` |
+The hub decode texts changed because the old sweep was misaligned by the 32-byte
+record header and per-record payload boundaries; the call-ref counts of the top
+hubs remain nearly identical (`0x2824E` 181, `0xAD36` 162, `0xAD4A` 161, `0x1CB8`
+149, `0x1BA6` 145), confirming they are real control-flow targets.
 
-Several high-ref targets land on `.cells` or mid-linear-entry positions:
-linear decoding desynchronises around unknown-length encodings, so these
-targets identify real control-flow destinations but cannot yet be expanded to
-complete function bodies without a decoder with fuller instruction coverage.
-Out-of-image call targets (e.g. `0x154541C8` with 88 refs in the `1400` image)
-are treated as decode/unknown-encoding artifacts, not real external calls.
+## 3. Primary-function classification and boundary analysis (record-aware)
 
-All ten variants pass 31/33 key checks: the 14 vector stubs (`0x20`→`0x2F0`,
-IRQ `0x80`→`0x608`, self-branches at `0x40/0xE0/0x120/0x1E0/0x2E0`, etc.),
-`0x2C0` zero slot, and the early entry sequence `0x304..0x342`. The same two
-linear-decode landing checks fail in every variant: `0x64A4` falls inside the
-entry at `0x64A0` and `0x68CA` inside `0x68C6`, an expected consequence of
-unknown-length encodings in the linear sweep.
+Follow-up pass over the ten type-1 code segments: every in-code primary candidate
+was decoded independently at its exact logical cell with
+`cevax.decode(logical_cells, addr // 2, addr)`, then a targeted CFG traversal from
+the entry followed fallthrough, call fallthrough, predicated branch targets +
+fallthrough, unconditional branch targets and loop targets. Calls are recorded as
+edges without descending into callees; unknown `.cells` stop the path. Two
+traversal variants are reported:
 
-## 3. Primary-function classification and boundary analysis (2026-12-20)
-
-Follow-up pass over the same ten segmented images: every primary candidate
-(`candidate_class=call_or_vector`) was decoded independently at its exact
-logical cell with `cevax.decode(logical_cells, addr // 2, addr)`, then a
-targeted CFG traversal from the entry followed fallthrough, call fallthrough,
-predicated branch targets + fallthrough, unconditional branch targets and loop
-targets; calls were recorded as edges without descending into callees, and
-`.cells` unknown cells stopped the path. Basic blocks are counted over decoded
-instructions. Call-graph "owner windows" are a heuristic because unknown cells
-prevent exact body boundaries: each call site is attributed to the nearest
-preceding primary entry, and out-of-code calls are kept separate.
+- **`wv` (width-verified only, no resync):** unknown 16-bit non-control leads
+  (`bits15:14=00/01`, excluding `0x3Dxx` and SQ-unit `0x3xxx`) are consumed as
+  1-cell opaque instructions, and unknown 32-bit non-control leads
+  (`0x8000`–`0xBFFF`, excluding SQ-unit `0x9xxx`) as 2-cell opaque instructions;
+  control/SQ/wide-ambiguous unknowns remain barriers.
+- **`wr` (width-aware + resync):** the same width rule, plus at an unresolved
+  barrier an optimistic 1–4-cell resync to the next recognized linear entry start;
+  this is an upper bound, not verified decoding.
 
 ### Per-variant primary-function summary
 
-File: [`data/g3-dsp-primary-summary.csv`](data/g3-dsp-primary-summary.csv)
-(the same CSV also carries the bit-14 and resync columns described in §4).
-`mid` shows targeted-decode-resolved / total mid-linear entries; `body`
-shows complete / partial (unknown barrier) / entry-undecodable / vector-loop
-stubs.
+File: [`data/g3-dsp-primary-summary.csv`](data/g3-dsp-primary-summary.csv).
+Columns: primary = in-code primary entries (call/vector, excluding out-of-image
+targets); vector = self-branch vector stubs; lin rec/unk = linear-decoded entry
+recognized / unknown; mid = mid-linear entries; targeted rec/unk = exact-cell
+targeted decode; b14 = bit-14 fallback resolved / still undecodable; `wv` and
+`wr` body counts are complete / partial-barrier / entry-undecodable / other;
+`insns/opaque/cells` are sums; `steps/skipped` are resync work.
 
-| Variant | Primary | Vector+reset | Linear recognized | Linear unknown | Mid resolved/total | Body complete/partial/undecodable/loop | Decoded insns / BB | Call refs → primary / out-of-code | Owner→primary edges | Undecodable call refs |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `g3-1400-live` | 353 | 6 | 103 | 177 | 35 / 67 | 5 / 133 / 210 / 5 | 294 / 178 | 1,832 / 140 | 1,008 | 1,250 |
-| `zv902-base` | 336 | 6 | 101 | 164 | 29 / 65 | 7 / 123 / 201 / 5 | 283 / 163 | 1,728 / 132 | 952 | 956 |
-| `zv902-wa020` | 354 | 6 | 104 | 177 | 33 / 67 | 5 / 132 / 212 / 5 | 294 / 174 | 1,824 / 133 | 1,009 | 1,206 |
-| `zv902-wa140` | 336 | 6 | 92 | 166 | 29 / 72 | 5 / 116 / 210 / 5 | 258 / 152 | 1,748 / 132 | 956 | 1,002 |
-| `zv902-wa233` | 336 | 6 | 92 | 166 | 29 / 72 | 5 / 116 / 210 / 5 | 258 / 152 | 1,748 / 132 | 956 | 1,002 |
-| `zv902-wa520` | 336 | 6 | 101 | 164 | 29 / 65 | 7 / 123 / 201 / 5 | 283 / 163 | 1,728 / 132 | 952 | 956 |
-| `zv902-wa521` | 338 | 6 | 105 | 159 | 32 / 68 | 5 / 132 / 196 / 5 | 300 / 176 | 1,748 / 132 | 972 | 999 |
-| `zv902-wa530` | 355 | 6 | 103 | 178 | 35 / 68 | 5 / 133 / 212 / 5 | 282 / 176 | 1,835 / 141 | 1,010 | 1,252 |
-| `zv902-wm1695` | 337 | 6 | 104 | 160 | 30 / 67 | 5 / 129 / 198 / 5 | 295 / 172 | 1,748 / 132 | 970 | 1,015 |
-| `zv902-za530_lite` | 353 | 6 | 103 | 177 | 35 / 67 | 5 / 133 / 210 / 5 | 294 / 178 | 1,832 / 140 | 1,008 | 1,250 |
+| Variant | Primary | Vector | Lin rec | Lin unk | Mid | Targeted rec/unk | b14 res/und | `wv` body C/P/U/O | `wv` insns/opq/cells | `wr` body C/P/U/O | `wr` insns/opq | `wr` steps/skipped |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `g3-1400-live` | 361 | 5 | 253 | 103 | 0 | 258 / 103 | 10 / 93 | 15/258/74/14 | 1,153 / 525 / 947 | 75/264/8/14 | 4,636 / 1,811 | 895 / 1,799 |
+| `zv902-base` | 343 | 5 | 237 | 101 | 0 | 242 / 101 | 10 / 91 | 16/242/71/14 | 1,051 / 456 / 822 | 73/249/7/14 | 4,404 / 1,650 | 869 / 1,729 |
+| `zv902-wa020` | 360 | 5 | 253 | 101 | 1 | 258 / 102 | 10 / 92 | 15/258/73/14 | 1,154 / 526 / 948 | 76/263/7/14 | 4,645 / 1,814 | 900 / 1,811 |
+| `zv902-wa140` | 343 | 5 | 238 | 100 | 0 | 243 / 100 | 10 / 90 | 17/241/71/14 | 1,054 / 455 / 820 | 74/247/8/14 | 4,396 / 1,648 | 860 / 1,704 |
+| `zv902-wa233` | 343 | 5 | 238 | 100 | 0 | 243 / 100 | 10 / 90 | 17/241/71/14 | 1,054 / 455 / 820 | 74/247/8/14 | 4,396 / 1,648 | 860 / 1,704 |
+| `zv902-wa520` | 343 | 5 | 237 | 101 | 0 | 242 / 101 | 10 / 91 | 16/242/71/14 | 1,051 / 456 / 822 | 73/249/7/14 | 4,404 / 1,650 | 869 / 1,729 |
+| `zv902-wa521` | 343 | 5 | 238 | 100 | 0 | 243 / 100 | 10 / 90 | 15/242/72/14 | 1,050 / 451 / 813 | 73/248/8/14 | 4,381 / 1,643 | 862 / 1,706 |
+| `zv902-wa530` | 361 | 5 | 252 | 104 | 0 | 257 / 104 | 10 / 94 | 16/258/73/14 | 1,164 / 529 / 951 | 77/263/7/14 | 4,696 / 1,829 | 916 / 1,843 |
+| `zv902-wm1695` | 343 | 5 | 238 | 99 | 1 | 244 / 99 | 10 / 89 | 16/242/71/14 | 1,050 / 451 / 813 | 73/248/8/14 | 4,380 / 1,648 | 859 / 1,697 |
+| `zv902-za530_lite` | 361 | 5 | 253 | 103 | 0 | 258 / 103 | 10 / 93 | 15/258/74/14 | 1,153 / 525 / 947 | 75/264/8/14 | 4,636 / 1,811 | 895 / 1,799 |
 
 ### `g3-1400-live` classification detail
 
-The 353 primary candidates split into:
+The 361 in-code primary targets split into:
 
-- **103 linear-recognized entries** (`entry_cells > 0`, first linear mnemonic
-  not `.cells`),
-- **177 linear-unknown entries** whose first linear mnemonic is `.cells`,
-- **67 mid-linear entries** (`entry_cells = 0`); targeted decoding resolves
-  **35** to recognized instructions and leaves **32** `.cells`. Examples:
-  `0xAD4A` (linear mid `M0.sub a5,a1,a5` → targeted
-  `SC.adds r5,#0x5,r1`) and `0x11F30` (linear mid
-  `|| SQ.brr{nt,ext,ds4} 0x12000,?prg0` → targeted
-  `|| SQ.brr{nt,ds4} 0x12004,?prg0`). These mid-linear decodes are candidate
-  entry decodes, not proof that the linear sweep is aligned.
-- **5 self-branch vector stubs** (`0x40`, `0xE0`, `0x120`, `0x1E0`, `0x2E0`)
-  and the **reset entry `0x2F0`** (`.cells F9CC`).
+- **253 linear-recognized entries** whose linear first mnemonic is not `.cells`;
+- **103 linear-unknown entries** whose linear first mnemonic is `.cells`;
+- **5 self-branch vector stubs** (`0x20`, `0xC0`, `0x100`, `0x1C0`, `0x2C0`);
+- **0 mid-linear entries** in this record-aware alignment (all primary targets land
+  on linear decodes; the earlier flat sweep's 67 mid-linear entries were an
+  artifact of header-shifted decoding).
 
-In total, targeted decoding recognizes **143 / 353** primary entries and leaves
-**210** undecodable (`177` linear unknown + `32` unresolved mid + reset).
-The CFG traversal produces **5 complete decoded paths** (all trivial
-`SQ.ret` / `LS0.pop lr` routines), **133 partial paths** that hit an unknown
-`.cells` barrier after at least one instruction, **210 entry-undecodable**,
-and **5 vector self-branch loops**; no traversal hit the 20,000-instruction
-cap. Across decoded bodies: 294 instructions, 178 basic blocks, 21 call sites,
-6 returns, 372 unknown-cell barriers; longest decoded body 16 instructions
-(`0x400`).
+Targeted decoding recognizes **258 / 361** primary entries and leaves **103**
+undecodable `.cells`. The bit-14 parallel-mask fallback (`cell & ~0x4000` retried
+when the cell is unknown) resolves **10** primary entries: `0x2F00`
+(`4001→|| SC.adds r1,#0x0,r0`), `0x5418`/`0x549A`/`0x5838`/`0x5944`/`0x5982`/
+`0x59A8`/`0xDE06` (`F390→|| SC.adds …`), `0x1D520` (`4400→|| SC.adds r0,#0x4,r0`)
+and `0x20FD8` (`4401→|| SC.adds r1,#0x4,r0`), leaving **93** entries undecodable at
+the first cell.
 
-Call graph (1,972 call edges total): **1,832** in-code calls target primary
-entries, **140** target out-of-code/out-of-image addresses (decode/external-bus
-artifacts), and 0 in-code calls target non-primary/branch-only entries (by
-construction all in-code call targets are primary). There are **1,008** unique
-heuristic owner→primary edges (1,091 owner→callee edges), 258 primary windows
-contain call sites and 95 have none; median primary window is 220 B (max
-9,796 B). **339 / 353** primary entries have call in-degree > 0; the 14
-zero-in-degree entries are the 5 self-branch vector stubs, reset, and 8
-vector-target/stub entries (`0x604`, `0x608`, `0x60C`, `0x638`, `0x664`,
-`0x64A4`, `0x68C6`, `0x68CA`; the last two are the known vector landing
-checks). **1,250 of 1,832** in-code call references (68.2%) target entries
-whose first cell is still undecodable.
+Call graph: **1,975 call edges** total — **1,841 in-code call refs** (all target
+primary entries; 346 unique targets) and **134 out-of-code call refs** (27 unique
+out-of-image targets). **988 / 1,841** in-code call refs (53.7%) target the 103
+entries whose first cell is still undecodable. **346 / 361** primary entries have
+call in-degree > 0; the 15 zero-in-degree entries are the 5 self-branch vector
+stubs, the reset target `0x2D0` and 9 vector-table targets (`0x322`, `0x5E4`,
+`0x5E8`, `0x5EC`, `0x618`, `0x644`, `0x6484`, `0x68A6`, `0x68AA`) that are reached
+only through the vector table rather than by direct call.
 
-Top in-code primary hubs:
+Top in-code call/vector targets for `g3-1400-live` (full per-variant tables in
+local `record-analysis/<variant>/dsp_bllk_record_calls.csv` and
+`record-primary/<variant>/dsp_bllk_record_primary.csv`):
 
-| Target | Call refs | Linear entry | Targeted decode | Body status |
-|---|---:|---|---|---|
-| `0x2824E` | 181 | `.cells 8452` | `.cells 8452` | entry_undecodable / 0 |
-| `0xAD36` | 162 | `.cells D1FF` | `.cells D1FF` | entry_undecodable / 0 |
-| `0xAD4A` | 161 | mid `M0.sub a5,a1,a5` | `SC.adds r5,#0x5,r1` | partial / 1 insn |
-| `0x1CB8` | 149 | `.cells 4C0B` | `.cells 4C0B` | entry_undecodable / 0 |
-| `0x1BA6` | 145 | `.cells DA00` | `.cells DA00` | entry_undecodable / 0 |
-| `0x71AA` | 57 | `.cells C990` | `.cells C990` | entry_undecodable / 0 |
-| `0x11CB0` | 46 | `nop` | `nop` | partial / 1 insn |
-| `0x12230` | 41 | `.cells 3801` | `.cells 3801` | entry_undecodable / 0 |
-| `0x57E` | 32 | `SC.mov a3,r3` | `SC.mov a3,r3` | partial / 2 insn |
-| `0x11F30` | 25 | mid `|| SQ.brr{nt,ext,ds4} 0x12000,?prg0` | `|| SQ.brr{nt,ds4} 0x12004,?prg0` | partial / 1 insn |
+| Target | Call refs | Linear entry | Targeted decode | `wv` body (status / insns / opaque / barriers) | `wr` body (status / insns / opaque / steps / skipped / barriers / calls / returns) |
+|---|---:|---|---|---|---|
+| `0x2824E` | 181 | `.cells F802` | `.cells F802` | entry_undecodable / 0 / 0 / 1 | complete / 5 / 3 / 3 / 6 / 0 / 0 / 1 |
+| `0xAD36` | 162 | `.cells 5C94` | `.cells 5C94` | partial / 1 / 2 / 1 | partial / 8 / 2 / 3 / 6 / 1 / 0 / 0 |
+| `0xAD4A` | 161 | `.cells 3CF0` | `.cells 3CF0` | entry_undecodable / 0 / 0 / 1 | partial / 4 / 0 / 1 / 2 / 1 / 0 / 0 |
+| `0x1CB8` | 149 | `nop` | `nop` | partial / 1 / 0 / 1 | partial / 13 / 6 / 8 / 16 / 1 / 0 / 0 |
+| `0x1BA6` | 145 | `.cells 89D4` | `.cells 89D4` | partial / 2 / 1 / 1 | partial / 4 / 2 / 1 / 2 / 1 / 0 / 0 |
+| `0x71AA` | 57 | `LS0.push lr` | `LS0.push lr` | partial / 4 / 4 / 1 | partial / 35 / 15 / 7 / 15 / 2 / 2 / 1 |
+| `0x11CB0` | 46 | `nop` | `nop` | partial / 2 / 0 / 1 | partial / 2 / 0 / 0 / 0 / 1 / 0 / 0 |
+| `0x12230` | 41 | `.cells 8DCB` | `.cells 8DCB` | partial / 1 / 1 / 1 | partial / 1 / 1 / 0 / 0 / 1 / 0 / 0 |
+| `0x57E` | 33 | `LS0.push lr` | `LS0.push lr` | partial / 6 / 2 / 1 | partial / 6 / 2 / 0 / 0 / 1 / 0 / 0 |
+| `0x11F30` | 25 | `nop` | `nop` | partial / 1 / 0 / 1 | partial / 1 / 0 / 0 / 0 / 1 / 0 / 0 |
+
+For comparison, the old flat-file sweep reported different hub entry texts
+(`0x2824E` `.cells 8452`, `0xAD36` `.cells D1FF`, `0xAD4A` mid-linear) and
+optimistic resync bodies up to 20 instructions; the record-aware `wr` traversal
+still recovers substantial bodies (`0x71AA` 35 insns, `0x1CB8` 13, `0xAD36` 8)
+while `0x2824E` reaches only 5 recognized instructions with 5 opaque cells.
 
 ### Cross-variant primary-target comparison
 
 File: [`data/g3-dsp-primary-overlap.csv`](data/g3-dsp-primary-overlap.csv).
-Three variant pairs have **identical primary-candidate address sets** and
-their images differ by exactly one byte, in the data region outside the code
-end:
+Three variant pairs have **identical in-code primary-candidate address sets** and
+their images differ by exactly one byte in a type-2 payload:
 
-- `g3-1400-live` = `zv902-za530_lite` (353/353; byte `0x3059C`);
-- `zv902-base` = `zv902-wa520` (336/336; byte `0x2BCDC`);
-- `zv902-wa140` = `zv902-wa233` (336/336; byte `0x2BE3C`).
+- `g3-1400-live` = `zv902-za530_lite` (361/361; byte `0x3059C`, `0xBC` vs `0xBA`);
+- `zv902-base` = `zv902-wa520` (343/343; byte `0x2BCDC`, `0x89` vs `0xCA`);
+- `zv902-wa140` = `zv902-wa233` (343/343; byte `0x2BE3C`, `0x8F` vs `0x86`).
 
-`zv902-wa521` and `zv902-wm1695` share 265/410 primary addresses (Jaccard
-0.646); all other cross-group pairs share 0.22–0.43. Every variant has the
-same 14 zero-in-degree pattern (5 vector self-branches + reset + 8
-vector-target/stub entries) and the same set of 5 vector self-branch stubs.
+`zv902-wa521` and `zv902-wm1695` share 275/411 primary addresses (Jaccard
+0.6691); all other cross-group pairs share 0.2367–0.4473. Every variant has the
+same 15 vector-table stubs and the same 5 self-branch stubs.
 
-Per-function rows for all ten variants (3,434 rows) are in
+Per-function rows for all ten variants (3,501 rows) are in
 [`data/g3-dsp-primary-functions.csv.gz`](data/g3-dsp-primary-functions.csv.gz);
-local per-variant analysis and heuristic owner-window call-graph files are in
-`/home/lenny/.opendji-safe/g3-dsp-2026-12-20/<variant>/`
-(`dsp_bllk_primary_analysis.csv`, `dsp_bllk_primary_callgraph.csv`), with the
-reproduction script at
-`/home/lenny/.opendji-safe/g3-dsp-2026-12-20/analyze_g3_dsp_functions.py`.
+local per-variant analysis and call-graph files are under
+`/home/lenny/.opendji-safe/g3-dsp-2026-12-20/record-analysis/` and
+`record-primary/`.
 
-## 4. Unknown-cell patterns, bit-14 fallback and resync-aware traversal (2026-12-20)
+## 4. Unknown-cell patterns, width-rule validation and boundary traversal (record-aware)
 
 ### Repeated unknown `.cells` patterns
 
-Across the ten images there are **11,529 distinct linear-sweep unknown-run
-patterns**; per variant there are 10,851–12,111 unknown runs (3,148–3,314
-length-1 runs, 7,703–8,797 runs of length ≥2, maximum run length 179 cells).
-The top 150 aggregated patterns are in
-[`data/g3-dsp-unknown-runs.csv`](data/g3-dsp-unknown-runs.csv). Top motifs
-(occurrences summed over all ten variants; `1400` count in parentheses):
+Across the ten type-1 code segments there are **11,196 distinct aggregated
+linear-sweep unknown-run patterns**. Per variant there are 10,733–11,988 unknown
+runs (3,056–3,217 length-1 runs, 7,677–8,771 runs of length ≥2, maximum run
+length 179 cells); the unknown-run cell totals equal the code unknown-cell counts
+in §2 (53,355 for `g3-1400-live`). The top 150 aggregated patterns are in
+[`data/g3-dsp-unknown-runs.csv`](data/g3-dsp-unknown-runs.csv): 28,162
+occurrences, of which 56 patterns / 9,636 occurrences are verified 2-cell, 39 /
+6,110 verified 1-cell, 37 / 6,570 unresolved wide and 18 / 5,846 unresolved
+control; **15,746 / 28,162 (55.9%)** of the top-150 occurrences have a verified
+width of 1 or 2. Top motifs (occurrences summed over all ten variants; `1400`
+count in parentheses):
 
-| Pattern | Total | Variants | `g3-1400-live` | Likely context |
-|---|---:|---:|---:|---|
-| `F800` | 2,575 | 10 | 269 | F8xx long-instruction prefix / payload in odd contexts |
-| `8737 E01E` | 1,547 | 10 | 161 exact 2-cell runs (304 including runs) | repeatedly immediately before `LS0.pop lr` / `SQ.ret` epilogues (290/304 matches) |
-| `3C81` | 1,074 | 10 | 107 | single-cell unknown, SQ-family vicinity |
-| `CFEA` | 802 | 10 | 82 | single-cell unknown |
-| `873A 49E6` | 796 | 10 | 79 | right after `LS0.push lr` prologues in 153/159 matches |
-| `8FEA` | 770 | 10 | 76 | single-cell unknown |
-| `C728` | 737 | 10 | 71 | single-cell unknown (bit-14/parallel-like) |
-| `C72C` | 585 | 10 | 62 | single-cell unknown |
-| `3D09 C9D2` | 584 | 10 | 60 | includes documented `0x3Dxx` VLIW packet-header family |
-| `3BFE` | 554 | 10 | 55 | single-cell unknown |
-| `3D08 5C84` | 83 | 10 | 9 | `0x3Dxx` packet-header family |
+| Pattern | Total | Variants | `g3-1400-live` | Verified width | Context / external X1622 hint |
+|---|---:|---:|---:|---:|---|
+| `F800` | 2,551 | 10 | 267 | unresolved control | `F4xx`–`FBxx` packet-control range (X1622) |
+| `8737 E01E` | 1,551 | 10 | 161 | **2 cells** | epilogue-like; immediately before `LS0.pop lr` / `SQ.ret`; X1622 `LS0.ld{b,u} (r0)+#0x18,s0l` |
+| `3C81` | 1,074 | 10 | 107 | **1 cell** | single-cell unknown, SQ-family vicinity; X1622 `SQ.modlci lci0-1` |
+| `CFEA` | 797 | 10 | 80 | unresolved | bits 15:14 = `11` (2/3/4-cell ambiguity); X1622 `A.L.clr a0` |
+| `873A 49E6` | 796 | 10 | 79 | **2 cells** | prologue-like; right after `LS0.push lr`; X1622 `LS0.ld{b} (r0)+#-0x16,modu2h` |
+| `8FEA` | 770 | 10 | 76 | **2 cells** | X1622 `A.L.clr a4` |
+| `C728` / `C72C` | 737 / 585 | 10 | 71 / 62 | unresolved | bits 15:14 = `11`; X1622 `undef 0x8728…` / `undef 0x872C…` |
+| `3D09 C9D2` | 584 | 10 | 60 | unresolved control | `0x3Dxx` packet-control family |
+| `3BFE` / `3BFC` | 550 / 523 | 10 | 55 / 50 | **1 cell** | X1622 `undef 0x3BFE` / `undef 0x3BFC` |
+| `3820` | 450 | 10 | 45 | **1 cell** | X1622 `undef 0x3820` |
+| `B3C8` | 434 | 10 | 47 | **2 cells** | X1622 `LS1.st{b} a0h,(g0+r0),?prs3` |
+| `8DFA` | 430 | 10 | 43 | **2 cells** | X1622 `undef 0x8DFA0300` |
+| `89D6` | 428 | 10 | 43 | **2 cells** | X1622 `A.M0.cmp{dw,u,eq} a0,#0x0,pra0` |
+| `3D0A` / `3D08` | 410 / 312 | 10 | 41 / 31 | unresolved control | `0x3Dxx` packet-control family |
 
-These motifs are consistent with missing instruction forms (prologue/epilogue
-2-cell forms, parallel-bit variants and packet-control cells), not random
-padding; however none is assigned a mnemonic here without an encoding source.
+Record-aware counting shifts the occurrence counts and example addresses
+relative to the superseded flat sweep (`F800` 2,575→2,551, `8737 E01E`
+1,547→1,551, `CFEA` 802→797; example address `0x7EC`→`0x7CC` and
+`0x494`→`0x474`). Two old top-150 patterns drop out (`1000` and `4000`, which
+never form standalone unknown runs in the record-aware decode) and are replaced
+by `CDDE` and `CDFA` (50 occurrences each). All top-150 examples resolve to
+`g3-1400-live` logical addresses, except loader pattern `8DC2 2708` at
+`0x733400D8` (the same loader is present in every variant). These motifs are
+consistent with missing instruction forms (prologue/epilogue 2-cell forms,
+parallel-bit variants and packet-control cells), not random padding; no mnemonic
+is assigned without an encoding source.
 
 ### Bit-14 parallel-mask fallback
 
-`cevax.decode` enforces bit 14 (`0x4000`) = 0 in most `FORMS` masks even though
-the ISA uses bit 14 as a packet/parallel marker. A conservative fallback retries
-an otherwise-unknown cell with `cell & ~0x4000` and marks the result `|| …`:
+The record-aware bit-14 retry (clear bit 14 on an otherwise unknown cell and
+decode as `|| …`) resolves **10 / 361** in-code primary entries in
+`g3-1400-live` (93 remain undecodable; 10/343–10/361 across variants) and the
+resolved entries are listed in §3. It is still a candidate decode, not proof of
+a G3 `||` packet bit, and is reported separately from the SDK baseline.
 
-- resolves **4/353** primary entries in `g3-1400-live` (2–5 per variant):
-  `0x137C8` `.cells DE80` → `|| SQ.mov a4,lci0`, `0x1ABC0` `.cells F390` →
-  `|| SC.adds r0,#0xC,r3`, `0x21D90` `.cells F390` → `|| SC.adds r0,#0x11,r4`,
-  `0x224C6` `.cells F390` → `|| SC.adds r6,#0x18,r7`;
-- reduces `g3-1400-live` entry-undecodable from 210 to **206**, raises decoded
-  body instructions from 294 to **310** and partial bodies from 133 to 137
-  (vector loops unchanged at 5);
-- does **not** resolve the five top hubs: `8452` has bit 14 clear, while
-  `D1FF`→`91FF`, `4C0B`→`0C0B` and `DA00`→`9A00` remain `.cells`.
+### Width-rule validation
 
-This fallback is still a candidate decode; a set bit 14 in an unknown cell can
-also belong to an unmodelled encoding, so it is reported separately from the
-SDK-baseline columns.
+Across all ten G3 type-1 code segments, every instruction recognized by the
+device-tested SDK forms obeys the lead-width rule with **zero violations**:
 
-### Resync-aware CFG traversal
-
-To measure how far the five hub bodies extend once unknown cells are bridged,
-the traversal was extended with `resync=True`: at an unknown `.cells` cell it
-skips an unknown run of **1–4 cells** to the next recognized linear-sweep entry
-start and continues, recording `resync_steps` and `resync_skipped_cells`; paths
-that still find no recognized cell within the window remain barriers. This is
-an **optimistic resync upper bound**, not verified decoding: skipped cells may
-be multi-cell instructions or data.
-
-| Variant | Exact undecodable | Bit-14 undecodable | Resync complete / partial / undecodable / other | Resync insns / BB | Steps / skipped cells | Resync calls / returns |
-|---|---:|---:|---:|---:|---:|---:|
-| `g3-1400-live` | 210 | 206 | 79 / 201 / 68 / 5 | 2,887 / 389 | 1,157 / 2,334 | 250 / 104 |
-| `zv902-base` | 201 | 198 | 80 / 170 / 81 / 5 | 2,607 / 360 | 985 / 1,956 | 229 / 99 |
-| `zv902-wa020` | 212 | 207 | 78 / 201 / 70 / 5 | 2,725 / 368 | 1,088 / 2,213 | 231 / 104 |
-| `zv902-wa140` | 210 | 208 | 80 / 166 / 85 / 5 | 2,521 / 333 | 969 / 1,941 | 222 / 98 |
-| `zv902-wa233` | 210 | 208 | 80 / 166 / 85 / 5 | 2,521 / 333 | 969 / 1,941 | 222 / 98 |
-| `zv902-wa520` | 201 | 198 | 80 / 170 / 81 / 5 | 2,607 / 360 | 985 / 1,956 | 229 / 99 |
-| `zv902-wa521` | 196 | 193 | 79 / 182 / 72 / 5 | 2,822 / 400 | 1,109 / 2,218 | 263 / 103 |
-| `zv902-wa530` | 212 | 208 | 78 / 202 / 70 / 5 | 2,903 / 390 | 1,181 / 2,397 | 252 / 104 |
-| `zv902-wm1695` | 198 | 195 | 78 / 178 / 76 / 5 | 2,783 / 384 | 1,094 / 2,190 | 249 / 102 |
-| `zv902-za530_lite` | 210 | 206 | 79 / 201 / 68 / 5 | 2,887 / 389 | 1,157 / 2,334 | 250 / 104 |
-
-For the five top `g3-1400-live` hubs, resync extends the bodies as follows
-(each still leaves one unknown barrier):
-
-| Hub | Exact / bit-14 entry | Exact insns | Resync insns | Resync calls / returns | Resync steps / skipped cells |
-|---|---|---:|---:|---:|---:|
-| `0x2824E` | `.cells 8452` | 0 | 20 | 3 / 1 | 12 / 24 |
-| `0xAD36` | `.cells D1FF` | 0 | 18 | 0 / 0 | 14 / 27 |
-| `0xAD4A` | `SC.adds r5,#0x5,r1` (mid-linear) | 1 | 15 | 0 / 0 | 11 / 22 |
-| `0x1CB8` | `.cells 4C0B` | 0 | 1 | 0 / 0 | 1 / 1 |
-| `0x1BA6` | `.cells DA00` | 0 | 5 | 1 / 0 | 4 / 8 |
-
-Across all 353 `g3-1400-live` primary entries, **244/353** bodies use at least
-one resync step: decoded instructions rise from 294 (310 with bit-14 fallback)
-to **2,887**, complete bodies from 5 to **79**, partial bodies from 133 to
-**201**, and entry-undecodable from 210 to **68** (+5 vector loop bodies); 250
-calls and 104 returns become reachable. The same pattern holds across all ten
-variants (resync instructions 2,521–2,903; complete 78–80, partial 166–202,
-undecodable 68–85).
-
-## 5. Lead-width validation and width-aware boundary traversal (2026-12-20)
-
-### Lead-width rule validated on G3 SDK forms
-
-Across all ten G3 images, every instruction recognized by the device-tested
-SDK forms obeys the lead-width rule with **zero violations** (aggregate over
-10 variants):
-
-| Lead bits / range | Decoded entries | SDK width | Violations |
+| Lead bits / range | Decoded entries (10 variants) | SDK width | Violations |
 |---|---:|---:|---:|
-| bits 15:14 = `00` or `01` (`0x0000`–`0x7FFF`) | 157,223 | 1 cell (16-bit) | 0 |
-| bits 15:14 = `10` (`0x8000`–`0xBFFF`) | 14,060 | 2 cells (32-bit) | 0 |
-| bits 15:14 = `11` (`0xC000`–`0xFFFF`) | 44,462 (3,829 2-cell + 644 3-cell + 39,989 4-cell) | 2/3/4 cells (ambig.) | n/a |
+| bits 15:14 = `00` or `01` (`0x0000`–`0x7FFF`) | 145,386 | 1 cell (16-bit) | 0 |
+| bits 15:14 = `10` (`0x8000`–`0xBFFF`) | 14,050 | 2 cells (32-bit) | 0 |
+| bits 15:14 = `11` (`0xC000`–`0xFFFF`) | wide 2/3/4-cell forms | ambiguous | n/a |
 | `0x3Dxx` / `0xF4xx`–`0xFBxx` | packet-control range, unresolved width | — | — |
 
-For `g3-1400-live` alone the validated counts are 16,327 one-cell and 1,475
-two-cell decoded leads, 0 violations. The rule also matches the XC4500
-endpoint-closure proof in the external FreeFPV research (`bit15=1` → 2-cell
-walk between clean returns), but our local validation is against the G3 SDK
-forms.
+For `g3-1400-live` alone the validated counts are **15,688 one-cell** and **1,473
+two-cell** SDK-decoded entries, 0 violations (old flat-file counts 16,327/1,475
+were computed over raw file offsets). The rule matches the XC4500 endpoint-closure
+proof in the external FreeFPV research (`bit15=1` → 2-cell walk between clean
+returns), but the local validation is against the G3 SDK forms.
 
-**Dominant motifs and verified widths** (enriched table:
-[`data/g3-dsp-unknown-runs.csv`](data/g3-dsp-unknown-runs.csv), added columns
-`verified_width`, `width_class`, `width_basis`, `external_x1622_hint`,
-`external_note`):
-
-| Pattern | Occurrences (10 variants) | Verified width | Class / external hint |
-|---|---:|---:|---|
-| `8737 E01E` | 1,547 | **2 cells** | `32bit_bit15_1_bit14_0_verified`; public X1622 zero-low8 hint `LS0.ld{b,u} (r0)+#0x18,s0l` |
-| `873A 49E6` | 796 | **2 cells** | verified; X1622 hint `LS0.ld{b} (r0)+#-0x16,modu2h` |
-| `873A 69E6` | 184 | **2 cells** | verified; X1622 hint `LS0.ld{b} (r0)+#-0x16,s2h` |
-| `3C81` | 1,074 | **1 cell** | `16bit_bit15_0_verified`; X1622 hint `SQ.modlci lci0-1` |
-| `4C0B` | hub entry | **1 cell** | verified; X1622 hint `LS0.st{dw} a10,(r0)` |
-| `8FEA` | 770 | **2 cells** | verified; X1622 hint `A.L.clr a4` |
-| `B3C8` | 436 | **2 cells** | verified; X1622 hint `LS1.st{b} a0h,(g0+r0),?prs3` |
-| `CFEA` | 802 | unresolved | bits 15:14 = `11` (2/3/4-cell ambiguity); X1622 hint `A.L.clr a0` |
-| `C728` / `C72C` | 737 / 585 | unresolved | bits 15:14 = `11`; X1622 hints `undef 0x8728…` / `undef 0x872C…` |
-| `3D09 C9D2` | 584 | unresolved control | `0x3Dxx` packet-control range |
-| `F800` | 2,575 | unresolved control | `0xF4xx`–`0xFBxx` packet-control range |
-| `8452 F800` (hub `0x2824E`) | hub | **2 cells** | verified; X1622 exact-zero-low8 hint `LS0.ld{b} (g1+#0x0),d14h,?prg0` |
-| `D1FF B780` (hub `0xAD36`) | hub | unresolved | bits 15:14 = `11`; X1622 hint `undef 0x91FFB700` |
-| `DA00 0F5F` (hub `0x1BA6`) | hub | unresolved | bits 15:14 = `11`; X1622 hint `SQ.breako{sl1} 0x3C,?pra0` |
-
-The top 150 unknown-run patterns classify as 56 verified-2-cell,
-41 verified-1-cell, 35 unresolved wide and 18 unresolved control patterns,
-covering 56.8% of their total occurrences with verified widths.
-
-**External hint caveat:** the X1622 TRACE32 table is a different core model
-from the G3 DSP and must not be adopted as G3 mnemonics. For example, the same
-word `0x5C10` is `LS0.pop lr` in the G3 SDK but `LS0.modr (r1)+#0x0` in the
-X1622 table; `0x0515` is `SC.adds r5,#0x5,r1` in the G3 SDK vs
-`SC.cmps{eq} r5,#-0x6,prg0` in X1622. The hints above are recorded only as
-external family evidence; only the locally validated width rule is used for
-boundary correction.
+The dominant unknown motifs still have the same verified widths (record-aware
+occurrence counts in §4): `8737 E01E`, `873A 49E6`, `873A 69E6`, `8FEA`, `B3C8`
+are 2-cell; `3C81` and `4C0B` are 1-cell; `CFEA`/`C728`/`C72C` and
+`0x3Dxx`/`F4xx`–`FBxx` remain unresolved (2/3/4-cell ambiguity or packet-control
+range). External X1622 TRACE32 table hints are recorded only as external family
+evidence: the same word can decode differently on G3 and X1622 (e.g. `0x5C10` is
+`LS0.pop lr` in the G3 SDK but `LS0.modr (r1)+#0x0` in X1622; `0x0515` is
+`SC.adds r5,#0x5,r1` in the G3 SDK vs `SC.cmps{eq} r5,#-0x6,prg0` in X1622), so
+they are not adopted as G3 mnemonics.
 
 ### Width-aware CFG traversal
 
-The width rule replaces resync placeholders for unknown non-control leads:
-16-bit unknown cells (`bits 15:14=0x`, excluding `0x3Dxx` and SQ-unit `0x3xxx`)
-are consumed as 1-cell opaque instructions; 32-bit unknown leads
-(`0x8000`–`0xBFFF`, excluding SQ-unit `0x9xxx`) as 2-cell opaque instructions.
-Control/SQ/wide-ambiguous unknown cells remain barriers, or optionally resync
-1–4 cells to the next recognized linear entry (`wr_*` columns).
+For `g3-1400-live`, the verified-width traversal (`wv`) yields **15 complete /
+258 partial / 74 entry-undecodable / 14 other** bodies with **1,153 recognized
+instructions** and **525 opaque unknown instructions** (947 cells) consumed using
+verified widths. Adding optimistic resync for remaining control/SQ/wide-ambiguous
+cells (`wr`) yields **75 complete / 264 partial / 8 entry-undecodable / 14 other**
+bodies (the 14 other are 9 no-return-no-branch and 5 no-return-unconditional
+bodies), **4,636 recognized instructions**, **1,811 opaque instructions** (3,175
+cells), **895 resync steps / 1,799 skipped cells**, 549 calls and 118 returns. All
+ten variants follow the same pattern (see table in §3). `wr` is an optimistic
+upper bound; skipped cells may be multi-cell instructions or data, so
+complete/partial body counts are not proof of exact function boundaries.
 
-Per-variant results (`wv` = width-verified only, no resync; `wr` = width-aware
-+ resync; `complete / partial / undecodable / other` body counts; `insns` =
-recognized instructions, `opaque` = verified-width unknown instructions, `cells`
-= their cells; `steps / skipped` = remaining resync work):
-
-| Variant | `wv` complete/partial/undecodable/other | `wv` insns / opaque / cells | `wr` complete/partial/undecodable/other | `wr` insns / opaque | `wr` steps / skipped |
-|---|---:|---:|---:|---:|---:|
-| `g3-1400-live` | 32 / 213 / 103 / 5 | 1,036 / 627 / 1,076 | 104 / 205 / 39 / 5 | 3,782 / 1,585 | 712 / 1,401 |
-| `zv902-base` | 38 / 188 / 105 / 5 | 971 / 553 / 954 | 104 / 179 / 48 / 5 | 3,245 / 1,282 | 570 / 1,112 |
-| `zv902-wa020` | 33 / 212 / 104 / 5 | 1,033 / 627 / 1,079 | 103 / 207 / 39 / 5 | 3,665 / 1,565 | 676 / 1,347 |
-| `zv902-wa140` | 38 / 184 / 109 / 5 | 941 / 556 / 950 | 102 / 179 / 50 / 5 | 3,170 / 1,229 | 568 / 1,148 |
-| `zv902-wa233` | 38 / 184 / 109 / 5 | 941 / 556 / 950 | 102 / 179 / 50 / 5 | 3,170 / 1,229 | 568 / 1,148 |
-| `zv902-wa520` | 38 / 188 / 105 / 5 | 971 / 553 / 954 | 104 / 179 / 48 / 5 | 3,245 / 1,282 | 570 / 1,112 |
-| `zv902-wa521` | 35 / 193 / 105 / 5 | 977 / 536 / 908 | 106 / 185 / 42 / 5 | 3,483 / 1,320 | 700 / 1,365 |
-| `zv902-wa530` | 31 / 217 / 102 / 5 | 1,029 / 639 / 1,096 | 104 / 208 / 38 / 5 | 3,802 / 1,620 | 721 / 1,440 |
-| `zv902-wm1695` | 33 / 194 / 105 / 5 | 948 / 529 / 894 | 104 / 185 / 43 / 5 | 3,447 / 1,304 | 690 / 1,345 |
-| `zv902-za530_lite` | 32 / 213 / 103 / 5 | 1,036 / 627 / 1,076 | 104 / 205 / 39 / 5 | 3,782 / 1,585 | 712 / 1,401 |
-
-For `g3-1400-live`, width verification alone raises complete bodies from 5 to
-**32**, partial from 133 to **213**, lowers entry-undecodable from 210 to
-**103**, and consumes **627** opaque unknown instructions (1,076 cells) with
-verified widths; recognized body instructions rise from 294 to **1,036**.
-Adding resync only for remaining control/SQ/wide-ambiguous cells reduces
-resync work from 1,157 steps / 2,334 skipped cells to **712 / 1,401**, with
-**104 complete / 205 partial / 39 undecodable** (+5 vector loops) and 3,782
-recognized instructions.
-
-Top hubs (`wv` = width-verified only, `wr` = width-aware + resync):
-
-| Hub | Width-verified entry / external hint | `wv` body | `wr` body (insns / opaque / calls / ret / steps / skipped / barriers) |
-|---|---|---|---|
-| `0x2824E` | `8452 F800`: 2 cells / `LS0.ld{b} (g1+#0x0),d14h,?prg0` | partial, 1 insn + 1 opaque | 19 / 12 / 2 / 1 / 4 / 7 / 1 |
-| `0xAD36` | `D1FF B780`: unresolved wide / `undef 0x91FFB700` | entry_undecodable | complete 19 / 9 / 1 / 1 / 9 / 19 / 0 |
-| `0xAD4A` | `0515`: 1 cell / `SC.cmps{eq} r5,#-0x6,prg0` (X1622) | partial, 1 insn | complete 16 / 9 / 1 / 1 / 6 / 14 / 0 |
-| `0x1CB8` | `4C0B`: 1 cell / `LS0.st{dw} a10,(r0)` | partial, 1 insn + 2 opaque | 5 / 4 / 0 / 0 / 3 / 8 / 1 |
-| `0x1BA6` | `DA00 0F5F`: unresolved wide / `SQ.breako{sl1} 0x3C,?pra0` | entry_undecodable | 5 / 1 / 1 / 0 / 3 / 6 / 1 |
-
-## 6. Limits and next static steps
+## 5. Limits and next static steps
 
 - This is disassembly/segmentation, targeted-entry analysis, verified-width
-  opaque traversal and resync, not C decompilation or execution. The SDK
-  baseline has 210/353 `g3-1400-live` primary entries undecodable at the first
-  cell (206 with bit-14 fallback); width-aware traversal lowers this to 103
-  (39 with resync) but treats verified-width unknown instructions as opaque
-  non-control instructions, which is an assumption not a decoded mnemonic.
+  opaque traversal and resync, not C decompilation or execution. The record-aware
+  SDK baseline has **103 / 361** `g3-1400-live` in-code primary entries
+  undecodable at the first cell (93 with bit-14 fallback); width-aware traversal
+  lowers this to 74 (8 with optimistic resync), but treats verified-width unknown
+  instructions as opaque non-control instructions, which is an assumption, not a
+  decoded mnemonic.
 - `bits15:14=11` unknown leads (`0xC000`–`0xFFFF`) remain width-ambiguous
   (2/3/4 cells in SDK forms); `0x3Dxx` and `0xF4xx`–`0xFBxx` packet-control
-  words remain unresolved. The X1622 public hints are external and cannot
-  replace G3 validation.
+  words remain unresolved. The X1622 public hints are external and cannot replace
+  G3 validation.
 - Next static steps: recover G3-specific encodings/operands for the remaining
-  verified-width motifs (`8737 E01E` epilogue-like 1,547, `873A 49E6`
-  prologue-like 796, `873A 69E6` 184, `3C81` 1,074, `8FEA` 770), resolve
-  the `0x3Dxx`/`0xF4xx`–`0xFBxx` packet-control grammar and `bits15:14=11`
-  widths, map vector/entry stubs to API symbols, then attempt an offline
-  load/entry model for the SDK's `0x73340000` cold-boot sequence.
+  verified-width motifs (`8737 E01E` epilogue-like, `873A 49E6` prologue-like,
+  `873A 69E6`, `3C81`, `8FEA`), resolve the `0x3Dxx`/`0xF4xx`–`0xFBxx`
+  packet-control grammar and `bits15:14=11` widths, map vector/entry stubs to API
+  symbols, then attempt an offline load/entry model for the SDK's `0x73340000`
+  cold-boot loader (now confirmed as the container's type-1 loader segment).
