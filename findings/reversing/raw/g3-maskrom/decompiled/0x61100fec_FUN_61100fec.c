@@ -1,0 +1,20 @@
+/* FUN_61100fec @ 0x61100fec */
+
+undefined4 FUN_61100fec(undefined4 param_1,undefined4 param_2,undefined4 param_3,undefined4 param_4)
+
+{
+  FUN_61100fe0(0x70000,DAT_6110104c,param_3,param_4,param_4);
+  FUN_61100b60();
+  FUN_611070e8(1,DAT_61101050);
+  FUN_61100fe0(0x80000,DAT_61101054);
+  FUN_611001f0();
+  FUN_611070e8(1,DAT_61101058);
+  FUN_61100fe0(0x90000,DAT_6110105c);
+  FUN_6110004c();
+  FUN_611070e8(1,DAT_61101060);
+  FUN_61100fe0(0xa0000,DAT_61101064);
+  FUN_61101168();
+  FUN_61100fe0(0xb0000,DAT_61101068);
+  return 0;
+}
+

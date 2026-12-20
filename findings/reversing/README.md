@@ -4,8 +4,12 @@ Category index for reversing artifacts under `findings/reversing/`.
 
 - [`FUNCTION_INDEX.md`](FUNCTION_INDEX.md) — cross-version decompile function matrix and searchable index.
 - `index/` — per-build CSV.GZ function indexes linked from `FUNCTION_INDEX.md`.
-- [`index/zv902-1400-plus.csv.gz`](index/zv902-1400-plus.csv.gz) — additive G3 fw `1400` static closeout tag: 919 programs, 629,716 rows (859 system/vendor ELF programs + 57 ARM radio programs: 7 live cores/LK + 43 `zv902-*` variant payloads + 7 older `ddd-*` bootloader LKs + G3 crash kernel `Image_k2` + ramdisk x86-64 `usr/bin/busybox` + old vendor `g3_vendor_0029__iriscfg`; 1 documented non-code `.rodata` empty hash; all 17 `fw-1400` failures recovered); see [`../firmware/zv902-decompilation-closeout.md`](../firmware/zv902-decompilation-closeout.md).
+- [`index/zv902-1400-plus.csv.gz`](index/zv902-1400-plus.csv.gz) — additive G3 fw `1400` static closeout tag: **966 programs, 689,598 rows, 522,548 named** (859 system/vendor ELF programs + 104 ARM radio programs: 7 live cores/LK + 43 `zv902-*` variant payloads + 7 older `ddd-*` bootloader LKs + 47 historical `ddd-*` payloads + G3 crash kernel `Image_k2` + ramdisk x86-64 `usr/bin/busybox` + old vendor `g3_vendor_0029__iriscfg`; 1 documented non-code `.rodata` empty hash; all 17 `fw-1400` failures, 3 initial radio CP2 failures and 1 historical CP2 residual recovered); see [`../firmware/zv902-decompilation-closeout.md`](../firmware/zv902-decompilation-closeout.md).
+- [`raw/g3-mcu/`](raw/g3-mcu/README.md) — standalone G3 raw ARM Thumb MCU/GFSK indexes (`gnssmodem.bin` 644 rows @`0x50000`, `wcnmodem.bin` 4,064 rows @`0x100000`, GFSK `1403` 346 rows @`0x1000`; 5,054 rows, 0 failures/empty).
+- [`raw/g3-maskrom/`](raw/g3-maskrom/README.md) — Sparrow2 LK/mask-ROM analysis with all 414 function bodies in `decompiled/` (414/414 normalized hashes match the LK index).
 
 Status badges follow [`findings/README.md`](../README.md).
 
-[Raw G3 mask-ROM analysis](raw/g3-maskrom/README.md) contains the original report and decompiler output.
+[Raw G3 mask-ROM analysis](raw/g3-maskrom/README.md) contains the original report
+and all 414 decompiled LK function bodies. [Raw G3 MCU/GFSK indexes](raw/g3-mcu/README.md)
+publish the GNSS, WCN and GFSK `1403` function indexes.

@@ -8,7 +8,7 @@ crash kernel/ramdisk and the older `vendor.img` partitions.
 
 **Merged additive index:**
 [`findings/reversing/index/zv902-1400-plus.csv.gz`](../reversing/index/zv902-1400-plus.csv.gz)
-— **919 programs, 629,716 rows, 522,374 named symbols, 1 documented empty
+— **966 programs, 689,598 rows, 522,548 named symbols, 1 documented empty
 hash** (the known non-code `.rodata` false positive in the x86-64 ramdisk
 busybox). The older `fw-1400zv902.csv.gz` (845 programs, 509,400 named-only
 rows) is left untouched.
@@ -20,10 +20,11 @@ rows) is left untouched.
 | System/vendor AArch64 ELF (incl. recovered 32-bit ELFs and `update-binary`) | 859 | 548,065 | 0 | `g3-full/fw-1400zv902` closure tree; 64-hex SHA-256 normalized bodies; all 17 substantive failures recovered by residual retry |
 | Sparrow2 live radio ARM cores + LK (`1400`) | 7 | 7,618 | 0 | AP, CP, CP2, L1C, L1C2, SCP, LK; raw Thumb Ghidra imports; CP2 re-indexed at corrected base `0x733CA000` |
 | Radio variant cores + older bootloaders (`zv902-*`, `ddd-*`) | 50 | 53,891 | 0 | 43 unique variant payloads across the nine `zv902-*` sets + 7 older `ddd-*` bootloader LKs; 3 CP2 failures recovered with `GHIDRA_MAX_BADDATA=100000` |
+| Historical `ddd-*` radio ARM payloads (2026-12-20) | 47 | 59,882 | 0 | 11 `ap_BLLK`, 11 `cp_BLLK`, 7 `cp_CP2`, 11 `l1c_BLLK`, 7 `l1c_L1C2`; all remaining unindexed historical `ddd-*` non-DSP ARM payloads; 1 CP2 residual recovered |
 | `Image_k2` (crash kernel) | 1 | 17,154 | 0 | G3-specific raw AArch64 kexec crash kernel at `0xffffffc010080000` |
 | `usr/bin/busybox` (ramdisk_k2) | 1 | 2,929 | 1 | x86-64 ELF inside `ramdisk_k2.img` (identical to N3); one non-code `.rodata` false positive |
 | `g3_vendor_0029__iriscfg` (older vendor partition) | 1 | 59 | 0 | only vendor ELF in `0029`–`1300` not byte-identical to the 1400 corpus |
-| **Total** | **919** | **629,716** | **1** | additive G3 closeout tag |
+| **Total** | **966** | **689,598** | **1** | additive G3 closeout tag |
 
 ### System/vendor closure (859 programs, 0 empty hashes)
 
@@ -100,10 +101,35 @@ All unique non-DSP radio ARM payloads across the nine `zv902-*` variant sets
 deduplicated by SHA-256 and index-swept (51 jobs including the corrected live
 CP2). The `ddd-*` non-bootloader payload hashes are all duplicates of the live
 or `zv902-*` payloads. The sweep produced 54,328 rows across 57 unique radio
-programs (7 live + 50 new) and 61,509 total radio rows. A separate 2026-12-20
-inventory found 47 unique historical `ddd-*` non-bootloader ARM payloads outside
-that sweep (11 AP, 18 CP incl. CP2, 18 L1C incl. L1C2); they are inventoried in
-the gaps doc and are not counted in the 57 programs above.
+programs (7 live + 50 new) and 61,509 total radio rows.
+
+### Historical `ddd-*` radio payloads (47 programs, 59,882 rows, 0 empty hashes)
+
+A follow-up 2026-12-20 dedupe of all plaintexts in `decrypted-all/ddd-*`,
+`zv902-*` and `g3-1400-live` counted **117 unique G3 core payloads = 96 ARM
+non-DSP + 21 DSP (`dsp_BLLK`)** (21 `ap`, 36 `cp`, 37 `l1c`, 2 `scp`). The
+existing sweep covered 49 of the 96 ARM core payloads; the remaining **47 unique
+historical `ddd-*` ARM payloads** were indexed with the same raw Thumb pipeline:
+
+| Component | Programs | Rows | Named | Empty hashes |
+|---|---:|---:|---:|---:|
+| `ap_BLLK` | 11 | 16,592 | 0 | 0 |
+| `cp_BLLK` | 11 | 25,421 | 88 | 0 |
+| `cp_CP2` | 7 | 671 | 0 | 0 |
+| `l1c_BLLK` | 11 | 10,276 | 86 | 0 |
+| `l1c_L1C2` | 7 | 6,922 | 0 | 0 |
+| **Total** | **47** | **59,882** | **174** | **0** |
+
+One CP2 function (`ddd-1300__cp_CP2_8d6c983e.bin` `FUN_733d11f4`) was recovered
+with `ResidualRetry.java` / `GHIDRA_MAX_BADDATA=100000`; 0 failures/empty hashes
+remain. Merged with the prior 919 programs the published
+`zv902-1400-plus.csv.gz` is now **966 programs / 689,598 rows / 522,548 named /
+1 documented empty hash** (0 binary/addr collisions; all 47 input SHA-256,
+hashes, ordering and sample bodies independently verified). Manifest, report,
+per-program CSVs and projects are at
+`/home/lenny/.opendji-safe/g3-gap-2026-12-20/historical-radio/`. Total radio
+coverage is now **104 programs / 121,391 rows** (7 live + 50 variant/bootloader +
+47 historical) with 0 empty hashes.
 
 | Group | New programs | Rows | Notes |
 |---|---:|---:|---|
@@ -244,17 +270,36 @@ counts are in `/home/lenny/.opendji-safe/g3-gap-2026-12-20/`
 (`older-g3matrix-diskfull-originals.tar.gz`, `older-g3matrix-recovery/`,
 `g3-matrix-index-before/`, `g3-matrix-index-after/`). Re-running
 `p9_rehash_g3.py`/`p9_finalize_g3.py` after the
-fw-1400 tree recovery reproduces the published plus-index content exactly
-(919 programs / 629,716 rows / 522,374 named / 1 empty hash).
+fw-1400 tree recovery reproduces the previous 919-program snapshot
+(629,716 rows / 522,374 named / 1 empty hash); adding the 47 historical-radio
+programs via the historical-radio finalize script gives the published
+**966 programs / 689,598 rows / 522,548 named / 1 empty hash**.
 
 - Only 1 documented empty hash remains in the plus index: the non-code
   `.rodata` false positive `usr/bin/busybox` 0x004d2065. All 17 substantive
   `fw-1400` system/vendor failures, all 3 radio CP2 failures and all older
   `g3-matrix` system failures are recovered.
+- **Closed 2026-12-20:** CP LK full-body export and raw MCU/GFSK indexing.
+  All **414 / 414** LK function bodies were exported from the existing read-only
+  `g3_1400__lk_BLLK.bin` Ghidra project into
+  [`../reversing/raw/g3-maskrom/decompiled/`](../reversing/raw/g3-maskrom/decompiled/)
+  (`0x<addr>_<name>.c`; every normalized body hash matches the 414-row index CSV;
+  0 failures/empty; 38 earlier annotated files retained, the one differing body
+  `0x611076fc` replaced with the index-matching export). The seven older
+  `ddd-*` bootloader LK projects exist and are exportable with the same script.
+  Raw ARM Thumb MCU firmware: **GNSS `gnssmodem.bin`** @ `0x50000` **644 rows**,
+  **WCN `wcnmodem.bin`** @ `0x100000` **4,064 rows**, **GFSK `1403`** @ `0x1000`
+  **346 rows** (base corrected from `.ini` `0`; reset/vector/literal-to-AES
+  evidence) = **5,054 rows, 0 failures, 0 empty hashes** (fallbacks: GNSS 1
+  `stackvars_off`; WCN 4 = 3 `maxbaddata` + 1 `stackvars_off`); published in
+  [`../reversing/raw/g3-mcu/index.csv.gz`](../reversing/raw/g3-mcu/index.csv.gz)
+  with full `decomp.c`/logs preserved at
+  `/home/lenny/.opendji-safe/g3-gap-2026-12-20/mcu-raw/`.
 - G3 `01.00.16.00` system/vendor, encrypted SoC containers (`normal`/`tos`/
-  `scp`/`bootarea`) and standalone firmware blobs (TAs, `dspf`, Iris6, CPLD)
-  remain outside this closeout. The older-release `za530_pro` radio variant is
-  not missing: its ciphertext duplicates `g3-1400-live` (manifest `dup_of`), so
+  `scp`/`bootarea`) and standalone firmware blobs (TAs, `dspf`, Iris6, CPLD;
+  GNSS/WCN/GFSK now indexed above) remain outside this closeout. The
+  older-release `za530_pro` radio variant is not missing: its ciphertext
+  duplicates `g3-1400-live` (manifest `dup_of`), so
   `decrypted-all/zv902-za530_pro/` is empty only by ciphertext dedupe; older
   `ddd-*`/`fw1000-za530_pro` decrypted outputs also exist locally.
 - DSP function-body recovery, CFG semantics and the load/execute path remain

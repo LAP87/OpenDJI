@@ -1,0 +1,10 @@
+/* FUN_61102c3c @ 0x61102c3c */
+
+void FUN_61102c3c(void)
+
+{
+  FUN_611070e8(0,DAT_61102c64,DAT_61102c6c,DAT_61102c78,DAT_61102c60,DAT_61102c68,DAT_61102c70,
+               DAT_61102c74);
+  return;
+}
+

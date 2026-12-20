@@ -21,23 +21,28 @@ Searchable index of the AArch64 user-space binaries in the ZV300 (Goggles N3), Z
 | `fw-0600` | Goggles N3 (ZV300) 01.00.0600 | 587 | 379,733 | 365,736 | [`fw-0600.csv.gz`](index/fw-0600.csv.gz) |
 | `fw-1000` | Goggles N3 (ZV300) 01.00.1000 | 588 | 384,881 | 370,880 | [`fw-1000.csv.gz`](index/fw-1000.csv.gz) |
 | `fw-1400zv902` | Goggles 3 (ZV902) 01.00.1400 | 845 | 529,974 | 509,400 | [`fw-1400zv902.csv.gz`](index/fw-1400zv902.csv.gz) |
-| `zv902-1400-plus` | Goggles 3 (ZV902) 01.00.1400 static closeout | 919 | 629,716 | 522,374 | [`zv902-1400-plus.csv.gz`](index/zv902-1400-plus.csv.gz) |
+| `zv902-1400-plus` | Goggles 3 (ZV902) 01.00.1400 static closeout | 966 | 689,598 | 522,548 | [`zv902-1400-plus.csv.gz`](index/zv902-1400-plus.csv.gz) |
 | `zv300-0900` | Goggles N3 (ZV300) 01.00.0900 | 587 | 381,547 | 367,738 | [`zv300-0900.csv.gz`](index/zv300-0900.csv.gz) |
 | `zv900-0105` | Goggles 2 (ZV900) V01.05 / build 10.00.70.96 | 148 | 117,761 | 87,899 | [`zv900-0105.csv.gz`](index/zv900-0105.csv.gz) |
 
 The index covers **3,688,863 functions** in **5,690 binaries**.
 Across the N3 and G3 releases, **80,381** functions have matching normalized bodies.
 `zv902-1400-plus` is an additive G3 closeout tag for the same `01.00.1400`
-baseline (859 system/vendor ELF programs including recovered 32-bit ELFs, 57
+baseline (859 system/vendor ELF programs including recovered 32-bit ELFs, 104
 raw Sparrow2 ARM radio programs = 7 live cores/LK + 43 `zv902-*` variant
-payloads + 7 older `ddd-*` bootloader LKs, the G3 crash kernel `Image_k2`, the
+payloads + 7 older `ddd-*` bootloader LKs + 47 historical `ddd-*` payloads
+(11 ap, 18 cp incl. CP2, 18 l1c incl. L1C2), the G3 crash kernel `Image_k2`, the
 ramdisk x86-64 `usr/bin/busybox`, and the old vendor
 `g3_vendor_0029__iriscfg`, all with 64-hex SHA-256 normalized-body hashes); it
-is not double-counted in the totals above. It contains 629,716 rows, 522,374
+is not double-counted in the totals above. It contains 689,598 rows, 522,548
 named symbols and 1 documented empty-hash failure (the non-code `.rodata`
 false positive in x86-64 `usr/bin/busybox`) — all 17 substantive `fw-1400`
-failures and 3 radio CP2 failures were recovered on 2026-12-20
+failures, 3 initial radio CP2 failures and 1 historical CP2 residual were
+recovered on 2026-12-20
 ([`../firmware/zv902-decompilation-closeout.md`](../firmware/zv902-decompilation-closeout.md)).
+Standalone raw ARM Thumb MCUs (GNSS `gnssmodem.bin` 644 rows, WCN `wcnmodem.bin`
+4,064 rows, GFSK `1403` 346 rows = 5,054 rows, 0 failures/empty) are indexed
+separately under [`raw/g3-mcu/`](raw/g3-mcu/README.md).
 
 The local `g3-matrix` per-release system JSON indexes for all eight G3 releases
 were also repaired and rebuilt on 2026-12-20 (120 disk-full-corrupted exports

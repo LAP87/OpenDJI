@@ -1,0 +1,142 @@
+{
+  "rows": 5054,
+  "ok": 5054,
+  "failures": 0,
+  "empty_hashes": 0,
+  "per_binary": {
+    "gnssmodem.bin": {
+      "rows": 644,
+      "ok": 644,
+      "failures": 0,
+      "empty_hashes": 0,
+      "empty_hash_addrs": [],
+      "base": "0x50000",
+      "recovered_by_fallback": 1,
+      "recovered_profiles": [
+        "stackvars_off"
+      ],
+      "spot_checks": [
+        {
+          "kind": "reset_vector_target",
+          "addr_hex": "00053c2c",
+          "present": true,
+          "name": "FUN_00053c2c",
+          "size": "20",
+          "hash": "e75e2b2e0df9d1f68289bb692ac393922302228ffa396923784bfbd4f3535dbc",
+          "hash_64hex": true,
+          "body_rehash_match": true
+        },
+        {
+          "kind": "startup_thunk",
+          "addr_hex": "00050128",
+          "present": true,
+          "name": "thunk_FUN_00076774",
+          "size": "4",
+          "hash": "71484a0b6952d8f3dbd6f0a40f3daf5a692b90cf91bfb814fafe1622fe3a6364",
+          "hash_64hex": true,
+          "body_rehash_match": true
+        }
+      ]
+    },
+    "wcnmodem.bin": {
+      "rows": 4064,
+      "ok": 4064,
+      "failures": 0,
+      "empty_hashes": 0,
+      "empty_hash_addrs": [],
+      "base": "0x100000",
+      "recovered_by_fallback": 4,
+      "recovered_profiles": [
+        "stackvars_off",
+        "maxbaddata",
+        "maxbaddata",
+        "maxbaddata"
+      ],
+      "spot_checks": [
+        {
+          "kind": "reset_vector_target",
+          "addr_hex": "00100318",
+          "present": true,
+          "name": "thunk_FUN_00100128",
+          "size": "4",
+          "hash": "53fac68d8165359ae033540458968b297eeae8b4e3d4ff566ce6516755fce2ce",
+          "hash_64hex": true,
+          "body_rehash_match": true
+        },
+        {
+          "kind": "startup_target",
+          "addr_hex": "00100128",
+          "present": true,
+          "name": "FUN_00100128",
+          "size": "8",
+          "hash": "d6a02f32f8999728283bb83cb3d496858bd04b36835057e3d5cf24e799a21083",
+          "hash_64hex": true,
+          "body_rehash_match": true
+        },
+        {
+          "kind": "startup_target_2",
+          "addr_hex": "00100130",
+          "present": true,
+          "name": "FUN_00100130",
+          "size": "44",
+          "hash": "000076b53b9a412fa340e9853b48741f00ea723b3b4a2abd644cac1b05a3cf9d",
+          "hash_64hex": true,
+          "body_rehash_match": true
+        }
+      ]
+    },
+    "zv902_1403_v48.00.00.84_20260114.pro.fw_1403.bin": {
+      "rows": 346,
+      "ok": 346,
+      "failures": 0,
+      "empty_hashes": 0,
+      "empty_hash_addrs": [],
+      "base": "0x1000",
+      "recovered_by_fallback": 0,
+      "recovered_profiles": [],
+      "spot_checks": [
+        {
+          "kind": "reset_vector_target",
+          "addr_hex": "00001214",
+          "present": true,
+          "name": "FUN_00001214",
+          "size": "8",
+          "hash": "d0f0b1018ad8510cc5186d754d03358c7325d7bddc3188d5a888dbab4f7fba87",
+          "hash_64hex": true,
+          "body_rehash_match": true
+        },
+        {
+          "kind": "default_handler_vector",
+          "addr_hex": "0000122e",
+          "present": true,
+          "name": "FUN_0000122e",
+          "size": "2",
+          "hash": "08e3bd8dfeffb658c12fa341749dcf3f8f4b619b0e6752c68448333c366bc411",
+          "hash_64hex": true,
+          "body_rehash_match": true
+        },
+        {
+          "kind": "irq16_vector",
+          "addr_hex": "00001b44",
+          "present": true,
+          "name": "FUN_00001b44",
+          "size": "80",
+          "hash": "a640ceb255207f127a164c7893f6dc85c428f6a544ed0fe03a849730389f72de",
+          "hash_64hex": true,
+          "body_rehash_match": true
+        },
+        {
+          "kind": "irq17_vector",
+          "addr_hex": "00001ba0",
+          "present": true,
+          "name": "FUN_00001ba0",
+          "size": "238",
+          "hash": "f79516e1bd126dd7abb87015e638f02dbd817b93ec38f5bd370a358d8c252ccb",
+          "hash_64hex": true,
+          "body_rehash_match": true
+        }
+      ]
+    }
+  },
+  "qa_pass": true
+}
