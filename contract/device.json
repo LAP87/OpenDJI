@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "state_dir": "/data/local/tmp/odji",
+  "mods_dirs": [
+    "/data/local/tmp/odji/mods",
+    "/vendor/odji",
+    "/vendor"
+  ],
+  "loader_so": "libodji_loader.so",
+  "kill_switches": {
+    "disable_all": "DISABLED",
+    "disable_persist": "persist-off",
+    "overlay_active": "overlay-on"
+  },
+  "ipc_files": {
+    "menu_cmd": "menu.cmd",
+    "analog_cmd": "analog.cmd",
+    "analog_status": "analog.status",
+    "scan_results": "scan-results.txt",
+    "canvas_bin": "sdr-canvas.bin",
+    "canvas_shm": "sdr-canvas.shm",
+    "frames_health": "frames",
+    "agent_log": "agent.log",
+    "hdvt_channel_cmd": "hdvt-channel.cmd",
+    "background_conf": "bg.conf",
+    "background_dir": "bg",
+    "themes_dir": "themes"
+  },
+  "canvas_shm": {
+    "magic_hex": "0x5244534f",
+    "magic_ascii": "OSDR",
+    "width": 640,
+    "height": 360,
+    "header_bytes": 64,
+    "pixel_format": "ARGB8888"
+  },
+  "daemon_protocol": {
+    "magic_hex": "0x494a444f",
+    "magic_ascii": "ODJI"
+  },
+  "devices": {
+    "zv900": {
+      "name": "DJI Goggles 2",
+      "codename": "zv900",
+      "radio": "pigeon",
+      "host": "e3t",
+      "usb_vid": "0x2ca3"
+    },
+    "zv902": {
+      "name": "DJI Goggles 3",
+      "codename": "zv902",
+      "radio": "sparrow2",
+      "host": "e3t",
+      "usb_vid": "0x2ca3"
+    },
+    "zv300": {
+      "name": "DJI Goggles N3",
+      "codename": "zv300",
+      "radio": "sparrow2",
+      "host": "e3t",
+      "usb_vid": "0x2ca3"
+    }
+  }
+}
