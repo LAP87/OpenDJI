@@ -11,10 +11,12 @@ timestamps, audio drift and stop/start recovery. A uniform timestamp
 sequence can hide repeated frames. The scope below is the local design.
 
 **Scope:** design for recording the *decoded* analog video (what the user
-sees), not the raw I/Q. No code yet; every number below is derived from the
-firmware/clock rates or from the existing host suite, and nothing has been run
-on the goggles. The implementation lands as follow-up PRs once the encoder
-bench (section 7) is done; the pure helpers (section 6) can land first.
+sees), not the raw I/Q. **Status (2026-12-20):** the pure host-testable modules
+and host-side muxer from section 6 (`sdr/dvr_ring.h`, `sdr/dvr_au.h`,
+`sdr/dvr_mux.h`, `sdr/dvr_mux.py`) plus their tests (`test_dvr_ring.c`,
+`test_dvr_au.c`, `test_dvr_mux.c`, `test_dvr_pipeline.c`, `test_dvr_mux.py`)
+are implemented and passing on host; the on-device hardware encoder bench
+(section 7) and daemon wiring remain pending.
 
 ---
 
@@ -118,11 +120,12 @@ the existing raw syscalls, encoder via raw ioctls (section 7).
 
 Pure helpers in the `video_state.h` pattern, each with a host test:
 
-| Helper | Covers |
-|---|---|
-| `dvr_ring.h` | ring put/take/drop-oldest policy, drop counting |
-| `dvr_au.h` | sanitize decision (coverage → record/skip), field ordering, SAR table per standard |
-| `dvr_mux.h` | Annex-B start-code writer; minimal MP4/fMP4 box writer (pure byte writer, host-tested) |
+| Helper | Covers | Status |
+|---|---|---|
+| `sdr/dvr_ring.h` | ring put/take/drop-oldest policy, drop counting | ✅ `test_dvr_ring.c` |
+| `sdr/dvr_au.h` | sanitize decision (coverage → record/skip), field ordering, SAR table per standard, Annex-B AU validator | ✅ `test_dvr_au.c` |
+| `sdr/dvr_mux.h` | Annex-B start-code writer; minimal MP4 box writers (`ftyp`, `pasp`) | ✅ `test_dvr_mux.c` |
+| `sdr/dvr_mux.py` | host-side pure-stdlib SAR-aware Annex-B H.264 → MP4 muxer | ✅ `test_dvr_mux.py` |
 
 `test_fm_cvbs.c` gains a known field-sequence emitter so the tap + sanitize
 logic can be exercised end-to-end on the host (synthetic VTX, no hardware).

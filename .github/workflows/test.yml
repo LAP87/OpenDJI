@@ -40,7 +40,11 @@ jobs:
       - name: sdr host tests
         run: |
           cd sdr
-          python3 -B -m unittest test_analog_preview test_l1c2_trial test_s2_ap_bringup test_s2_ap_bringup_wm1695 test_sdr_stage_dir -v
+          python3 -B -m unittest test_analog_preview test_dvr_mux test_l1c2_trial test_s2_ap_bringup test_s2_ap_bringup_wm1695 test_sdr_stage_dir -v
+          gcc -O2 -Wall -Wextra test_dvr_ring.c -o /tmp/t_dvr_ring && /tmp/t_dvr_ring
+          gcc -O2 -Wall -Wextra test_dvr_au.c -o /tmp/t_dvr_au && /tmp/t_dvr_au
+          gcc -O2 -Wall -Wextra test_dvr_mux.c -o /tmp/t_dvr_mux && /tmp/t_dvr_mux
+          gcc -O2 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c rx_diversity.c test_dvr_pipeline.c -lm -o /tmp/t_dvr_pipe && /tmp/t_dvr_pipe
           gcc -O2 -Wall analog_routes.c test_analog_routes.c -o /tmp/t_ar && /tmp/t_ar
           gcc -O2 -Wall rx_diversity.c test_rx_diversity.c -o /tmp/t_div && /tmp/t_div
           gcc -O2 -Wall usb_bulk.c test_usb_bulk.c -o /tmp/t_ub && /tmp/t_ub
