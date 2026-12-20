@@ -6,7 +6,7 @@ trees plus the live `g3-1400-live` Sparrow2 plaintext set.
 
 **Merged additive index:**
 [`findings/reversing/index/zv902-1400-plus.csv.gz`](../reversing/index/zv902-1400-plus.csv.gz)
-— **868 programs, 575,766 rows, 522,166 named symbols, 18 documented empty hashes**.
+— **869 programs, 575,825 rows, 522,224 named symbols, 18 documented empty hashes**.
 The older `fw-1400zv902.csv.gz` (845 programs, 509,400 named-only rows) is left
 untouched.
 
@@ -18,7 +18,8 @@ untouched.
 | Sparrow2 radio ARM cores + LK | 7 | 7,618 | 0 | AP, CP, CP2, L1C, L1C2, SCP, LK; raw Thumb Ghidra imports |
 | `Image_k2` (crash kernel) | 1 | 17,154 | 0 | G3-specific raw AArch64 kexec crash kernel at `0xffffffc010080000` |
 | `usr/bin/busybox` (ramdisk_k2) | 1 | 2,929 | 1 | x86-64 ELF inside `ramdisk_k2.img` (identical to N3); one non-code `.rodata` false positive |
-| **Total** | **868** | **575,766** | **18** | additive G3 closeout tag |
+| `g3_vendor_0029__iriscfg` (older vendor partition) | 1 | 59 | 0 | only vendor ELF in `0029`–`1300` not byte-identical to the 1400 corpus |
+| **Total** | **869** | **575,825** | **18** | additive G3 closeout tag |
 
 ### System/vendor closure (859 programs)
 
@@ -76,6 +77,43 @@ outputs (raw CSVs, failure lists, logs and projects) remain under
   positive (`"root login%s"`). The ARM32 `/bin/busybox` duplicate is already
   represented by `busybox` in the 14-ELF32 closure rows.
 
+### Older vendor partitions (`0029`–`1300`)
+
+The seven older `vendor.img` files in the firmware archive had invalid ext4
+superblocks because they had been built from `vendor.new.dat` with the wrong
+stream/header handling. They were rebuilt with the local `sdat4img.py`
+(`vendor.transfer.list` + `vendor.new.dat` → `artifacts/fw-<ver>zv902/vendor_fixed.img`)
+and extracted with `debugfs rdump` into `root_vendor/` for all seven releases
+(`0029`, `0100`, `0200`, `0300`, `0900`, `1000`, `1300`).
+
+| Release | Vendor files | Bytes | ELF files | Radio variant dirs |
+|---|---:|---:|---:|---|
+| `0029` | 164 | 41,743,784 | 17 | `wa140`, `wa233`, `wa520` |
+| `0100` | 164 | 41,743,884 | 17 | `wa140`, `wa233`, `wa520` |
+| `0200` | 164 | 41,746,185 | 17 | `wa140`, `wa233`, `wa520` |
+| `0300` | 192 | 47,626,438 | 14 | + `wa234`, `wa521`, `wm1695` |
+| `0900` | 201 | 47,987,294 | 11 | + `za530_lite`, `za530_pro` |
+| `1000` | 216 | 49,858,754 | 11 | + `wa020` |
+| `1300` | 238 | 51,789,689 | 11 | + `wa530` |
+
+- Full per-file manifest (1,339 rows: path, size, SHA-256, kind):
+  `/home/lenny/.opendji-safe/g3-gap-2026-12-20/vendor_inventory.tsv`.
+- **All 19 unique vendor ELF hashes** across the seven releases were compared
+  to the `fw-1400` corpus: 18 are byte-identical to already-indexed system or
+  vendor binaries (including `android.hardware.configstore@1.1-service`,
+  `irisdbgc`, `irisdbgd`, `libhwminijail.so`, `libpwirispq.so`,
+  `libpwirisPCSce.so`, `libpwirismcfcheck.so`, the `liblcs*` family, GNSS and
+  `npidevice` libraries).
+- The single new ELF is the old vendor `bin/iriscfg` (`68,656 B`, SHA-256
+  `01b0214184273abbfa1f4184d567dae6700a5c1ceb8fb6d887a8ed4878860708`, present
+  in `0029`/`0100`/`0200`; the 1400 system copy has a different hash). It was
+  Ghidra-indexed as `g3_vendor_0029__iriscfg`: **59 rows, 0 failures**, and
+  folded into the plus index.
+- Firmware files in the extracted vendor trees are inventoried in the local
+  manifest (63/63/63/93/103/113/123 firmware/radio/TA/bitstream files per
+  release); the new radio variant directories appear at `0300`/`0900`/`1000`/
+  `1300` as listed above.
+
 ## 2. CEVA-X DSP status
 
 DSP disassembly/segmentation is separate from the Ghidra function index:
@@ -92,8 +130,8 @@ and execution remain open.
   system/vendor, 1 `.rodata` false positive in the x86-64 ramdisk busybox).
 - Radio ARM cores for the nine `zv902-*` variants and older releases are not
   yet merged into the plus index (only the live `1400` set is indexed here).
-- Older `vendor.img` partitions, G3 `01.00.16.00` system/vendor, encrypted SoC
-  containers and standalone firmware blobs remain outside this closeout.
+- G3 `01.00.16.00` system/vendor, encrypted SoC containers and standalone
+  firmware blobs remain outside this closeout.
 - DSP function-body recovery, CFG semantics and the load/execute path remain
   open static work.
 
@@ -108,4 +146,6 @@ python3 /tmp/opencode/g3gap/scripts/p9_rehash_g3.py
 python3 /tmp/opencode/g3gap/scripts/p9_finalize_g3.py
 # Crash kernel: SetEntryP2/FixEntryP2 import sequence + ExportIndexRetry
 # (base 0xffffffc010080000, entries 0xffffffc010080000 and 0xffffffc0104f0000)
+# Older vendor images: sdat4img.py + debugfs rdump to root_vendor/;
+# old vendor iriscfg exported as g3_vendor_0029__iriscfg (59 rows)
 ```

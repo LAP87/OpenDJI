@@ -45,7 +45,8 @@ $SAFE/g3-decomp-audit-2026-12-17/g3_failed_functions_unique.csv
 | 14 ELF32 ARM binaries per release | Decompiled once for the identical binaries and copied to all 8 releases: **18,074 / 18,076 functions ok**; residual failures `iotop` `0x0008faec` `FUN_0008faec` (7,434 B) and `xbin/busybox` `0x001292ec` `FUN_001292ec` (96 B) |
 | G3 CEVA-X DSP plaintext images | Disassembled and line-segmented with E420Z SDK commit `71dff17` (`../dsp/g3-verification.md`, `../dsp/g3-segmentation.md`): G3 `1400` live is byte-identical to G3 `1600` (SHA-256 `7d2e6990…`); 45,889 recognized / 66,924 unknown `.cells` for the `1400` image; ten G3 images have code/data masks, 1,972 calls and 353 primary function candidates for `1400`; full function bodies, CFG semantics and execution still open |
 | Sparrow2 G3 `1400` ARM radio cores + LK (Ghidra) | AP 1,707 / CP 2,687 / CP2 437 / L1C 976 / L1C2 1,207 / SCP 190 / LK 414 rows (**7,618 rows, 0 empty hashes**); merged with the 859-program system/vendor closure into additive `zv902-1400-plus.csv.gz` (`../firmware/zv902-decompilation-closeout.md`) |
-| G3 crash kernel + ramdisk (`Image_k2`, `ramdisk_k2`) | `Image_k2` (G3-specific AArch64 crash kernel, base `0xffffffc010080000`) indexed: **17,154 rows, 0 failures**; ramdisk identical to N3, x86-64 `usr/bin/busybox` indexed 2,929 rows / 1 documented non-code `.rodata` false positive; final G3 plus tag **868 programs, 575,766 rows, 18 documented empty hashes** |
+| G3 crash kernel + ramdisk (`Image_k2`, `ramdisk_k2`) | `Image_k2` (G3-specific AArch64 crash kernel, base `0xffffffc010080000`) indexed: **17,154 rows, 0 failures**; ramdisk identical to N3, x86-64 `usr/bin/busybox` indexed 2,929 rows / 1 documented non-code `.rodata` false positive |
+| Older vendor partitions (`0029`–`1300`) | Seven vendor images rebuilt from `vendor.new.dat` + v4 transfer lists (`sdat4img.py`) and extracted (`root_vendor/`); 1,339 files inventoried, 19 unique vendor ELF hashes: 18 byte-identical to the 1400 corpus, one new old `bin/iriscfg` (`0029`/`0100`/`0200`) Ghidra-indexed as `g3_vendor_0029__iriscfg` (59 rows, 0 failures); final G3 plus tag **869 programs, 575,825 rows, 522,224 named, 18 documented empty hashes** |
 
 Updated per-release totals after these closures (binary count = decompile
 directories; `fw-0200` has two zero-body programs, `sgdisk` and `test_audio`,
@@ -77,7 +78,7 @@ listed there are open unless marked closed here or inline.
 | 32-bit ARM ELF | 14 ELF32 files per release | Included for all 8 releases on 2026-12-18 (18,074/18,076 ok) | Closed; 2 residual failed functions |
 | Nested AP code | `root/bin/Image_k2`, `root/bin/ramdisk_k2.img` | None in 1400 sweep | Crash kernel not imported; ramdisk contains a duplicate ARM32 busybox and a unique **x86-64 busybox** ELF not indexed |
 | Production kernel / SoC containers | `ota/normal.img`, `tos.img`, `scp.img`, `bootarea.img`; local `g3-normal-1400.img` | Container headers only | Inner-layer encrypted/outer-container unparsed; production kernel not decompiled |
-| Vendor partition | `fw-1400` `root_vendor` | 8 unique AArch64 vendor ELFs covered; 3 more are duplicates of system copies | **`vendor.img` for `0029`–`1300` never extracted or swept** |
+| Vendor partition | `fw-1400` `root_vendor`; older vendor images rebuilt and extracted 2026-12-20 | 8 unique AArch64 vendor ELFs covered; 3 more are duplicates of system copies; older vendor ELFs 18/19 already covered + old `iriscfg` indexed | Closed 2026-12-20; firmware blobs inventoried (TAs/radio/dspf/Iris6/CPLD still not decompiled) |
 | Sparrow2 radio | 102 files / 64 unique hashes in 1400 `root_vendor` across 9 variants; 261 unique verified plaintexts in `SAFE/decrypted-all` | Decryption solved; targeted analyses only; G3 DSP plaintexts disassembled with the CEVA-X SDK (`../dsp/g3-verification.md`) | **No full Ghidra index for AP/CP/CP2/L1C/L1C2/SCP/LK/DSP**; LK only 39/414 per-function `.c` files published; DSP has no Ghidra processor and code/data segmentation/CFG is open; only selected variants analysed; radio `bootarea.img` outer container unresolved |
 | Other G3 firmware | GFSK `1403`, CPLD `2803`/`cpld.bit`/`top.bin`, GNSS `gnssmodem.bin`, WCN `wcnmodem.bin`, 6 `dspf` files, 13 Iris6 files, 2 TEE TAs | Classified by container/magic only | **Not Ghidra-decompiled**; `dspf`/TA containers not opened; CPLD is a bitstream; Iris6 is proprietary display-processor firmware |
 | G3 `01.00.16.00` (build 38460) | Live findings and hook offsets only | No extracted system/vendor | **No inventory or Ghidra sweep exists** |
@@ -241,12 +242,21 @@ false positive). See `../firmware/zv902-decompilation-closeout.md`.
 
 `fw-0029`–`fw-1300` sweeps cover `system.new.dat`/`root` only. The
 `vendor.img` files (150,994,944 B each) in
-`artifacts/firmware-archive/ddd-2026-12-07/V01.00.xxxx/vendor.img` were never
-extracted, inventoried or Ghidra-swept. For `fw-1400`, `root_vendor` is
-extracted: 8 unique AArch64 ELFs (`gps.default.so`, `libgnssmgt.so`,
-`liblcsagent.so`, `liblcscp.so`, `liblcsmgt.so`, `liblcswbxml2.so`,
-`libnavcore.so`, `libsupl.so`) are covered; `libbt-sprd_eut.so`,
-`libbt-sprd_suite.so` and `libwifieut_m3.so` are duplicates of system copies.
+`artifacts/firmware-archive/ddd-2026-12-07/V01.00.xxxx/vendor.img` had invalid
+ext4 superblocks and were never extracted or Ghidra-swept.
+
+**Closure update (2026-12-20):** all seven vendor images were rebuilt from
+`vendor.new.dat` + `vendor.transfer.list` with `sdat4img.py` into
+`artifacts/fw-<ver>zv902/vendor_fixed.img`, extracted with `debugfs rdump` to
+`root_vendor/`, and inventoried (1,339 files; manifest in
+`/home/lenny/.opendji-safe/g3-gap-2026-12-20/vendor_inventory.tsv`). Of 19
+unique vendor ELF hashes, 18 are byte-identical to already-indexed 1400 system
+or vendor binaries; the one new old-vendor ELF `bin/iriscfg` (0029/0100/0200)
+was decompiled (59 rows) and folded into `zv902-1400-plus.csv.gz` as
+`g3_vendor_0029__iriscfg`. See `zv902-decompilation-closeout.md` for the
+per-release vendor table. For `fw-1400`, `root_vendor` has 11 unique AArch64
+ELFs including the 8 `lib64` libraries and 3 `npidevice` duplicates of system
+copies; all are covered in the 1400 closure.
 
 ### 6.2 Sparrow2 radio images
 
