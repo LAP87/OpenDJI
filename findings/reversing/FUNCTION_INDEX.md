@@ -42,7 +42,11 @@ recovered on 2026-12-20
 ([`../firmware/zv902-decompilation-closeout.md`](../firmware/zv902-decompilation-closeout.md)).
 Standalone raw ARM Thumb MCUs (GNSS `gnssmodem.bin` 644 rows, WCN `wcnmodem.bin`
 4,064 rows, GFSK `1403` 346 rows = 5,054 rows, 0 failures/empty) are indexed
-separately under [`raw/g3-mcu/`](raw/g3-mcu/README.md).
+separately under [`raw/g3-mcu/`](raw/g3-mcu/README.md). Partial G3
+`01.00.16.00` (build 38460) material is indexed separately for its 13 locally
+available changed ELFs (17,042 rows, 0 failures/empty) in
+[`index/fw-1600-partial.csv.gz`](index/fw-1600-partial.csv.gz); see
+[`../firmware/zv902-1600-partial.md`](../firmware/zv902-1600-partial.md).
 
 The local `g3-matrix` per-release system JSON indexes for all eight G3 releases
 were also repaired and rebuilt on 2026-12-20 (120 disk-full-corrupted exports

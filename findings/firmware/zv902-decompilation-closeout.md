@@ -295,11 +295,16 @@ programs via the historical-radio finalize script gives the published
   [`../reversing/raw/g3-mcu/index.csv.gz`](../reversing/raw/g3-mcu/index.csv.gz)
   with full `decomp.c`/logs preserved at
   `/home/lenny/.opendji-safe/g3-gap-2026-12-20/mcu-raw/`.
-- G3 `01.00.16.00` system/vendor, encrypted SoC containers (`normal`/`tos`/
-  `scp`/`bootarea`) and standalone firmware blobs (TAs, `dspf`, Iris6, CPLD;
-  GNSS/WCN/GFSK now indexed above) remain outside this closeout. The
-  older-release `za530_pro` radio variant is not missing: its ciphertext
-  duplicates `g3-1400-live` (manifest `dup_of`), so
+- G3 `01.00.16.00` full system/vendor, encrypted SoC containers
+  (`normal`/`tos`/`scp`/`bootarea`) and standalone firmware blobs (TAs, `dspf`,
+  Iris6, CPLD; GNSS/WCN/GFSK now indexed above) remain outside this closeout.
+  A local partial 1600 set was verified and its **13 changed ELFs** decompiled
+  (17,042 rows, 0 failures/empty; 10 further ELFs identical to 1400) — see
+  [`zv902-1600-partial.md`](zv902-1600-partial.md) and
+  [`../reversing/index/fw-1600-partial.csv.gz`](../reversing/index/fw-1600-partial.csv.gz);
+  full 1600 `system`/`vendor`, 1600 `wm1695` radio and `za530_pro` AP/SCP
+  plaintext are not local. The older-release `za530_pro` radio variant is not
+  missing: its ciphertext duplicates `g3-1400-live` (manifest `dup_of`), so
   `decrypted-all/zv902-za530_pro/` is empty only by ciphertext dedupe; older
   `ddd-*`/`fw1000-za530_pro` decrypted outputs also exist locally.
 - DSP function-body recovery, CFG semantics and the load/execute path remain
