@@ -162,4 +162,7 @@ Vector instruction encodings and semantics are in [`vector.md`](vector.md).
 Fields left open by the source: complete decoding of vector instructions beyond the
 documented subset, `SQ.trap3` sequencing, some packet-control `0x3Dxx`/`F4xx`/`FBxx`
 forms, and the `SC.lbf` register meanings (see [`vector.md`](vector.md) §6). Unknown cells
-decode as `.cells XXXX` in the reference disassembler.
+decode as `.cells XXXX` in the reference disassembler. For the G3 record-aware follow-up:
+`0x3Dxx` packet-header grammar is solved empirically, and the X1622 "F4xx–FBxx
+packet-control" label is retired for G3 (`F8xx`/`F9xx` are 4-cell prefixes; see
+[`g3-motif-encodings.md`](g3-motif-encodings.md)).

@@ -100,11 +100,15 @@ Also measured:
   bit set, e.g. `M0.cmp{eq} aN,#imm,prX` and the `{..,concat}` vector stores. In `pack`
   layout the next instruction then joins their packet without warning. If both use the
   same unit, the result is undefined. Follow such forms with a `nop`, or use `line` layout.
-- Multi-instruction `0x3Dxx` VLIW packet headers encode 32-byte fetch-line boundary
-  crossings in bits 7..6 (for example `0x3D08` for `pc % 32 <= 24` vs `0x3D48` at `28..30`
-  on 2-cell bodies, and `0x3D0A` for `pc % 32 <= 16`, `0x3D8A` at `18`, `0x3D4A` at
-  `20..30` on 5-cell bodies). Aligning such packet blocks to a 32-byte boundary avoids
-  crossings.
+- Multi-instruction `0x3Dxx` VLIW packet headers encode both body size and 32-byte
+  fetch-line boundary crossings: `low6 = header & 0x3F`, body cells
+  `B = 2*(low6 & 7) + ((low6 >> 3) & 7) + 1`, total packet bytes `T = 2*(B + 1)`;
+  bits 7..6 are the crossing code (`00` if `(pc % 32) + T < 32`, `10` if `== 32`,
+  `01` if `> 32`). Examples: `0x3D08`/`0x3D48` have `B=2` (3 cells, 6 bytes) with
+  crossing code `00`/`01`; `0x3D0A` has `B=6` (7 cells, 14 bytes) while `0x3D8A`
+  has the same body size with crossing code `10`. Verified on 15,469/15,469
+  G3 record-aware headers (`g3-motif-encodings.md`). Aligning such packet blocks to
+  a 32-byte boundary avoids crossings.
 
 ## 7. Power and I/O
 
