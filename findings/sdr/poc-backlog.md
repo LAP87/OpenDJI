@@ -63,7 +63,7 @@ can reduce the transfer load.
 
 | # | POC | Goal | Approach | State |
 |---|---|---|---|---|
-| 4.1 | **DVR — record the decoded picture** | review a session without the radio: record what the user saw, not raw I/Q | design landed ([`analog-dvr-design.md`](analog-dvr-design.md)): field-boundary tap from the demod framebuffer (ring + drop policy), sanitized AUs, hardware H.264 via the firmware's `codec_h264e_e3t.ko` (bring-up via the existing `e3t_h264_testenc`), Annex-B on device + host-side MP4 mux, SAR-aware; pure helpers (`dvr_ring/_au/_mux`) host-test first | 🔄 pure host helpers + SAR-aware MP4 muxer landed (`test_dvr_ring`, `test_dvr_au`, `test_dvr_mux`, `test_dvr_pipeline`, `test_dvr_mux.py`); on-device encoder bench pending |
+| 4.1 | **DVR — record the decoded picture** | review a session without the radio: record what the user saw, not raw I/Q | design landed ([`analog-dvr-design.md`](analog-dvr-design.md)): field-boundary tap from the demod framebuffer (ring + drop policy), sanitized AUs, hardware H.264 via the firmware's `codec_h264e_e3t.ko` (bring-up via `e3t_venc_test`), Annex-B on device + host-side MP4 mux, SAR-aware | 🔄 host helpers + SAR-aware MP4 muxer landed (`test_dvr_ring/_au/_mux/_pipeline`, `test_dvr_mux.py`); **LIVE G3 `38460`**: `640×240` NTSC & `640×288` PAL hardware H.264 encode (`inst:1` alongside `dji_media_server`) → `dvr_mux.py` → `ffprobe`/`ffmpeg` 0 errors; daemon ioctl wiring & thermal soak pending |
 
 ---
 
