@@ -4,9 +4,10 @@ s2_ap_bringup.py — Volatile Sparrow2 AP SDR Hook Bringup on DJI Goggles N3
 (fw 01.00.0900) and Goggles 3 (e3t_zv902, fw 01.00.1400 / 01.00.1600).
 
 Supports G3 variants za530_pro, wm1695, universal, wa030 and wa530.  The three
-new 1600 variants are static ports whose scan/NF layout fails closed in the
-hook until live validation.  On G3 1600/enforcing builds the default on-device
-staging dir is /data/local/odji (system_data_file); N3 keeps /data/local/tmp.
+new 1600 variants have live-verified scan/NF layouts for tune/scan/bw/restore;
+search-hold and gain/DC remain fail-closed (0xe0000005).  On G3 1600/enforcing
+builds the default on-device staging dir is /data/local/odji (system_data_file);
+N3 keeps /data/local/tmp.
 
 Uses battle-tested sparrow2_lk_dump helpers to:
 1. Boot Sparrow2 into LK (2ca3:101e) and sync UART console ']'.
@@ -113,7 +114,7 @@ PROFILES = {
         "omc_check_addr": 0x8AC,
         "omc_slot": 0x8B0,
         "expected_omc": "0002a4d5",
-        "scan_layout_supported": False,
+        "scan_layout_supported": True,
         "l1c_band4_check": 0x71041DA0,
         "l1c_band4_patches": [
             (0x71041D94, 0x00000000),  # disable entry[3] range
@@ -137,7 +138,7 @@ PROFILES = {
         "omc_check_addr": 0x8A4,
         "omc_slot": 0x8A8,
         "expected_omc": "000260f5",
-        "scan_layout_supported": False,
+        "scan_layout_supported": True,
         "l1c_band4_check": 0x71041DD4,
         "l1c_band4_patches": [
             (0x71041DC8, 0x00000000),  # disable entry[3] range
@@ -161,7 +162,7 @@ PROFILES = {
         "omc_check_addr": 0x8AC,
         "omc_slot": 0x8B0,
         "expected_omc": "0002a431",
-        "scan_layout_supported": False,
+        "scan_layout_supported": True,
         "l1c_band4_check": 0x71041D4C,
         "l1c_band4_patches": [
             (0x71041D40, 0x00000000),  # disable entry[3] range

@@ -29,7 +29,7 @@ out.append("#define ODJI_FM_S8_AP_H")
 out.append("")
 out.append("#include <stdint.h>")
 out.append("")
-out.append("static const uint8_t odji_atan_q8[256] = {")
+out.append("__attribute__((weak)) const uint8_t odji_atan_q8[256] = {")
 for i in range(0, 256, 16):
     out.append("    " + ", ".join("%2d" % v for v in rows[i:i + 16]) + ",")
 out.append("};")

@@ -41,7 +41,7 @@ EXPECTED = {
 
 
 class TestG3_1600_VariantProfiles(unittest.TestCase):
-    def test_new_profiles_are_static_and_fail_closed(self) -> None:
+    def test_new_profiles_are_static_and_scan_layout_supported(self) -> None:
         for variant, exp in EXPECTED.items():
             with self.subTest(variant=variant):
                 prof = bringup.PROFILES[exp["profile"]]
@@ -53,7 +53,7 @@ class TestG3_1600_VariantProfiles(unittest.TestCase):
                 self.assertEqual(prof["omc_slot"], exp["omc_slot"])
                 self.assertEqual(prof["expected_omc"], exp["omc_word"])
                 self.assertEqual(prof["l1c_band4_check"], exp["band4_check"])
-                self.assertFalse(prof.get("scan_layout_supported", True))
+                self.assertTrue(prof.get("scan_layout_supported", False))
                 patches = dict(prof["l1c_band4_patches"])
                 self.assertEqual(len(patches), 12)
                 for addr in patches:
@@ -62,6 +62,22 @@ class TestG3_1600_VariantProfiles(unittest.TestCase):
                 self.assertEqual(patches[exp["band4_check"] + 4], 0x00537924)
                 # Both start/count table copies carry the same expansion.
                 self.assertEqual(patches[exp["band4_check"] - 0x0C], 0)
+
+
+    def test_hook_packed_scan_layout_and_hold_gain_guards(self) -> None:
+        src = (SDR_DIR / "s2_ap_hook.c").read_text()
+        self.assertIn("#define ODJI_G3_PACKED_SCAN_LAYOUT 1", src)
+        self.assertIn("#define ODJI_HOLD_GAIN_UNSUPPORTED 1", src)
+        self.assertNotIn("ODJI_SCAN_LAYOUT_UNSUPPORTED", src)
+        # universal/wa030 share ctx/scan/readback; wa530 is 0x50/0x08 lower.
+        for token in ("0x71276e72u", "0x7124a234u", "0x71276e22u", "0x7124a22cu"):
+            self.assertIn(token, src)
+        # Live-verified stock packed scan record on all three variants.
+        for token in ("0xfc010200u", "0x00000403u", "0x0a000100u",
+                      "0x00000004u", "0x0403fc02u", "0x00040a00u"):
+            self.assertIn(token, src)
+        # Search-hold / gain remain fail-closed for the new variants only.
+        self.assertEqual(src.count("#if ODJI_HOLD_GAIN_UNSUPPORTED"), 2)
 
     def test_g3_base_label_mentions_1400_and_1600(self) -> None:
         label = bringup.PROFILES["e3t_zv902"]["label"]

@@ -5,10 +5,10 @@
 > The live probe on G3 `01.00.1600` made the quiet window eligible for `wm1695` and the
 > shared `za530_pro`/1600 layout; `TARGET_G3_1400` remains excluded. The new 1600 variants
 > `universal`/`wa030`/`wa530` follow the same compile-time 1600 ring/D-cache policy
-> (`ODJI_RING_QUIET=0` when D-cache is off, `M7C_TARGET_G3_1600` when on) but their scan/NF
-> layout is fail-closed and they still need their own live quiet-window probe. Historical
-> statements below that "G3 images are encrypted / cannot be analysed" refer to the
-> pre-decryption state.
+> (`ODJI_RING_QUIET=0` when D-cache is off, `M7C_TARGET_G3_1600` when on); their packed
+> scan/NF layout is live-validated, but they still need their own live quiet-window probe.
+> Historical statements below that "G3 images are encrypted / cannot be analysed" refer to
+> the pre-decryption state.
 
 Port of the Tinkerglass D-cache technique into our AP hook, done offline: no hardware, no
 adb, no network.  Everything below is either **read from source/images we have**

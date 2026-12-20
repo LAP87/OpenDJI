@@ -1,8 +1,9 @@
 # Sparrow2 G3 `01.00.16.00` (`38460`) Variants, `wm1695` Target & SELinux Path Matrix
 
 **Status:** ✅ live-verified on hardware (`e3t_zv902`, build `38460`, volatile RAM only — zero flash writes);
-`universal`/`wa030`/`wa530` SDR profiles and `wm1695`-style static derivation added 2026-12-20
-(STATIC, scan/NF fail-closed pending live DTCM validation — see §4).
+`universal`/`wa030`/`wa530` SDR profiles and `wm1695`-style static derivation added 2026-12-20,
+then live-validated for tune/scan/bw/restore on all three variants (packed L1C scan record;
+search-hold and gain/DC remain fail-closed — see §4).
 **Companion docs:** [`sparrow2-g3-live-surface-scan.md`](sparrow2-g3-live-surface-scan.md) (`32055` / `01.00.14.00` baseline),
 [`rxdfe-and-iq-streaming.md`](rxdfe-and-iq-streaming.md) (RXDFE + Band 4 expansion),
 [`sparrow2-firmware-map.md`](sparrow2-firmware-map.md) (static census),
@@ -161,12 +162,13 @@ Relevant CIL rules (`plat_sepolicy.cil` / `vendor_sepolicy.cil`):
    win. The launcher exports `ODJI_STATE_DIR=$ODJI_DIR` and `ODJI_MODS_DIR=$ODJI_DIR/mods` in the
    UI launch command so mods and the loader resolve state under `/data/local/odji`.
 
-## 4. New G3 1600 variants `universal`, `wa030`, `wa530` — static SDR derivation (2026-12-20)
+## 4. New G3 1600 variants `universal`, `wa030`, `wa530` — derivation (STATIC) + live SDR validation
 
 **Evidence:** STATIC from the decrypted plaintexts under
 `/home/lenny/.opendji-safe/g3-1600-full/radio-analysis/decrypted/{universal,wa030,wa530}/`
 (`ap_BLLK.bin`, `ap_head.ini`, `l1c_BLLK.bin`, `l1c_L1C2.bin`) + Ghidra per-program indexes
-under `.../index/`; no hardware/ADB used. Firmware head dates: `universal` 2026-07-29,
+under `.../index/`; §4.3 scan/NF mapping and all §4.5 command results are LIVE on G3
+`01.00.16.00` (`38460`, volatile RAM only). Firmware head dates: `universal` 2026-07-29,
 `wa030` 2026-09-03, `wa530` 2026-09-07 (all newer L1C builds than `wm1695` 2024-10-12 and
 `za530_pro` 2026-04-01). Container relations are in
 [`../firmware/zv902-1600-radio.md`](../firmware/zv902-1600-radio.md).
@@ -220,7 +222,7 @@ For each copy `T`: `T+6 = 0x08ec0000` (start[3]=0, start[4]=2284), `T+10 = 0x001
 to `0x08ec..0x0adf` = 5470.5–5969.5 MHz with exact 5725.5 MHz match at `0x09eb`). The
 host test `sdr/test_s2_ap_bringup_1600_variants.py` locks all 12 aligned words per variant.
 
-### 4.3 Derived L1C runtime map and fail-closed scan/NF
+### 4.3 L1C runtime map and live-verified packed scan/NF layout
 
 - `L1C_DUMP_BASE_PTR = 0x7120183c` (local `0x2000183c`): the 162 B L1C2 accessor at
   `0x7302e614` (same shape as 1400 `0x730191ae` / `wm1695` `0x73191794`) loads this DTCM
@@ -228,16 +230,38 @@ host test `sdr/test_s2_ap_bringup_1600_variants.py` locks all 12 aligned words p
 - `L1C_RXDFE_DUMP_CTL = 0x71201edc` (local `0x20001edc`): the 178 B L1C2 accessor at
   `0x7302f56a` is instruction-identical to 1400 `0x7301e52a` and loads this pointer
   (fields `+0x14/+0x22/+0x23/...` match the dump-control layout); identical in all three.
-- **Scan/NF state (`L1C_SCAN_BW`, `L1C_SCAN_SLOT0/1`, `L1C_RF_CUR_NF`) is intentionally
-  NOT guessed.** The new L1C build has a different scan-state struct/accessor layout; no
-  static literal/xref path maps to the 1400/`wm1695` field addresses with confidence.
-  The hook targets therefore define `ODJI_SCAN_LAYOUT_UNSUPPORTED=1` and return
-  `ODJI_ERR_UNSUPPORTED_LAYOUT` (`0xe0000005`) for `CMD_TUNE_5G`, `CMD_SCAN_CH`,
-  `CMD_SET_BW`, `CMD_SET_BW_EX`, `CMD_RESTORE_DIGITAL`, `CMD_SEARCH_HOLD` and
-  `CMD_SET_GAIN`; `PING`, dump-engine capture/stream commands, and the host-installed
-  Band-4 patch remain available. Live DTCM discovery (stock scan values + current NF
-  address before/after a stock tune) is the gate to promote these profiles.
-- `s2_ap_bringup.py` rejects unprofiled G3 variants (`wa020`, `wa140`, `wa233`, `wa520`,
+- **L1C2 link context (`g_link_ctx`-equivalent):** base literal `0x20075c98` (AP
+  `0x71275c98`) on `universal`/`wa030`, and `0x20075c48` (AP `0x71275c48`) on `wa530`;
+  stride `0x59d0`, two contexts (index 0 is the active 5 GHz scan link). The L1C2
+  accessor returns `ctx + 0x11da` (`FUN_73063f64` universal, `FUN_73063edc` wa530).
+  The scan record is **byte-packed unaligned** (so the hook touches aligned 32-bit words
+  `entry+0x02..entry+0x19`):
+  `+0x03 count=2; +0x04 flag0=1; +0x05 u16 nf0; +0x07 u8 bw0; +0x0b flag1=1;
+  +0x0c u16 nf1; +0x0e u8 bw1; +0x12 mirror count=2; +0x13 u16 nf0 mirror;
+  +0x15 u8 bw0 mirror; +0x16 u16 nf1 mirror; +0x18 u8 bw1 mirror`.
+  - Scan record base (`L1C_SCAN_ENTRY`): `0x71276e72` (`universal`/`wa030`),
+    `0x71276e22` (`wa530`). Stock aligned words on all three at fresh boot:
+    `W0=0xfc010200, W1=0x00000403, W2=0x0a000100, W3=0x00000004, W4=0x0403fc02,
+    W5=0x00040a00` -> slot0 NF `0x03fc`/bw4, slot1 NF `0x0a00`/bw4 (also what L1C2
+    static init `FUN_7306e446` writes). Stock hopping observed `0x03fc <-> 0x0a00`.
+  - Current RF NF poll (`L1C_RF_CUR_NF`, high 16 bits): `0x7124a234`
+    (`universal`/`wa030`), `0x7124a22c` (`wa530`, the `0x2004a...` global cluster shifts
+    -8 bytes). Active-slot mirrors `0x71214138`/`0x7122e498` hold `bw<<16 | nf`.
+  - `CMD_TUNE_5G` writes `nf` to the four packed NF fields (slot0/slot1 + mirrors),
+    preserving flags/bw, and polls `L1C_RF_CUR_NF >> 16`; `CMD_SET_BW` updates the four
+    packed `bw` bytes; `CMD_RESTORE_DIGITAL` writes the six stock words above.
+  - `ODJI_SCAN_LAYOUT_UNSUPPORTED` is removed. `ODJI_HOLD_GAIN_UNSUPPORTED=1` keeps
+    `CMD_SEARCH_HOLD` and `CMD_SET_GAIN` fail-closed (`ODJI_ERR_UNSUPPORTED_LAYOUT =
+    0xe0000005`) because the search-hold branch clamp and gain/DC table addresses are
+    still G3 1400/`za530_pro`-only.
+  - Hook size note: AP hook lives at `0x51000`; on `wa030` AP rodata/init tables start at
+    `0x53000`, so the new-variant hooks must stay below `0x2000` bytes. Enabling packed
+    scan + tune/bw/scan/restore initially pushed `wa030` to 8409 B and overwrote the
+    AP `omc_init` table (hardfault at `pc=0xeef41f2e`). Final hooks are `7689/7681/7689`
+    B (`universal`/`wa030`/`wa530`) after `-ffunction-sections -fdata-sections
+    -Wl,--gc-sections` and deduplicating the weak `odji_atan_q8` LUT in `fm_s8_ap.h`.
+- `s2_ap_bringup.py` sets `scan_layout_supported=True` for all three live-validated
+  profiles and still rejects unprofiled G3 variants (`wa020`, `wa140`, `wa233`, `wa520`,
   `wa521`, `za530_lite`) instead of silently using the base G3 hook.
 
 ### 4.4 D-cache / ring policy and target labels
@@ -253,13 +277,24 @@ host test `sdr/test_s2_ap_bringup_1600_variants.py` locks all 12 aligned words p
 `wa030=345024`, `wa530=388992` (plus existing `za530_pro=317344`, `wm1695=309600`,
 N3 `298688`); host tests cover stage redirection of the 7 modem files and preflight.
 
-### 4.5 Remaining live validation (post-Track 1)
+### 4.5 Live validation (2026-12-20, G3 build 38460, volatile RAM)
 
-```sh
-python3 sdr/s2_ap_bringup.py --product e3t_zv902 --variant universal --dry-run
-# after staging with --stage-dir /data/local/odji --dir /data/local/odji:
-#   s2_usb3_ctl ping                       -> expects hooked AP 2ca3:1020 / dump base 0x50020000
-#   s2_usb3_ctl tune 0a3b                  -> expected 0xe0000005 until scan/NF map is filled
-# capture L1C DTCM candidates for scan slots/cur_nf on the live unit, then replace the
-# two UNSUPPORTED guards in sdr/s2_ap_hook.c and remove scan_layout_supported=False.
-```
+Each variant was staged with `python3 sdr/s2_ap_bringup.py --product e3t_zv902
+--variant <name> --stage-dir /data/local/odji` (pre/post `PING OK`, dump base
+`0x50020000`), then exercised with `/data/local/odji/s2_usb3_ctl`:
+
+| Command | `universal` | `wa030` | `wa530` |
+|---|---|---|---|
+| fresh scan record | `W0..W5` stock 03fc/0a00 bw4 | same | same |
+| `tune 0a3b` | `status=0 cur_nf=0x0a3b lock_ms=141` | `status=0 cur_nf=0x0a3b lock_ms=118` | `status=0 cur_nf=0x0a3b lock_ms=144` |
+| active mirror after tune | `0x71214138=0x00040a3b` | `0x00040a3b` | `0x00040a3b` |
+| `bw 4` / `bw 5` | `reg=0x00040a3b` / `0x00050a3b` | same | same |
+| `scan 0a3b` | `nsamp=16384 rms2=258.68 rms3=85.12 dt_ms=9` | `rms2=13.16 rms3=4.08 dt_ms=10` | `rms2=1512.80 rms3=1330.04 dt_ms=8` |
+| `hold status` / `gain stock` | `0xe0000005` (fail-closed) | `0xe0000005` | `0xe0000005` |
+| `restore` | `status=0 scan_bw=0x000403fc`, stock record restored, `0x71214138` hops `0x03fc <-> 0x0a00` | same | same |
+| post-commands `ping` | `PONG ... dump_base 0x50020000` | same | same |
+
+Search-hold/gain remain intentionally fail-closed on the new variants; a future
+pass can port the 1400 branch-clamp and gain/DC tables by locating their L1C2
+code/DTCM equivalents. The quiet-window probe for `ODJI_M7_DCACHE=1` is still
+pending on the new variants (option stays off by default).

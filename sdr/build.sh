@@ -34,7 +34,7 @@ DCACHE_FLAG=""
 RAW_STATS_FLAG=""
 [ "${ODJI_RAW_STATS_TAIL:-0}" = 1 ] && RAW_STATS_FLAG="-DODJI_RAW_STATS_TAIL=1"
 
-CFLAGS="-mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -nostdlib -Wall -Wextra $DCACHE_FLAG $RAW_STATS_FLAG"
+CFLAGS="-mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -nostdlib -ffunction-sections -fdata-sections -Wl,--gc-sections -Wall -Wextra $DCACHE_FLAG $RAW_STATS_FLAG"
 
 if command -v arm-none-eabi-gcc >/dev/null 2>&1; then
     ARM_CC="arm-none-eabi-gcc"

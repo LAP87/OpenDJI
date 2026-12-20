@@ -10,7 +10,7 @@
 
 #include <stdint.h>
 
-static const uint8_t odji_atan_q8[256] = {
+__attribute__((weak)) const uint8_t odji_atan_q8[256] = {
      0,  0,  0,  0,  1,  1,  1,  1,  1,  1,  2,  2,  2,  2,  2,  2,
      3,  3,  3,  3,  3,  3,  3,  4,  4,  4,  4,  4,  4,  5,  5,  5,
      5,  5,  5,  5,  6,  6,  6,  6,  6,  6,  7,  7,  7,  7,  7,  7,
