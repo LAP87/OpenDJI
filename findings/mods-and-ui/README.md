@@ -9,6 +9,7 @@ lifecycle, use the framework report.
 |---|---|---|
 | [`mods-and-ui/display-compositor-and-ui.md`](display-compositor-and-ui.md) | `libew_gls.so`, `dji_display` (51 `'D'` ioctls), `CompositorPriv`, `analog-menu` v0.3.0 + `sdr-view` + `input-guard`, `buzzer-mute`, 1080p60 OMX PC tunnel | ✅ / ⚠️ |
 | [`mods-and-ui/mod-framework-and-bionic.md`](mod-framework-and-bionic.md) | `odji-mods` loader (`flock` crash guard, `0.02` load delta), bionic API 28 `LD_PRELOAD` deadlock rule, render health signal, `aw99703-bl` powersave | ✅ |
+| [`mods-and-ui/odji-vr-shim.md`](odji-vr-shim.md) | G2/G3 VR pose bridge (`odji-vr-shim` local MIT repo): G2 200 Hz GFLY TCP helper + G3/OpenTrack UDP adapter, shared recenter/axis and OpenTrack UDP/OpenXR Monado output; G3 tinkerglass/eyepiece reference landscape | ✅ G2 live + host tests; ⚠️ G3 reference/UDP adapter |
 
 ## Related reports
 

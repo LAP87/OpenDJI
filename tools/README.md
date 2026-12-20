@@ -34,6 +34,10 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 - `tools/rescue/n3_rescue.py` — state classification (`detect`), pre-flight `backup` (wraps `safe_restore`), `rearm` (boot-hook re-arming from root adb), `verify`, `slot show`, `matrix` — companion to `findings/root-and-security/rescue-matrix.md`.
 - `tools/rescue/assets/boot-adb.sh`, `assets/usb_adb.sh` — v2 persistence scripts (restored from the archived `artifacts/permaroot/` after the repo cleanup).
 
+### `tools/headtrack/` — G2 Head-Tracking DUSS Tools
+- [`tools/headtrack/README.md`](headtrack/README.md) — G2 (ZV900) DUSS codec, offline tests, DUSS probe module and ICC open/close probe.
+- [`tools/headtrack/mod_headtrack_probe/README.md`](headtrack/mod_headtrack_probe/README.md) — `odji-mod` probe for `0x15/0x02` (glass IMU status) and `0x15/0x08` (head-track condition) traffic.
+
 ### `tools/field/`
 - [`tools/field/README.md`](field/README.md) — field controller.
 
