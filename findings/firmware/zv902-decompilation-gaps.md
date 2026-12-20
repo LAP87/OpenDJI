@@ -446,11 +446,14 @@ hashes** (13 reused from the partial set, 122 newly decompiled; 4 initial 90 s
 timeouts recovered with ResidualRetry/maxbaddata) — published as
 [`../reversing/index/fw-1600-full.csv.gz`](../reversing/index/fw-1600-full.csv.gz).
 Known-hash checks 39/39 pass; Iris6 13/13 byte-identical to 1400; DSPF 6/6
-changed; sparrow2 radio 122 files = 49 unchanged / 53 changed / 20 new
-(`universal`, `wa030`), root == `za530_pro`; both TEE TAs changed; 11 vendor
-ELFs unchanged. Non-ELF deltas include `build.prop`, `dji.json` (+164 leaves,
-new `interconnect_service`), `app_liveview_pipe.json` bitRate 10M→20M and
-changed raw `system/bin/Image_k2`. Full details:
+changed (all retain 1400 `plain_cksum`; main 4 re-encrypted, bandwidth pair
+header/signature-only); sparrow2 radio 122 files = 49 unchanged / 53 changed /
+20 new (`universal`, `wa030`), root == `za530_pro`; both TEE TAs changed only in
+the 384-byte signature region (payload/checksums identical); 11 vendor ELFs
+unchanged. Non-ELF deltas include `build.prop`, `dji.json` (+164 leaves, new
+`interconnect_service`), `app_liveview_pipe.json` bitRate 10M→20M, changed
+`bootarea.img` (`plain_cksum` changed, inner keyed payload blocked) and changed
+raw `system/bin/Image_k2`. Full details:
 [`zv902-1600-full.md`](zv902-1600-full.md) and local report
 `/home/lenny/.opendji-safe/g3-1600-full/analysis/zv902-1600-full-report.md`.
 **Remaining:** 1,920 unchanged paths covered by the 1400 index; 14 unchanged
