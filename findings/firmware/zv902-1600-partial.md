@@ -1,5 +1,9 @@
 # Goggles 3 `01.00.16.00` / build 38460 (DJI `10.00.67.17`) — partial static inventory, Ghidra index and 1400 delta (2026-12-20)
 
+> **Superseded in scope:** the full 1600 `/system` + `/vendor` tree was pulled
+> and swept in [`zv902-1600-full.md`](zv902-1600-full.md) (135 changed/new ELFs,
+> 136,274 rows). This page is retained for the 13-ELF symbol-delta details.
+
 **Evidence:** STATIC (offline inspection and Ghidra 12.2 headless decompilation
 of locally available partial 1600 artifacts; no device or network access).
 **Scope:** partial material found in the local FreeFPV reference tree; this is

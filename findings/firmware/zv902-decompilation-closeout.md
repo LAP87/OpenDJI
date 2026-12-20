@@ -300,18 +300,24 @@ programs via the historical-radio finalize script gives the published
   [`../reversing/raw/g3-mcu/index.csv.gz`](../reversing/raw/g3-mcu/index.csv.gz)
   with full `decomp.c`/logs preserved at
   `/home/lenny/.opendji-safe/g3-gap-2026-12-20/mcu-raw/`.
-- G3 `01.00.16.00` full system/vendor, encrypted SoC containers
-  (`normal`/`tos`/`scp`/`bootarea`) and standalone firmware blobs (TAs, `dspf`,
-  CPLD; GNSS/WCN/GFSK now indexed above; Iris6 `.fw` format parsed in
-  [`zv902-iris6-firmware.md`](zv902-iris6-firmware.md)) remain outside this
-  closeout.
-  A local partial 1600 set was verified and its **13 changed ELFs** decompiled
-  (17,042 rows, 0 failures/empty; 10 further ELFs identical to 1400) — see
-  [`zv902-1600-partial.md`](zv902-1600-partial.md) and
-  [`../reversing/index/fw-1600-partial.csv.gz`](../reversing/index/fw-1600-partial.csv.gz);
-  full 1600 `system`/`vendor`, 1600 `wm1695` radio and `za530_pro` AP/SCP
-  plaintext are not local. The older-release `za530_pro` radio variant is not
-  missing: its ciphertext duplicates `g3-1400-live` (manifest `dup_of`), so
+- **Closed 2026-12-20:** full G3 `01.00.16.00` (build 38460 / DJI `10.00.67.17`)
+  tree was obtained via DJI Assistant 2 upgrade + root ADB pull
+  (`/home/lenny/.opendji-safe/g3-1600-full/full/`, 2,156 canonical files,
+  745,300,213 B) and swept: 1,007 ELF files (840 unique SHA-256), 1,920 paths
+  unchanged vs 1400, 213 changed (133 ELF + 80 non-ELF), 23 new, 32 removed;
+  **135 changed/new unique ELFs Ghidra-decompiled: 136,274 rows, 0
+  failures/empty** (77 ET_DYN + 58 `.ko` ET_REL; 13 reused partial + 122 new,
+  4 timeouts recovered) in
+  [`../reversing/index/fw-1600-full.csv.gz`](../reversing/index/fw-1600-full.csv.gz);
+  Iris6 13/13 identical, DSPF 6/6 changed, sparrow2 122 files = 49 unchanged /
+  53 changed / 20 new (`universal`, `wa030`), root == `za530_pro`, both TAs
+  changed, 39/39 known-hash checks pass. See
+  [`zv902-1600-full.md`](zv902-1600-full.md).
+- Encrypted SoC containers (`normal`/`tos`/`scp`/`bootarea`) and standalone
+  firmware blobs (TAs, `dspf`, CPLD; GNSS/WCN/GFSK indexed; Iris6 format parsed
+  in [`zv902-iris6-firmware.md`](zv902-iris6-firmware.md)) remain key/container
+  blocked. The older-release `za530_pro` radio variant is not missing: its
+  ciphertext duplicates `g3-1400-live` (manifest `dup_of`), so
   `decrypted-all/zv902-za530_pro/` is empty only by ciphertext dedupe; older
   `ddd-*`/`fw1000-za530_pro` decrypted outputs also exist locally.
 - DSP function-body recovery, CFG semantics and the load/execute path remain

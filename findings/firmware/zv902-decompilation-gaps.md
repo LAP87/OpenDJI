@@ -51,7 +51,7 @@ $SAFE/g3-decomp-audit-2026-12-17/g3_failed_functions_unique.csv
 | Radio variants + older bootloaders (2026-12-20) | All 56 unique non-DSP ARM radio payloads in `zv902-*`/`ddd-*` deduplicated (43 `zv902-*` variant payloads + 7 `ddd-*` bootloader LKs; 50 new programs, 53,891 rows) plus corrected live CP2; 51 payload sweep, 54,328 rows, 3 CP2 failures recovered with `GHIDRA_MAX_BADDATA=100000`; initial radio coverage 57 programs / 61,509 rows / 0 empty hashes |
 | Historical `ddd-*` radio ARM payloads (2026-12-20) | Full plaintext dedupe found **117 unique G3 core payloads = 96 ARM non-DSP + 21 DSP** (21 ap, 36 cp, 37 l1c, 2 scp; 1 zero-byte bogus `ddd-0029/l1c` excluded; 16 non-empty `ddd-0029` core files independently re-decrypted and matched). Remaining **47 unindexed historical `ddd-*` ARM payloads** (11 `ap_BLLK`, 11 `cp_BLLK`, 7 `cp_CP2`, 11 `l1c_BLLK`, 7 `l1c_L1C2`) Ghidra-indexed: **59,882 rows, 174 named, 0 empty/failures** (1 CP2 residual recovered with `ResidualRetry`/`GHIDRA_MAX_BADDATA=100000`). Combined published `zv902-1400-plus.csv.gz`: **966 programs / 689,598 rows / 522,548 named / 1 documented empty hash**, 0 collisions; total radio coverage **104 programs / 121,391 rows**; manifests/projects at `/home/lenny/.opendji-safe/g3-gap-2026-12-20/historical-radio/` |
 | CP LK full bodies + raw MCU/GFSK firmware (2026-12-20) | **LK:** all **414/414** function bodies exported from the existing read-only `g3_1400__lk_BLLK.bin` Ghidra project to `findings/reversing/raw/g3-maskrom/decompiled/` (`0x<addr>_<name>.c`; 414/414 normalized body hashes match the index CSV; 0 failures/empty; the 7 older `ddd-*` bootloader LK projects were also exported read-only: 2,885/2,885 bodies, 0 failures/empty, all hashes match, 3 distinct release sets, 1,113 union bodies, 7 shared by all seven). **Raw ARM Thumb MCUs** Ghidra-indexed with 64-hex body hashes: `gnssmodem.bin` @`0x50000` **644 rows**, `wcnmodem.bin` @`0x100000` **4,064 rows**, GFSK `1403` @`0x1000` **346 rows** (base corrected from `.ini` `0`; reset/vector/literal-to-AES evidence) = **5,054 rows, 0 failures/empty** (fallbacks 1 GNSS + 4 WCN); published in `findings/reversing/raw/g3-mcu/index.csv.gz` |
-| G3 `01.00.16.00` partial material (2026-12-20) | Local FreeFPV 1600 material inventoried (83 files = 23 ELF64 AArch64 + 60 non-ELF; build 38460 / DJI 10.00.67.17): **13 changed ELFs Ghidra-decompiled (17,042 rows, 0 failures/empty)**, 10 ELFs byte-identical to 1400; `build.prop`/`dji.json`/pipeline deltas documented; `za530_pro` radio `l1c_BLLK`/`l1c_L1C2`/`dsp_BLLK`/`cp_BLLK` byte-identical to 1400-live but `cp_CP2` differs in 2,381 tail bytes; see `zv902-1600-partial.md` and `reversing/index/fw-1600-partial.csv.gz` |
+| G3 `01.00.16.00` full tree (2026-12-20) | G3 upgraded via DJI Assistant 2 to build 38460 / DJI 10.00.67.17; full `/system` + `/vendor` pulled read-only with root ADB (`/home/lenny/.opendji-safe/g3-1600-full/full/`, 2,156 canonical files / 745,300,213 B; 1,007 ELF files → 840 unique SHA-256). Delta vs 1400: 1,920 unchanged, 213 changed (133 ELF + 80 non-ELF), 23 new (2 ELF + 21 non-ELF), 32 removed; **135 changed/new unique ELF binaries** (77 AArch64 ET_DYN + 58 ET_REL `.ko`) Ghidra-decompiled: **136,274 rows, 136,274 ok, 0 failures, 0 empty hashes** (13 reused partial + 122 new; 4 timeouts recovered via ResidualRetry). Iris6 13/13 byte-identical to 1400; DSPF 6/6 changed; sparrow2 122 files = 49 unchanged/53 changed/20 new (`universal`, `wa030`), root == `za530_pro`; TA 2 changed; known-hash checks 39/39; see `zv902-1600-full.md` and `reversing/index/fw-1600-full.csv.gz` |
 | G3 crash kernel + ramdisk (`Image_k2`, `ramdisk_k2`) | `Image_k2` (G3-specific AArch64 crash kernel, base `0xffffffc010080000`) indexed: **17,154 rows, 0 failures**; ramdisk identical to N3, x86-64 `usr/bin/busybox` indexed 2,929 rows / 1 documented non-code `.rodata` false positive |
 | Older vendor partitions (`0029`–`1300`) | Seven vendor images rebuilt from `vendor.new.dat` + v4 transfer lists (`sdat4img.py`) and extracted (`root_vendor/`); 1,339 files inventoried, 19 unique vendor ELF hashes: 18 byte-identical to the 1400 corpus, one new old `bin/iriscfg` (`0029`/`0100`/`0200`) Ghidra-indexed as `g3_vendor_0029__iriscfg` (59 rows, 0 failures); final G3 plus tag **966 programs, 689,598 rows, 522,548 named, 1 documented empty hash** (after residual recovery, radio-variant sweep and 47 historical-radio programs) |
 
@@ -93,8 +93,8 @@ listed there are open unless marked closed here or inline.
 | Vendor partition | `fw-1400` `root_vendor`; older vendor images rebuilt and extracted 2026-12-20 | 8 unique AArch64 vendor ELFs covered; 3 more are duplicates of system copies; older vendor ELFs 18/19 already covered + old `iriscfg` indexed | Closed 2026-12-20; firmware blobs inventoried (TAs/radio/dspf/Iris6/CPLD still not decompiled) |
 | Sparrow2 radio | 102 files / 64 unique hashes in 1400 `root_vendor` across 9 variants; 117 unique G3 core plaintexts in `SAFE/decrypted-all` (96 ARM non-DSP + 21 DSP) | **All 104 unique non-DSP ARM payloads indexed: 121,391 rows, 0 empty hashes** = 7 live cores/LK + 43 `zv902-*` variant payloads + 7 `ddd-*` bootloader LKs + 47 historical `ddd-*` payloads (11 ap, 18 cp incl. CP2, 18 l1c incl. L1C2); ten primary G3 DSP plaintexts plus 9 historical G3-layout containers parsed as DJI CEVA record containers and type-1 code segmented with CEVA-X SDK (`../dsp/g3-verification.md`, `../dsp/g3-segmentation.md` §6, motif encodings `../dsp/g3-motif-encodings.md`) | **DSP function bodies/CFG open** (no Ghidra processor; record-aware `1400` has 103/361 primary entries undecodable at first cell, 93 after bit-14, 74 after width-aware traversal; 19 complete / 263 partial `wv` bodies); LK per-function `.c` closed (414/414 exported); `bootarea.img` outer container parsed as `IM*H` at `+0x400` (inner keyed layer blocked); older release `za530_pro` is a ciphertext duplicate of `g3-1400-live` (dedupe, not missing) |
 | Other G3 firmware | GFSK `1403`, CPLD `2803`/`cpld.bit`/`top.bin`, GNSS `gnssmodem.bin`, WCN `wcnmodem.bin`, 6 `dspf` files, 13 Iris6 files, 2 TEE TAs | GNSS `gnssmodem.bin` (644 rows @`0x50000`), WCN `wcnmodem.bin` (4,064 rows @`0x100000`), GFSK `1403` (346 rows @`0x1000`) Ghidra-indexed = **5,054 rows, 0 failures/empty** (`findings/reversing/raw/g3-mcu/`); `dspf`/TEE/SoC containers parsed with chunk tables; **Iris6 `.fw` format parsed** (13 files / 10 unique hashes: 9 OCP packet streams = 317 packets byte-exact + 4 raw ccf3 block files, misc-info layout confirmed by kernel logs; `zv902-iris6-firmware.md`) | CPLD is a non-code bitstream; `dspf`/TEE inner-layer payloads remain key/TEE/OTP-blocked; Iris6 kernel driver parser internals not local |
-| G3 `01.00.16.00` (build 38460) | Partial local FreeFPV material: 83 files / 23 ELF64 AArch64 (`dumps/g3-20261209-181836`, media ELF set, WLM set) + live findings/hook offsets | **13 changed ELFs Ghidra-decompiled: 17,042 rows, 17,042 ok, 0 failures/empty**; 10 ELFs byte-identical to 1400; build/config deltas documented (`zv902-1600-partial.md`, `reversing/index/fw-1600-partial.csv.gz`); `za530_pro` radio 4 cores byte-identical to 1400, `cp_CP2` tail differs by 2,381 B | Full 1600 system/vendor tree, remaining vendor ELFs, 1600 `wm1695` radio and `za530_pro` AP/SCP plaintext are not local |
-| Public indexes | `findings/reversing/index/fw-1400zv902.csv.gz`; additive `zv902-1400-plus.csv.gz` (2026-12-20, updated); `fw-1600-partial.csv.gz` (partial 1600); rebuilt `g3-matrix/index/*.json` (local); `findings/reversing/raw/g3-mcu/index.csv.gz` | 845 programs/509,400 named rows in original; plus index **966 programs / 689,598 rows / 522,548 named / 1 empty hash**; partial 1600 index 13 programs / 17,042 rows; raw MCU index 5,054 rows; g3-matrix 8-release JSONs total 4,153,305 functions | No published CSV for `0029`–`1300` system partitions or full `1600`; all G3 radio payloads are in the additive plus index |
+| G3 `01.00.16.00` (build 38460) | Full tree obtained 2026-12-20 via DJI Assistant upgrade + root ADB pull (`/home/lenny/.opendji-safe/g3-1600-full/full/`): 2,156 canonical files (1,898 system + 258 vendor), 745,300,213 B, 1,007 ELF files (840 unique hashes) + 129 IM*H/container blobs | **135 changed/new ELFs Ghidra-decompiled: 136,274 rows, 0 failures/empty hashes** (77 ET_DYN + 58 `.ko` ET_REL; 122 newly decompiled + 13 reused partial); 1,920 paths unchanged vs 1400; 213 changed (133 ELF + 80 non-ELF), 23 new (incl. `interconnect_service`/`interconnect_test` and radio variants `universal`/`wa030`), 32 removed; Iris6 13/13 identical; DSPF 6/6 changed; sparrow2 49 unchanged/53 changed/20 new; 39/39 known-hash checks pass (`zv902-1600-full.md`, `reversing/index/fw-1600-full.csv.gz`) | Unchanged files covered by 1400 index; 14 unchanged ARM32 ELFs not re-indexed; `Image_k2` changed raw kernel non-ELF; encrypted containers/TAs/DSPF/radio payloads need separate decryption/indexing |
+| Public indexes | `findings/reversing/index/fw-1400zv902.csv.gz`; additive `zv902-1400-plus.csv.gz` (2026-12-20, updated); `fw-1600-full.csv.gz` / `fw-1600-partial.csv.gz`; rebuilt `g3-matrix/index/*.json` (local); `findings/reversing/raw/g3-mcu/index.csv.gz` | 845 programs/509,400 named rows in original; plus index **966 programs / 689,598 rows / 522,548 named / 1 empty hash**; full 1600 index **135 programs / 136,274 rows** (partial 13 programs / 17,042 rows); raw MCU index 5,054 rows; g3-matrix 8-release JSONs total 4,153,305 functions | No published CSV for `0029`–`1300` system partitions; full 1600 published as `fw-1600-full.csv.gz`; all G3 radio payloads are in the additive plus index |
 | Frida / dynamic | No G3 Frida scripts, logs, hooks or traces | n/a | **Zero G3 Frida coverage**; live G3 work used ADB/DUML/shell/mods |
 
 ---
@@ -402,26 +402,32 @@ the chunk tables for the remaining G3 containers:
 
 ## 7. G3 `01.00.16.00` (build 38460)
 
-**Partial closure (2026-12-20):** local FreeFPV 1600 material (three roots,
-83 files = 23 ELF64 AArch64 + 60 non-ELF) was verified and inventoried; build
-identity `38460` / DJI `10.00.67.17` (`Mon Oct 19 14:45:31 CST 2026`), receipt
-and WLM SHA-256 checks pass. **13 changed ELFs** (`dji_wlm`, `dji_sdrs_agent`,
-`dji_glasses`, `dji_gfsk_agent`, `dji_media_server`, `libOmxWlVdecSource.so`,
-`libWorkModeLiveview.so`, `libduml_frwk.so`, `libduml_hal.so`,
-`libduml_util.so`, `libduml_vcodec.so`, `libmediabinder.so`, `libwlm.so`) were
-Ghidra-decompiled: **17,042 rows, 17,042 ok, 0 failures, 0 empty hashes**
-(published [`../reversing/index/fw-1600-partial.csv.gz`](../reversing/index/fw-1600-partial.csv.gz));
-10 further ELFs are byte-identical to 1400. Non-ELF deltas: `build.prop` 8 lines,
-1600-only `vendor/build.prop`, `dji.json` +164 leaves (0 removed/changed; new
-`interconnect_service`), `app_liveview_pipe.json` bitRate 10M→20M. Radio
-`za530_pro` local plaintexts: `l1c_BLLK`/`l1c_L1C2`/`dsp_BLLK`/`cp_BLLK`
-byte-identical to 1400-live, but **`cp_CP2` shares only the first 54,472/56,900
-bytes and differs in 2,381 tail bytes**; 1600 AP/SCP plaintext is not local.
-Full details and symbol deltas are in
-[`zv902-1600-partial.md`](zv902-1600-partial.md) (report + projects under
-`/home/lenny/.opendji-safe/g3-1600-2026-12-20/`). **Still blocked:** full 1600
-`system`/`vendor` tree, remaining vendor ELFs, 1600 `wm1695` radio files and
-`za530_pro` AP/SCP plaintext.
+**Full closure (2026-12-20):** G3 was updated via DJI Assistant 2 to build
+`38460` / DJI `10.00.67.17` (`Mon Oct 19 14:45:31 CST 2026`) and the complete
+`/system` + `/vendor` tree was pulled read-only with root ADB to
+`/home/lenny/.opendji-safe/g3-1600-full/full/` (canonical 2,156 files =
+1,898 system + 258 vendor; 745,300,213 B; duplicate `system/vendor` copy
+excluded). Inventory: 1,007 ELF files → 840 unique SHA-256 (928 ET_DYN + 7
+ET_EXEC AArch64, 58 ET_REL `.ko`, 14 unchanged ARM32); 129 IM*H/container
+blobs. Delta vs 1400: 1,920 unchanged (incl. 163 materialized symlinks), 213
+changed (133 ELF + 80 non-ELF), 23 new (2 ELF + 21 non-ELF), 32 removed.
+**135 changed/new unique ELF binaries** (77 AArch64 ET_DYN + 58 ET_REL `.ko`;
+incl. new `interconnect_service` 853 rows and `interconnect_test` 996 rows)
+were Ghidra-decompiled: **136,274 rows, 136,274 ok, 0 failures, 0 empty
+hashes** (13 reused from the partial set, 122 newly decompiled; 4 initial 90 s
+timeouts recovered with ResidualRetry/maxbaddata) — published as
+[`../reversing/index/fw-1600-full.csv.gz`](../reversing/index/fw-1600-full.csv.gz).
+Known-hash checks 39/39 pass; Iris6 13/13 byte-identical to 1400; DSPF 6/6
+changed; sparrow2 radio 122 files = 49 unchanged / 53 changed / 20 new
+(`universal`, `wa030`), root == `za530_pro`; both TEE TAs changed; 11 vendor
+ELFs unchanged. Non-ELF deltas include `build.prop`, `dji.json` (+164 leaves,
+new `interconnect_service`), `app_liveview_pipe.json` bitRate 10M→20M and
+changed raw `system/bin/Image_k2`. Full details:
+[`zv902-1600-full.md`](zv902-1600-full.md) and local report
+`/home/lenny/.opendji-safe/g3-1600-full/analysis/zv902-1600-full-report.md`.
+**Remaining:** 1,920 unchanged paths covered by the 1400 index; 14 unchanged
+ARM32 ELFs not re-indexed; encrypted containers/TA/DSPF/radio payloads need
+key-based decryption and indexing (see separate 1600 radio analysis).
 
 ---
 
@@ -455,10 +461,10 @@ if dynamic coverage becomes a requirement, it is a separate device-gated task.
    CEVA-X SDK decoding of the record-aware G3 `dsp_BLLK` type-1 code segments
    beyond primary-function/unknown-pattern/motif maps toward function
    bodies/CFG (Ghidra has no CEVA-X processor).
-6. (Partial done 2026-12-20; full system/vendor still open) Obtain/extract G3
-   `01.00.16.00` if available and sweep it; the local partial 1600 material
-   (13 changed ELFs, 17,042 rows) is indexed in `../reversing/index/fw-1600-partial.csv.gz`
-   and documented in [`zv902-1600-partial.md`](zv902-1600-partial.md).
+6. (Done 2026-12-20) Obtained full G3 `01.00.16.00` `/system` + `/vendor` tree
+   via DJI Assistant upgrade + root ADB pull and swept it: 135 changed/new ELFs,
+   136,274 rows, 0 failures/empty in `../reversing/index/fw-1600-full.csv.gz`,
+   documented in [`zv902-1600-full.md`](zv902-1600-full.md).
 7. (Open/documented) Keep the encrypted/inner-layer blockers
    (`normal`/`tos`/`scp`/`bootarea`, `dspf`, TEE TAs) distinct from missing
    work.

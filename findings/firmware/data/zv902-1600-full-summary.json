@@ -1,0 +1,129 @@
+{
+ "schema": "zv902-1600-full-summary-v1",
+ "date": "2026-12-20",
+ "build": {
+  "fingerprint": "e3t/e3t_zv902/e3t_zv902:9/PD1A.180720.031/38460:userdebug/test-keys",
+  "incremental": "38460",
+  "dji_version": "10.00.67.17",
+  "build_date": "Mon Oct 19 14:45:31 CST 2026",
+  "system_build_prop_sha256": "c973c89f1719ff507b1aef5d73339b1f857c8b08f2f90c31d4ac7d33d5f2bf38",
+  "vendor_build_prop_sha256": "ec214126d43eb01cbf921dd7503adce5a806d1b9ba96843ab7f4ff23bd9411c7"
+ },
+ "tree": {
+  "canonical_regular_files": 2156,
+  "system_files": 1898,
+  "vendor_files": 258,
+  "total_bytes": 745300213,
+  "raw_system_files_including_duplicate_vendor": 2156,
+  "raw_vendor_files": 258,
+  "duplicate_system_vendor_files_excluded": 258,
+  "duplicate_system_vendor_identical": 258,
+  "symlinks_1600": 0,
+  "symlinks_1400_resolved": 166,
+  "kind_counts": {
+   "data": 62,
+   "elf": 1007,
+   "script": 232,
+   "text": 651,
+   "gzip": 3,
+   "riff": 29,
+   "zip": 2,
+   "dji_container_or_fw": 129,
+   "data_be32_1": 41
+  },
+  "elf_files": 1007,
+  "elf_unique_sha256": 840,
+  "elf_class_arch_type_counts": {
+   "ELFCLASS64/AArch64/ET_DYN": 928,
+   "ELFCLASS32/ARM/ET_EXEC": 13,
+   "ELFCLASS64/AArch64/ET_EXEC": 7,
+   "ELFCLASS32/ARM/ET_DYN": 1,
+   "ELFCLASS64/AArch64/ET_REL": 58
+  }
+ },
+ "delta_vs_1400": {
+  "status_counts": {
+   "changed": 213,
+   "unchanged": 1757,
+   "unchanged_symlink_materialized": 163,
+   "removed": 32,
+   "new": 23
+  },
+  "changed_elf": 133,
+  "changed_non_elf": 80,
+  "new_elf": 2,
+  "new_non_elf": 21,
+  "removed": 32,
+  "changed_new_elf_unique_sha256": 135,
+  "new_elf_names": [
+   "interconnect_service",
+   "interconnect_test"
+  ],
+  "new_elf_sha256": {
+   "interconnect_service": "5a59ecbb0833efd4d67969132fc7611e11de7f083f3091a6e118c125b9e9a200",
+   "interconnect_test": "8fd7a8bce192e9f3a6c1b077fe37cd97a9363b3c0075a294d0c2b97339b67986"
+  }
+ },
+ "ghidra_index": {
+  "programs": 135,
+  "rows": 136274,
+  "ok": 136274,
+  "failures": 0,
+  "failures_initial": 4,
+  "empty_hashes": 0,
+  "validation_problems": 0,
+  "residual_recovered": 4,
+  "reused_partial_1600_programs": 13,
+  "reused_partial_1600_names": [
+   "dji_gfsk_agent",
+   "dji_glasses",
+   "dji_media_server",
+   "dji_sdrs_agent",
+   "dji_wlm",
+   "libOmxWlVdecSource.so",
+   "libWorkModeLiveview.so",
+   "libduml_frwk.so",
+   "libduml_hal.so",
+   "libduml_util.so",
+   "libduml_vcodec.so",
+   "libmediabinder.so",
+   "libwlm.so"
+  ],
+  "new_decompiled_programs": 122,
+  "output_csv": "analysis/index/fw-1600-full-sha256.csv",
+  "output_gz": "analysis/index/fw-1600-full-sha256.csv.gz",
+  "gz_bytes": 7461227,
+  "per_binary_summary": "analysis/index/summary.json"
+ },
+ "vendor_radio_iris": {
+  "iris_total": 13,
+  "iris_identical_to_1400": 13,
+  "dspf_changed": 6,
+  "sparrow2_files": 122,
+  "sparrow2_unchanged": 49,
+  "sparrow2_changed": 53,
+  "sparrow2_new_variants": [
+   "universal",
+   "wa030"
+  ],
+  "sparrow2_new_files": 20,
+  "root_equals_za530_pro": true,
+  "wm1695_za530_pro_live_md5_checks": "23/23 ok",
+  "ta_changed": 2,
+  "vendor_elfs_unchanged": 11
+ },
+ "known_hash_checks": {
+  "checks_total": 39,
+  "checks_ok": 39,
+  "checks_failed": 0,
+  "iris_total": 13,
+  "iris_identical_to_1400": 13,
+  "radio_checked": 23
+ },
+ "blocked_or_remaining": [
+  "1920 unchanged/materialized paths covered by 1400 index; not re-decompiled",
+  "14 unchanged ARM32 ELFs not indexed",
+  "Image_k2 raw kernel image changed but non-ELF",
+  "2 TA files, 6 DSP FWs, 121 sparrow2 radio images are IM*H container blobs; hash comparison only"
+ ]
+}
