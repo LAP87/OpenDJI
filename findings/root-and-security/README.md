@@ -2,6 +2,8 @@
 
 [All findings](../README.md) · [N3 recovery evidence](n3-recovery-evidence.md) · [Recovery tools](../../tools/safe-restore/README.md)
 
+[Write risk and recovery limits](n3-write-risk-review.md) cover the N3 hazard register.
+
 ## Recovery and startup
 
 Start with the [recovery matrix](rescue-matrix.md) to find the relevant failure mode.

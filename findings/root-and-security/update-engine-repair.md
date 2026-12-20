@@ -156,15 +156,19 @@ There is **no `tries_remaining`/boot_count A/B retry key on the AP side** — th
 
 ## 7. Safe rewrite procedures given a live root session (Q5)
 
-Baseline tools: `tools/safe-restore/safe_restore.py` (host-side, adb; gates G1–G9 quoted in its docstring: `--write`, manifest sha256/size, SKU/partition-map guard, **G5 no active-slot writes**, **G6 `--allow-bootloader`** for boot0/boot1, **G7 `--allow-env`**, **G8 rpmb refused always**, G9 no rw-mounted targets, mandatory post-write readback) versus driving the device's own machinery (`unrd` / `boot_control` / `mmc_utils` / `dji_update_engine`). Recommendation per case:
+> This section describes historical procedures. The [restore-tool audit](n3-write-risk-review.md)
+> found gaps in the original slot, identity and mount checks. [Version 2.1](../../tools/safe-restore/README.md)
+> refuses boot regions, active slots and unknown slot evidence. It has only offline coverage.
 
 ### 7.1 Rewrite `normal_2` / `system_2` (and `vendor_2`) from a known-good image
 
-**Prefer safe_restore** (`backup --full` first, then `restore --write --partitions system_2` …): G5 guarantees you only ever write the *inactive* slot — the single most important invariant, identical to what the OTA itself does (§2.2 step 4). Residual risks and their handling:
+The tool requires a known inactive slot. Existing images and matching hashes
+cannot guarantee a bootable result.
+
 - **dm-verity on system/vendor** (`n3-root-and-persistence.md` §2: mode 2, `restart_on_corruption`): a hand-made ext4 will boot-loop, not brick. The known-good source must therefore be either (a) the device's own earlier backup, or (b) the OTA-rebuilt partition — the `range_sha1` pairs in `OTA .../updater-script` let you verify a rebuilt `system_2` offline exactly like the updater does (e.g. fw-1000 `system` new-blocks sha1 `cdf32dc3a94572c5f3aa6db5c18f597467dcad53` over range `16,0,43,…,159744`). ⚠️ The verity *metadata layout* (appended tree vs separate) is inside the signed image family; regenerate via the OTA `block_image_update` path if in doubt.
 - **normal (kernel) is an `IM*H` PRAK+TBIE container** (`file normal.img` = "DJI firmware update (auth PRAK, enc TBIE)"): the LK verifies it, so only genuine images (device backups or extracted OTA payloads) are safe; a patched kernel fails L1 there.
 - `e2fsdroid`/`make_ext4fs` helpers exist on-device (`root/bin`), but the safest rewrite remains the byte-exact image + `safe_restore` double-readback.
-- Writing the *active* slot at all: only with `--allow-active-slot`, from a rescue shell booted from the other slot — never as a first resort.
+- The active-slot override is retired.
 
 ### 7.2 Switch the active slot back
 

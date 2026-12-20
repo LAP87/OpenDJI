@@ -14,11 +14,27 @@ int main(void)
 {
     sv_canvas_hdr_t h;
     memset(&h, 0, sizeof h);
+    sv_event_t events[SV_TRACE_LIMIT];
+    unsigned n = 0;
+    sv_trace_add(events, &n, &h, 0, 0);
+    assert(n == 0);
     sv_cadence_t c = {0};
     h.reserved[1] = 7; h.reserved[2] = UINT32_MAX-10; h.reserved[3] = 1;
     sv_record(&c, &h, UINT32_MAX-5, 0);
     h.reserved[1] = 10;
     sv_record(&c, &h, 5, -1);
+    sv_trace_add(events, &n, &h, 5, -1);
+    assert(n == 1 && events[0].returned_us - events[0].canvas_us == 16);
+    FILE *trace = tmpfile();
+    assert(trace && sv_trace_write(trace, events, n) == 0);
+    rewind(trace);
+    char line[128];
+    assert(fgets(line, sizeof line, trace));
+    assert(fgets(line, sizeof line, trace) && !strcmp(line, "1,10,4294967285,5,-1\n"));
+    fclose(trace);
+    n = SV_TRACE_LIMIT;
+    sv_trace_add(events, &n, &h, 1, 0);
+    assert(n == SV_TRACE_LIMIT);
     sv_record(&c, &h, 7, 0);
     assert(c.missed == 2 && c.repeats == 1 && c.received == 3);
     assert(c.pushed == 2 && c.failed == 1 && c.max_gap_us == 11 && c.max_age_us == 18);

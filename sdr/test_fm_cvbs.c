@@ -158,7 +158,7 @@ static void make_ref_image(uint32_t *img)
  * burst_scale attenuates the whole subcarrier band (burst + active chroma), modelling
  * a radio chain that rolls off it.  interlaced alternates 262.5-line fields and a
  * one-line source offset.  pal selects 625i/50 with a swinging burst. */
-static int16_t *synthesize_fm_iq_std(const uint32_t *ref_img, uint32_t fs,
+static int16_t *synthesize_fields(const uint32_t *ref_img, unsigned stride, uint32_t fs,
                                      int n_fields, float snr_db, float lo_off_hz,
                                      float dev_hz, int fading, float burst_scale,
                                      int interlaced, int pal, uint32_t *out_count)
@@ -225,7 +225,7 @@ static int16_t *synthesize_fm_iq_std(const uint32_t *ref_img, uint32_t fs,
                         int px = (int)(((t_us - act_start) / act_dur) * 640.0);
                         if (px < 0) px = 0;
                         if (px >= 640) px = 639;
-                        uint32_t argb = ref_img[active_y * 640 + px];
+                        uint32_t argb = ref_img[fld * stride + active_y * 640 + px];
                         double r = ((argb >> 16) & 0xff) / 255.0;
                         double g = ((argb >>  8) & 0xff) / 255.0;
                         double b = ((argb >>  0) & 0xff) / 255.0;
@@ -270,6 +270,15 @@ static int16_t *synthesize_fm_iq_std(const uint32_t *ref_img, uint32_t fs,
 
     *out_count = n;
     return iq;
+}
+
+static int16_t *synthesize_fm_iq_std(const uint32_t *ref_img, uint32_t fs,
+                                     int n_fields, float snr_db, float lo_off_hz,
+                                     float dev_hz, int fading, float burst_scale,
+                                     int interlaced, int pal, uint32_t *out_count)
+{
+    return synthesize_fields(ref_img, 0, fs, n_fields, snr_db, lo_off_hz, dev_hz,
+                             fading, burst_scale, interlaced, pal, out_count);
 }
 
 static int16_t *synthesize_ntsc_fm_iq_opt(const uint32_t *ref_img, uint32_t fs,
@@ -819,15 +828,15 @@ static int run_diversity(void)
 /* Host model only. Rank by the number of coherent neighbours,
  * then power. A loud delayed reflection must not win on power alone. */
 static unsigned quad_mask(const int16_t (*x)[4][2], uint32_t start, uint32_t end,
-                          const double power[4], const unsigned clips[4])
+                          const double power[4], const unsigned clips[4], unsigned eligible)
 {
     unsigned best = 0, count = 0;
     double strongest = 0;
     for (int k = 0; k < 4; ++k) {
-        if (clips[k] || power[k] == 0) continue;
+        if (!(eligible & (1u << k)) || clips[k] || power[k] == 0) continue;
         unsigned mask = 1u << k, votes = 1;
         for (int l = 0; l < 4; ++l) {
-            if (l == k || clips[l] || power[l] < power[k]*0.5 || power[l] > power[k]*2) continue;
+            if (!(eligible & (1u << l)) || l == k || clips[l] || power[l] < power[k]*0.5 || power[l] > power[k]*2) continue;
             double dot = 0, cross = 0;
             for (uint32_t i = start; i < end; i++) {
                 dot += x[i][k][0]*x[i][l][0] + x[i][k][1]*x[i][l][1];
@@ -848,14 +857,70 @@ static unsigned quad_mask(const int16_t (*x)[4][2], uint32_t start, uint32_t end
     return best;
 }
 
+static void phase_terms(const int16_t (*x)[4][2], uint32_t i, unsigned mask,
+                        double *dot, double *cross)
+{
+    for (int k = 0; k < 4; ++k) {
+        if (!(mask & (1u << k))) continue;
+        *dot += x[i-1][k][0]*x[i][k][0] + x[i-1][k][1]*x[i][k][1];
+        *cross += x[i-1][k][0]*x[i][k][1] - x[i-1][k][1]*x[i][k][0];
+    }
+}
+
+/* Input must be a single contiguous IQ8x4 capture. Preserve hardware order
+ * here: stock N3 uses the upper pair. Do not join unrelated windows. */
+static int compare_iq8(void)
+{
+    enum { BLOCK = 3840 };
+    int8_t raw[BLOCK][4][2];
+    int16_t x[BLOCK+1][4][2];
+    uint64_t records = 0, changed = 0, selection = 0, blocks = 0, empty = 0;
+    for (;;) {
+        size_t bytes = fread(raw, 1, sizeof(raw), stdin);
+        if (ferror(stdin) || bytes % sizeof(raw[0])) return 2;
+        if (!bytes) break;
+        unsigned n = bytes / sizeof(raw[0]);
+        double power[4] = {0};
+        unsigned clips[4] = {0};
+        for (unsigned i = 0; i < n; i++) {
+            for (int k = 0; k < 4; k++) {
+                int u = x[i+1][k][0] = raw[i][k][0];
+                int v = x[i+1][k][1] = raw[i][k][1];
+                power[k] += u*u + v*v;
+                clips[k] += abs(u) >= 127 || abs(v) >= 127;
+            }
+        }
+        unsigned pair = quad_mask(x, 1, n+1, power, clips, 12u);
+        unsigned quad = quad_mask(x, 1, n+1, power, clips, 15u);
+        selection += pair != quad;
+        empty += !pair || !quad;
+        for (unsigned i = records ? 1 : 2; i <= n; i++) {
+            double a=0, b=0, c=0, d=0;
+            phase_terms(x, i, pair, &a, &b);
+            phase_terms(x, i, quad, &c, &d);
+            changed += lrint(atan2(b, a)*254/TWO_PI) != lrint(atan2(d, c)*254/TWO_PI);
+        }
+        memcpy(x[0], x[n], sizeof(x[0]));
+        records += n;
+        blocks++;
+    }
+    if (records < 2) return 2;
+    printf("%llu,%llu,%llu,%llu,%llu\n", (unsigned long long)records,
+           (unsigned long long)blocks, (unsigned long long)empty,
+           (unsigned long long)selection, (unsigned long long)changed);
+    return 0;
+}
+
+#include "test_n3_fusion.h"
+
 /* Compare identical, synchronous lanes. The oracle uses the known channel
  * and equal noise variance. It is an upper reference, never a live mode. */
-static int run_n3_pairs(int quad)
+static int run_n3_pairs(int quad, int bench)
 {
     enum { FS = 15360000, BLOCK = 3840, LANES = 4 };
-    enum { ANT2, ANT3, AUTO, SIGN, QUADRANT, DIFFERENTIAL, GUARDED, MRC2, MRC4, QUAD };
+    enum { ANT2, ANT3, AUTO, SIGN, QUADRANT, DIFFERENTIAL, GUARDED, MRC2, MRC4, MATCHED_PAIR, QUAD };
     const char *names[] = {"ant2","ant3","auto_power","sign","quadrant",
-                           "diff2","guarded","oracle2","oracle4","guard4"};
+                           "diff2","guarded","oracle2","oracle4","matched2","guard4"};
     const char *cases[] = {"balanced","fade2","clip2","delayed3","two_silent"};
     static uint32_t ref[640*240];
     static fm_cvbs_demod_t d;
@@ -865,7 +930,8 @@ static int run_n3_pairs(int quad)
     int16_t (*x)[LANES][2] = malloc(n * sizeof(*x));
     int8_t *phase = malloc(n);
     if (!src || !x || !phase) { free(src); free(x); free(phase); return 1; }
-    puts("scenario,method,fields,hsync,vsync,color,psnr_db,chroma_mae");
+    puts(bench ? "scenario,lanes,trial,front_us,decode_us,psnr_db,chroma_mae"
+               : "scenario,method,fields,hsync,vsync,color,psnr_db,chroma_mae");
     int failures = 0;
     for (int test = 0; test < (quad ? 5 : 4); ++test) {
         const double theta[] = {0, 1.65, -1.2, 2.4};
@@ -890,6 +956,7 @@ static int run_n3_pairs(int quad)
             }
         }
         for (int mode = quad ? DIFFERENTIAL : ANT2; mode <= (quad ? QUAD : MRC4); ++mode) {
+            if (bench && mode < MATCHED_PAIR) continue;
             if (quad && (mode == MRC2 || mode == MRC4)) continue;
             phase[0] = 0;
             int pick = 0;
@@ -909,9 +976,10 @@ static int run_n3_pairs(int quad)
                 if (power[1-pick] > 1.25*power[pick]) pick = 1-pick;
                 int use = mode;
                 unsigned mask = 3;
-                if (mode == QUAD) {
+                if (mode == QUAD || mode == MATCHED_PAIR) {
                     use = DIFFERENTIAL;
-                    mask = quad_mask(x, start, end, power, clips);
+                    mask = quad_mask(x, start, end, power, clips, mode == QUAD ? 15u : 3u);
+                    if (mode == MATCHED_PAIR && (mask & ~3u)) failures++;
                     if (test == 4 && mask != 3) failures++;
                 }
                 if (mode == AUTO) use = pick;
@@ -931,11 +999,7 @@ static int run_n3_pairs(int quad)
                         double u = 0, v = 0;
                         if (use == DIFFERENTIAL) {
                             if (j != i) continue;
-                            for (int k = 0; k < 4; ++k) {
-                                if (!(mask & (1u << k))) continue;
-                                dot += x[i-1][k][0]*x[i][k][0] + x[i-1][k][1]*x[i][k][1];
-                                cross += x[i-1][k][0]*x[i][k][1] - x[i-1][k][1]*x[i][k][0];
-                            }
+                            phase_terms(x, i, mask, &dot, &cross);
                             break;
                         } else if (use <= ANT3) {
                             u = x[j][use][0]; v = x[j][use][1];
@@ -954,6 +1018,10 @@ static int run_n3_pairs(int quad)
                     phase[i] = mask ? (int8_t)lrint(atan2(cross, dot)*254/TWO_PI) : 0;
                 }
             }
+            if (bench) {
+                failures += bench_fusion(cases[test], x, n, phase, mode == QUAD ? 4 : 2, ref, bench == 2);
+                continue;
+            }
             fm_cvbs_init(&d, FS, 1);
             fm_cvbs_set_std(&d, CVBS_STD_NTSC);
             fm_cvbs_push_phase_i8(&d, phase, n, 1);
@@ -961,7 +1029,7 @@ static int run_n3_pairs(int quad)
             printf("%s,%s,%u,%u,%u,%d,%.2f,%.4f\n", cases[test], names[mode],
                    d.frames_completed, d.hsync_count, d.vsync_count, d.color_locked,
                    psnr, compute_chroma_mae(ref, d.fb));
-            if ((mode == QUAD || mode == GUARDED || (test == 0 && mode >= MRC2)) && (!d.color_locked || d.frames_completed < 2 || !isfinite(psnr) || psnr < 18))
+            if ((mode == QUAD || mode == MATCHED_PAIR || mode == GUARDED || (test == 0 && mode >= MRC2)) && (!d.color_locked || d.frames_completed < 2 || !isfinite(psnr) || psnr < 18))
                 failures++;
         }
     }
@@ -1120,13 +1188,30 @@ static int run_n3_sync(void)
 }
 #endif
 
+#include "test_n3_quality.h"
+#include "test_n3_motion.h"
+
 int main(int argc, char **argv)
 {
 #ifdef ODJI_FM_CVBS_TEST
     if (argc == 2 && !strcmp(argv[1], "--n3-sync")) return run_n3_sync();
 #endif
-    if (argc == 2 && !strcmp(argv[1], "--n3-pairs")) return run_n3_pairs(0);
-    if (argc == 2 && !strcmp(argv[1], "--n3-quad")) return run_n3_pairs(1);
+    if (argc == 2 && !strcmp(argv[1], "--ap8-motion")) return motion_test(0, 8, 1);
+    if (argc == 2 && !strcmp(argv[1], "--ap8-motion-pal")) return motion_test(1, 8, 1);
+    if (argc == 2 && !strcmp(argv[1], "--n3-motion")) {
+        puts("std,snr_db,field,pan_px,gate,raw_psnr,protected_psnr,edge_mae");
+        const int snr[] = {25,12,8};
+        for (int pal = 0; pal <= 1; ++pal)
+            for (int i = 0; i < 3; ++i)
+                if (motion_test(pal, snr[i], 0)) return 1;
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--n3-quality")) return run_n3_quality();
+    if (argc == 2 && !strcmp(argv[1], "--n3-iq8")) return compare_iq8();
+    if (argc == 2 && !strcmp(argv[1], "--n3-pairs")) return run_n3_pairs(0, 0);
+    if (argc == 2 && !strcmp(argv[1], "--n3-quad")) return run_n3_pairs(1, 0);
+    if (argc == 2 && !strcmp(argv[1], "--n3-fusion-fast")) return run_n3_pairs(1, 2);
+    if (argc == 2 && !strcmp(argv[1], "--n3-fusion-cost")) return run_n3_pairs(1, 1);
     if (argc == 2 && !strcmp(argv[1], "--transients")) return run_transients();
     if (argc == 2 && !strcmp(argv[1], "--timing")) return run_timing();
     if (argc == 2 && !strcmp(argv[1], "--diversity")) return run_diversity();
@@ -1142,14 +1227,20 @@ int main(int argc, char **argv)
     make_ref_image(ref_img);
 
     if (argc == 2 && (!strcmp(argv[1], "--ap8-fixture") ||
-                      !strcmp(argv[1], "--ap8-pal") || !strcmp(argv[1], "--ap8-noisy"))) {
+                      !strcmp(argv[1], "--ap8-pal") || !strcmp(argv[1], "--ap8-noisy") ||
+                      !strcmp(argv[1], "--ap8-weak-pal") || !strcmp(argv[1], "--ap8-weak") ||
+                      !strcmp(argv[1], "--ap8-noisy-long"))) {
         int pal = !strcmp(argv[1], "--ap8-pal"), noisy = !strcmp(argv[1], "--ap8-noisy");
+        int weak_pal = !strcmp(argv[1], "--ap8-weak-pal");
+        int weak = weak_pal || !strcmp(argv[1], "--ap8-weak");
+        int long_noise = !strcmp(argv[1], "--ap8-noisy-long");
+        pal |= weak_pal;
         static uint32_t pattern[640 * 288];
         for (int y = 0; y < 288; ++y)
             memcpy(pattern+y*640, ref_img+(y%240)*640, 640*sizeof(uint32_t));
         uint32_t n;
-        int16_t *iq = synthesize_fm_iq_std(pattern, 15360000u, pal || noisy ? 10 : 60,
-                                          noisy ? 8 : 25, 180000, 4000000, 1, 1, 1, pal, &n);
+        int16_t *iq = synthesize_fm_iq_std(pattern, 15360000u, pal || noisy || weak ? 10 : 60,
+                                          noisy || long_noise ? 8 : weak ? 12 : 25, 180000, 4000000, 1, 1, 1, pal, &n);
         if (!iq) return 1;
         int8_t *phase = iq_to_fm_s8(iq, n);
         int failed = !phase || fwrite(phase, 1, n, stdout) != n;

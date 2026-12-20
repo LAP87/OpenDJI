@@ -15,13 +15,12 @@ python3 tools/rescue/n3_rescue.py verify --against ~/goggles-backup/n3-...
 python3 tools/rescue/n3_rescue.py matrix
 ```
 
-`backup --all --skip-mounted` takes the faster boot-critical kit (≈1.95 GiB)
-without the four rw-mounted data partitions.
+`backup --all --skip-mounted` excludes writable mounts. Check recovery coverage separately.
 
 | Subcommand | Writes? | What it does |
 |---|---|---|
 | `detect` | no | USB enumeration + adb + DUML probes → state class + matched recipe |
-| `backup` | **no** (read-only streams) | wraps `tools/safe-restore/safe_restore.py backup`; `--all` = every GPT partition + boot0/boot1, `--skip-mounted` = stable boot-critical kit, `--snapshot-live` = best-effort rw data snapshots |
+| `backup` | **no** (read-only streams) | wraps `tools/safe-restore/safe_restore.py backup`; `--all` = every GPT partition + boot0/boot1, `--skip-mounted` = omit writable mounts, `--snapshot-live` = best-effort rw data snapshots |
 | `rearm` | `/data/dji/*` + `/blackbox/system/sys_perf/*` only | push `assets/boot-adb.sh` + `assets/usb_adb.sh`, arm all 16 hook files (`--yes` required) |
 | `verify` | no | root adb, services, hook count, kill switch, backup freshness |
 | `slot show` | no | A/B slot env keys via on-device `unrd` (⚠️ CLI surface pending live confirmation) |
@@ -36,8 +35,7 @@ without the four rw-mounted data partitions.
 
 ## Relationship to other tools
 
-- `tools/safe-restore/safe_restore.py` — the ONLY tool allowed to write `boot0/boot1/env`
-  (9 gates); `n3_rescue.py backup` is a thin wrapper over its backup mode.
+- `tools/safe-restore/safe_restore.py` — version 2.1 refuses both boot areas and gates `env` separately. The `n3_rescue.py backup` command wraps its backup mode.
 - `tools/safe-restore/rescue_die.py` — Sparrow2 die BootROM rescue (mode 9).
 - `tools/duml/exp_blackbox_rce.py`, `tools/root/adb_enable.py`, `tools/root/n3_auto_root.sh`
   — the session-root entry chain (modes 1-2).

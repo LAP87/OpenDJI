@@ -51,15 +51,64 @@ _Static_assert(sizeof(odji_canvas_shm_t) == 64u + ODJI_CANVAS_PIXELS * 4u,
 
 #define ODJI_CANVAS_MAGIC 0x5244534fu /* "OSDR" */
 
+#ifdef __aarch64__
+typedef odji_u32 odji_vec4 __attribute__((vector_size(16), aligned(4), may_alias));
+#endif
+
+/* Whole canvas rows only. Keep both sides volatile across the seqlock. */
+static inline void odji_copy_rows(volatile odji_u32 *dst, const volatile odji_u32 *src,
+                                  unsigned rows)
+{
+#ifdef __aarch64__
+    for (unsigned i = 0; i < rows * ODJI_CANVAS_W; i += 4)
+        *(volatile odji_vec4 *)(dst+i) = *(const volatile odji_vec4 *)(src+i);
+#else
+    for (unsigned i = 0; i < rows * ODJI_CANVAS_W; ++i) dst[i] = src[i];
+#endif
+}
+
+static inline void odji_expand_2x(odji_u32 *a, odji_u32 *b, const odji_u32 *src, int w)
+{
+    int x = 0;
+#ifdef __aarch64__
+    for (; x + 4 <= w; x += 4) {
+        odji_vec4 v = *(const odji_vec4 *)(src+x);
+        odji_vec4 lo = __builtin_shufflevector(v, v, 0,0,1,1);
+        odji_vec4 hi = __builtin_shufflevector(v, v, 2,2,3,3);
+        *(odji_vec4 *)(a+2*x) = *(odji_vec4 *)(b+2*x) = lo;
+        *(odji_vec4 *)(a+2*x+4) = *(odji_vec4 *)(b+2*x+4) = hi;
+    }
+#endif
+    for (; x < w; ++x)
+        a[2*x] = a[2*x+1] = b[2*x] = b[2*x+1] = src[x];
+}
+
+#ifdef ODJI_CVBS_PROTECTED
+#include "cvbs_filter.h"
+static inline void protected_blit(volatile odji_u32 *dst, const odji_u32 *src,
+                                  unsigned height, unsigned hud, unsigned gate)
+{
+    odji_u32 row[ODJI_CANVAS_W];
+    unsigned last = height;
+    for (unsigned y = hud; y < ODJI_CANVAS_H; ++y) {
+        unsigned sy = y * height / ODJI_CANVAS_H;
+        if (sy != last) protected_row(src + sy*ODJI_CANVAS_W, row, gate);
+        odji_copy_rows(dst + y*ODJI_CANVAS_W, row, 1);
+        last = sy;
+    }
+}
+#endif
+
 /* Publish one frame. Fields are written while seq is odd (reader retries),
  * pixels between the odd and even stores, and the even store is the release
  * that makes the whole frame visible. */
-static inline void odji_canvas_shm_publish_field(volatile odji_canvas_shm_t *c,
+static inline void odji_canvas_shm_publish_rows(volatile odji_canvas_shm_t *c,
                                            odji_u32 mode, odji_u32 freq_mhz,
                                            odji_i32 signal_db, odji_u32 ant_sel,
                                            odji_u32 hsync_score,
                                            const odji_u32 *pixels, odji_u32 field_id,
-                                           odji_u32 ready_us, odji_u32 epoch)
+                                           odji_u32 ready_us, odji_u32 epoch,
+                                           const odji_u32 *video, unsigned height, unsigned hud, unsigned gate)
 {
     odji_u32 seq = c->hdr.seq;
     seq = (seq | 1u) + 1u;          /* next even value, monotonically growing */
@@ -79,11 +128,30 @@ static inline void odji_canvas_shm_publish_field(volatile odji_canvas_shm_t *c,
     c->hdr.reserved[1] = field_id;
     c->hdr.reserved[2] = ready_us; /* low 32 bits of monotonic us */
     c->hdr.reserved[3] = epoch;    /* zero = uninstrumented */
-    for (odji_u32 i = 0; i < ODJI_CANVAS_PIXELS; i++) {
-        c->pixels[i] = pixels[i];
+    if (video && height && hud < ODJI_CANVAS_H) {
+        odji_copy_rows(c->pixels, pixels, hud);
+#ifdef ODJI_CVBS_PROTECTED
+        if (gate) protected_blit(c->pixels, video, height, hud, gate);
+        else
+#else
+        (void)gate;
+#endif
+        for (unsigned y = hud; y < ODJI_CANVAS_H; ++y) {
+            unsigned sy = y * height / ODJI_CANVAS_H;
+            odji_copy_rows(c->pixels + y * ODJI_CANVAS_W, video + sy * ODJI_CANVAS_W, 1);
+        }
+    } else {
+        odji_copy_rows(c->pixels, pixels, ODJI_CANVAS_H);
     }
     __atomic_thread_fence(__ATOMIC_RELEASE);
     __atomic_store_n(&c->hdr.seq, seq, __ATOMIC_RELEASE);
+}
+
+static inline void odji_canvas_shm_publish_field(volatile odji_canvas_shm_t *c,
+        odji_u32 mode, odji_u32 freq, odji_i32 db, odji_u32 ant, odji_u32 hsync,
+        const odji_u32 *pixels, odji_u32 id, odji_u32 ready, odji_u32 epoch)
+{
+    odji_canvas_shm_publish_rows(c, mode, freq, db, ant, hsync, pixels, id, ready, epoch, 0, 0, 0, 0);
 }
 
 static inline void odji_canvas_shm_publish(volatile odji_canvas_shm_t *c,
@@ -105,9 +173,7 @@ static inline int odji_canvas_shm_read(volatile const odji_canvas_shm_t *c,
 
         odji_canvas_hdr_t h0 = c->hdr;               /* fields + seq, one snap */
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        for (odji_u32 i = 0; i < ODJI_CANVAS_PIXELS; i++) {
-            dst->pixels[i] = c->pixels[i];
-        }
+        odji_copy_rows(dst->pixels, c->pixels, ODJI_CANVAS_H);
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
         odji_u32 s1 = __atomic_load_n(&c->hdr.seq, __ATOMIC_ACQUIRE);
         if (s1 != s0 || (s1 & 1u) != 0u) continue;   /* torn or new frame */

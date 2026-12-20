@@ -651,16 +651,24 @@ static int canvas_shm_init(void)
 static s64 g_canvas_fd  = -1;
 static u32 g_canvas_seq = 0u;
 
-static int canvas_publish(void)
+#ifdef ODJI_CVBS_PROFILE
+#include "cvbs_profile.h"
+static uint64_t blit_ticks, publish_ticks;
+#endif
+
+enum { CVBS_HUD_ROWS = 24 };
+static int canvas_publish(int direct, unsigned gate)
 {
     if (g_canvas_shm_mode) {
         if (!g_canvas_shm && canvas_shm_init() != 0) g_canvas_shm_mode = 0;
         else {
-            odji_canvas_shm_publish_field(g_canvas_shm, g_canvas.hdr.mode,
+            odji_canvas_shm_publish_rows(g_canvas_shm, g_canvas.hdr.mode,
                                     g_canvas.hdr.freq_mhz, g_canvas.hdr.signal_db,
                                     g_canvas.hdr.ant_sel, g_canvas.hdr.hsync_score,
                                     g_canvas.pixels, g_canvas.hdr.reserved[1],
-                                    g_canvas.hdr.reserved[2], g_canvas.hdr.reserved[3]);
+                                    g_canvas.hdr.reserved[2], g_canvas.hdr.reserved[3],
+                                    direct ? g_demod.fb : 0, g_demod.out_h > 0 ? g_demod.out_h : 240,
+                                    CVBS_HUD_ROWS, gate);
             g_canvas_seq += 2u;
             return 0;
         }
@@ -955,9 +963,31 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
     g_canvas.hdr.reserved[2] = (u32)now_us();
     g_canvas.hdr.reserved[3] = use_cvbs ? field_epoch : 0u;
     if (use_cvbs) {
-        fm_cvbs_blit_640x360(&g_demod, g_canvas.pixels, (int)CANVAS_W);
-        px_fill(0, 0, CANVAS_W, 24, 0xd0102434);
-        px_fill(0, 23, CANVAS_W, 1, 0xff2fd3c8);
+#ifdef ODJI_CVBS_PROFILE
+        uint64_t begin = cvbs_ticks();
+#endif
+        int direct = 0;
+#ifdef ODJI_CVBS_NEON
+        /* The first publish can still fall back to file I/O during mmap setup. */
+        direct = g_canvas_shm_mode && g_canvas_shm;
+#endif
+        unsigned gate = 0;
+#ifdef ODJI_CVBS_PROTECTED
+        gate = protected_gate(g_demod.est_snr_db);
+#endif
+        if (!direct) {
+#ifdef ODJI_CVBS_PROTECTED
+            if (gate) protected_blit(g_canvas.pixels, g_demod.fb,
+                                     g_demod.out_h > 0 ? g_demod.out_h : 240, CVBS_HUD_ROWS, gate);
+            else
+#endif
+                fm_cvbs_blit_640x360(&g_demod, g_canvas.pixels, (int)CANVAS_W);
+        }
+#ifdef ODJI_CVBS_PROFILE
+        blit_ticks += cvbs_ticks() - begin;
+#endif
+        px_fill(0, 0, CANVAS_W, CVBS_HUD_ROWS, 0xd0102434);
+        px_fill(0, CVBS_HUD_ROWS - 1, CANVAS_W, 1, 0xff2fd3c8);
         char hud[128], *p = hud;
         p = buf_str(p, "ODJI SDR ");
         p = buf_str(p, band_lbl); p = buf_u64(p, ch_num);
@@ -969,8 +999,14 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
         p = buf_str(p, " V"); p = buf_u64(p, g_demod.vsync_count);
         if (!g_video_live) p = buf_str(p, " HOLD");
         px_text(8, 8, hud, 0xffe8f7ff);
-        if (canvas_publish() != 0)
+#ifdef ODJI_CVBS_PROFILE
+        begin = cvbs_ticks();
+#endif
+        if (canvas_publish(direct, gate) != 0)
             odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
+#ifdef ODJI_CVBS_PROFILE
+        publish_ticks += cvbs_ticks() - begin;
+#endif
         return;
     }
 
@@ -979,7 +1015,7 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
 
     /* Top HUD bar (24 px) */
     px_fill(0, 0, CANVAS_W, 24, 0xff102434);
-    px_fill(0, 23, CANVAS_W, 1, 0xff2fd3c8);
+    px_fill(0, CVBS_HUD_ROWS - 1, CANVAS_W, 1, 0xff2fd3c8);
     char hud[128], *p = hud;
     p = buf_str(p, "ODJI SPARROW2 SDR | ");
     p = buf_str(p, mode == 2 ? "SCANNING " : (mode == 1 ? "ANALOG " : "DIGITAL "));
@@ -1051,7 +1087,7 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
         px_fill(538, y + 12u, bw, 10, bcol);
     }
 
-    if (canvas_publish() != 0)
+    if (canvas_publish(0, 0) != 0)
         odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
 }
 
@@ -1061,8 +1097,8 @@ static void render_canvas(u32 mode, u32 freq_mhz, const char *band_lbl, u32 ch_n
 static void render_fence_hud(u32 freq_mhz, u32 elapsed_ms)
 {
     g_canvas.hdr.freq_mhz = freq_mhz;
-    px_fill(0, 0, CANVAS_W, 24, 0xd0102434);
-    px_fill(0, 23, CANVAS_W, 1, 0xff2fd3c8);
+    px_fill(0, 0, CANVAS_W, CVBS_HUD_ROWS, 0xd0102434);
+    px_fill(0, CVBS_HUD_ROWS - 1, CANVAS_W, 1, 0xff2fd3c8);
     char hud[128], *p = hud;
     p = buf_str(p, "ODJI SDR | RETUNING ");
     p = buf_u64(p, freq_mhz);
@@ -1070,7 +1106,7 @@ static void render_fence_hud(u32 freq_mhz, u32 elapsed_ms)
     p = buf_u64(p, elapsed_ms);
     p = buf_str(p, "ms");
     px_text(8, 8, hud, 0xffe8f7ff);
-    if (canvas_publish() != 0)
+    if (canvas_publish(0, 0) != 0)
         odji_write_atomic("sdr-canvas.bin.tmp", "sdr-canvas.bin", &g_canvas, sizeof(g_canvas));
 }
 
@@ -1083,7 +1119,8 @@ static void save_canvas_ppm(const char *path)
     static u8 row_rgb[CANVAS_W * 3u];
     for (u32 y = 0; y < CANVAS_H; y++) {
         for (u32 x = 0; x < CANVAS_W; x++) {
-            u32 p = g_canvas.pixels[y * CANVAS_W + x];
+            u32 p = g_canvas_shm_mode && g_canvas_shm
+                ? g_canvas_shm->pixels[y * CANVAS_W + x] : g_canvas.pixels[y * CANVAS_W + x];
             row_rgb[x * 3u + 0u] = (u8)((p >> 16) & 0xffu);
             row_rgb[x * 3u + 1u] = (u8)((p >> 8)  & 0xffu);
             row_rgb[x * 3u + 2u] = (u8)(p & 0xffu);
@@ -1841,10 +1878,6 @@ static int receive_ap8(int fd, u32 bytes, u32 flags, struct odji_rsp *rsp,
     return 0;
 }
 
-#ifdef ODJI_CVBS_PROFILE
-#include "cvbs_profile.h"
-#endif
-
 /* Unpaced stdin replay, no radio, files or display. Measure processing only. */
 enum replay_input { SLICES, BUFFERED, DMA_WINDOWS };
 static int bench_ap8(int color, int verify, enum replay_input input)
@@ -1885,7 +1918,7 @@ static int bench_ap8(int color, int verify, enum replay_input input)
         }
     }
     if (verify) colors = check.colors;
-    char line[512], *p = buf_str(line, "samples=");
+    char line[1024], *p = buf_str(line, "samples=");
     p = buf_u64(p, bytes);
     p = buf_str(p, " fields="); p = buf_u64(p, g_demod.frames_completed);
     p = buf_str(p, " published="); p = buf_u64(p, ap8_published);
@@ -1900,11 +1933,22 @@ static int bench_ap8(int color, int verify, enum replay_input input)
         p = buf_str(p, " hash="); p = buf_u64(p, check.hash);
     }
 #ifdef ODJI_CVBS_PROFILE
+    sys_write(1, line, p-line);
+    p = line;
     p = buf_str(p, " lines="); p = buf_u64(p, cvbs_lines);
     p = buf_str(p, " fast="); p = buf_u64(p, cvbs_fast);
     p = buf_str(p, " full_color="); p = buf_u64(p, cvbs_full_color);
     p = buf_str(p, " line_us="); p = buf_u64(p, cvbs_us(cvbs_line_ticks));
     p = buf_str(p, " pixel_us="); p = buf_u64(p, cvbs_us(cvbs_pixel_ticks));
+    p = buf_str(p, " simd_rows="); p = buf_u64(p, cvbs_simd_rows);
+    p = buf_str(p, " history_rows="); p = buf_u64(p, cvbs_history_rows);
+    p = buf_str(p, " sync_fast="); p = buf_u64(p, cvbs_sync_fast);
+    p = buf_str(p, " jobs="); p = buf_u64(p, cvbs_jobs);
+    p = buf_str(p, " batches="); p = buf_u64(p, cvbs_batches);
+    p = buf_str(p, " batch_us="); p = buf_u64(p, cvbs_us(cvbs_batch_ticks));
+    p = buf_str(p, " wait_us="); p = buf_u64(p, cvbs_us(cvbs_wait_ticks));
+    p = buf_str(p, " blit_us="); p = buf_u64(p, cvbs_us(blit_ticks));
+    p = buf_str(p, " publish_us="); p = buf_u64(p, cvbs_us(publish_ticks));
 #endif
     if (count) {
         p = buf_str(p, " intervals_us=");
@@ -1919,10 +1963,38 @@ static int bench_ap8(int color, int verify, enum replay_input input)
     return !check.errors && ap8_published && ap8_published == g_demod.frames_completed ? 0 : 1;
 }
 
+#ifdef ODJI_FUSION_REPLAY
+#include "fusion_iq8.h"
+/* Generate four simultaneous constant-envelope lanes from one AP8 stream
+ * before timing. Independent small integer perturbations prevent duplicates.
+ * This exercises compute cost only. It cannot model an RF channel. */
+static void expand_phase(n3_sample *iq, const int8_t *phase, unsigned n)
+{
+    int8_t wave[254][2];
+    double c = 96, s = 0;
+    for (int i = 0; i < 254; ++i) {
+        wave[i][0] = (int8_t)(c + (c < 0 ? -0.5 : 0.5));
+        wave[i][1] = (int8_t)(s + (s < 0 ? -0.5 : 0.5));
+        double next = c*0.9996940572530831 - s*0.02473442727999495;
+        s = s*0.9996940572530831 + c*0.02473442727999495;
+        c = next;
+    }
+    unsigned rng = 1234567, at = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        at = (at + 254 + phase[i]) % 254;
+        for (int k = 0; k < 4; ++k)
+            for (int q = 0; q < 2; ++q) {
+                rng = 1664525u*rng + 1013904223u;
+                iq[i][k][q] = wave[(at+41*k)%254][q] + (int)(rng>>30) - 2;
+            }
+    }
+}
+#endif
+
 /* One second of interlaced NTSC in anonymous RAM, replayed for 30.03 s.
  * Feed by sample time, timestamp in RAM, then write the local log at end.
  * A field gets one field period after its detected vertical edge. */
-static int paced_ap8(void)
+static int paced_ap8(unsigned lanes)
 {
     enum { SIZE = 15375360, LOOPS = 30, MAX_FIELDS = 2000 };
     static odji_canvas_shm_t ram;
@@ -1944,10 +2016,24 @@ static int paced_ap8(void)
     g_canvas_shm_mode = 1;
     u32 h = 0, records = 0;
     int live = 0;
+    unsigned slice = AP8_SLICE;
+#ifdef ODJI_FUSION_REPLAY
+    n3_sample *iq = 0;
+    unsigned full_masks = 0;
+    if (lanes) {
+        slice = 4*N3_BLOCK;
+        s64 mem = sc6(SYS_mmap, 0, SIZE*sizeof(n3_sample), PROT_READ|PROT_WRITE, 0x22, (u64)-1, 0);
+        if (mem < 0) return 2;
+        iq = (n3_sample *)mem;
+        expand_phase(iq, (const int8_t *)src, SIZE);
+    }
+#else
+    (void)lanes;
+#endif
     u64 t0 = now_us();
     for (u32 loop = 0; loop < LOOPS; loop++) {
         for (u32 pos = 0; pos < SIZE;) {
-            u32 n = SIZE-pos > AP8_SLICE ? AP8_SLICE : SIZE-pos;
+            u32 n = SIZE-pos > slice ? slice : SIZE-pos;
             u64 due = t0 + ((u64)loop*SIZE+pos+n)*100/1536;
             for (;;) {
                 u64 now = now_us();
@@ -1955,7 +2041,21 @@ static int paced_ap8(void)
                 struct timespec ts = {0, (s64)(due-now)*1000};
                 sc6(SYS_nanosleep, (u64)&ts, 0, 0, 0, 0, 0);
             }
-            for (u32 i = 0; i < n; ++i) g_iq_buf[i] = src[pos+i];
+#ifdef ODJI_FUSION_REPLAY
+            if (lanes) {
+                for (u32 j = 0; j < n; j += N3_BLOCK) {
+                    unsigned len = n-j < N3_BLOCK ? n-j : N3_BLOCK;
+                    unsigned mask = packed_mask(iq+pos+j, len, lanes, 1);
+                    full_masks += mask == ((1u << lanes)-1);
+                    /* The synthetic capture restarts each second. */
+                    unsigned skip = pos+j == 0;
+                    if (skip) g_iq_buf[j] = 0;
+                    fusion_block((const int8_t *)(iq+pos+j+skip-1), len-skip,
+                                 mask, (int8_t *)g_iq_buf+j+skip);
+                }
+            } else
+#endif
+                for (u32 i = 0; i < n; ++i) g_iq_buf[i] = src[pos+i];
             pos += n;
             u32 prev = ap8_published;
             consume_ap8(g_iq_buf, n, 5806, 4, 5, &h, &live, 0);
@@ -1972,6 +2072,12 @@ static int paced_ap8(void)
             }
         }
     }
+#ifdef ODJI_FUSION_REPLAY
+    if (lanes && full_masks != LOOPS * (SIZE/N3_BLOCK)) {
+        err_str("synthetic replay lost eligible lanes\n");
+        return 2;
+    }
+#endif
     out_str("field,edge_us,ready_us,color,rows,interpolated,held,blank\n");
     for (u32 i = 0; i < records; ++i) {
         char buf[128], *p = buf_u64(buf, trace[i].id);
@@ -2339,9 +2445,14 @@ static void load_saved_scan_results(void)
 int c_main(int argc, char **argv)
 {
     for (int i = 1; i < argc; ++i) {
+        if (streq(argv[i], "--verify-ap8-luma")) return argc == 2 ? bench_ap8(0, 1, SLICES) : 2;
         if (streq(argv[i], "--verify-ap8-buffered")) return argc == 2 ? bench_ap8(1, 1, BUFFERED) : 2;
         if (streq(argv[i], "--verify-ap8-windows")) return argc == 2 ? bench_ap8(1, 1, DMA_WINDOWS) : 2;
-        if (streq(argv[i], "--pace-ap8")) return argc == 2 ? paced_ap8() : 2;
+#ifdef ODJI_FUSION_REPLAY
+        if (streq(argv[i], "--pace-pair")) return argc == 2 ? paced_ap8(2) : 2;
+        if (streq(argv[i], "--pace-quad")) return argc == 2 ? paced_ap8(4) : 2;
+#endif
+        if (streq(argv[i], "--pace-ap8")) return argc == 2 ? paced_ap8(0) : 2;
         if (streq(argv[i], "--bench-ap8") || streq(argv[i], "--bench-ap8-luma") ||
             streq(argv[i], "--verify-ap8"))
             return argc == 2 ? bench_ap8(!streq(argv[i], "--bench-ap8-luma"),
@@ -2410,7 +2521,7 @@ int c_main(int argc, char **argv)
         } else if (streq(argv[i], "--help") || streq(argv[i], "-h")) {
             out_str("Usage: s2_sdr_daemon [--daemon | --scan-once [common|all] | --analog <MHz> [--frames N] [--ppm file]]\n"
                     "       [--route host16|host8|ap8|raw] [--ant auto|ant2|ant3|rx0|rx1|mimo|div] [--target n3|g3]\n"
-                    "       [--std auto|ntsc|pal] [--decim 0|1] [--diversity 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>] [--canvas-shm] [--progressive-ap8]\n       --bench-ap8 | --bench-ap8-luma | --verify-ap8 | --verify-ap8-buffered | --verify-ap8-windows | --pace-ap8 < phase.s8 (offline only)\n");
+                    "       [--std auto|ntsc|pal] [--decim 0|1] [--diversity 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>] [--canvas-shm] [--progressive-ap8]\n       --bench-ap8 | --bench-ap8-luma | --verify-ap8 | --verify-ap8-luma | --verify-ap8-buffered | --verify-ap8-windows | --pace-ap8 < phase.s8 (offline only)\n");
             return 0;
         }
     }

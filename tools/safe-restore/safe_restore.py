@@ -1,36 +1,14 @@
 #!/usr/bin/env python3
 """safe_restore.py — verified backup/restore for DJI Goggles N3/G3 (E3T zv300/zv902).
 
-Design (see findings/root-and-security/bootchain-ab-and-recovery.md):
-  - Runs on the HOST; talks to the goggles over adb only. No on-device python.
-  - backup   : read-only. Streams each partition out of the device
-               (`adb exec-out dd`), hashes while streaming, re-reads to confirm
-               the hash, writes <backup-dir>/<name>.img + manifest.json.
-               Never writes to the device.
-  - verify   : re-check a backup dir against itself and, with --live, against
-               the device. --complete asserts that every expected partition
-               (all GPT partitions + boot0/boot1) is present.
-  - restore  : WRITES a partition. Multi-gated (see GATES below), then writes
-               by streaming the image into `adb shell dd`, syncs, reads the
-               target back and compares sha256; retries once on mismatch.
-  - rehearse : proves the live write path end to end by writing the exact
-               backup bytes back to a non-critical partition (default: panic)
-               and verifying the readback. Opt-in (--yes); never boot0/boot1/
-               env/active slot.
-  - selftest : fully offline — synthesizes fake block devices as files (via
-               --map) and exercises every gate. No device, no root.
+Host-side backup and recovery checks. Use verify without --live for stored
+kits, selftest for disposable fixtures, or recovery_simulator.py for faults.
+Even a successful preflight cannot establish that an image will boot.
 
-GATES (a restore refuses unless ALL hold):
-  G1  --write given (default = dry-run printout)
-  G2  image sha256 matches manifest.json entry
-  G3  image size == live partition size
-  G4  device map contains the partition and sizes match (SKU/model guard)
-  G5  target is NOT the running active slot (cmdline slot_suffix / boot device)
-      unless --allow-active-slot
-  G6  boot0/boot1 (LK+TOS, no recovery partition exists!) require --allow-bootloader
-  G7  env (A/B slot state, UNR0-KV) requires --allow-env
-  G8  rpmb is refused. always. (write-once hardware; nothing here touches it)
-  G9  target not mounted rw (checked via /proc/mounts; vendor mounts ro = ok)
+G1 explicit write and target list. G2 stable, intact source. G3 exact size.
+G4 device identity and layout. G5 known inactive A/B slot. G6 no boot areas.
+G7 explicit env decision. G8 known targets only. G9 no mounts or holders.
+The complete request is checked before any write. Stop on first error.
 
 Device quirks this tool handles (verified live on N3 fw 0900, 2026-12-12):
   * toybox `dd` on the goggles requires a NUMERIC bs (bs=4M is rejected) and
@@ -38,9 +16,7 @@ Device quirks this tool handles (verified live on N3 fw 0900, 2026-12-12):
   * `adb exec-out` merges stderr into stdout: the read command ends in
     `2>/dev/null` or dd's statistics would corrupt the image stream.
   * `adb exec-in` is not available; binary writes go through `adb shell dd`
-    with the host file on stdin (byte-exact, verified).
-  * `mmcblk0boot0/boot1` have `force_ro=1`; writes toggle it off and always
-    restore it to 1 afterwards.
+    with the host file on stdin. The current policy has only offline tests.
 
 Partition facts (committed): by-name = gpt, env, panic, factory, cali, meta_raw,
 scp, scp_2, tos, tos_2, normal, normal_2, system, system_2, vendor, vendor_2,
@@ -55,6 +31,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import select
 import shutil
 import subprocess
@@ -62,8 +39,10 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import BinaryIO
 
-TOOL_VERSION = "2.0"
+TOOL_VERSION = "2.1"
+OBSERVATION_ERRORS = (OSError, RuntimeError, ValueError, subprocess.SubprocessError)
 
 # by-name partition -> raw device node. boot0/boot1/rpmb are outside GPT.
 DEFAULT_DEVICE = "/dev/block/mmcblk0"
@@ -90,7 +69,6 @@ BOOT_CRITICAL = set(ALL_PARTS) - set(DATA_PARTS)
 BOOTLOADER_CLASS = {"boot0", "boot1"}
 SLOT_CLASS = {"system", "system_2", "vendor", "vendor_2", "normal", "normal_2",
               "scp", "scp_2", "tos", "tos_2"}
-REHEARSE_SAFE = {"panic"}  # non-mounted, non-critical, no calibration value
 # Raw calibration mirrors that dji_sdrs_agent rewrites from /cali at boot.
 # They are still backed up, but a live byte-identity assertion is meaningless.
 VOLATILE_PARTS = {"cali_raw1", "cali_raw2"}
@@ -119,21 +97,56 @@ def adb_line(adb: list[str], cmd: str, timeout: int = 120) -> str:
     return r.stdout.strip()
 
 
+def checked_line(adb: list[str], cmd: str) -> str:
+    """Never interpret a failed observation as an empty list of hazards."""
+    result = _run(adb + ["shell", cmd], capture_output=True, text=True, timeout=120)
+    if result.returncode or result.stderr.strip():
+        raise RuntimeError("could not read device state")
+    return result.stdout.strip()
+
+
+def parse_slot(cmdline: str, prop: str = "") -> str:
+    """The E3T kernel reports numeric slots. Do not guess other conventions."""
+    values = []
+    for token in cmdline.split():
+        key, _, value = token.partition("=")
+        if key in {"androidboot.slot_suffix", "slot_suffix"}:
+            values.append(value)
+    if not values:
+        return "unknown"
+    if prop:
+        values.append(prop)
+    if len(set(values)) != 1 or values[0] not in {"1", "2"}:
+        return "unknown"
+    return values[0]
+
+
+def mount_devices(text: str) -> dict[str, set[str]]:
+    """Index mountinfo by kernel major:minor, including bind mounts."""
+    devices = {}
+    root = False
+    for line in text.splitlines():
+        left, _, right = line.partition(" - ")
+        fields = left.split()
+        if (len(fields) < 6 or len(right.split()) < 3
+                or not re.fullmatch(r"[0-9]+:[0-9]+", fields[2])):
+            raise ValueError("invalid mountinfo")
+        flags = {"ro", "rw"}.intersection(fields[5].split(","))
+        if len(flags) != 1:
+            raise ValueError("ambiguous mount flags")
+        devices.setdefault(fields[2], set()).update(flags)
+        root |= fields[4] == "/"
+    if not root:
+        raise ValueError("missing root mount")
+    return devices
+
+
 class Map:
-    """Resolves partition name -> readable/writable source.
+    """ADB block devices or a directory of regular offline fixture files."""
 
-    Live mode: adb (device nodes). Map mode (--map DIR): files named
-    <partition>.img in DIR — used by selftest and for offline rehearsal.
-    """
-
-    def __init__(self, adb: list[str] | None, mapdir: Path | None,
-                 via_services: bool = False):
+    def __init__(self, adb: list[str] | None, mapdir: Path | None):
         self.adb = adb
         self.mapdir = mapdir
-        self.via_services = via_services
-        self._sizes: dict[str, int] = {}
-        self._rw_mounts: set[str] | None = None
-        self._bases: dict[str, str | None] = {}
 
     @property
     def live(self) -> bool:
@@ -142,43 +155,41 @@ class Map:
     def _node(self, name: str) -> str:
         if name in RAW_SPECIAL:
             return f"/dev/block/{RAW_SPECIAL[name]}"
+        if self.live and name not in GPT_NAMES:
+            raise ValueError("G8 unsupported device target")
         return f"/dev/block/by-name/{name}"
 
     def exists(self, name: str) -> bool:
         if self.mapdir is not None:
-            return (self.mapdir / f"{name}.img").exists()
-        out = adb_line(self.adb, f"ls {self._node(name)} 2>/dev/null")
-        return bool(out)
+            path = self.mapdir / f"{name}.img"
+            return path.is_file() and not path.is_symlink()
+        node = self._node(name)
+        return checked_line(self.adb, f"ls {node}") == node
 
     def size(self, name: str) -> int:
-        if name in self._sizes:
-            return self._sizes[name]
         if self.mapdir is not None:
             p = self.mapdir / f"{name}.img"
             if not p.exists():
-                raise KeyError(name)
+                raise FileNotFoundError(name)
             n = p.stat().st_size
         else:
-            out = adb_line(self.adb, f"blockdev --getsize64 {self._node(name)}")
+            out = checked_line(self.adb, f"blockdev --getsize64 {self._node(name)}")
             if not out.isdigit():
                 raise RuntimeError(f"cannot size {name}: {out!r}")
             n = int(out)
-        self._sizes[name] = n
         return n
 
     def block_base(self, name: str) -> str | None:
         """mmcblk0pN / mmcblk0bootN basename for sysfs statistics."""
         if self.mapdir is not None:
             return None
-        if name in self._bases:
-            return self._bases[name]
         if name in RAW_SPECIAL:
-            self._bases[name] = RAW_SPECIAL[name]
-            return self._bases[name]
-        link = adb_line(self.adb, f"ls -l /dev/block/by-name/{name} 2>/dev/null")
-        base = link.rsplit("->", 1)[-1].strip().rsplit("/", 1)[-1] if "->" in link else None
-        self._bases[name] = base
-        return base
+            return RAW_SPECIAL[name]
+        link = checked_line(self.adb, f"readlink -f {self._node(name)}")
+        expected = f"mmcblk0p{GPT_NAMES.index(name) + 1}"
+        if link != f"/dev/block/{expected}":
+            raise ValueError(f"{name} has unexpected block mapping")
+        return expected
 
     def start_sector(self, name: str) -> int | None:
         if self.mapdir is not None:
@@ -188,8 +199,10 @@ class Map:
         base = self.block_base(name)
         if not base:
             return None
-        out = adb_line(self.adb, f"cat /sys/class/block/{base}/start 2>/dev/null")
-        return int(out) if out.isdigit() else None
+        out = checked_line(self.adb, f"cat /sys/class/block/{base}/start")
+        if not out.isdigit():
+            raise ValueError(f"missing start sector for {name}")
+        return int(out)
 
     def write_sectors(self, name: str) -> int | None:
         """Cumulative write-sector count from /sys/class/block/<base>/stat."""
@@ -210,6 +223,7 @@ class Map:
         """Streaming read generator (host-side hashing, live mode)."""
         if self.mapdir is not None:
             p = self.mapdir / f"{name}.img"
+            require_file(p)
             with p.open("rb") as f:
                 while True:
                     chunk = f.read(CHUNK)
@@ -248,201 +262,67 @@ class Map:
             if rc != 0:
                 raise RuntimeError(f"dd read failed rc={rc} for {name}")
 
-    def can_su_write(self, name: str) -> bool:
-        """Probe whether su:s0 may open this block device for writing.
-
-        N3 enforcing SELinux denies su:s0 `block_device:blk_file write`; the
-        earlier write path worked only in a transient permissive window. The
-        probe opens the node with `count=0` and writes nothing.
-        """
+    def write(self, name: str, src: BinaryIO) -> None:
+        """One gated attempt. No boot-area toggles or fallback transport."""
+        if name not in GPT_NAMES:
+            raise ValueError("unsupported write target")
         if self.mapdir is not None:
-            return True
-        out = adb_line(self.adb,
-                       f"busybox dd if=/dev/zero of={self._node(name)} "
-                       f"bs=512 count=0 2>&1; echo rc=$?")
-        return "rc=0" in out
+            dest = self.mapdir / f"{name}.img"
+            require_file(dest)
+            with dest.open("r+b") as dst:
+                shutil.copyfileobj(src, dst, CHUNK)
+            return
+        timeout = max(180, int(os.fstat(src.fileno()).st_size / CHUNK * 10))
+        result = _run(self.adb + ["shell", f"dd of={self._node(name)} bs={CHUNK} && sync"],
+                      stdin=src, capture_output=True, timeout=timeout)
+        if result.returncode:
+            raise RuntimeError(f"dd write failed rc={result.returncode}")
 
-    def _wait_force_ro(self, path: str, want: str, timeout: float = 10.0) -> bool:
-        """The RCE can reply before the sysfs write lands; poll the value."""
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            if adb_line(self.adb, f"cat {path} 2>/dev/null") == want:
-                return True
-            time.sleep(0.2)
-        return False
-
-    def _write_via_services(self, name: str, src_host: Path) -> None:
-        """Write a block device as `dji_services` via the 19/31 blackbox RCE.
-
-        su:s0 is denied block-device writes under enforcing; dji_services is
-        not (verified on N3 fw 0900). Images are staged in <=64 MiB chunks in
-        /data/local/tmp and dd'ed at the right seek offset, so this works for
-        partitions larger than /data's free space.
-        """
-        import tempfile
-        sys.path.insert(0, str(Path(__file__).resolve().parents[2]
-                              / "tools" / "root"))
-        import vendor_push as vp  # noqa: E402
-
-        node = self._node(name)
-        marker = "/blackbox/system/safe_restore_rc"
-        force_ro = None
-        if name in RAW_SPECIAL:
-            path = f"/sys/block/{RAW_SPECIAL[name]}/force_ro"
-            force_ro = adb_line(self.adb, f"cat {path} 2>/dev/null")
-            rc, _out, err = vp.rce_cmd(f"echo 0 > {path}")
-            if rc != 0:
-                raise RuntimeError(f"dji_services could not clear {path}: {err}")
-            if not self._wait_force_ro(path, "0"):
-                raise RuntimeError(f"{path} did not become writable")
-
-        try:
-            # Parse df in Python: toybox on this build has no `awk`.
-            df_out = adb_line(self.adb, "df -k /data/local/tmp 2>/dev/null")
-            free = 0
-            for line in reversed(df_out.splitlines()):
-                cols = line.split()
-                if len(cols) >= 4 and cols[3].isdigit():
-                    free = int(cols[3]) * 1024
-                    break
-            chunk = min(64 << 20, max(8 << 20, free - (16 << 20)))
-            chunk = max(1 << 20, (chunk // (1 << 20)) << 20)
-            size = src_host.stat().st_size
-            print(f"  [transport] dji_services RCE, {human(chunk)} chunks")
-            with src_host.open("rb") as f:
-                off = 0
-                while off < size:
-                    n = min(chunk, size - off)
-                    data = f.read(n)
-                    if len(data) != n:
-                        raise RuntimeError(f"short read from {src_host} at {off}")
-                    with tempfile.NamedTemporaryFile(
-                            prefix=f"safe_restore_{name}_", delete=False) as tf:
-                        tf.write(data)
-                        tmp = Path(tf.name)
-                    # Unique path per chunk: the RCE handler replies before
-                    # system() finishes, so reusing one path races the dd.
-                    remote = (f"/data/local/tmp/safe_restore_{name}."
-                              f"{off}.chunk")
-                    try:
-                        r = _run(self.adb + ["push", str(tmp), remote],
-                                 capture_output=True, timeout=900)
-                        if r.returncode != 0:
-                            raise RuntimeError(f"adb push chunk failed: "
-                                               f"{r.stderr[:200]!r}")
-                    finally:
-                        tmp.unlink(missing_ok=True)
-                    seek = off // CHUNK
-                    adb_line(self.adb, f"rm -f {marker}")
-                    cmd = (f"busybox dd if={remote} of={node} bs={CHUNK} "
-                           f"seek={seek} conv=fsync; echo $? > {marker}")
-                    rc, _out, err = vp.rce_cmd(
-                        cmd, timeout=max(120, int(n / (1 << 20) * 10)))
-                    if rc != 0:
-                        raise RuntimeError(f"dji_services RCE failed: {err}")
-                    # The handler can reply before the shell command ends;
-                    # the marker appearing is the completion signal.
-                    got = ""
-                    deadline = time.time() + max(120, int(n / (1 << 20) * 10))
-                    while time.time() < deadline:
-                        got = adb_line(self.adb, f"cat {marker} 2>/dev/null")
-                        if got:
-                            break
-                        time.sleep(0.5)
-                    if got != "0":
-                        raise RuntimeError(f"dji_services dd rc={got!r} "
-                                           f"for {name} at offset {off}")
-                    adb_line(self.adb, f"rm -f {remote}")
-                    off += n
-            adb_line(self.adb, "sync")
-        finally:
-            adb_line(self.adb, f"rm -f {marker}")
-            if force_ro is not None:
-                path = f"/sys/block/{RAW_SPECIAL[name]}/force_ro"
-                vp.rce_cmd(f"echo {force_ro or '1'} > {path}")
-                self._wait_force_ro(path, force_ro or "1")
-                adb_line(self.adb, "sync")
-
-    def write(self, name: str, src_host: Path) -> None:
-        """Stream the host image into the device node. No /data staging.
-
-        `adb shell` forwards stdin byte-exactly (verified); `exec-in` is not
-        available on this adb/device combination. `conv=fsync` is disabled in
-        toybox dd, so sync is a separate command.
-        """
+    def mount_state(self, name: str) -> set[str]:
+        """Resolve the target and its holders, including dm stacks, afresh."""
         if self.mapdir is not None:
-            (self.mapdir / f"{name}.img").write_bytes(src_host.read_bytes())
-            return
-        if self.via_services:
-            self._write_via_services(name, src_host)
-            return
-        node = self._node(name)
-        force_ro = None
-        if name in RAW_SPECIAL:
-            path = f"/sys/block/{RAW_SPECIAL[name]}/force_ro"
-            force_ro = adb_line(self.adb, f"cat {path} 2>/dev/null")
-            adb_line(self.adb, f"echo 0 > {path}")
-            if adb_line(self.adb, f"cat {path}") != "0":
-                raise RuntimeError(f"could not clear {path} (still "
-                                   f"{force_ro!r}); refusing to write {name}")
-        try:
-            with src_host.open("rb") as f:
-                proc = subprocess.Popen(
-                    self.adb + ["shell", f"dd of={node} bs={CHUNK} && sync"],
-                    stdin=f, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    env=ADB_ENV)
-                # ~10 s/MiB is generous for the N3's ~10 MiB/s USB link.
-                timeout = max(180, int(src_host.stat().st_size / (1 << 20) * 10))
-                try:
-                    out, err = proc.communicate(timeout=timeout)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    out, err = proc.communicate()
-                    raise RuntimeError(f"dd write stalled >{timeout} s for {name}")
-            if proc.returncode != 0:
-                raise RuntimeError(
-                    f"dd write failed rc={proc.returncode}: "
-                    f"{(err or out)[:300]!r}")
-        finally:
-            if force_ro is not None:
-                adb_line(self.adb, f"echo {force_ro or '1'} > "
-                                   f"/sys/block/{RAW_SPECIAL[name]}/force_ro")
-                adb_line(self.adb, "sync")
+            return set()
+        base = self.block_base(name)
+        mounts = mount_devices(checked_line(self.adb, "cat /proc/self/mountinfo"))
+        # A mount or mapping of the whole disk also covers this partition.
+        todo = [base] if name in RAW_SPECIAL else [base, "mmcblk0"]
+        seen = set()
+        flags = set()
+        while todo:
+            block = todo.pop()
+            if block in seen or not re.fullmatch(r"[A-Za-z0-9_-]+", block):
+                raise ValueError("ambiguous block holder graph")
+            seen.add(block)
+            path = f"/sys/class/block/{block}"
+            dev = checked_line(self.adb, f"cat {path}/dev")
+            if not re.fullmatch(r"[0-9]+:[0-9]+", dev):
+                raise ValueError("missing kernel device number")
+            flags.update(mounts.get(dev, ()))
+            holders = checked_line(self.adb, f"ls -1 {path}/holders").split()
+            if holders:
+                flags.add("held")
+                todo.extend(holders)
+        return flags
 
     def mounted_rw(self, name: str) -> bool:
-        if self.mapdir is not None:
-            return False
-        if self._rw_mounts is None:
-            mounts = adb_line(self.adb, "cat /proc/mounts")
-            self._rw_mounts = set()
-            for line in mounts.splitlines():
-                parts = line.split()
-                if len(parts) >= 4 and "rw" in parts[3].split(","):
-                    self._rw_mounts.add(parts[0])
-        return self._node(name) in self._rw_mounts
+        return "rw" in self.mount_state(name)
 
     def active_slot(self) -> str:
-        """Returns '1'/'2' or 'unknown' (cmdline slot_suffix=2, per bootchain doc)."""
         if self.mapdir is not None:
             p = self.mapdir / "slot_suffix"
-            return p.read_text().strip() if p.exists() else "unknown"
-        cmd = adb_line(self.adb, "cat /proc/cmdline")
-        for tok in cmd.split():
-            if tok.startswith("slot_suffix="):
-                return tok.split("=", 1)[1].strip()
-        return "unknown"
+            if not p.is_file() or p.is_symlink():
+                return "unknown"
+            value = p.read_text().strip()
+            return value if value in ("1", "2") else "unknown"
+        return parse_slot(checked_line(self.adb, "cat /proc/cmdline"),
+                          checked_line(self.adb, "getprop ro.boot.slot_suffix"))
 
     def slot_of(self, name: str) -> str | None:
-        """Slot number for slot-class partitions (system->1, system_2->2 ...)."""
         if name in SLOT_CLASS:
             return "2" if name.endswith("_2") else "1"
-        if name == "boot0":
-            return "1"
-        if name == "boot1":
-            return "2"
-        return None
+        return None  # The hardware boot selector is independent of Android.
 
-    def identity(self) -> dict:
+    def identity(self, *, layout: bool = True) -> dict:
         """Non-secret device identity for the manifest (serials are hashed)."""
         if self.mapdir is not None:
             return {"mode": "offline-map"}
@@ -451,26 +331,20 @@ class Map:
                   "ro.build.version.incremental", "ro.build.fingerprint",
                   "ro.boot.hardware", "ro.boot.hw_version", "ro.serialno",
                   "ro.boot.slot_suffix", "ro.debuggable", "ro.secure"):
-            props[p] = adb_line(self.adb, f"getprop {p}")
+            props[p] = checked_line(self.adb, f"getprop {p}")
         serial = props.pop("ro.serialno", "")
-        cmdline = adb_line(self.adb, "cat /proc/cmdline")
+        cmdline = checked_line(self.adb, "cat /proc/cmdline")
         boot_id = adb_line(self.adb, "cat /proc/sys/kernel/random/boot_id")
         # The cmdline carries chip/board/production serials and a wifi key.
-        # Keep the useful tokens, redact the secrets, and hash the serial.
-        tokens = []
+        # Keep only the fallback serial hash and parsed slot in the manifest.
         for tok in cmdline.split():
-            if tok.startswith(("chip_sn=", "board_sn=", "production_sn=",
-                               "wifi_key=")):
-                key, _, val = tok.partition("=")
-                if key == "production_sn" and val and not serial:
-                    serial = val
-                tokens.append(f"{key}=<redacted>")
-            else:
-                tokens.append(tok)
-        cmdline = " ".join(tokens)
-        eMMC = adb_line(self.adb, f"blockdev --getsize64 {DEFAULT_DEVICE}")
+            if tok.startswith("production_sn=") and not serial:
+                serial = tok.partition("=")[2]
+        if serial.lower() in ("unknown", "none", "null") or not serial.strip("0"):
+            serial = ""
+        eMMC = checked_line(self.adb, f"blockdev --getsize64 {DEFAULT_DEVICE}")
         table = {}
-        for name in ALL_PARTS:
+        for name in (ALL_PARTS if layout else ()):
             try:
                 table[name] = {
                     "node": self._node(name),
@@ -489,13 +363,12 @@ class Map:
             "fingerprint": props.get("ro.build.fingerprint"),
             "hardware": props.get("ro.boot.hardware"),
             "hw_version": props.get("ro.boot.hw_version"),
-            "slot_suffix": props.get("ro.boot.slot_suffix") or self.active_slot(),
+            "slot_suffix": parse_slot(cmdline, props["ro.boot.slot_suffix"]),
             "debuggable": props.get("ro.debuggable"),
             "secure": props.get("ro.secure"),
             "serial_sha256": hashlib.sha256(serial.encode()).hexdigest() if serial else None,
             "boot_id": boot_id,
             "emmc_bytes": int(eMMC) if eMMC.isdigit() else None,
-            "cmdline": cmdline,
             "partitions": table,
         }
 
@@ -520,18 +393,90 @@ def sha256_file(path: Path) -> tuple[str, int]:
     return h.hexdigest(), n
 
 
+def require_file(path: Path) -> None:
+    if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
+        raise ValueError(f"expected a private regular file: {path.name}")
+
+
+def check_names(names: list[str], *, fixtures: bool = False) -> None:
+    if not isinstance(names, list) or not names:
+        raise ValueError("empty target selection")
+    for name in names:
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9_]+", name):
+            raise ValueError("G8 invalid partition name")
+        if name not in ALL_PARTS and (not fixtures or "rpmb" in name):
+            raise ValueError(f"G8 unsupported partition: {name}")
+    if len(set(names)) != len(names):
+        raise ValueError("duplicate partitions")
+
+
+def unique_keys(items: list) -> dict:
+    data = dict(items)
+    if len(data) != len(items):
+        raise ValueError("duplicate key in manifest")
+    return data
+
+
 def load_manifest(bdir: Path) -> dict:
     mf = bdir / "manifest.json"
-    if not mf.exists():
-        raise RuntimeError(f"no manifest in {bdir}")
-    return json.loads(mf.read_text())
+    require_file(mf)
+    man = json.loads(mf.read_text(), object_pairs_hook=unique_keys)
+    if not isinstance(man, dict) or not isinstance(man.get("partitions"), dict):
+        raise ValueError("invalid manifest")
+    if not isinstance(man.get("device", {}), dict):
+        raise ValueError("invalid device record")
+    parts = man["partitions"]
+    if parts:
+        check_names(list(parts), fixtures=True)
+    for name, entry in parts.items():
+        if (not isinstance(entry, dict) or type(entry.get("size")) is not int
+                or entry["size"] <= 0 or not isinstance(entry.get("sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])
+                or type(entry.get("snapshot", False)) is not bool
+                or (entry.get("stable") is not None and type(entry["stable"]) is not bool)):
+            raise ValueError(f"invalid manifest entry for {name}")
+    return man
 
 
 def save_manifest(bdir: Path, manifest: dict) -> None:
-    """Atomic manifest write: a killed backup never leaves half a JSON file."""
-    tmp = bdir / "manifest.json.tmp"
-    tmp.write_text(json.dumps(manifest, indent=1))
-    tmp.replace(bdir / "manifest.json")
+    """Replace the manifest only after flushing a separate, complete file."""
+    with tempfile.NamedTemporaryFile("w", dir=bdir, delete=False) as tmp:
+        json.dump(manifest, tmp, indent=1)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    Path(tmp.name).replace(bdir / "manifest.json")
+
+
+def run_complete(man: dict, bdir: Path) -> bool:
+    run = man.get("last_backup")
+    if not isinstance(run, dict) or run.get("status") != "complete" or run.get("failed") != []:
+        return False
+    selected = run.get("requested")
+    check_names(selected, fixtures=True)
+    for key in ("reused", "skipped_mounted"):
+        names = run.get(key)
+        if not isinstance(names, list):
+            return False
+        if names:
+            check_names(names, fixtures=True)
+    return (set(run["reused"]).issubset(selected)
+            and not set(run["skipped_mounted"]).intersection(selected)
+            and set(selected) == set(man["partitions"])
+            and not any(bdir.glob("*.img.part")))
+
+
+def same_device(saved: dict, current: dict) -> bool:
+    """Reject missing identifiers, different units, firmware or storage."""
+    keys = ("model", "device", "hardware", "hw_version", "fingerprint", "incremental")
+    return (saved.get("mode") == current.get("mode") == "live-adb"
+            and all(isinstance(saved.get(k), str) and saved[k].strip()
+                    and saved[k].lower() != "unknown" and saved[k] == current.get(k)
+                    for k in keys)
+            and isinstance(saved.get("serial_sha256"), str)
+            and bool(re.fullmatch(r"[0-9a-f]{64}", saved["serial_sha256"]))
+            and saved["serial_sha256"] == current.get("serial_sha256")
+            and type(saved.get("emmc_bytes")) is int and saved["emmc_bytes"] > 0
+            and saved["emmc_bytes"] == current.get("emmc_bytes"))
 
 
 def wait_writes_quiet(m: Map, names: list[str], quiet: float = 2.0,
@@ -550,6 +495,8 @@ def wait_writes_quiet(m: Map, names: list[str], quiet: float = 2.0,
     while time.time() - t0 < timeout:
         time.sleep(quiet)
         cur = {n: m.write_sectors(n) for n in names}
+        if None in cur.values():
+            return False
         if cur == last:
             return True
         last = cur
@@ -625,7 +572,9 @@ def human(n: int) -> str:
 
 
 def select_names(args) -> list[str]:
-    if args.partitions:
+    if args.partitions is not None:
+        if args.all_parts or args.full or args.with_data:
+            raise ValueError("use a single partition selection")
         return list(args.partitions)
     if getattr(args, "all_parts", False):
         names = list(ALL_PARTS)
@@ -664,23 +613,12 @@ def write_restore_md(bdir: Path, manifest: dict) -> None:
         "`metadata/` holds the read-only state capture (cmdline, mounts,",
         "EXT_CSD, `unrd` slot keys, LK logs) needed to interpret a restore.",
         "",
-        "## Restore (host PC, root ADB)",
+        "## Verify offline",
         "",
-        "```bash",
-        "# 1. check the kit is complete and intact",
-        f"python3 tools/safe-restore/safe_restore.py verify {bdir} --complete",
-        "",
-        "# 2. prove the live write path on a non-critical partition first",
-        f"python3 tools/safe-restore/safe_restore.py rehearse {bdir} --yes --auto",
-        "",
-        "# 3. restore one inactive-slot partition (dry-run first, then --write)",
-        f"python3 tools/safe-restore/safe_restore.py restore {bdir} "
-        "--partitions vendor --write --auto",
-        "",
-        "# 4. only if one LK copy is dead (never both):",
-        f"python3 tools/safe-restore/safe_restore.py restore {bdir} "
-        "--partitions boot0 --write --allow-bootloader --auto",
-        "```",
+        f"Run safe_restore.py verify on this directory with --complete for all {len(ALL_PARTS)} targets.",
+        "Check the last backup status and keep a second copy on separate media.",
+        "A matching digest alone cannot establish consistency, origin or bootability.",
+        "Treat raw images and metadata as private.",
         "",
         "## Contents",
         "",
@@ -691,34 +629,9 @@ def write_restore_md(bdir: Path, manifest: dict) -> None:
         e = parts[name]
         status = ("snapshot (rw)" if e.get("snapshot")
                   else "volatile mirror" if name in VOLATILE_PARTS
-                  else "yes" if e.get("stable", True) else "NO (unstable)")
+                  else "yes" if e.get("stable") else "unverified")
         lines.append(f"| `{name}` | {human(e['size'])} | `{e['sha256'][:16]}…` | "
                      f"{status} |")
-    lines += [
-        "",
-        "## Hard rules",
-        "",
-        "- `mmcblk0rpmb` is write-once hardware and is never read or written.",
-        "- `boot0`/`boot1` are the two LK copies. Restore **one**, verify, reboot,",
-        "  and only then touch the other. If both are destroyed there is no AP",
-        "  BootROM recovery (the Sparrow2 BootROM rescues only the radio die).",
-        "- `env` is A/B slot state (UNR0-KV). A wrong env boots the wrong slot.",
-        "- Under enforcing SELinux, `su:s0` cannot open block devices; `--auto`",
-        "  probes and falls back to the `dji_services` `19/31` RCE (fw 0900 only).",
-        "  On fw 1000+ that RCE is closed; use the `0x54/0x30` md-upgrade sink.",
-        "- Never restore the running slot (`slot_suffix`) unless you have a",
-        "  physical power-cycle plan; use `--allow-active-slot` deliberately.",
-        "- Data partitions (`cache`, `blackbox`, `userdata`, `upgrade`) are not",
-        "  brick vectors and may be mounted rw; restore them only from recovery",
-        "  or after unmounting. `media` is not mounted on N3.",
-        "",
-        "## Residual risk",
-        "",
-        "- No AP BootROM / no recovery partition exists on this hardware.",
-        "- `boot0`+`boot1` simultaneous corruption = unrecoverable by software.",
-        "- Keep a second copy of this directory on different physical media.",
-        "",
-    ]
     (bdir / "RESTORE.md").write_text("\n".join(lines))
 
 
@@ -734,8 +647,20 @@ def write_sha256sums(bdir: Path, manifest: dict) -> None:
 def cmd_backup(args) -> int:
     m = Map(args.adb, args.map)
     names = select_names(args)
+    check_names(names, fixtures=not m.live)
     bdir = Path(args.out).expanduser()
     bdir.mkdir(parents=True, exist_ok=True)
+    if not m.live and bdir.samefile(args.map):
+        raise ValueError("the backup and fixture directories must be separate")
+    # Do not let an existing link redirect generated files outside the kit.
+    for path in [bdir / "metadata", bdir / "RESTORE.md", bdir / "SHA256SUMS"]:
+        if path.is_symlink():
+            raise ValueError(f"linked output: {path.name}")
+        if path.is_file():
+            require_file(path)
+    if (bdir / "metadata").is_dir():
+        for path in (bdir / "metadata").iterdir():
+            require_file(path)
 
     if m.live:
         who = adb_line(args.adb, "id")
@@ -745,14 +670,26 @@ def cmd_backup(args) -> int:
 
     # Plan + free-space check before touching anything.
     plan: list[tuple[str, int]] = []
+    missing = []
+    skipped = []
     for name in names:
         if not m.exists(name):
-            print(f"  [skip] {name}: not present on device")
+            missing.append(name)
+            print(f"  [missing] {name}: not present on device")
             continue
         if getattr(args, "skip_mounted", False) and m.mounted_rw(name):
+            skipped.append(name)
             print(f"  [skip] {name}: mounted rw (--skip-mounted)")
             continue
-        plan.append((name, m.size(name)))
+        size = m.size(name)
+        if size <= 0:
+            missing.append(name)
+            print(f"  [missing] {name}: zero length")
+            continue
+        plan.append((name, size))
+    if not plan:
+        print("INCOMPLETE: no readable targets, existing kit unchanged")
+        return 1
     total = sum(n for _, n in plan)
     if m.live:
         free = shutil.disk_usage(bdir).free
@@ -766,51 +703,72 @@ def cmd_backup(args) -> int:
     if m.live:
         watch = [n for n, _ in plan if n in BOOT_CRITICAL]
         if not wait_writes_quiet(m, watch):
-            print("warning: partitions still receiving writes after 90 s; "
-                  "the snapshot may be mid-update (verify --live will catch drift)")
+            print("INCOMPLETE: cannot confirm quiet write counters, kit unchanged")
+            return 1
 
-    if (bdir / "manifest.json").exists():
-        manifest = load_manifest(bdir)
-    else:
-        manifest = {"created_by": "safe_restore.py", "tool_version": TOOL_VERSION,
-                    "device_class": "e3t", "partitions": {}}
-    if m.live:
-        manifest["device"] = m.identity()
-    manifest["created"] = manifest.get("created") or time.strftime("%Y-%m-%dT%H:%M:%S%z")
-    manifest["tool_version"] = TOOL_VERSION
-    manifest["git_commit"] = git_commit()
+    device = m.identity()
+    if m.live and not same_device(device, device):
+        raise ValueError("G4 incomplete source identity")
+    requested = [n for n in names if n not in skipped]
+    old = {}
+    if (bdir / "manifest.json").exists() or (bdir / "manifest.json").is_symlink():
+        old = load_manifest(bdir)
+        previous = old.get("device", {})
+        if (old.get("tool_version") != TOOL_VERSION
+                or (m.live and not same_device(previous, device))
+                or (not m.live and previous != device)):
+            raise ValueError("cannot refresh an incompatible kit, use a fresh directory")
+        if not set(old["partitions"]).issubset(requested):
+            raise ValueError("partial refresh would mix scopes, use a fresh directory")
+
+    run = {"status": "in_progress", "requested": requested, "skipped_mounted": skipped,
+           "failed": missing, "reused": []}
+    manifest = {"created_by": "safe_restore.py", "tool_version": TOOL_VERSION,
+                "device_class": "e3t", "partitions": {}, "device": device,
+                "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "git_commit": git_commit(), "last_backup": run}
     save_manifest(bdir, manifest)
     if m.live:
         collect_metadata(m, bdir)
 
-    failures: list[str] = []
-    unstable: list[str] = []
     t_all = time.time()
     for idx, (name, live_size) in enumerate(plan, 1):
         img = bdir / f"{name}.img"
-        entry = manifest["partitions"].get(name)
-        if (args.resume and entry and img.exists()
-                and entry.get("size") == live_size):
+        entry = old.get("partitions", {}).get(name)
+        part = bdir / f"{name}.img.part"
+        snapshot = args.snapshot_live and name in DATA_PARTS
+        stable = False if snapshot else None if args.no_reread else True
+        if part.exists() or part.is_symlink():
+            require_file(part)
+            part.unlink()
+            entry = None  # interrupted staging, read the source again
+        if (args.resume and entry and img.exists() and entry["size"] == live_size
+                and entry.get("stable") is stable and entry.get("snapshot") is snapshot
+                and entry.get("start_sector") == m.start_sector(name)):
+            require_file(img)
             h, n = sha256_file(img)
-            if h == entry.get("sha256") and n == live_size:
-                print(f"[{idx}/{len(plan)}] {name}: already backed up, verified")
+            if h == entry["sha256"] and n == live_size:
+                print(f"[{idx}/{len(plan)}] {name}: reused local image, source not compared")
+                run["reused"].append(name)
+                manifest["partitions"][name] = entry
+                save_manifest(bdir, manifest)
                 continue
         print(f"[{idx}/{len(plan)}] {name} ({human(live_size)}) ...", flush=True)
-        snapshot = bool(getattr(args, "snapshot_live", False)) and name in DATA_PARTS
         attempts = 1 if snapshot else (3 if name in BOOT_CRITICAL else 2)
         ok = False
         last_err = ""
         for attempt in range(1, attempts + 1):
             t0 = time.time()
-            part = bdir / f"{name}.img.part"
             h_stream = hashlib.sha256()
             n_stream = 0
             try:
-                with part.open("wb") as f:
+                with part.open("xb") as f:
                     for chunk in m.read_stream(name):
                         f.write(chunk)
                         h_stream.update(chunk)
                         n_stream += len(chunk)
+                    f.flush()
+                    os.fsync(f.fileno())
                 h1 = h_stream.hexdigest()
                 h2, n2 = sha256_file(part)
                 if h1 != h2 or n_stream != n2 or n_stream != live_size:
@@ -819,17 +777,15 @@ def cmd_backup(args) -> int:
                                 f"live {live_size} B)")
                     part.unlink(missing_ok=True)
                     continue
-                stable = not snapshot
-                if not args.no_reread and not snapshot:
+                if stable:
                     h3, n3 = sha256_of(m.read_stream(name))
                     if h3 != h1 or n3 != n_stream:
                         last_err = (f"device re-read mismatch "
                                     f"({n3} B {h3[:12]} vs {n_stream} B {h1[:12]})")
                         part.unlink(missing_ok=True)
                         continue
-                part.replace(img)
                 dt = max(time.time() - t0, 1e-6)
-                manifest["partitions"][name] = {
+                entry = {
                     "size": n_stream,
                     "sha256": h1,
                     "stable": stable,
@@ -840,6 +796,8 @@ def cmd_backup(args) -> int:
                     "seconds": round(dt, 2),
                     "mb_per_s": round(n_stream / dt / (1 << 20), 2),
                 }
+                part.replace(img)
+                manifest["partitions"][name] = entry
                 save_manifest(bdir, manifest)
                 print(f"  [ok] {h1[:16]}… {dt:.1f}s "
                       f"{n_stream / dt / (1 << 20):.1f} MiB/s")
@@ -852,191 +810,274 @@ def cmd_backup(args) -> int:
                 print(f"  [retry {attempt}/{attempts - 1}] {last_err}")
                 time.sleep(1)
         if not ok:
-            if name in BOOT_CRITICAL:
-                failures.append(name)
-                print(f"  [FAIL] {name}: {last_err}")
-            else:
-                unstable.append(name)
-                print(f"  [WARN] {name}: unstable live snapshot ({last_err}); "
-                      f"not a boot-critical partition")
+            run["failed"].append(name)
+            print(f"  [FAIL] {name}: {last_err}")
 
+    if m.live:
+        current = m.identity(layout=False)
+        if (not same_device(device, current) or not device.get("boot_id")
+                or device["boot_id"] != current.get("boot_id")):
+            print("INCOMPLETE: device identity or boot changed during backup")
+            return 1
     write_sha256sums(bdir, manifest)
     write_restore_md(bdir, manifest)
-    dt = time.time() - t_all
-    print(f"done in {dt:.0f}s; manifest: {bdir / 'manifest.json'}")
-    if unstable:
-        print(f"UNSTABLE (live data snapshots): {unstable}")
-    if failures:
-        print(f"BACKUP INCOMPLETE (boot-critical): {failures}")
+    success = (not run["failed"] and set(manifest["partitions"]) == set(requested)
+               and not any(bdir.glob("*.img.part")))
+    run["status"] = "complete" if success else "incomplete"
+    save_manifest(bdir, manifest)
+    print(f"done in {time.time() - t_all:.0f}s, manifest: {bdir / 'manifest.json'}")
+    if not success:
+        print(f"BACKUP INCOMPLETE: {run['failed']} or unfinished staging")
         return 1
-    print("backup complete + double-verified")
+    unverified = sum(entry["stable"] is not True for entry in manifest["partitions"].values())
+    print(f"backup complete for {len(requested)} selected targets, "
+          f"{len(run['reused'])} reused locally, {unverified} without confirmed second read")
     return 0
 
 
-def gates(args, m: Map, name: str, img: Path, man: dict) -> list[str]:
-    """Returns list of blocking gate failures (empty = ok)."""
+def gates(args, m: Map, name: str, img: Path, man: dict,
+          source: BinaryIO | None = None) -> list[str]:
+    """Collect all rejection reasons without opening a device for writing."""
     blocked = []
-    if not getattr(args, "write", False):
-        blocked.append("G1 dry-run (add --write to actually write)")
+    if not args.write:
+        blocked.append("G1 dry-run")
+    if name not in ALL_PARTS:
+        return blocked + ["G8 unsupported target"]
+    if name in BOOTLOADER_CLASS:
+        return blocked + ["G6 boot area refused, independent boot path unverified"]
+    if name == "env" and not args.allow_env:
+        blocked.append("G7 env contains slot state, requires --allow-env")
     ent = man["partitions"].get(name)
     if ent is None:
-        blocked.append(f"G2 {name} missing from manifest")
-        return blocked
-    h, n = sha256_file(img)
-    if h != ent["sha256"]:
-        blocked.append(f"G2 image sha256 != manifest ({h[:12]} != {ent['sha256'][:12]})")
+        return blocked + [f"G2 {name} missing from manifest"]
+    if (ent.get("snapshot") is not False or ent.get("stable") is not True
+            or ent.get("mounted_rw") is not False):
+        blocked.append("G2 snapshot, mounted or unverified source")
     try:
-        live = m.size(name)
-    except KeyError:
-        blocked.append(f"G4 partition {name} not present on device")
-        return blocked
-    if n != live:
-        blocked.append(f"G3 size mismatch: image {n} != partition {live}")
-    if not m.exists(name):
-        blocked.append("G4 device lacks this partition")
-    if name in BOOTLOADER_CLASS and not args.allow_bootloader:
-        blocked.append("G6 bootloader-class (boot0/boot1: LK+TOS, no recovery "
-                       "partition) — requires --allow-bootloader AND an explicit "
-                       "owner decision (AGENTS.md: flashing/boot writes)")
-    if name == "env" and not args.allow_env:
-        blocked.append("G7 env = A/B slot state (UNR0-KV) — wrong env bricks slot "
-                       "selection; requires --allow-env")
-    if name == "rpmb" or (name not in BOOTLOADER_CLASS and name not in GPT_NAMES
-                          and name != "env"):
-        blocked.append("G8 rpmb/unknown target refused")
-    if not args.force_unsafe and not args.allow_active_slot:
-        slot = m.slot_of(name)
-        act = m.active_slot()
-        if slot is not None and act != "unknown" and slot == act:
-            blocked.append(f"G5 {name} is in the RUNNING slot ({act}) — refuse "
-                           f"(--allow-active-slot overrides, brick risk)")
-    if m.mounted_rw(name):
-        blocked.append(f"G9 {name} is mounted rw — unmount first")
+        require_file(img)
+        if source is None:
+            h, n = sha256_file(img)
+        else:
+            h, n = sha256_of(iter(lambda: source.read(CHUNK), b""))
+            source.seek(0)
+    except (OSError, ValueError) as exc:
+        return blocked + [f"G2 unavailable image: {exc}"]
+    if h != ent["sha256"]:
+        blocked.append("G2 image sha256 mismatch")
+    if n != ent["size"]:
+        blocked.append("G3 image size differs from manifest")
+
+    try:
+        if not m.exists(name):
+            return blocked + ["G4 partition not found"]
+        if n != m.size(name):
+            blocked.append("G3 partition size mismatch")
+        saved = man.get("device", {})
+        if m.live:
+            if not same_device(saved, m.identity(layout=False)):
+                blocked.append("G4 missing or mismatched device identity")
+            table = saved.get("partitions")
+            layout = table.get(name) if isinstance(table, dict) else None
+            start = m.start_sector(name)
+            if (not isinstance(layout, dict) or type(start) is not int
+                    or type(ent.get("start_sector")) is not int
+                    or type(layout.get("start_sector")) is not int
+                    or not (ent["start_sector"] == layout["start_sector"] == start)
+                    or not (ent.get("node") == layout.get("node") == m._node(name))
+                    or layout.get("size") != n or layout.get("mounted_rw") is not False):
+                blocked.append("G4 missing or mismatched partition layout")
+        else:
+            require_file(m.mapdir / f"{name}.img")
+            if saved.get("mode") != "offline-map" or img.parent.samefile(m.mapdir):
+                blocked.append("G4 expected separate offline fixtures")
+    except OBSERVATION_ERRORS as exc:
+        blocked.append(f"G4 device check failed: {exc}")
+
+    slot = m.slot_of(name)
+    if slot is not None:
+        try:
+            active = m.active_slot()
+            if active not in ("1", "2"):
+                blocked.append("G5 unknown or conflicting running slot")
+            elif slot == active:
+                blocked.append(f"G5 {name} belongs to running slot {active}")
+        except OBSERVATION_ERRORS as exc:
+            blocked.append(f"G5 slot check failed: {exc}")
+    try:
+        if m.mount_state(name):
+            blocked.append(f"G9 {name} mounted or held")
+    except OBSERVATION_ERRORS as exc:
+        blocked.append(f"G9 cannot rule out mounts or holders: {exc}")
     return blocked
 
 
 def _restore_one(args, m: Map, name: str, img: Path, man: dict) -> int:
-    if getattr(args, "auto", False) and not m.via_services and m.live:
-        if not m.can_su_write(name):
-            print(f"  [transport] su:s0 cannot open {name}; using dji_services RCE")
-            m.via_services = True
-    blocked = gates(args, m, name, img, man)
-    if blocked:
-        print(f"[restore] {name}: REFUSED")
-        for b in blocked:
-            print(f"    - {b}")
+    # Hold the same descriptor through the final integrity check and copy.
+    require_file(img)
+    with img.open("rb") as source:
+        return _write_checked(args, m, name, img, man, source)
+
+
+def _write_checked(args, m: Map, name: str, img: Path, man: dict, source: BinaryIO) -> int:
+    before = os.fstat(source.fileno())
+    errors = gates(args, m, name, img, man, source)
+    if errors:
+        print(f"[restore] {name}: REFUSED {errors}")
         return 1
-    print(f"[restore] {name}: writing {img.stat().st_size} B ...", flush=True)
-    m.write(name, img)
-    h, _ = sha256_of(m.read_stream(name))
-    if h == man["partitions"][name]["sha256"]:
-        print(f"  [ok] {name}: written + verified sha256={h[:16]}…")
-        return 0
-    print(f"  [RETRY] {name}: verify mismatch, one more write")
-    m.write(name, img)
-    h2, _ = sha256_of(m.read_stream(name))
-    if h2 == man["partitions"][name]["sha256"]:
-        print(f"  [ok] {name}: written + verified on retry")
-        return 0
-    print(f"  [FAIL] {name}: write does not verify — DO NOT REBOOT; "
-          f"investigate before any power cycle")
-    return 2
+    entry = man["partitions"][name]
+    expected = (entry["sha256"], entry["size"])
+    if args.cmd == "rehearse" and sha256_of(m.read_stream(name)) != expected:
+        print("[rehearse] target has changed, refusing to overwrite it")
+        return 1
+    after = img.stat()
+    if (not os.path.samestat(before, after) or before.st_size != after.st_size
+            or before.st_mtime_ns != after.st_mtime_ns or before.st_ctime_ns != after.st_ctime_ns):
+        print("[restore] G2 source changed during preflight")
+        return 1
+    try:
+        m.write(name, source)
+        if sha256_of(m.read_stream(name)) != expected:
+            raise RuntimeError("size or SHA-256 readback mismatch")
+    except (Exception, KeyboardInterrupt) as exc:
+        print(f"[restore] STOP {name}: {exc}. DO NOT REBOOT. No automatic retry.")
+        return 2
+    print(f"[restore] {name}: written and read back successfully")
+    return 0
 
 
 def cmd_restore(args) -> int:
-    man = load_manifest(Path(args.backup))
-    m = Map(args.adb, args.map, via_services=getattr(args, "via_services", False))
-    names = args.partitions or sorted(man["partitions"])
-    rc = 0
+    names = args.partitions
+    check_names(names)
+    if BOOTLOADER_CLASS.issubset(names):
+        print("[restore] G6 both boot regions refused")
+        return 1
+    if args.auto or args.via_services:
+        print("[restore] REFUSED: legacy transport selection is disabled")
+        return 1
+    bdir = Path(args.backup)
+    man = load_manifest(bdir)
+    if (man.get("tool_version") != TOOL_VERSION or man.get("created_by") != "safe_restore.py"
+            or man.get("device_class") != "e3t" or not run_complete(man, bdir)):
+        print("[restore] G2 incomplete or legacy kit, verification only")
+        return 1
+    m = Map(args.adb, args.map)
+    if m.mapdir is not None and (m.mapdir / "manifest.json").exists():
+        print("[restore] G4 refusing to overwrite a backup kit as a map")
+        return 1
+    if m.live:
+        # Every command must use the same explicitly selected ADB transport.
+        if not args.transport_id or args.transport_id < 1 or len(args.adb) != 1:
+            print("[restore] G4 explicit ADB transport ID required")
+            return 1
+        m.adb = [*args.adb, "-t", str(args.transport_id)]
+        if (man.get("device", {}).get("mode") != "live-adb" or man["last_backup"].get("reused") != []
+                or any(name not in ALL_PARTS for name in man["partitions"])):
+            print("[restore] G4 requires a single fresh device capture")
+            return 1
+        if (not verify_kit(bdir, man, m, compare=False, expected=BOOT_CRITICAL)
+                or any(man["partitions"][n].get("stable") is not True
+                       or man["partitions"][n].get("snapshot") is not False
+                       for n in BOOT_CRITICAL)):
+            print("[restore] G2 recovery kit failed verification")
+            return 1
+    blocked = False
     for name in names:
-        img = Path(args.backup) / f"{name}.img"
-        if not img.exists():
-            print(f"[restore] {name}: no image file, skipping")
-            continue
-        r = _restore_one(args, m, name, img, man)
-        rc = max(rc, r)
-    return rc
+        errors = gates(args, m, name, bdir / f"{name}.img", man)
+        if errors:
+            blocked = True
+            print(f"[restore] {name}: REFUSED {errors}")
+    if blocked:
+        return 1
+    for name in names:
+        rc = _restore_one(args, m, name, bdir / f"{name}.img", man)
+        if rc:
+            return rc
+    return 0
 
 
 def cmd_rehearse(args) -> int:
-    """Prove the live write path without touching a brick vector."""
     if not args.yes:
-        print("DRY-RUN — rehearse writes the EXACT backup bytes back to a "
-              "non-critical partition (default: panic) and verifies the readback.")
-        print("  add --yes to execute; this is a real write, but idempotent.")
+        print("DRY-RUN: rehearsal requires explicit confirmation of a real write")
         return 1
-    m = Map(args.adb, args.map, via_services=getattr(args, "via_services", False))
-    man = load_manifest(Path(args.backup))
-    names = args.partitions or ["panic"]
-    for name in names:
-        if name not in REHEARSE_SAFE:
-            print(f"[rehearse] {name}: refused (safe targets: "
-                  f"{sorted(REHEARSE_SAFE)})")
-            return 2
-        img = Path(args.backup) / f"{name}.img"
-        if not img.exists():
-            print(f"[rehearse] {name}: no image in backup")
-            return 2
-        ns = argparse.Namespace(write=True, allow_active_slot=False,
-                                allow_bootloader=False, allow_env=False,
-                                force_unsafe=False,
-                                auto=getattr(args, "auto", False),
-                                via_services=getattr(args, "via_services", False))
-        rc = _restore_one(ns, m, name, img, man)
-        if rc != 0:
-            return rc
-    print("rehearse: WRITE PATH VERIFIED (image -> device -> readback hash)")
-    return 0
+    if args.partitions is None:
+        args.partitions = ["panic"]
+    if args.partitions != ["panic"]:
+        print("[rehearse] refused: only panic is eligible")
+        return 2
+    args.write = True
+    args.allow_env = False
+    return cmd_restore(args)
+
+
+def verify_kit(bdir: Path, man: dict, m: Map, *, compare: bool, expected=None) -> bool:
+    parts = man["partitions"]
+    if not parts:
+        print("[verify] INCOMPLETE: empty manifest")
+        return False
+    offline = man.get("device", {}).get("mode") == "offline-map"
+    check_names(list(parts), fixtures=not m.live or (offline and not compare))
+    ok = True
+    if "last_backup" in man or man.get("tool_version") == TOOL_VERSION:
+        if not run_complete(man, bdir):
+            print("[verify] INCOMPLETE: unfinished or inconsistent backup record")
+            ok = False
+    elif any(bdir.glob("*.img.part")):
+        print("[verify] INCOMPLETE: staged image found")
+        ok = False
+    else:
+        print("[verify] legacy kit, last run and stability unverified")
+    for name, ent in sorted(parts.items()):
+        img = bdir / f"{name}.img"
+        expected_image = (ent["sha256"], ent["size"])
+        try:
+            require_file(img)
+            valid = sha256_file(img) == expected_image
+        except (OSError, ValueError):
+            print(f"[verify] {name}: image missing or unreadable")
+            ok = False
+            continue
+        ok &= valid
+        line = f"[verify] {name}: image {'ok' if valid else 'CORRUPT'}"
+        if ent.get("snapshot"):
+            line += " (snapshot, consistency unknown)"
+            if ent.get("stable") is True or name not in DATA_PARTS:
+                line += " (contradictory metadata)"
+                ok = False
+        elif ent.get("stable") is None:
+            line += " (not re-read or legacy)"
+        elif not ent["stable"]:
+            line += " (unstable)"
+            ok = False
+        if compare and (name in VOLATILE_PARTS or ent.get("snapshot")):
+            line += " | device comparison skipped"
+        elif compare:
+            try:
+                match = sha256_of(m.read_stream(name)) == expected_image
+                line += f" | device {'MATCH' if match else 'DIFFERS'}"
+                ok &= match
+            except OBSERVATION_ERRORS as exc:
+                line += f" | device read failed: {exc}"
+                ok = False
+        print(line)
+    if expected is not None:
+        missing = sorted(set(expected) - set(parts))
+        if missing:
+            print(f"[verify] INCOMPLETE: missing {missing}")
+            ok = False
+        if ok:
+            print(f"[verify] complete: {len(expected)} required images match sizes and hashes")
+    return ok
 
 
 def cmd_verify(args) -> int:
     bdir = Path(args.backup)
-    man = load_manifest(bdir)
-    m = Map(args.adb, args.map)
-    rc = 0
-    for name, ent in sorted(man["partitions"].items()):
-        img = bdir / f"{name}.img"
-        if not img.exists():
-            print(f"[verify] {name}: image missing"); rc = 1; continue
-        h, n = sha256_file(img)
-        ok_img = (h == ent["sha256"] and n == ent["size"])
-        line = f"[verify] {name}: image {'ok' if ok_img else 'CORRUPT'}"
-        if ent.get("snapshot"):
-            line += " (live data snapshot, not byte-consistent)"
-        elif not ent.get("stable", True):
-            line += " (unstable live snapshot)"
-        if args.live and name in VOLATILE_PARTS:
-            line += " | device skipped (volatile calibration mirror)"
-        elif args.live and not ent.get("snapshot"):
-            try:
-                lh, ln = sha256_of(m.read_stream(name))
-                line += f" | device {'MATCH' if (lh == ent['sha256']) else 'DIFFERS'}"
-                if ln != ent["size"]:
-                    line += f" (size {ln} != {ent['size']})"
-                if lh != ent["sha256"] or ln != ent["size"]:
-                    rc = 1
-            except Exception as e:
-                line += f" | device read failed: {e}"
-        print(line)
-        if not ok_img:
-            rc = 1
-    expected = None
-    if args.complete:
-        expected = ALL_PARTS
-    elif args.complete_recovery:
-        expected = [n for n in ALL_PARTS if n not in DATA_PARTS]
-    if expected is not None:
-        missing = [n for n in expected if n not in man["partitions"]]
-        if missing:
-            print(f"[verify] INCOMPLETE — missing: {missing}")
-            rc = 1
-        else:
-            print(f"[verify] complete: all {len(expected)} targets present")
-    return rc
+    expected = ALL_PARTS if args.complete else BOOT_CRITICAL if args.complete_recovery else None
+    return int(not verify_kit(bdir, load_manifest(bdir), Map(args.adb, args.map),
+                              compare=args.live, expected=expected))
 
 
 def cmd_selftest(args) -> int:
-    """Offline: fake devices as files; exercise every gate. Zero hardware."""
+    """Offline smoke tests using disposable files."""
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         dev = td / "dev"
@@ -1086,7 +1127,7 @@ def cmd_selftest(args) -> int:
         (bdir / "cali_raw1.img").write_bytes(b"\xc2" * (1 << 20))
         run("verify", "--map", str(dev), str(bdir), expect_rc=1)
 
-        # 5. restore dry-run refuses (G1) even for safe partition
+        # 5. A dry run always refuses the write (G1)
         r = run("restore", "--map", str(dev), str(bdir), "--partitions", "vendor",
                 expect_rc=1)
         assert "G1 dry-run" in r.stdout, r.stdout
@@ -1096,16 +1137,16 @@ def cmd_selftest(args) -> int:
             "--partitions", "vendor", expect_rc=0)
         assert (dev / "vendor.img").read_bytes()[:4] == b"\x0a" * 4
 
-        # 7. G5: running-slot vendor_2 refused without --allow-active-slot
+        # 7. G5: running-slot vendor_2 always refused
         r = run("restore", "--map", str(dev), str(bdir), "--write",
                 "--partitions", "vendor_2", expect_rc=1)
         assert "G5" in r.stdout, r.stdout
         run("restore", "--map", str(dev), str(bdir), "--write",
-            "--allow-active-slot", "--partitions", "vendor_2", expect_rc=0)
+            "--allow-active-slot", "--partitions", "vendor_2", expect_rc=1)
 
-        # 8. G6: boot0 refused without --allow-bootloader
+        # 8. G6: boot0 refused even with legacy flags
         r = run("restore", "--map", str(dev), str(bdir), "--write",
-                "--allow-active-slot", "--partitions", "boot0", expect_rc=1)
+                "--allow-bootloader", "--partitions", "boot0", expect_rc=1)
         assert "G6" in r.stdout, r.stdout
 
         # 9. G7: env refused without --allow-env
@@ -1127,6 +1168,7 @@ def cmd_selftest(args) -> int:
 
         # 12. restore puts tampered image back correctly (write+verify round trip)
         (bdir / "cali_raw1.img").write_bytes(parts["cali_raw1"])
+        (dev / "cali_raw1.img").write_bytes(bytes(len(parts["cali_raw1"])))
         run("restore", "--map", str(dev), str(bdir), "--write",
             "--partitions", "cali_raw1", expect_rc=0)
         assert (dev / "cali_raw1.img").read_bytes() == parts["cali_raw1"]
@@ -1141,12 +1183,12 @@ def cmd_selftest(args) -> int:
         assert "refused" in r.stdout, r.stdout
 
     print("selftest: OK — backup/verify/restore/rehearse + gates "
-          "(G1,G2,G3,G5,G6,G7,G8) and --complete verified")
+          "(G1,G2,G3,G5,G6,G7) and --complete verified")
     return 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__,
+    ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -1160,8 +1202,8 @@ def main() -> int:
 
     par = parent()
 
-    b = sub.add_parser("backup", parents=[par],
-                       help="read-only backup (double-verified)")
+    b = sub.add_parser("backup", parents=[par], allow_abbrev=False,
+                       help="read-only backup (double read by default)")
     b.add_argument("--out", required=True)
     b.add_argument("--full", action="store_true", help="add system/vendor/normal pairs")
     b.add_argument("--with-data", action="store_true",
@@ -1169,51 +1211,50 @@ def main() -> int:
     b.add_argument("--all", dest="all_parts", action="store_true",
                    help="every partition incl. gpt + boot0/boot1 + data")
     b.add_argument("--skip-mounted", action="store_true",
-                   help="skip partitions mounted rw (stable boot-critical kit)")
+                   help="exclude rw mounts from selected scope")
     b.add_argument("--no-reread", action="store_true",
                    help="skip the second device read (faster, less safe)")
     b.add_argument("--snapshot-live", action="store_true",
-                   help="single-read, best-effort snapshots for rw data partitions")
+                   help="single-read snapshots for the five data partitions")
     b.add_argument("--resume", action="store_true",
-                   help="keep partitions already backed up and verified")
-    b.add_argument("--partitions", nargs="*", default=None)
+                   help="reuse locally verified images without source comparison")
+    b.add_argument("--partitions", action="extend", nargs="+", default=None)
 
-    r = sub.add_parser("restore", parents=[par], help="WRITE a partition (multi-gated)")
+    r = sub.add_parser("restore", parents=[par], allow_abbrev=False, help="WRITE a partition (multi-gated)")
     r.add_argument("backup", help="backup dir with manifest.json")
-    r.add_argument("--partitions", nargs="*", default=None)
+    r.add_argument("--partitions", action="extend", nargs="+", required=True)
     r.add_argument("--write", action="store_true", help="G1: actually write (default dry-run)")
-    r.add_argument("--allow-active-slot", action="store_true", help="G5 override")
-    r.add_argument("--allow-bootloader", action="store_true", help="G6 override (boot0/boot1)")
-    r.add_argument("--allow-env", action="store_true", help="G7 override (env)")
-    r.add_argument("--force-unsafe", action="store_true", help="skip active-slot guard entirely")
-    r.add_argument("--via-services", action="store_true",
-                   help="write via the dji_services 19/31 RCE (su:s0 cannot open "
-                        "block devices under enforcing SELinux)")
-    r.add_argument("--auto", action="store_true",
-                   help="probe su and fall back to dji_services automatically")
+    r.add_argument("--allow-env", action="store_true", help="G7: acknowledge slot state risk")
+    for flag in ("--allow-active-slot", "--allow-bootloader", "--force-unsafe"):
+        r.add_argument(flag, action="store_true", help="retired, cannot override safety gates")
 
-    rh = sub.add_parser("rehearse", parents=[par],
-                        help="prove the live write path on a non-critical partition")
+    rh = sub.add_parser("rehearse", parents=[par], allow_abbrev=False, help="rewrite unchanged panic only")
     rh.add_argument("backup")
-    rh.add_argument("--partitions", nargs="*", default=None)
-    rh.add_argument("--yes", action="store_true", help="actually write (idempotent)")
-    rh.add_argument("--via-services", action="store_true")
-    rh.add_argument("--auto", action="store_true")
+    rh.add_argument("--partitions", action="extend", nargs="+", default=None)
+    rh.add_argument("--yes", action="store_true", help="confirm a real write")
+    for parser in (r, rh):
+        parser.add_argument("--transport-id", type=int, help="required for live preflight")
+        for flag in ("--auto", "--via-services"):
+            parser.add_argument(flag, action="store_true", help="retired, request will be refused")
 
-    v = sub.add_parser("verify", parents=[par],
+    v = sub.add_parser("verify", parents=[par], allow_abbrev=False,
                        help="verify backup integrity (optionally vs device)")
     v.add_argument("backup")
     v.add_argument("--live", action="store_true", help="also compare against device")
     v.add_argument("--complete", action="store_true",
                    help="assert all GPT partitions + boot0/boot1 are present")
     v.add_argument("--complete-recovery", action="store_true",
-                   help="assert the 22 boot-critical targets (data excluded)")
+                   help="assert the 21 boot-critical targets (data excluded)")
 
-    sub.add_parser("selftest", parents=[par], help="offline gate tests (no device)")
+    sub.add_parser("selftest", parents=[par], allow_abbrev=False, help="offline gate tests (no device)")
 
     args = ap.parse_args()
-    return {"backup": cmd_backup, "restore": cmd_restore, "verify": cmd_verify,
-            "rehearse": cmd_rehearse, "selftest": cmd_selftest}[args.cmd](args)
+    try:
+        return {"backup": cmd_backup, "restore": cmd_restore, "verify": cmd_verify,
+                "rehearse": cmd_rehearse, "selftest": cmd_selftest}[args.cmd](args)
+    except OBSERVATION_ERRORS as exc:
+        print(f"[{args.cmd}] REFUSED: {exc}")
+        return 1
 
 
 if __name__ == "__main__":

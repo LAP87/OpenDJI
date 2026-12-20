@@ -122,13 +122,27 @@ if command -v clang >/dev/null 2>&1; then
         # Opt-in AArch64 experiments. Affinity is restricted to offline replay.
         case "${ODJI_CVBS_MODE:-scalar}" in
             scalar) ;;
-            profile) PROFILE_FLAG+=" -DODJI_CVBS_PROFILE" ;;
+            profile|profile-neon|profile-parallel)
+                PROFILE_FLAG+=" -DODJI_CVBS_PROFILE"
+                if [[ $ODJI_CVBS_MODE != profile ]]; then PROFILE_FLAG+=" -DODJI_CVBS_NEON"; fi
+                if [[ $ODJI_CVBS_MODE == profile-parallel ]]; then PROFILE_FLAG+=" -DODJI_CVBS_WORKER"; fi ;;
             neon) PROFILE_FLAG+=" -DODJI_CVBS_NEON" ;;
             parallel|pinned)
                 PROFILE_FLAG+=" -DODJI_CVBS_NEON -DODJI_CVBS_WORKER"
                 if [[ $ODJI_CVBS_MODE == pinned ]]; then PROFILE_FLAG+=" -DODJI_CVBS_PIN"; fi ;;
             *) echo "Invalid ODJI_CVBS_MODE" >&2; exit 2 ;;
         esac
+        case "${ODJI_CVBS_FILTER:-raw}" in
+            raw) ;;
+            protected) PROFILE_FLAG+=" -DODJI_CVBS_PROTECTED" ;;
+            *) echo "Use ODJI_CVBS_FILTER=raw or protected" >&2; exit 2 ;;
+        esac
+        if [[ $PROFILE_FLAG == *-DODJI_CVBS_WORKER* ]]; then
+            case "${ODJI_CVBS_SLOTS:-3}:${ODJI_CVBS_ROWS:-4}" in
+                [23]:[48]) PROFILE_FLAG+=" -DODJI_CVBS_SLOTS=${ODJI_CVBS_SLOTS:-3} -DODJI_CVBS_ROWS=${ODJI_CVBS_ROWS:-4}" ;;
+                *) echo "Use ODJI_CVBS_SLOTS=2 or 3 and ODJI_CVBS_ROWS=4 or 8" >&2; exit 2 ;;
+            esac
+        fi
         # -mtune=cortex-a55 schedules for the E3T A55 while keeping the A53 ISA.
         clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $DCACHE_FLAG $PROFILE_FLAG $MATH_FLAG $LTO_FLAG $PGO_FLAG -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static $AARCH64_LD -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c rx_diversity.c
         echo "Built s2_sdr_daemon ($(stat -c%s s2_sdr_daemon) bytes)"

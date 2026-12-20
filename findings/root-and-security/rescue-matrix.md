@@ -16,10 +16,9 @@ and [`tools/safe-restore/safe_restore.py`](../../tools/safe-restore/safe_restore
   `hidepid=2,gid=3009` and SELinux hides dji-domain processes even from `u:r:su:s0`
   (live 2026-12-16: services RUNNING while `ps -A` showed none; `init.svc.*` props and
   `/blackbox/system/system.log` router errors are the reliable signals).
-- `/dev/block/mmcblk0rpmb` is write-once — never written by any tool here.
+- The backup and restore tool excludes `/dev/block/mmcblk0rpmb` (write-once — never written by any tool here).
 - `/system` is dm-verity `restart_on_corruption` — never written.
-- `boot0`/`boot1` + `env` are the brick vectors — only
-  [`safe_restore.py`](../../tools/safe-restore/safe_restore.py) writes them (gates G6/G7).
+- [Restore policy 2.1](../../tools/safe-restore/README.md) refuses either boot region and gates `env` separately.
 - Never stop `dji_sys` (`setprop dji.system_service 0`) over a live link — it tears down the
   USB gadget and needs a physical power-cycle (2026-12-06 finding).
 - **Never fire the wms factory-test event (`0x1b`, vcom_v3) during a rescue on N3** — it
@@ -31,11 +30,16 @@ and [`tools/safe-restore/safe_restore.py`](../../tools/safe-restore/safe_restore
 
 ## 0. Standing safety procedure (before ANY rw experiment)
 
+> Historical procedure for version 2.0. The [offline audit](n3-write-risk-review.md)
+> found gaps in the checks. The current tool refuses the old transport flags.
+> Skipping writable mounts can exclude recovery images. No internal write is
+> classified as low risk.
+
 1. `python3 tools/rescue/n3_rescue.py detect` — record the healthy baseline.
 2. `python3 tools/rescue/n3_rescue.py backup --all --snapshot-live --out <date>-full` —
    every GPT partition (`gpt`, `env`, factory/cali/meta/panic/scp/tos, both A/B slots,
-   data) + `boot0`/`boot1`, read-only. `--skip-mounted` takes the faster boot-critical
-   kit (≈1.95 GiB) without the four rw-mounted data partitions. Live-verified 2026-12-12.
+   data) + `boot0`/`boot1`, read-only. The original kit was verified on 2026-12-12.
+   Skipping writable mounts can omit non-data partitions.
 3. `python3 tools/rescue/n3_rescue.py rearm --yes` — arm the boot hooks so a crash/reboot
    re-roots without host help; `verify` confirms.
 4. Only then run the experiment; keep the backup dir until the unit has rebooted cleanly
@@ -44,12 +48,10 @@ and [`tools/safe-restore/safe_restore.py`](../../tools/safe-restore/safe_restore
    `vendor`/`vendor_2`/`cali`/`cali_raw1` are written at boot by `dji_sdrs_agent`'s
    `sa_switch_multi_firmware` (rw remount → firmware re-link → NVRAM copy → ro remount);
    the tool waits for write quiescence, but the live comparison is authoritative.
-6. Restores run through `dji_services`, not `su`: under enforcing SELinux `su:s0` is
-   denied block-device writes. `safe_restore.py restore ... --auto` probes and falls
-   back to the `dji_blackbox` `19/31` RCE (fw 0900), chunking the image through
-   `/data/local/tmp`; `--via-services` forces it. Live-verified on inactive `vendor`
-   (144 MiB) and `system` (624 MiB). On fw 1000+ `19/31` is closed — the `0x54/0x30`
-   md-upgrade sink is the replacement transport.
+6. Version 2.0 recorded readback of inactive `vendor` (144 MiB) and
+   `system` (624 MiB) on firmware 0900 via a separate service transport.
+   Direct block writes were denied under enforcing SELinux. See the
+   [historical record](n3-recovery-evidence.md) for the limits of this result.
 
 ## 1. Entry surfaces (what is reachable, per state)
 
@@ -107,10 +109,10 @@ it has the `acm,adb` trigger (that is toolya's path) and the branch matters ther
 
 `python3 tools/rescue/n3_rescue.py verify --against <backup-dir>` — root adb, the three
 critical services, hook count, kill switch, backup freshness. `slot show` reads the full
-env slot state (live-verified). Partition-level certainty:
-`safe_restore.py verify <dir> --complete --live` (all 26 targets) and a live write-path
-proof with `safe_restore.py rehearse <dir> --yes` (writes the exact `panic` bytes back and
-verifies the readback; no brick vector touched).
+env slot state (live-verified). Local
+`verify --complete` checks all 26 saved images. Source comparison excludes
+snapshots and volatile mirrors. A rehearsal is itself a write and cannot
+demonstrate successful AP boot recovery.
 
 ## 4. Pending
 
@@ -120,9 +122,8 @@ verifies the readback; no brick vector touched).
 - Mass-storage LUN: exact exported block node + FBE state (needs a live file-transfer session).
 - `/res/keys` identity (recovery L2 signer set) and the kernel-side `/dev/unrd` +
   `/dev/block/mirror/*` drivers (encrypted kernel).
-- Live restore of `boot0`/`boot1` (deliberately not exercised: the write path is proven on
-  `panic`, and the gate + `force_ro` handling is in place; restoring the active LK copy is
-  a last-resort operation).
+- Neither boot area has a demonstrated recovery test. Version 2.1 refuses both
+  and never changes boot-area write protection.
 - The `0x54/0x30` md-upgrade trigger: the sink is registered on fw 0900, but the event is
   self-host (`0x1c01`); `duss_event_shell msg_send` cannot route to it (`-1007`/`e0`) and a
   raw DUML set answers `e0`. Needs `duss_event_send_self` or a loopback route. The

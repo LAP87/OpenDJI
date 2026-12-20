@@ -538,6 +538,7 @@ static void finish_rows(fm_cvbs_demod_t *d)
 
 #ifdef ODJI_CVBS_PROFILE
 #include "cvbs_profile.h"
+uint64_t cvbs_batch_ticks, cvbs_wait_ticks, cvbs_batches, cvbs_jobs, cvbs_simd_rows, cvbs_history_rows, cvbs_sync_fast;
 uint64_t cvbs_line_ticks, cvbs_pixel_ticks, cvbs_lines, cvbs_fast, cvbs_full_color;
 #define PROFILE_ROW(d) do { \
     uint64_t start_tick = cvbs_ticks(); \
@@ -813,21 +814,37 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
     cvbs_full_color += fast && use_chroma && !store_hist;
 #endif
 #ifdef ODJI_CVBS_NEON
-    if (batching && fast && use_chroma && !store_hist && !d->line_unplaced &&
+    if (batching && fast && use_chroma && stage < 3 && !d->line_unplaced &&
         d->px_min_len <= CVBS_BATCH_MAX) {
         queue_row(d, dst, blank_avg, inv_video_span, burst_cos, burst_sin,
-                  chroma_gain, is_pal && d->pal_odd);
-        d->chroma_hist = 0;
+                  chroma_gain, is_pal && d->pal_odd, store_hist, stage);
+        /* Reserve slots here. Only the FIFO consumer accesses history pixels. */
+        if (store_hist) d->chroma_hist_idx = (slot + 1) & 3;
+        d->chroma_hist = store_hist;
+#ifdef ODJI_CVBS_PROFILE
+        cvbs_history_rows += store_hist;
+        cvbs_simd_rows++;
+#endif
         d->chroma_stage = chroma_stage_for(d->est_snr_db, d->chroma_stage);
         d->row_written[y] = 1;
         return;
     }
 #endif
+#ifdef ODJI_CVBS_NEON
+    const int prefix = fast ? CVBS_OUT_W : grid_prefix(d);
+#else
+    const int prefix = fast ? CVBS_OUT_W : 0;
+#endif
     /* Luma-only path: no chroma IIR and no vertical history, so the per-pixel
      * work is independent and the compiler can vectorise it.  Used whenever
      * colour is off or the progressive stage has reached mono. */
     if (!(use_chroma && stage < 3)) {
-        if (fast) {
+        int start = 0;
+#ifdef ODJI_CVBS_NEON
+        start = prefix & ~3;
+        luma_prefix(d, row, blank_avg, inv_video_span, start);
+#endif
+        if (fast && start == 0) {
             for (int x = 0; x < CVBS_OUT_W; x++) {
                 int idx = d->px_idx[x];  float frac = d->px_frac[x];
                 int ip  = d->px_ip[x];   float fpf  = d->px_fpf[x];
@@ -843,7 +860,7 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
                 row[x] = 0xff000000u | (g8 << 16) | (g8 << 8) | g8;
             }
         } else {
-            for (int x = 0; x < CVBS_OUT_W; x++) {
+            for (int x = start; x < CVBS_OUT_W; x++) {
                 float fpos = act_start + (float)x * step;
                 if (fpos < (float)sc_margin) fpos = (float)sc_margin;
                 if (fpos > (float)(d->line_len - sc_margin - 2))
@@ -860,6 +877,14 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
                 float y_val  = 0.5f * comp + 0.25f * (s_prev + s_next);
                 uint32_t g8 = (uint32_t)clamp_u8(y_val * 255.0f);
                 row[x] = 0xff000000u | (g8 << 16) | (g8 << 8) | g8;
+#ifdef ODJI_CVBS_NEON
+                /* Every remaining luma lookup clamps to this same position.
+                 * Color still advances the chroma IIR once per column. */
+                if (d->px_lo_ok && x >= prefix) {
+                    for (int t = x+1; t < CVBS_OUT_W; ++t) row[t] = row[x];
+                    break;
+                }
+#endif
             }
         }
 #ifdef ODJI_CVBS_PROFILE
@@ -871,12 +896,16 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
         return;
     }
 
+#ifdef ODJI_CVBS_NEON
+    /* Short or unplaced color lines may need the preceding queued rows. */
+    if (batching && store_hist) drain_batches();
+#endif
     for (int x = 0; x < CVBS_OUT_W; x++) {
         int idx, ip, in_;
         float frac, fpf, fnf;
         float fpos = 0.0f;
 
-        if (fast) {
+        if (x < prefix) {
             idx  = d->px_idx[x];  frac = d->px_frac[x];
             ip   = d->px_ip[x];   fpf  = d->px_fpf[x];
             in_  = d->px_in[x];   fnf  = d->px_fnf[x];
@@ -906,7 +935,7 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
 
             /* Precomputed LO on a full line; a clamped line recomputes it. */
             float c_lo, s_lo;
-            if (fast) {
+            if (x < prefix) {
                 c_lo = d->lo_cos[x];
                 s_lo = d->lo_sin[x];
             } else {
@@ -1269,7 +1298,31 @@ int fm_cvbs_process_i8(fm_cvbs_demod_t *d, const int8_t *iq, uint32_t count)
     int32_t pq = d->prev_q;
     const float sign = d->invert_fm ? -1.0f : 1.0f;
 
-    for (uint32_t n = 0; n < count; n++) {
+    uint32_t n = 0;
+#ifdef ODJI_CVBS_NEON
+    /* Signed IQ8 needs 32-bit accumulators (+32768 is a valid dot).
+     * Keep the phase discriminator and click rejection in stream order. */
+    for (; count-n >= 8; n += 8) {
+        int8x8x2_t iq8 = vld2_s8(iq + 2u*n);
+        int16x8_t i = vmovl_s8(iq8.val[0]), q = vmovl_s8(iq8.val[1]);
+        int16x8_t prev_i = vextq_s16(vdupq_n_s16(pi), i, 7);
+        int16x8_t prev_q = vextq_s16(vdupq_n_s16(pq), q, 7);
+        int32x4_t ci = vmull_s16(vget_low_s16(prev_i), vget_low_s16(q));
+        int32x4_t di = vmull_s16(vget_low_s16(prev_i), vget_low_s16(i));
+        int32_t cross[8], dot[8];
+        vst1q_s32(cross, vmlsl_s16(ci, vget_low_s16(prev_q), vget_low_s16(i)));
+        vst1q_s32(dot, vmlal_s16(di, vget_low_s16(prev_q), vget_low_s16(q)));
+        vst1q_s32(cross+4, vmlsl_high_s16(vmull_high_s16(prev_i, q), prev_q, i));
+        vst1q_s32(dot+4, vmlal_high_s16(vmull_high_s16(prev_i, i), prev_q, q));
+        pi = vgetq_lane_s16(i, 7);
+        pq = vgetq_lane_s16(q, 7);
+        for (int j = 0; j < 8; ++j) {
+            float df = disc_df(d, cross[j], dot[j], sign);
+            fields += process_baseband_sample(d, df);
+        }
+    }
+#endif
+    for (; n < count; n++) {
         int32_t ci = iq[2u * n];
         int32_t cq = iq[2u * n + 1u];
         float cross = (float)(pi * cq - pq * ci);
@@ -1298,20 +1351,29 @@ int fm_cvbs_process_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t c
         /* Between two envelope refreshes the threshold is constant. Speculate
          * only over the seven following samples. If even one crosses sync,
          * retry in the ordinary state machine without committing any state. */
-        if ((d->env_tick & 7u) == 1u && count-n >= 7 && d->sync_int == 0 &&
+        if ((d->env_tick & 7u) == 1u && count-n >= 8 && d->sync_int == 0 &&
             d->line_len <= 2041 && d->line_pos+7 < d->line_limit) {
             float y = d->lpf_y, s = d->sync_lpf, low = d->sync_thr_cur;
-            float values[7];
-            int safe = 1;
+            /* Widen one bounded load. Lane seven is the next envelope
+             * refresh and must still pass through the state machine. */
+            int16x8_t raw = vmovl_s8(vld1_s8(phase+n));
+            float32x4_t a = vcvtq_f32_s32(vmovl_s16(vget_low_s16(raw))) * (sign*scale);
+            float32x4_t b = vcvtq_f32_s32(vmovl_high_s16(raw)) * (sign*scale);
+            float values[7], sync[8];
+            sync[7] = low;
 #pragma clang loop unroll(full)
             for (int j = 0; j < 7; ++j) {
-                float z = sign * (float)phase[n+j] * scale;
+                float z = j < 4 ? a[j] : b[j-4];
                 y += d->lpf_alpha * (z-y);
                 s += d->sync_lpf_alpha * (z-s);
                 values[j] = y;
-                safe &= s >= low;
+                sync[j] = s;
             }
-            if (safe) {
+            float32x4_t minima = vminq_f32(vld1q_f32(sync), vld1q_f32(sync+4));
+            if (vminvq_f32(minima) >= low) {
+#ifdef ODJI_CVBS_PROFILE
+                cvbs_sync_fast += 7;
+#endif
                 for (int j = 0; j < 7; ++j) d->line_buf[d->line_len+j] = values[j];
                 d->lpf_y = y;
                 d->sync_lpf = s;

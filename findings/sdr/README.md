@@ -18,6 +18,8 @@ For measurements, check the device, build and method in the linked report.
 
 ## N3 validation
 
+See the [18 December measurement](n3-bench.md#n3-03--receiver-and-field-audit-18-december-2026) for the active receiver, archived inputs and concurrent replay.
+
 The [N3 bench](n3-bench.md) separates earlier device replay from the newer
 offline decoder tests. The 59.943 fields/s average includes 212 missed deadlines
 in 1,799 attempts. The [four-input comparison](n3-quad.csv) uses synthetic data.

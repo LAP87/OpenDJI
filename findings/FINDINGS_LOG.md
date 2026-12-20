@@ -48,6 +48,8 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 | N3 `01.00.1300` fetched and verified from the Assistant-2 cache (DDD 404s for 1100+), but the payload is `UFIE`-encrypted with an unpublished key — no offline system/vendor extraction. 0900↔1000 re-verified instead: `19/31` closed by the whitelist gate, `0x54/0x30` and `upgrade_test` bit-identical. | STATIC (fetch verified; sweep UFIE-blocked) | [fw1300-sweep](root-and-security/fw1300-sweep.md) |
 | Community persistent-root methods mapped (OpenGoggles, OpenG3, GogglesRoot-OpenDJI): same G3 DUML door as ours, `/cache` upgrade_test trigger, `gps.default.so` carrier, cross-boot watchdog discipline; GogglesRoot rebuilds our artifacts (artifact-name contract documented). G3 method does not transfer to N3 as a whole; the upgrade_test trigger does. | STATIC source read | [community-methods-comparison](root-and-security/community-methods-comparison.md) |
 
+[N3 restore guards and simulation, 20 December 2026](log/2026-12-20-n3-restore.md) · [N3 write risk and recovery limits, 19 December 2026](log/2026-12-19-n3-risk.md) · [N3 field audit, 18 December 2026](log/2026-12-18-n3.md)
+
 ## Earlier observations
 
 - [12–15 December 2026](log/2026-12-12-to-15.md)
