@@ -99,10 +99,11 @@ These updates are reflected in [`core.md`](core.md), [`pitfalls.md`](pitfalls.md
 
 - No DSP instruction was executed by us; the G3 silicon observations above are EXTERNAL.
 - Code/data segmentation, primary-function classification, unknown-cell
-  patterns and exact/bit-14/resync boundary analysis are reported in
-  [`g3-segmentation.md`](g3-segmentation.md); full function-body recovery
-  (210/353 SDK-baseline primary entries still undecodable at the first cell,
-  206 with the bit-14 fallback; resync bodies are heuristic upper bounds) and
+  patterns, lead-width validation and exact/bit-14/width-aware/resync boundary
+  analysis are reported in [`g3-segmentation.md`](g3-segmentation.md); full
+  function-body recovery (210/353 SDK-baseline primary entries still
+  undecodable at the first cell, 206 with bit-14 fallback, 103 after
+  width-verified opaque traversal; resync bodies are heuristic bounds) and
   execution remain open.
 - Ghidra still has no CEVA-X processor; the reference SDK is the disassembler/ground truth.
 - The G3-specific load address (`0x73340000` cited by the SDK vs `0x73200000` container

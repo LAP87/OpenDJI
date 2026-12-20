@@ -1,151 +1,151 @@
-pattern_cells,length,total_occurrences,variants_present,occurrences_g3_1400_live,example_variant,example_addr
-F800,1,2575,10,269,g3-1400-live,0x000007EC
-8737 E01E,2,1547,10,161,g3-1400-live,0x00000494
-3C81,1,1074,10,107,g3-1400-live,0x000013D0
-CFEA,1,802,10,82,g3-1400-live,0x0000042A
-873A 49E6,2,796,10,79,g3-1400-live,0x00000518
-8FEA,1,770,10,76,g3-1400-live,0x00001376
-C728,1,737,10,71,g3-1400-live,0x00002CE2
-C72C,1,585,10,62,g3-1400-live,0x000075BE
-3D09 C9D2,2,584,10,60,g3-1400-live,0x00028928
-3BFE,1,554,10,55,g3-1400-live,0x0000B95A
-3BFC,1,523,10,50,g3-1400-live,0x0000D456
-3820,1,450,10,45,g3-1400-live,0x0000B6FC
-1000,1,441,10,46,g3-1400-live,0x0000000A
-B3C8,1,436,10,47,g3-1400-live,0x00000742
-89D6,1,428,10,43,g3-1400-live,0x0000098C
-8DFA,1,428,10,43,g3-1400-live,0x00000C92
-3D0A,1,410,10,41,g3-1400-live,0x00001ED0
-B3E8,1,382,10,36,g3-1400-live,0x00002D9A
-C9D6,1,346,10,35,g3-1400-live,0x000021C0
-3D08,1,312,10,31,g3-1400-live,0x00000512
-F3E8,1,312,10,32,g3-1400-live,0x00008078
-E72E,1,302,10,31,g3-1400-live,0x0000D044
-F6C0,1,298,10,28,g3-1400-live,0x00008168
-E728,1,296,10,26,g3-1400-live,0x0000D452
-B3C9,1,278,10,25,g3-1400-live,0x000016C8
-CFEA F141 CDED D0FF 381F F6C0,6,270,10,28,g3-1400-live,0x00015ABC
-3801,1,262,10,26,g3-1400-live,0x0000468C
-B3CB,1,262,10,27,g3-1400-live,0x000004C4
-B3C0,1,238,10,30,g3-1400-live,0x000024B6
-9C06,1,232,10,23,g3-1400-live,0x00003192
-C72E,1,225,10,24,g3-1400-live,0x0000723E
-3800,1,220,10,22,g3-1400-live,0x000058B6
-3802,1,220,10,22,g3-1400-live,0x00002B92
-3D0B,1,220,10,21,g3-1400-live,0x0000242A
-8DF4,1,220,10,29,g3-1400-live,0x00001704
-3D49 C9D2,2,210,10,21,g3-1400-live,0x0002889C
-3BFD,1,210,10,20,g3-1400-live,0x0000B9C8
-3D4A,1,210,10,23,g3-1400-live,0x00000DBC
-E72A,1,209,10,21,g3-1400-live,0x0000CF0E
-0801,1,206,10,23,g3-1400-live,0x0000B496
-BFF5 8600 8737 E01E,4,204,10,21,g3-1400-live,0x0000B528
-3D4C,1,204,10,21,g3-1400-live,0x00001658
-C72A,1,202,10,19,g3-1400-live,0x0000D0BA
-3804,1,200,10,20,g3-1400-live,0x00013588
-873A 69E6,2,184,10,19,g3-1400-live,0x00001250
-8FE0,1,180,10,18,g3-1400-live,0x0000B512
-C9D2,1,180,10,18,g3-1400-live,0x00005D92
-CDCB,1,180,10,18,g3-1400-live,0x0000B50E
-F780,1,172,10,19,g3-1400-live,0x00007F18
-3D4B,1,169,10,17,g3-1400-live,0x0000C7F2
-8738,1,156,10,17,g3-1400-live,0x00001DFC
-B3C9 05A0,2,150,10,15,g3-1400-live,0x00023A12
-89D2,1,139,10,14,g3-1400-live,0x0000E32E
-3BFB,1,134,10,12,g3-1400-live,0x0001E3EA
-3BFF,1,133,10,14,g3-1400-live,0x0000E9B4
-3810,1,132,10,13,g3-1400-live,0x000075E0
-C71C,1,130,10,13,g3-1400-live,0x00003196
-C9D2 7080,2,120,10,12,g3-1400-live,0x00029384
-8DF0,1,120,10,12,g3-1400-live,0x00004368
-CDEC,1,118,10,13,g3-1400-live,0x00006216
-CFEA F141 CDED D0FF 381F CFEA,6,115,10,11,g3-1400-live,0x00006DAE
-3D53,1,113,10,12,g3-1400-live,0x0000C29A
-DC01,1,110,10,11,g3-1400-live,0x00002A3C
-C9D2 A040,2,108,10,11,g3-1400-live,0x000296D8
-CDF4,1,104,10,11,g3-1400-live,0x0000169E
-1610,1,101,10,10,g3-1400-live,0x0000277A
-4020,1,100,10,10,g3-1400-live,0x000008F4
-873B,1,100,10,10,g3-1400-live,0x000024FC
-8FD0,1,100,10,10,g3-1400-live,0x00007FD2
-9C03,1,100,10,10,g3-1400-live,0x0000639E
-3D0C,1,97,10,9,g3-1400-live,0x00000420
-1600,1,96,10,11,g3-1400-live,0x000004C8
-5C8A,1,96,10,9,g3-1400-live,0x00013066
-3BFA,1,94,10,8,g3-1400-live,0x000205AE
-C9D3,1,93,10,10,g3-1400-live,0x00007266
-8DEC 1101,2,90,10,9,g3-1400-live,0x00012F20
-B3E8 005A,2,90,10,9,g3-1400-live,0x000188E0
-8DD3,1,90,10,9,g3-1400-live,0x000243D2
-5C8D,1,88,10,9,g3-1400-live,0x00003F24
-B390,1,86,10,17,g3-1400-live,0x00000F24
-3808,1,84,10,8,g3-1400-live,0x0000BBD2
-3D08 5C84,2,83,10,9,g3-1400-live,0x00002356
-2019,1,82,10,13,g3-1400-live,0x000041B4
-CDED 980F 3801 5CA0 87EE 01E0 BFF5 8800 87EE 21E0 87EE 41E0,12,80,10,8,g3-1400-live,0x0000657A
-8DED D2FC,2,80,10,8,g3-1400-live,0x00028B72
-8DF4 1101,2,80,10,8,g3-1400-live,0x0001434C
-C9D2 8000,2,80,10,8,g3-1400-live,0x00029066
-088A,1,80,10,8,g3-1400-live,0x0000222E
-201B,1,80,10,8,g3-1400-live,0x000188D0
-8DE4,1,80,10,8,g3-1400-live,0x000125CE
-B3EC,1,80,10,8,g3-1400-live,0x00000616
-F390,1,78,10,8,g3-1400-live,0x0000654E
-4021,1,77,10,7,g3-1400-live,0x000051BA
-8DE0,1,74,10,8,g3-1400-live,0x00014256
-CBD6,1,74,10,8,g3-1400-live,0x000123DE
-CDEC 1000 3801,3,70,10,7,g3-1400-live,0x0001724A
-B3B9 A020,2,70,10,7,g3-1400-live,0x0002C39E
-B3C9 014B,2,70,10,7,g3-1400-live,0x000193E6
-89D3,1,70,10,7,g3-1400-live,0x0000DD38
-CFCC,1,70,10,7,g3-1400-live,0x00003900
-D800,1,70,10,7,g3-1400-live,0x00000478
-C738,1,66,10,13,g3-1400-live,0x0000E16A
-C7DC,1,66,10,7,g3-1400-live,0x00007150
-89EA 5000,2,63,10,9,g3-1400-live,0x0000D958
-4023,1,62,10,7,g3-1400-live,0x00005936
-5C1C 5C1A 87EF 4418 87EF 2418 87EF 0418 5C20,9,60,10,6,g3-1400-live,0x0000854E
-B3B6 183D BFF5 8802 5C9A 5C9C,6,60,10,6,g3-1400-live,0x000080EC
-8DCB 4006 BFF5 8802,4,60,10,6,g3-1400-live,0x0000B51E
-8DF0 0118 8FD0,3,60,10,6,g3-1400-live,0x0000801C
-0801 F800,2,60,10,6,g3-1400-live,0x00026C18
-8737 981E,2,60,10,6,g3-1400-live,0x00008548
-8DC2 2708,2,60,10,6,g3-1400-live,0x0002BFF8
-B3E8 007B,2,60,10,6,g3-1400-live,0x00012FA4
-3D8A,1,60,10,6,g3-1400-live,0x00004B32
-4000,1,60,10,6,g3-1400-live,0x00004086
-55C1,1,60,10,6,g3-1400-live,0x00003578
-8737,1,60,10,6,g3-1400-live,0x000080FA
-8DEE,1,60,10,6,g3-1400-live,0x00000A74
-8FF8,1,60,10,6,g3-1400-live,0x00000A52
-CBD2,1,60,10,6,g3-1400-live,0x000060E2
-F3C8,1,60,10,6,g3-1400-live,0x0000824E
-873A 79E6,2,59,10,6,g3-1400-live,0x00004A50
-5C8B,1,58,10,5,g3-1400-live,0x0000C7D6
-A728,1,58,10,6,g3-1400-live,0x00015116
-A72E,1,58,10,5,g3-1400-live,0x0000724A
-3D48,1,57,10,5,g3-1400-live,0x00004ABC
-1680,1,56,10,5,g3-1400-live,0x00002D96
-89D4,1,56,10,6,g3-1400-live,0x00006850
-873A 59E6,2,54,10,6,g3-1400-live,0x0000049E
-1C20,1,54,10,5,g3-1400-live,0x0000C722
-3840,1,54,10,5,g3-1400-live,0x00029890
-5C84,1,54,10,5,g3-1400-live,0x00000E34
-8DD0,1,54,10,6,g3-1400-live,0x0000ACBA
-E72C,1,54,10,5,g3-1400-live,0x00013FF0
-4022,1,52,10,5,g3-1400-live,0x00000B10
-3BF9,1,51,10,10,g3-1400-live,0x000205F4
-8DCB 4005 BFF5 8802,4,50,10,5,g3-1400-live,0x0001716C
-C9D2 0408 38F1 6640,4,50,10,5,g3-1400-live,0x000288C8
-8720 024A 8738,3,50,10,5,g3-1400-live,0x00011F98
-3D4D F800,2,50,10,5,g3-1400-live,0x00006EBA
-872A 8166,2,50,10,5,g3-1400-live,0x000025DE
-89D4 1000,2,50,10,5,g3-1400-live,0x00003CBC
-201A,1,50,10,4,g3-1400-live,0x0000211C
-2039,1,50,10,5,g3-1400-live,0x0000180E
-3D13,1,50,10,5,g3-1400-live,0x0000B3C0
-440A,1,50,10,5,g3-1400-live,0x00023AB4
-5C92,1,50,10,5,g3-1400-live,0x0000856E
-8DCB,1,50,10,5,g3-1400-live,0x0000AD2C
-B3B0,1,50,10,5,g3-1400-live,0x0000285E
-BFDA,1,50,10,5,g3-1400-live,0x00012E46
+pattern_cells,length,total_occurrences,variants_present,occurrences_g3_1400_live,example_variant,example_addr,verified_width,width_class,width_basis,external_x1622_hint,external_note
+F800,1,2575,10,269,g3-1400-live,0x000007EC,unresolved_control,packet_control_F4xx_FBxx,F4xx-FBxx packet-control range,packet-control range (X1622),"public X1622 table treats F4xx-FBxx as packet-control, not an ordinary instruction"
+8737 E01E,2,1547,10,161,g3-1400-live,0x00000494,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS0.ld{b,u} (r0)+#0x18,s0l","X1622 zero-low8 family hint (pattern cell 2; low8=0x1E, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3C81,1,1074,10,107,g3-1400-live,0x000013D0,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",SQ.modlci lci0-1,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+CFEA,1,802,10,82,g3-1400-live,0x0000042A,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)",A.L.clr a0,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x00, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+873A 49E6,2,796,10,79,g3-1400-live,0x00000518,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS0.ld{b} (r0)+#-0x16,modu2h","X1622 zero-low8 family hint (pattern cell 2; low8=0xE6, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8FEA,1,770,10,76,g3-1400-live,0x00001376,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",A.L.clr a4,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x00, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+C728,1,737,10,71,g3-1400-live,0x00002CE2,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)",undef 0x87280400,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x46, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+C72C,1,585,10,62,g3-1400-live,0x000075BE,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)",undef 0x872C0300,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x26, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3D09 C9D2,2,584,10,60,g3-1400-live,0x00028928,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3BFE,1,554,10,55,g3-1400-live,0x0000B95A,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3BFE,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3BFC,1,523,10,50,g3-1400-live,0x0000D456,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3BFC,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3820,1,450,10,45,g3-1400-live,0x0000B6FC,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3820,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+1000,1,441,10,46,g3-1400-live,0x0000000A,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","A.S.add a0,a0,a0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+B3C8,1,436,10,47,g3-1400-live,0x00000742,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS1.st{b} a0h,(g0+r0),?prs3","X1622 zero-low8 family hint (image at example_addr+2; low8=0x01, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+89D6,1,428,10,43,g3-1400-live,0x0000098C,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.M0.cmp{dw,u,eq} a0,#0x0,pra0","X1622 zero-low8 family hint (image at example_addr+2; low8=0x04, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8DFA,1,428,10,43,g3-1400-live,0x00000C92,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",undef 0x8DFA0300,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x65, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3D0A,1,410,10,41,g3-1400-live,0x00001ED0,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+B3E8,1,382,10,36,g3-1400-live,0x00002D9A,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",undef 0xB3E80300,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x43, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+C9D6,1,346,10,35,g3-1400-live,0x000021C0,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.M0.cmp{dw,u,eq} a0,#0x0,pra1","X1622 zero-low8 family hint (image at example_addr+2; low8=0x02, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3D08,1,312,10,31,g3-1400-live,0x00000512,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+F3E8,1,312,10,32,g3-1400-live,0x00008078,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)",undef 0xB3E80300,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x17, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+E72E,1,302,10,31,g3-1400-live,0x0000D044,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)",undef 0xA72E1700,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x46, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+F6C0,1,298,10,28,g3-1400-live,0x00008168,unresolved_control,packet_control_F4xx_FBxx,F4xx-FBxx packet-control range,packet-control range (X1622),"public X1622 table treats F4xx-FBxx as packet-control, not an ordinary instruction"
+E728,1,296,10,26,g3-1400-live,0x0000D452,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)",undef 0xA7280600,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x26, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+B3C9,1,278,10,25,g3-1400-live,0x000016C8,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS1.st{b} a1l,(g1+r0),?prs3","X1622 zero-low8 family hint (image at example_addr+2; low8=0x62, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+CFEA F141 CDED D0FF 381F F6C0,6,270,10,28,g3-1400-live,0x00015ABC,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.L.mov{u} #0x300,a1","X1622 zero-low8 family hint (pattern cell 2; low8=0x41, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3801,1,262,10,26,g3-1400-live,0x0000468C,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3801,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+B3CB,1,262,10,27,g3-1400-live,0x000004C4,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS1.st{b} a1l,(g1+r0),?prs3","X1622 zero-low8 family hint (image at example_addr+2; low8=0x62, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+B3C0,1,238,10,30,g3-1400-live,0x000024B6,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS1.ld{b} (g0+r0)-,r2h,?prs3","X1622 zero-low8 family hint (image at example_addr+2; low8=0x31, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+9C06,1,232,10,23,g3-1400-live,0x00003192,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",SQ.bkrep3i lci0+1,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x07, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+C72E,1,225,10,24,g3-1400-live,0x0000723E,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)",undef 0x872E4300,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x03, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3800,1,220,10,22,g3-1400-live,0x000058B6,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3800,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3802,1,220,10,22,g3-1400-live,0x00002B92,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3802,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3D0B,1,220,10,21,g3-1400-live,0x0000242A,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+8DF4,1,220,10,29,g3-1400-live,0x00001704,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.inc a0,a3","X1622 zero-low8 family hint (image at example_addr+2; low8=0x02, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3D49 C9D2,2,210,10,21,g3-1400-live,0x0002889C,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3BFD,1,210,10,20,g3-1400-live,0x0000B9C8,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3BFD,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3D4A,1,210,10,23,g3-1400-live,0x00000DBC,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+E72A,1,209,10,21,g3-1400-live,0x0000CF0E,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)",undef 0xA72A1A00,"X1622 zero-low8 family hint (image at example_addr+2; low8=0xA6, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+0801,1,206,10,23,g3-1400-live,0x0000B496,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","SC.adds r0,r1,r0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+BFF5 8600 8737 E01E,4,204,10,21,g3-1400-live,0x0000B528,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",undef 0xBFF58600,"X1622 zero-low8 family hint (pattern cell 2; low8=0x00, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3D4C,1,204,10,21,g3-1400-live,0x00001658,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+C72A,1,202,10,19,g3-1400-live,0x0000D0BA,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)",undef 0x872A1700,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x26, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3804,1,200,10,20,g3-1400-live,0x00013588,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3804,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+873A 69E6,2,184,10,19,g3-1400-live,0x00001250,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS0.ld{b} (r0)+#-0x16,s2h","X1622 zero-low8 family hint (pattern cell 2; low8=0xE6, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8FE0,1,180,10,18,g3-1400-live,0x0000B512,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.L.pack{b,ext,bi0} a0,a0,a6","X1622 zero-low8 family hint (image at example_addr+2; low8=0x17, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+C9D2,1,180,10,18,g3-1400-live,0x00005D92,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.M0.cmp{eq} a0,#0x0,pra0","X1622 zero-low8 family hint (image at example_addr+2; low8=0x01, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+CDCB,1,180,10,18,g3-1400-live,0x0000B50E,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.S.extract a0,#0x0,#0x0,a8","X1622 zero-low8 family hint (image at example_addr+2; low8=0x02, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+F780,1,172,10,19,g3-1400-live,0x00007F18,unresolved_control,packet_control_F4xx_FBxx,F4xx-FBxx packet-control range,packet-control range (X1622),"public X1622 table treats F4xx-FBxx as packet-control, not an ordinary instruction"
+3D4B,1,169,10,17,g3-1400-live,0x0000C7F2,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+8738,1,156,10,17,g3-1400-live,0x00001DFC,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS0.ld{b} (r0)+#-0x1C,r1h","X1622 zero-low8 family hint (image at example_addr+2; low8=0x62, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+B3C9 05A0,2,150,10,15,g3-1400-live,0x00023A12,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS1.st{b} a1l,(g1+r0)-,?prs3","X1622 zero-low8 family hint (pattern cell 2; low8=0xA0, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+89D2,1,139,10,14,g3-1400-live,0x0000E32E,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.M0.cmp{eq} a0,#0x0,pra1","X1622 zero-low8 family hint (image at example_addr+2; low8=0x52, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3BFB,1,134,10,12,g3-1400-live,0x0001E3EA,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3BFB,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3BFF,1,133,10,14,g3-1400-live,0x0000E9B4,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3BFF,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3810,1,132,10,13,g3-1400-live,0x000075E0,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3810,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+C71C,1,130,10,13,g3-1400-live,0x00003196,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","LS0.ld{b,u} (r0)+#-0x10,a0h","X1622 zero-low8 family hint (image at example_addr+2; low8=0x21, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+C9D2 7080,2,120,10,12,g3-1400-live,0x00029384,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.M0.cmp{lt} a0,#0x10,pra0","X1622 zero-low8 family hint (pattern cell 2; low8=0x80, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8DF0,1,120,10,12,g3-1400-live,0x00004368,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.mov r0,a6","X1622 zero-low8 family hint (image at example_addr+2; low8=0x06, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+CDEC,1,118,10,13,g3-1400-live,0x00006216,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.S.mov #0x0,a7","X1622 zero-low8 family hint (image at example_addr+2; low8=0x01, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+CFEA F141 CDED D0FF 381F CFEA,6,115,10,11,g3-1400-live,0x00006DAE,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.L.mov{u} #0x300,a1","X1622 zero-low8 family hint (pattern cell 2; low8=0x41, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3D53,1,113,10,12,g3-1400-live,0x0000C29A,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+DC01,1,110,10,11,g3-1400-live,0x00002A3C,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)",SQ.bkrep2i{ds1} #0x0,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x02, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+C9D2 A040,2,108,10,11,g3-1400-live,0x000296D8,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.M0.cmp{gt} a0,#0x20,pra0","X1622 zero-low8 family hint (pattern cell 2; low8=0x40, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+CDF4,1,104,10,11,g3-1400-live,0x0000169E,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.S.dec a0,a7","X1622 zero-low8 family hint (image at example_addr+2; low8=0x01, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+1610,1,101,10,10,g3-1400-live,0x0000277A,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",A.S.clr a1,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+4020,1,100,10,10,g3-1400-live,0x000008F4,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","LS0.ld{b} (r2),a0l","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+873B,1,100,10,10,g3-1400-live,0x000024FC,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS0.ld{b} (r0)+#-0x16,r2l","X1622 zero-low8 family hint (image at example_addr+2; low8=0xC0, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8FD0,1,100,10,10,g3-1400-live,0x00007FD2,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.L.sub a0,a0,a1","X1622 zero-low8 family hint (image at example_addr+2; low8=0x10, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+9C03,1,100,10,10,g3-1400-live,0x0000639E,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",SQ.bkrep2i{ds1} lci0+1,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x07, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3D0C,1,97,10,9,g3-1400-live,0x00000420,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+1600,1,96,10,11,g3-1400-live,0x000004C8,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",A.S.clr a0,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+5C8A,1,96,10,9,g3-1400-live,0x00013066,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",LS0.modr (r0)+#0x1A,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3BFA,1,94,10,8,g3-1400-live,0x000205AE,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3BFA,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+C9D3,1,93,10,10,g3-1400-live,0x00007266,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.M0.cmp{eq} a0,#-0x40,pra3","X1622 zero-low8 family hint (image at example_addr+2; low8=0x00, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8DEC 1101,2,90,10,9,g3-1400-live,0x00012F20,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.mov #0x0,a1","X1622 zero-low8 family hint (pattern cell 2; low8=0x01, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+B3E8 005A,2,90,10,9,g3-1400-live,0x000188E0,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",undef 0xB3E80000,"X1622 zero-low8 family hint (pattern cell 2; low8=0x5A, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8DD3,1,90,10,9,g3-1400-live,0x000243D2,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.add a0,#0x0,a5","X1622 zero-low8 family hint (image at example_addr+2; low8=0x00, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+5C8D,1,88,10,9,g3-1400-live,0x00003F24,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",LS0.modr (r0)+#0x1D,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+B390,1,86,10,17,g3-1400-live,0x00000F24,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS1.ld{b} (r0)+s3,a4h,?prs3","X1622 zero-low8 family hint (image at example_addr+2; low8=0xFF, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3808,1,84,10,8,g3-1400-live,0x0000BBD2,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3808,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3D08 5C84,2,83,10,9,g3-1400-live,0x00002356,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+2019,1,82,10,13,g3-1400-live,0x000041B4,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","A.L.copy a9,a1","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+CDED 980F 3801 5CA0 87EE 01E0 BFF5 8800 87EE 21E0 87EE 41E0,12,80,10,8,g3-1400-live,0x0000657A,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.S.mov #-0x200,a8","X1622 zero-low8 family hint (pattern cell 2; low8=0x0F, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8DED D2FC,2,80,10,8,g3-1400-live,0x00028B72,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.mov #-0x100,a2","X1622 zero-low8 family hint (pattern cell 2; low8=0xFC, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8DF4 1101,2,80,10,8,g3-1400-live,0x0001434C,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.inc a0,a1","X1622 zero-low8 family hint (pattern cell 2; low8=0x01, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+C9D2 8000,2,80,10,8,g3-1400-live,0x00029066,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.M0.cmp{eq} a0,#0x20,pra0","X1622 zero-low8 family hint (pattern cell 2; low8=0x00, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+088A,1,80,10,8,g3-1400-live,0x0000222E,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","SC.ands r1,r2,r1","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+201B,1,80,10,8,g3-1400-live,0x000188D0,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","A.L.copy a11,a1","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+8DE4,1,80,10,8,g3-1400-live,0x000125CE,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.prm{and} pra0,pra1,pra3","X1622 zero-low8 family hint (image at example_addr+2; low8=0x20, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+B3EC,1,80,10,8,g3-1400-live,0x00000616,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS1.pop{b} r0h,?prs3","X1622 zero-low8 family hint (image at example_addr+2; low8=0x02, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+F390,1,78,10,8,g3-1400-live,0x0000654E,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","LS1.ld{b} (r0),a0h,?prs3","X1622 zero-low8 family hint (image at example_addr+2; low8=0x02, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+4021,1,77,10,7,g3-1400-live,0x000051BA,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","LS0.ld{w} (r2),a0l","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+8DE0,1,74,10,8,g3-1400-live,0x00014256,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.pack{b,ext,bi0} a0,a0,a5","X1622 zero-low8 family hint (image at example_addr+2; low8=0x37, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+CBD6,1,74,10,8,g3-1400-live,0x000123DE,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.M1.cmp{dw,u,eq} a0,#0x0,prg0i2","X1622 zero-low8 family hint (image at example_addr+2; low8=0x01, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+CDEC 1000 3801,3,70,10,7,g3-1400-live,0x0001724A,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.S.mov #0x0,a0","X1622 zero-low8 family hint (pattern cell 2; low8=0x00, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+B3C9 014B,2,70,10,7,g3-1400-live,0x000193E6,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS1.st{b} a0l,(g1+r0)-,?prs3","X1622 zero-low8 family hint (pattern cell 2; low8=0x4B, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+89D3,1,70,10,7,g3-1400-live,0x0000DD38,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.M0.cmp{eq} a0,#-0x40,pra0","X1622 zero-low8 family hint (image at example_addr+2; low8=0x43, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+CFCC,1,70,10,7,g3-1400-live,0x00003900,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.L.or a0,#0x0,a10","X1622 zero-low8 family hint (image at example_addr+2; low8=0x2A, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+D800,1,70,10,7,g3-1400-live,0x00000478,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","SQ.bkrep #0x0,0x1C","X1622 zero-low8 family hint (image at example_addr+2; low8=0x02, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+C738,1,66,10,13,g3-1400-live,0x0000E16A,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","LS0.ld{b} (r0)+#-0x20,modu2h","X1622 zero-low8 family hint (image at example_addr+2; low8=0x10, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+C7DC,1,66,10,7,g3-1400-live,0x00007150,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","LS0.st{b} modu0h,(r0)+s3","X1622 zero-low8 family hint (image at example_addr+2; low8=0x40, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+89EA 5000,2,63,10,9,g3-1400-live,0x0000D958,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",A.M0.nop,"X1622 zero-low8 family hint (pattern cell 2; low8=0x00, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+4023,1,62,10,7,g3-1400-live,0x00005936,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","LS0.ld{dw} (r2),a0l","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+5C1C 5C1A 87EF 4418 87EF 2418 87EF 0418 5C20,9,60,10,6,g3-1400-live,0x0000854E,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",LS0.modr (r1)+#0x0C,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+B3B6 183D BFF5 8802 5C9A 5C9C,6,60,10,6,g3-1400-live,0x000080EC,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS1.st{b} a6h,(g1+#-0x40),?prs3","X1622 zero-low8 family hint (pattern cell 2; low8=0x3D, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8DCB 4006 BFF5 8802,4,60,10,6,g3-1400-live,0x0000B51E,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.extract a0,#0x0,#0x0,a0","X1622 zero-low8 family hint (pattern cell 2; low8=0x06, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8DF0 0118 8FD0,3,60,10,6,g3-1400-live,0x0000801C,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.mov r0,a1","X1622 zero-low8 family hint (pattern cell 2; low8=0x18, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+0801 F800,2,60,10,6,g3-1400-live,0x00026C18,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","SC.adds r0,r1,r0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+8737 981E,2,60,10,6,g3-1400-live,0x00008548,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS0.ld{b,u} (r0)+#0x18,r6l","X1622 zero-low8 family hint (pattern cell 2; low8=0x1E, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8DC2 2708,2,60,10,6,g3-1400-live,0x0002BFF8,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.cmp{gt} a0,#0x0,pra0i1","X1622 zero-low8 family hint (pattern cell 2; low8=0x08, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+B3E8 007B,2,60,10,6,g3-1400-live,0x00012FA4,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",undef 0xB3E80000,"X1622 zero-low8 family hint (pattern cell 2; low8=0x7B, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3D8A,1,60,10,6,g3-1400-live,0x00004B32,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+4000,1,60,10,6,g3-1400-live,0x00004086,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","LS0.ld{b} (r0),a0l","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+55C1,1,60,10,6,g3-1400-live,0x00003578,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","LS0.st{dw} r0,(r4)+s0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+8737,1,60,10,6,g3-1400-live,0x000080FA,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS0.ld{b} (r0)+#0x1A,r6l","X1622 zero-low8 family hint (image at example_addr+2; low8=0xE6, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8DEE,1,60,10,6,g3-1400-live,0x00000A74,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.exp a0,a4","X1622 zero-low8 family hint (image at example_addr+2; low8=0x06, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8FF8,1,60,10,6,g3-1400-live,0x00000A52,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.L.not a0,a15","X1622 zero-low8 family hint (image at example_addr+2; low8=0x08, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+CBD2,1,60,10,6,g3-1400-live,0x000060E2,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.M1.cmp{eq} a0,#0x0,pra0","X1622 zero-low8 family hint (image at example_addr+2; low8=0x46, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+F3C8,1,60,10,6,g3-1400-live,0x0000824E,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","LS1.st{b} a0h,(g0+r0)+s1,?prs3","X1622 zero-low8 family hint (image at example_addr+2; low8=0x04, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+873A 79E6,2,59,10,6,g3-1400-live,0x00004A50,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS0.ld{b} (r0)+#-0x16,","X1622 zero-low8 family hint (pattern cell 2; low8=0xE6, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+5C8B,1,58,10,5,g3-1400-live,0x0000C7D6,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",LS0.modr (r0)+#0x1B,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+A728,1,58,10,6,g3-1400-live,0x00015116,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",undef 0xA7280000,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x46, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+A72E,1,58,10,5,g3-1400-live,0x0000724A,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",undef 0xA72E4900,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x23, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3D48,1,57,10,5,g3-1400-live,0x00004ABC,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+1680,1,56,10,5,g3-1400-live,0x00002D96,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",A.S.clr a8,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+89D4,1,56,10,6,g3-1400-live,0x00006850,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.M0.cmp{dw,eq} a0,#0x0,prg0","X1622 zero-low8 family hint (image at example_addr+2; low8=0x03, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+873A 59E6,2,54,10,6,g3-1400-live,0x0000049E,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS0.ld{b} (r0)+#-0x16,","X1622 zero-low8 family hint (pattern cell 2; low8=0xE6, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+1C20,1,54,10,5,g3-1400-live,0x0000C722,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","A.S.shift{dw,ar} a0,a2,a0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3840,1,54,10,5,g3-1400-live,0x00029890,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3840,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+5C84,1,54,10,5,g3-1400-live,0x00000E34,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",LS0.modr (r0)+#0x14,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+8DD0,1,54,10,6,g3-1400-live,0x0000ACBA,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.sub a0,a0,a6","X1622 zero-low8 family hint (image at example_addr+2; low8=0x75, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+E72C,1,54,10,5,g3-1400-live,0x00013FF0,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)",undef 0xA72C0000,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x66, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+4022,1,52,10,5,g3-1400-live,0x00000B10,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","LS0.ld{2dw} (r2),a0l,a1l","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3BF9,1,51,10,10,g3-1400-live,0x000205F4,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",undef 0x3BF9,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+8DCB 4005 BFF5 8802,4,50,10,5,g3-1400-live,0x0001716C,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.extract a0,#0x0,#0x0,a0","X1622 zero-low8 family hint (pattern cell 2; low8=0x05, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+C9D2 0408 38F1 6640,4,50,10,5,g3-1400-live,0x000288C8,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.M0.cmp{eq} a0,#0x0,prg0","X1622 zero-low8 family hint (pattern cell 2; low8=0x08, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+8720 024A 8738,3,50,10,5,g3-1400-live,0x00011F98,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",undef 0x87200200,"X1622 zero-low8 family hint (pattern cell 2; low8=0x4A, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+3D4D F800,2,50,10,5,g3-1400-live,0x00006EBA,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+872A 8166,2,50,10,5,g3-1400-live,0x000025DE,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",undef 0x872A8100,"X1622 zero-low8 family hint (pattern cell 2; low8=0x66, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+89D4 1000,2,50,10,5,g3-1400-live,0x00003CBC,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.M0.cmp{dw,neq} a0,#0x0,pra0","X1622 zero-low8 family hint (pattern cell 2; low8=0x00, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+201A,1,50,10,4,g3-1400-live,0x0000211C,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","A.L.copy a10,a1","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+2039,1,50,10,5,g3-1400-live,0x0000180E,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","A.L.copy a9,a3","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+3D13,1,50,10,5,g3-1400-live,0x0000B3C0,unresolved_control,packet_control_3Dxx,3Dxx packet-control range,"SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0 || SC.cmps{eq} r0,#0x0,prs0","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+440A,1,50,10,5,g3-1400-live,0x00023AB4,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations","LS0.ld{2dw} (r0),a10l,a11l","X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+5C92,1,50,10,5,g3-1400-live,0x0000856E,1,16bit_bit15_0_verified,"SDK 10-variant: 157,223 bit15=0 entries all 1-cell, 0 violations",LS0.modr (r1)+#0x12,"X1622 exact 16-bit table hint; X1622 16-bit encodings differ from G3 (e.g. 0x5C10/0x0515), hint only"
+8DCB,1,50,10,5,g3-1400-live,0x0000AD2C,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","A.S.extract a0,#0x0,#0x0,a8","X1622 zero-low8 family hint (image at example_addr+2; low8=0x09, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+B3B0,1,50,10,5,g3-1400-live,0x0000285E,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations","LS1.st{b} a1h,(g0+#0x0),?prs3","X1622 zero-low8 family hint (image at example_addr+2; low8=0x00, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+BFDA,1,50,10,5,g3-1400-live,0x00012E46,2,32bit_bit15_1_bit14_0_verified,"SDK 10-variant: 14,060 top2=10 entries all 2-cell, 0 violations",undef 0xBFDA1300,"X1622 zero-low8 family hint (image at example_addr+2; low8=0x5C, bit14=0); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"
+C9E9,1,50,10,5,g3-1400-live,0x0000812A,unresolved,wide_bit15_1_bit14_1_unresolved,"SDK top2=11 decoded lengths: 2/3/4 cells (3,829/644/39,989)","A.M0.add a0,#0x0,a1","X1622 zero-low8 family hint (image at example_addr+2; low8=0x11, bit14=1); X1622 encodings differ from G3 (e.g. 0x5C10), hint only"

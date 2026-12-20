@@ -41,10 +41,10 @@ Data tables:
 | [`data/ceva-x-core-regs.csv`](data/ceva-x-core-regs.csv) | CPM core registers, reset values, busy bits and DMA controls |
 | [`data/ceva-x-examples.csv`](data/ceva-x-examples.csv) | The 35 example files with area, layout, property and headline result |
 | [`data/g3-dsp-variants.csv`](data/g3-dsp-variants.csv) | Ten G3 `dsp_BLLK` segmentation summaries: line classes, unknown cells, code end, calls and primary candidates |
-| [`data/g3-dsp-primary-summary.csv`](data/g3-dsp-primary-summary.csv) | Ten-variant primary-function classification, targeted entry decode, CFG/boundary traversal and call-graph window metrics |
+| [`data/g3-dsp-primary-summary.csv`](data/g3-dsp-primary-summary.csv) | Ten-variant primary-function classification, targeted entry decode, CFG/boundary traversal, lead-width validation, width-aware/resync metrics and call-graph window metrics |
 | [`data/g3-dsp-primary-overlap.csv`](data/g3-dsp-primary-overlap.csv) | Pairwise primary-candidate address-set overlap across the ten G3 DSP images |
-| [`data/g3-dsp-primary-functions.csv.gz`](data/g3-dsp-primary-functions.csv.gz) | Per-primary-function rows for all ten variants (3,434 rows; entry decode, bit-14 fallback, owner-window and exact/resync boundary metrics) |
-| [`data/g3-dsp-unknown-runs.csv`](data/g3-dsp-unknown-runs.csv) | Top 150 repeated linear-sweep unknown `.cells` run patterns across the ten variants (counts, variant coverage, example) |
+| [`data/g3-dsp-primary-functions.csv.gz`](data/g3-dsp-primary-functions.csv.gz) | Per-primary-function rows for all ten variants (3,434 rows; entry decode, bit-14, owner-window, exact/resync and width-aware boundary metrics) |
+| [`data/g3-dsp-unknown-runs.csv`](data/g3-dsp-unknown-runs.csv) | Top 150 repeated linear-sweep unknown `.cells` run patterns with verified-width classes and EXTERNAL X1622 TRACE32 family hints (hints only; X1622 differs from G3) |
 
 ---
 

@@ -190,12 +190,20 @@ entries by targeted decode (143/353 primary entries recognized; 210
 entry-undecodable) and traverses 5 complete trivial paths, 133 partial paths
 stopped by unknown `.cells` and 5 vector self-branch loops; 1,250/1,832 in-code
 call refs target undecodable entries. A follow-up unknown-pattern/decoder-resync
-pass identifies 11,536 distinct unknown-run patterns (dominant epilogue-like
+pass identifies 11,529 distinct unknown-run patterns (dominant epilogue-like
 `8737 E01E`, 1,547), adds a bit-14 parallel-mask fallback (resolves 4/353
 primary entries, 210→206 undecodable) and an optimistic 1–4-cell resync
 traversal (244/353 bodies extended: 79 complete / 201 partial / 68 undecodable,
-2,876 instructions, still heuristic). Full function bodies and execution remain
-open.
+2,887 instructions, still heuristic). Lead-width validation on 157,223
+one-cell and 14,060 two-cell SDK-decoded entries across ten variants found 0
+violations; verified widths classify `8737 E01E`/`873A 49E6`/`873A 69E6` as
+2-cell and `3C81`/`4C0B` as 1-cell, while `CFEA`/`C728`/`C72C` and
+`0x3Dxx`/`F4xx`–`FBxx` remain unresolved. Width-aware opaque traversal raises
+`g3-1400-live` complete/partial/undecodable from 5/133/210 to 32/213/103 with
+627 opaque instructions (no resync); adding resync only for remaining
+ambiguities gives 104/205/39, 3,782 recognized instructions and cuts resync
+work from 1,157/2,334 to 712/1,401 steps/skipped cells. Full function bodies
+and execution remain open.
 
 ## 3. Remaining static/hardware work
 

@@ -216,7 +216,7 @@ reproduction script at
 
 ### Repeated unknown `.cells` patterns
 
-Across the ten images there are **11,536 distinct linear-sweep unknown-run
+Across the ten images there are **11,529 distinct linear-sweep unknown-run
 patterns**; per variant there are 10,851–12,111 unknown runs (3,148–3,314
 length-1 runs, 7,703–8,797 runs of length ≥2, maximum run length 179 cells).
 The top 150 aggregated patterns are in
@@ -273,16 +273,16 @@ be multi-cell instructions or data.
 
 | Variant | Exact undecodable | Bit-14 undecodable | Resync complete / partial / undecodable / other | Resync insns / BB | Steps / skipped cells | Resync calls / returns |
 |---|---:|---:|---:|---:|---:|---:|
-| `g3-1400-live` | 210 | 206 | 79 / 201 / 68 / 5 | 2,876 / 389 | 1,168 / 2,356 | 250 / 104 |
-| `zv902-base` | 201 | 198 | 80 / 170 / 81 / 5 | 2,596 / 360 | 996 / 1,978 | 229 / 99 |
-| `zv902-wa020` | 212 | 207 | 78 / 201 / 70 / 5 | 2,714 / 368 | 1,099 / 2,235 | 231 / 104 |
-| `zv902-wa140` | 210 | 208 | 80 / 166 / 85 / 5 | 2,510 / 333 | 980 / 1,963 | 222 / 98 |
-| `zv902-wa233` | 210 | 208 | 80 / 166 / 85 / 5 | 2,510 / 333 | 980 / 1,963 | 222 / 98 |
-| `zv902-wa520` | 201 | 198 | 80 / 170 / 81 / 5 | 2,596 / 360 | 996 / 1,978 | 229 / 99 |
-| `zv902-wa521` | 196 | 193 | 79 / 182 / 72 / 5 | 2,811 / 400 | 1,120 / 2,240 | 263 / 103 |
-| `zv902-wa530` | 212 | 208 | 78 / 202 / 70 / 5 | 2,892 / 390 | 1,192 / 2,419 | 252 / 104 |
-| `zv902-wm1695` | 198 | 195 | 78 / 178 / 76 / 5 | 2,772 / 384 | 1,105 / 2,212 | 249 / 102 |
-| `zv902-za530_lite` | 210 | 206 | 79 / 201 / 68 / 5 | 2,876 / 389 | 1,168 / 2,356 | 250 / 104 |
+| `g3-1400-live` | 210 | 206 | 79 / 201 / 68 / 5 | 2,887 / 389 | 1,157 / 2,334 | 250 / 104 |
+| `zv902-base` | 201 | 198 | 80 / 170 / 81 / 5 | 2,607 / 360 | 985 / 1,956 | 229 / 99 |
+| `zv902-wa020` | 212 | 207 | 78 / 201 / 70 / 5 | 2,725 / 368 | 1,088 / 2,213 | 231 / 104 |
+| `zv902-wa140` | 210 | 208 | 80 / 166 / 85 / 5 | 2,521 / 333 | 969 / 1,941 | 222 / 98 |
+| `zv902-wa233` | 210 | 208 | 80 / 166 / 85 / 5 | 2,521 / 333 | 969 / 1,941 | 222 / 98 |
+| `zv902-wa520` | 201 | 198 | 80 / 170 / 81 / 5 | 2,607 / 360 | 985 / 1,956 | 229 / 99 |
+| `zv902-wa521` | 196 | 193 | 79 / 182 / 72 / 5 | 2,822 / 400 | 1,109 / 2,218 | 263 / 103 |
+| `zv902-wa530` | 212 | 208 | 78 / 202 / 70 / 5 | 2,903 / 390 | 1,181 / 2,397 | 252 / 104 |
+| `zv902-wm1695` | 198 | 195 | 78 / 178 / 76 / 5 | 2,783 / 384 | 1,094 / 2,190 | 249 / 102 |
+| `zv902-za530_lite` | 210 | 206 | 79 / 201 / 68 / 5 | 2,887 / 389 | 1,157 / 2,334 | 250 / 104 |
 
 For the five top `g3-1400-live` hubs, resync extends the bodies as follows
 (each still leaves one unknown barrier):
@@ -297,28 +297,128 @@ For the five top `g3-1400-live` hubs, resync extends the bodies as follows
 
 Across all 353 `g3-1400-live` primary entries, **244/353** bodies use at least
 one resync step: decoded instructions rise from 294 (310 with bit-14 fallback)
-to **2,876**, complete bodies from 5 to **79**, partial bodies from 133 to
+to **2,887**, complete bodies from 5 to **79**, partial bodies from 133 to
 **201**, and entry-undecodable from 210 to **68** (+5 vector loop bodies); 250
 calls and 104 returns become reachable. The same pattern holds across all ten
-variants (resync instructions 2,510–2,892; complete 78–80, partial 166–202,
+variants (resync instructions 2,521–2,903; complete 78–80, partial 166–202,
 undecodable 68–85).
 
-## 5. Limits and next static steps
+## 5. Lead-width validation and width-aware boundary traversal (2026-12-20)
 
-- This is disassembly/segmentation, targeted-entry analysis and optimistic
-  resync, not C decompilation or execution; unknown `.cells` in code lines
-  remain the main decoding gap. The SDK-baseline view has 210/353
-  `g3-1400-live` primary entries undecodable at the first cell (206 with the
-  generic bit-14 fallback); the 79 complete/201 partial bodies in the resync
-  table are upper-bound coverage, not verified function boundaries.
-- The code/data boundary is "through the last control-flow instruction line";
-  embedded data/constant pools inside that span remain classified as
-  `code_unknown` where decoding fails. Owner windows, mid-linear targeted
-  decodes and resync bridges are candidate/heuristic results.
-- Next static steps: recover concrete encodings for the dominant missing motifs
-  (`8737 E01E` epilogue-like 1,547 occurrences, `873A 49E6` prologue-like 796,
-  `3D09 C9D2`/`3D49 C9D2` packet-header-like 794, `873A 69E6` 184) and validate
-  bit-14 masking against device examples; then replace resync placeholders
-  with verified instruction lengths, map vector/entry stubs to API symbols, and
-  attempt an offline load/entry model for the SDK's `0x73340000` cold-boot
-  sequence.
+### Lead-width rule validated on G3 SDK forms
+
+Across all ten G3 images, every instruction recognized by the device-tested
+SDK forms obeys the lead-width rule with **zero violations** (aggregate over
+10 variants):
+
+| Lead bits / range | Decoded entries | SDK width | Violations |
+|---|---:|---:|---:|
+| bits 15:14 = `00` or `01` (`0x0000`–`0x7FFF`) | 157,223 | 1 cell (16-bit) | 0 |
+| bits 15:14 = `10` (`0x8000`–`0xBFFF`) | 14,060 | 2 cells (32-bit) | 0 |
+| bits 15:14 = `11` (`0xC000`–`0xFFFF`) | 44,462 (3,829 2-cell + 644 3-cell + 39,989 4-cell) | 2/3/4 cells (ambig.) | n/a |
+| `0x3Dxx` / `0xF4xx`–`0xFBxx` | packet-control range, unresolved width | — | — |
+
+For `g3-1400-live` alone the validated counts are 16,327 one-cell and 1,475
+two-cell decoded leads, 0 violations. The rule also matches the XC4500
+endpoint-closure proof in the external FreeFPV research (`bit15=1` → 2-cell
+walk between clean returns), but our local validation is against the G3 SDK
+forms.
+
+**Dominant motifs and verified widths** (enriched table:
+[`data/g3-dsp-unknown-runs.csv`](data/g3-dsp-unknown-runs.csv), added columns
+`verified_width`, `width_class`, `width_basis`, `external_x1622_hint`,
+`external_note`):
+
+| Pattern | Occurrences (10 variants) | Verified width | Class / external hint |
+|---|---:|---:|---|
+| `8737 E01E` | 1,547 | **2 cells** | `32bit_bit15_1_bit14_0_verified`; public X1622 zero-low8 hint `LS0.ld{b,u} (r0)+#0x18,s0l` |
+| `873A 49E6` | 796 | **2 cells** | verified; X1622 hint `LS0.ld{b} (r0)+#-0x16,modu2h` |
+| `873A 69E6` | 184 | **2 cells** | verified; X1622 hint `LS0.ld{b} (r0)+#-0x16,s2h` |
+| `3C81` | 1,074 | **1 cell** | `16bit_bit15_0_verified`; X1622 hint `SQ.modlci lci0-1` |
+| `4C0B` | hub entry | **1 cell** | verified; X1622 hint `LS0.st{dw} a10,(r0)` |
+| `8FEA` | 770 | **2 cells** | verified; X1622 hint `A.L.clr a4` |
+| `B3C8` | 436 | **2 cells** | verified; X1622 hint `LS1.st{b} a0h,(g0+r0),?prs3` |
+| `CFEA` | 802 | unresolved | bits 15:14 = `11` (2/3/4-cell ambiguity); X1622 hint `A.L.clr a0` |
+| `C728` / `C72C` | 737 / 585 | unresolved | bits 15:14 = `11`; X1622 hints `undef 0x8728…` / `undef 0x872C…` |
+| `3D09 C9D2` | 584 | unresolved control | `0x3Dxx` packet-control range |
+| `F800` | 2,575 | unresolved control | `0xF4xx`–`0xFBxx` packet-control range |
+| `8452 F800` (hub `0x2824E`) | hub | **2 cells** | verified; X1622 exact-zero-low8 hint `LS0.ld{b} (g1+#0x0),d14h,?prg0` |
+| `D1FF B780` (hub `0xAD36`) | hub | unresolved | bits 15:14 = `11`; X1622 hint `undef 0x91FFB700` |
+| `DA00 0F5F` (hub `0x1BA6`) | hub | unresolved | bits 15:14 = `11`; X1622 hint `SQ.breako{sl1} 0x3C,?pra0` |
+
+The top 150 unknown-run patterns classify as 56 verified-2-cell,
+41 verified-1-cell, 35 unresolved wide and 18 unresolved control patterns,
+covering 56.8% of their total occurrences with verified widths.
+
+**External hint caveat:** the X1622 TRACE32 table is a different core model
+from the G3 DSP and must not be adopted as G3 mnemonics. For example, the same
+word `0x5C10` is `LS0.pop lr` in the G3 SDK but `LS0.modr (r1)+#0x0` in the
+X1622 table; `0x0515` is `SC.adds r5,#0x5,r1` in the G3 SDK vs
+`SC.cmps{eq} r5,#-0x6,prg0` in X1622. The hints above are recorded only as
+external family evidence; only the locally validated width rule is used for
+boundary correction.
+
+### Width-aware CFG traversal
+
+The width rule replaces resync placeholders for unknown non-control leads:
+16-bit unknown cells (`bits 15:14=0x`, excluding `0x3Dxx` and SQ-unit `0x3xxx`)
+are consumed as 1-cell opaque instructions; 32-bit unknown leads
+(`0x8000`–`0xBFFF`, excluding SQ-unit `0x9xxx`) as 2-cell opaque instructions.
+Control/SQ/wide-ambiguous unknown cells remain barriers, or optionally resync
+1–4 cells to the next recognized linear entry (`wr_*` columns).
+
+Per-variant results (`wv` = width-verified only, no resync; `wr` = width-aware
++ resync; `complete / partial / undecodable / other` body counts; `insns` =
+recognized instructions, `opaque` = verified-width unknown instructions, `cells`
+= their cells; `steps / skipped` = remaining resync work):
+
+| Variant | `wv` complete/partial/undecodable/other | `wv` insns / opaque / cells | `wr` complete/partial/undecodable/other | `wr` insns / opaque | `wr` steps / skipped |
+|---|---:|---:|---:|---:|---:|
+| `g3-1400-live` | 32 / 213 / 103 / 5 | 1,036 / 627 / 1,076 | 104 / 205 / 39 / 5 | 3,782 / 1,585 | 712 / 1,401 |
+| `zv902-base` | 38 / 188 / 105 / 5 | 971 / 553 / 954 | 104 / 179 / 48 / 5 | 3,245 / 1,282 | 570 / 1,112 |
+| `zv902-wa020` | 33 / 212 / 104 / 5 | 1,033 / 627 / 1,079 | 103 / 207 / 39 / 5 | 3,665 / 1,565 | 676 / 1,347 |
+| `zv902-wa140` | 38 / 184 / 109 / 5 | 941 / 556 / 950 | 102 / 179 / 50 / 5 | 3,170 / 1,229 | 568 / 1,148 |
+| `zv902-wa233` | 38 / 184 / 109 / 5 | 941 / 556 / 950 | 102 / 179 / 50 / 5 | 3,170 / 1,229 | 568 / 1,148 |
+| `zv902-wa520` | 38 / 188 / 105 / 5 | 971 / 553 / 954 | 104 / 179 / 48 / 5 | 3,245 / 1,282 | 570 / 1,112 |
+| `zv902-wa521` | 35 / 193 / 105 / 5 | 977 / 536 / 908 | 106 / 185 / 42 / 5 | 3,483 / 1,320 | 700 / 1,365 |
+| `zv902-wa530` | 31 / 217 / 102 / 5 | 1,029 / 639 / 1,096 | 104 / 208 / 38 / 5 | 3,802 / 1,620 | 721 / 1,440 |
+| `zv902-wm1695` | 33 / 194 / 105 / 5 | 948 / 529 / 894 | 104 / 185 / 43 / 5 | 3,447 / 1,304 | 690 / 1,345 |
+| `zv902-za530_lite` | 32 / 213 / 103 / 5 | 1,036 / 627 / 1,076 | 104 / 205 / 39 / 5 | 3,782 / 1,585 | 712 / 1,401 |
+
+For `g3-1400-live`, width verification alone raises complete bodies from 5 to
+**32**, partial from 133 to **213**, lowers entry-undecodable from 210 to
+**103**, and consumes **627** opaque unknown instructions (1,076 cells) with
+verified widths; recognized body instructions rise from 294 to **1,036**.
+Adding resync only for remaining control/SQ/wide-ambiguous cells reduces
+resync work from 1,157 steps / 2,334 skipped cells to **712 / 1,401**, with
+**104 complete / 205 partial / 39 undecodable** (+5 vector loops) and 3,782
+recognized instructions.
+
+Top hubs (`wv` = width-verified only, `wr` = width-aware + resync):
+
+| Hub | Width-verified entry / external hint | `wv` body | `wr` body (insns / opaque / calls / ret / steps / skipped / barriers) |
+|---|---|---|---|
+| `0x2824E` | `8452 F800`: 2 cells / `LS0.ld{b} (g1+#0x0),d14h,?prg0` | partial, 1 insn + 1 opaque | 19 / 12 / 2 / 1 / 4 / 7 / 1 |
+| `0xAD36` | `D1FF B780`: unresolved wide / `undef 0x91FFB700` | entry_undecodable | complete 19 / 9 / 1 / 1 / 9 / 19 / 0 |
+| `0xAD4A` | `0515`: 1 cell / `SC.cmps{eq} r5,#-0x6,prg0` (X1622) | partial, 1 insn | complete 16 / 9 / 1 / 1 / 6 / 14 / 0 |
+| `0x1CB8` | `4C0B`: 1 cell / `LS0.st{dw} a10,(r0)` | partial, 1 insn + 2 opaque | 5 / 4 / 0 / 0 / 3 / 8 / 1 |
+| `0x1BA6` | `DA00 0F5F`: unresolved wide / `SQ.breako{sl1} 0x3C,?pra0` | entry_undecodable | 5 / 1 / 1 / 0 / 3 / 6 / 1 |
+
+## 6. Limits and next static steps
+
+- This is disassembly/segmentation, targeted-entry analysis, verified-width
+  opaque traversal and resync, not C decompilation or execution. The SDK
+  baseline has 210/353 `g3-1400-live` primary entries undecodable at the first
+  cell (206 with bit-14 fallback); width-aware traversal lowers this to 103
+  (39 with resync) but treats verified-width unknown instructions as opaque
+  non-control instructions, which is an assumption not a decoded mnemonic.
+- `bits15:14=11` unknown leads (`0xC000`–`0xFFFF`) remain width-ambiguous
+  (2/3/4 cells in SDK forms); `0x3Dxx` and `0xF4xx`–`0xFBxx` packet-control
+  words remain unresolved. The X1622 public hints are external and cannot
+  replace G3 validation.
+- Next static steps: recover G3-specific encodings/operands for the remaining
+  verified-width motifs (`8737 E01E` epilogue-like 1,547, `873A 49E6`
+  prologue-like 796, `873A 69E6` 184, `3C81` 1,074, `8FEA` 770), resolve
+  the `0x3Dxx`/`0xF4xx`–`0xFBxx` packet-control grammar and `bits15:14=11`
+  widths, map vector/entry stubs to API symbols, then attempt an offline
+  load/entry model for the SDK's `0x73340000` cold-boot sequence.
