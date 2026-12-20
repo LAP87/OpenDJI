@@ -1,0 +1,245 @@
+{
+ "release": {
+  "tag": "zv902-1600",
+  "build": 38460,
+  "baseline": "zv902-1400 build 32055"
+ },
+ "inputs": {
+  "1600": {
+   "path": "/home/lenny/.opendji-safe/g3-1600-full/full/system/bin/Image_k2",
+   "size": 5212168,
+   "sha256": "18698d64e38ea76f162e56ce14737d5ca4e19fe4e94711a23077a8e4739dd906"
+  },
+  "1400": {
+   "path": "/home/lenny/Projekt/opendji-archive/artifacts/fw-1400zv902/root/bin/Image_k2",
+   "size": 5212168,
+   "sha256": "bbde599e351eb377dcee4aa3208dc8e45a2dcf1b75c0564ff524daadf1f5a353"
+  }
+ },
+ "binary_diff": {
+  "size_equal": true,
+  "changed_bytes": 161,
+  "changed_pct": 0.00308893,
+  "changed_ranges": 24,
+  "logical_clusters": 10,
+  "changed_bytes_in_function_bodies": 0,
+  "categories": {
+   "elf_note_gnu_build_id": {
+    "bytes": 20,
+    "ranges": 1
+   },
+   "initramfs_cpio_newc_header": {
+    "bytes": 18,
+    "ranges": 3
+   },
+   "kernel_release_string": {
+    "bytes": 45,
+    "ranges": 9
+   },
+   "kernel_version_banner": {
+    "bytes": 78,
+    "ranges": 11
+   }
+  },
+  "version_banner_1400": "Linux version 5.4.123-rt59-g9f5c230d0af7-ab32055 (jenkins@android-6and9-ci-18.04-slim-img-release-hvc4d) (real-aarch64-linux-android-gcc (GCC) 4.9.x 20150123 (prerelease), GNU ld (binutils-2.27-41d8fcb) 2.27.0.20170315) #3 SMP PREEMPT_RT Tue Jun 9 03:42:46 CST 2026",
+  "version_banner_1600": "Linux version 5.4.123-rt59-g4d0cc6697013-ab38460 (jenkins@android-6and9-ci-18.04-slim-img-release-pxrbb) (real-aarch64-linux-android-gcc (GCC) 4.9.x 20150123 (prerelease), GNU ld (binutils-2.27-41d8fcb) 2.27.0.20170315) #3 SMP PREEMPT_RT Mon Oct 19 15:14:31 CST 2026",
+  "build_id_changed_note": {
+   "note_header_offset": "0x461478",
+   "1400_sha1": "51fd9734a53d450d487de7cb48fe1f3d34c02280",
+   "1600_sha1": "16aebafe9d7606e9ab91f40e85e48283f82b4273"
+  },
+  "strings": {
+   "runs_minlen4_1400": 33952,
+   "runs_minlen4_1600": 33952,
+   "unique_1400": 26063,
+   "unique_1600": 26063,
+   "added_unique": 8,
+   "removed_unique": 8
+  },
+  "key_string_groups_equal": {
+   "kpanic_minidump_fulldump": true,
+   "kexec_crashdump": true,
+   "pstore_ramoops": true,
+   "dji_kernel": true,
+   "config_version_compiler": true,
+   "kallsyms_ksymtab": true,
+   "drivers": true
+  },
+  "embedded_initramfs_cpio_mtime": {
+   "1400": "0x6a2718cf",
+   "1400_iso": "2026-06-08T19:32:31Z",
+   "1600": "0x6ad5c0e6",
+   "1600_iso": "2026-10-19T07:04:06Z",
+   "entries": [
+    "dev",
+    "dev/console",
+    "root",
+    "TRAILER!!!"
+   ],
+   "payloads": 0
+  }
+ },
+ "kallsyms": {
+  "recovered": true,
+  "schema": "Linux 5.4 arm64 base-relative kallsyms (int32 offsets + relative_base=0xffffffc010080000)",
+  "sections": {
+   "token_table_start": "0x3f6e80",
+   "token_index_start": "0x3f7230",
+   "markers_start": "0x3f6c48",
+   "markers_entries": 141,
+   "num_syms_offset": "0x38f640",
+   "num_syms": 35923,
+   "names_start": "0x38f648",
+   "names_end": "0x3f6c41",
+   "offsets_start": "0x36c4e8",
+   "offsets_end": "0x38f634",
+   "relative_base_offset": "0x38f638",
+   "relative_base": "0xffffffc010080000"
+  },
+  "symbols_1600": 35923,
+  "symbols_1400": 35923,
+  "text_symbols_TtW": 19121,
+  "type_counts": {
+   "A": 1,
+   "B": 210,
+   "D": 398,
+   "R": 298,
+   "T": 9015,
+   "W": 199,
+   "b": 1118,
+   "d": 2603,
+   "r": 12174,
+   "t": 9907
+  },
+  "diff": {
+   "identical_addr_type_name_tuples": 35923,
+   "added_in_1600": 0,
+   "removed_from_1400": 0,
+   "common_names_with_changed_address": 0
+  },
+  "ghidra_function_entry_exact_any": 16833,
+  "ghidra_function_entry_exact_text": 16832,
+  "ghidra_functions": 17154
+ },
+ "ghidra_index_1600": {
+  "path": "/home/lenny/.opendji-safe/g3-1600-full/image-k2/index/Image_k2_1600.csv",
+  "gz_path": "/home/lenny/.opendji-safe/g3-1600-full/image-k2/index/Image_k2_1600.csv.gz",
+  "failures_path": "/home/lenny/.opendji-safe/g3-1600-full/image-k2/index/Image_k2_1600.failures.txt",
+  "decomp_path": "/home/lenny/.opendji-safe/g3-1600-full/image-k2/artifacts/Image_k2_1600.decomp.c",
+  "csv_sha256": "b2d1dd6399df8acc2c8a238a47e1c01bee0b0a6ecd6e1a0fe6d437b799a2940a",
+  "csv_bytes": 2221886,
+  "gz_sha256": "3c6770b4cf2bad291cdb2b6322fde779f51f2b598114d9b3d9cc9288402eaca0",
+  "gz_bytes": 905830,
+  "decomp_sha256": "b483dd91b629bbfde190c14f269582a51fdb9471f44b503872f557bb5cabd563",
+  "rows": 17154,
+  "ok": 17154,
+  "failures": 0,
+  "empty_hashes": 0,
+  "timeouts": 0,
+  "residual_recovered": 0,
+  "named_non_generated": 2,
+  "unique_hashes": 17154,
+  "size_min": 1,
+  "size_max": 11064,
+  "size_sum": 3184473,
+  "hash_format": "64 lowercase hex SHA-256 of normalized decompiled body (comments stripped, whitespace collapsed)",
+  "gzip_identical": true,
+  "hash_recompute_mismatches": 0,
+  "nonfatal_decompiler_warnings": [
+   "ffffffc0103e5e3c Unable to resolve constructor",
+   "ffffffc01047d44f Invalid instruction address (improperly aligned)"
+  ]
+ },
+ "comparison_1600_vs_1400": {
+  "common_addresses": 17154,
+  "added_addresses_in_1600": 0,
+  "removed_addresses_from_1400": 0,
+  "same_address_same_body_hash": 17147,
+  "same_address_changed_body_hash": 7,
+  "same_address_name_changed": 0,
+  "same_address_size_changed": 0,
+  "unique_body_hashes_shared_any_address": 17147,
+  "unique_body_hashes_only_1600": 7,
+  "unique_body_hashes_only_1400": 7
+ },
+ "changed_functions": [
+  {
+   "addr_va": "0xffffffc010086468",
+   "addr_hex": "ffffffc010086468",
+   "size": 136,
+   "ghidra_name_1600": "FUN_ffffffc010086468",
+   "kallsyms_text": "T:arm_machine_flush_console",
+   "hash_1400": "dc02c87d22a65dce6e0483a0e6af41a2e9d14060a24030bb484aa6b76cd1a7cb",
+   "hash_1600": "10139b93a5ef8183e6fe6ec632d443228b7f8e3bc04d1db2df945070e4b0e3ea"
+  },
+  {
+   "addr_va": "0xffffffc01010ef54",
+   "addr_hex": "ffffffc01010ef54",
+   "size": 7560,
+   "ghidra_name_1600": "FUN_ffffffc01010ef54",
+   "kallsyms_text": "t:load_module",
+   "hash_1400": "0b05007d1ab17a677b5a40db534625dbd832dedb43834e524b01fbb8cefabfcb",
+   "hash_1600": "ab8970fd44782dffb08e2fa281fcdd3635fc3fd340b78a6ab00e292f6e8cd852"
+  },
+  {
+   "addr_va": "0xffffffc010113ee8",
+   "addr_hex": "ffffffc010113ee8",
+   "size": 1048,
+   "ghidra_name_1600": "FUN_ffffffc010113ee8",
+   "kallsyms_text": "t:watchdog",
+   "hash_1400": "e69a0fd0b7a2db865699468dd4651ad1b356a8a561440c5a2076632e5ed65ed7",
+   "hash_1600": "1e4b8a8be02ca6eb8f16f3830f5809995b48dda557ec7bcaf24343764337fced"
+  },
+  {
+   "addr_va": "0xffffffc0102d16bc",
+   "addr_hex": "ffffffc0102d16bc",
+   "size": 1104,
+   "ghidra_name_1600": "FUN_ffffffc0102d16bc",
+   "kallsyms_text": "T:dji_minidump_kexec",
+   "hash_1400": "65e7dc309ff85fb640081b1e68651421b3f2975c36a4ad992e51ee337904013b",
+   "hash_1600": "19f3739391a1b3cb69c77ab6012f57b80bc450abb9009f799c1873a82a3235aa"
+  },
+  {
+   "addr_va": "0xffffffc0102d1b0c",
+   "addr_hex": "ffffffc0102d1b0c",
+   "size": 352,
+   "ghidra_name_1600": "FUN_ffffffc0102d1b0c",
+   "kallsyms_text": "t:minidump_die",
+   "hash_1400": "e08e463ff45fce7a9f810c4bfae7edcded695e669c9a85ff4c3a443bb65e6e9a",
+   "hash_1600": "6b80389ba1a12b35239db8ebba5f4535ba11a6401a3176d6ccb39f38a84b31ef"
+  },
+  {
+   "addr_va": "0xffffffc01036682c",
+   "addr_hex": "ffffffc01036682c",
+   "size": 232,
+   "ghidra_name_1600": "FUN_ffffffc01036682c",
+   "kallsyms_text": "T:dump_stack_print_info",
+   "hash_1400": "59352886c729a4cd6807ab942e843db1154c79a370e74033a218f1617e2f51e4",
+   "hash_1600": "58b643609ffcf0308f3c3d59114050ad11c89f98e4183f50cf111b8b5df31c58"
+  },
+  {
+   "addr_va": "0xffffffc0104f0998",
+   "addr_hex": "ffffffc0104f0998",
+   "size": 1068,
+   "ghidra_name_1600": "FUN_ffffffc0104f0998",
+   "kallsyms_text": "T:start_kernel",
+   "hash_1400": "8c64282ce28c63e4390267553ef4e688d95ae80648480a382f9ec2ec1aa5d402",
+   "hash_1600": "d9b50c6dd944f7aaa3a51cb0aedffd8a33fe669f1672c14e8de5b65e4bfe8f03"
+  }
+ ],
+ "unchanged_hash_referencing_functions": [
+  {
+   "addr_va": "0xffffffc0101d7d90",
+   "symbol": "t:version_proc_show",
+   "string": "linux_proc_banner @ 0xffffffc010390080"
+  },
+  {
+   "addr_va": "0xffffffc0100b06b8",
+   "symbol": "t:__do_sys_newuname",
+   "string": "release string @ 0xffffffc01047d3f1"
+  }
+ ],
+ "conclusion": "No executable code, kpanic/minidump/kexec logic, drivers, DJI strings, or recovered kallsyms symbols changed; only rebuild metadata/banner/UTS/vermagic strings, one build-id note, and embedded empty-initramfs cpio header mtimes differ.",
+ "outputs_root": "/home/lenny/.opendji-safe/g3-1600-full/image-k2",
+ "report": "/home/lenny/.opendji-safe/g3-1600-full/image-k2/zv902-1600-image-k2-report.md"
+}

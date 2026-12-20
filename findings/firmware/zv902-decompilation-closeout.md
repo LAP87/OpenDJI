@@ -324,6 +324,14 @@ programs via the historical-radio finalize script gives the published
   [`../reversing/index/zv902-1600-radio-new.csv.gz`](../reversing/index/zv902-1600-radio-new.csv.gz);
   the 3 new DSP payloads are 66-record CEVA containers (44 type-1 / 21 type-2,
   2/6 segments). See [`zv902-1600-radio.md`](zv902-1600-radio.md).
+- **Closed 2026-12-20 (1600 crash kernel):** the changed 1600 `Image_k2`
+  differs from 1400 in only **161 metadata bytes** (version/release banners,
+  build-id note, embedded empty-initramfs cpio mtimes; **0 function-body
+  bytes**), with **35,923 identical kallsyms symbols** and **17,154 Ghidra
+  rows / 0 failures/empty** (7 string-literal-only body changes vs 1400) in
+  [`../reversing/index/fw-1600-image-k2.csv.gz`](../reversing/index/fw-1600-image-k2.csv.gz);
+  System.map in [`data/zv902-1600-image-k2-System.map.gz`](data/zv902-1600-image-k2-System.map.gz);
+  notes in [`zv902-1600-image-k2.md`](zv902-1600-image-k2.md).
 - Encrypted SoC containers (`normal`/`tos`/`scp`/`bootarea`) and standalone
   firmware blobs (TAs, `dspf`, CPLD; GNSS/WCN/GFSK indexed; Iris6 format parsed
   in [`zv902-iris6-firmware.md`](zv902-iris6-firmware.md)) remain key/container

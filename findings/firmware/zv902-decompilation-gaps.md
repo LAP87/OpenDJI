@@ -52,7 +52,7 @@ $SAFE/g3-decomp-audit-2026-12-17/g3_failed_functions_unique.csv
 | Historical `ddd-*` radio ARM payloads (2026-12-20) | Full plaintext dedupe found **117 unique G3 core payloads = 96 ARM non-DSP + 21 DSP** (21 ap, 36 cp, 37 l1c, 2 scp; 1 zero-byte bogus `ddd-0029/l1c` excluded; 16 non-empty `ddd-0029` core files independently re-decrypted and matched). Remaining **47 unindexed historical `ddd-*` ARM payloads** (11 `ap_BLLK`, 11 `cp_BLLK`, 7 `cp_CP2`, 11 `l1c_BLLK`, 7 `l1c_L1C2`) Ghidra-indexed: **59,882 rows, 174 named, 0 empty/failures** (1 CP2 residual recovered with `ResidualRetry`/`GHIDRA_MAX_BADDATA=100000`). Combined published `zv902-1400-plus.csv.gz`: **966 programs / 689,598 rows / 522,548 named / 1 documented empty hash**, 0 collisions; total radio coverage **104 programs / 121,391 rows**; manifests/projects at `/home/lenny/.opendji-safe/g3-gap-2026-12-20/historical-radio/` |
 | CP LK full bodies + raw MCU/GFSK firmware (2026-12-20) | **LK:** all **414/414** function bodies exported from the existing read-only `g3_1400__lk_BLLK.bin` Ghidra project to `findings/reversing/raw/g3-maskrom/decompiled/` (`0x<addr>_<name>.c`; 414/414 normalized body hashes match the index CSV; 0 failures/empty; the 7 older `ddd-*` bootloader LK projects were also exported read-only: 2,885/2,885 bodies, 0 failures/empty, all hashes match, 3 distinct release sets, 1,113 union bodies, 7 shared by all seven). **Raw ARM Thumb MCUs** Ghidra-indexed with 64-hex body hashes: `gnssmodem.bin` @`0x50000` **644 rows**, `wcnmodem.bin` @`0x100000` **4,064 rows**, GFSK `1403` @`0x1000` **346 rows** (base corrected from `.ini` `0`; reset/vector/literal-to-AES evidence) = **5,054 rows, 0 failures/empty** (fallbacks 1 GNSS + 4 WCN); published in `findings/reversing/raw/g3-mcu/index.csv.gz` |
 | G3 `01.00.16.00` full tree (2026-12-20) | G3 upgraded via DJI Assistant 2 to build 38460 / DJI 10.00.67.17; full `/system` + `/vendor` pulled read-only with root ADB (`/home/lenny/.opendji-safe/g3-1600-full/full/`, 2,156 canonical files / 745,300,213 B; 1,007 ELF files → 840 unique SHA-256). Delta vs 1400: 1,920 unchanged, 213 changed (133 ELF + 80 non-ELF), 23 new (2 ELF + 21 non-ELF), 32 removed; **135 changed/new unique ELF binaries** (77 AArch64 ET_DYN + 58 ET_REL `.ko`) Ghidra-decompiled: **136,274 rows, 136,274 ok, 0 failures, 0 empty hashes** (13 reused partial + 122 new; 4 timeouts recovered via ResidualRetry). Iris6 13/13 byte-identical to 1400; DSPF 6/6 changed; sparrow2 122 files = 49 unchanged/53 changed/20 new (`universal`, `wa030`), root == `za530_pro`; TA 2 changed; known-hash checks 39/39; see `zv902-1600-full.md` and `reversing/index/fw-1600-full.csv.gz` |
-| G3 crash kernel + ramdisk (`Image_k2`, `ramdisk_k2`) | `Image_k2` (G3-specific AArch64 crash kernel, base `0xffffffc010080000`) indexed: **17,154 rows, 0 failures**; ramdisk identical to N3, x86-64 `usr/bin/busybox` indexed 2,929 rows / 1 documented non-code `.rodata` false positive |
+| G3 crash kernel + ramdisk (`Image_k2`, `ramdisk_k2`) | 1400 `Image_k2` (G3-specific AArch64 crash kernel, base `0xffffffc010080000`) indexed: **17,154 rows, 0 failures**; 1600 `Image_k2` also indexed (**17,154 rows, 0 failures/empty**; 161 changed bytes vs 1400, 0 in function bodies, 35,923 kallsyms symbols identical, 7 string-only body changes; published `fw-1600-image-k2.csv.gz`, System.map in `zv902-1600-image-k2.md`); ramdisk identical to 1400/N3, x86-64 `usr/bin/busybox` indexed 2,929 rows / 1 documented non-code `.rodata` false positive |
 | Older vendor partitions (`0029`–`1300`) | Seven vendor images rebuilt from `vendor.new.dat` + v4 transfer lists (`sdat4img.py`) and extracted (`root_vendor/`); 1,339 files inventoried, 19 unique vendor ELF hashes: 18 byte-identical to the 1400 corpus, one new old `bin/iriscfg` (`0029`/`0100`/`0200`) Ghidra-indexed as `g3_vendor_0029__iriscfg` (59 rows, 0 failures); final G3 plus tag **966 programs, 689,598 rows, 522,548 named, 1 documented empty hash** (after residual recovery, radio-variant sweep and 47 historical-radio programs) |
 
 Updated per-release totals after the 2026-12-20 repair/recovery and
@@ -95,7 +95,8 @@ listed there are open unless marked closed here or inline.
 | Other G3 firmware | GFSK `1403`, CPLD `2803`/`cpld.bit`/`top.bin`, GNSS `gnssmodem.bin`, WCN `wcnmodem.bin`, 6 `dspf` files, 13 Iris6 files, 2 TEE TAs | GNSS `gnssmodem.bin` (644 rows @`0x50000`), WCN `wcnmodem.bin` (4,064 rows @`0x100000`), GFSK `1403` (346 rows @`0x1000`) Ghidra-indexed = **5,054 rows, 0 failures/empty** (`findings/reversing/raw/g3-mcu/`); `dspf`/TEE/SoC containers parsed with chunk tables; **Iris6 `.fw` format parsed** (13 files / 10 unique hashes: 9 OCP packet streams = 317 packets byte-exact + 4 raw ccf3 block files, misc-info layout confirmed by kernel logs; `zv902-iris6-firmware.md`) | CPLD is a non-code bitstream; `dspf`/TEE inner-layer payloads remain key/TEE/OTP-blocked; Iris6 kernel driver parser internals not local |
 | G3 `01.00.16.00` (build 38460) | Full tree obtained 2026-12-20 via DJI Assistant upgrade + root ADB pull (`/home/lenny/.opendji-safe/g3-1600-full/full/`): 2,156 canonical files (1,898 system + 258 vendor), 745,300,213 B, 1,007 ELF files (840 unique hashes) + 129 IM*H/container blobs | **135 changed/new ELFs Ghidra-decompiled: 136,274 rows, 0 failures/empty hashes** (77 ET_DYN + 58 `.ko` ET_REL; 122 newly decompiled + 13 reused partial); 1,920 paths unchanged vs 1400; 213 changed (133 ELF + 80 non-ELF), 23 new (incl. `interconnect_service`/`interconnect_test` and radio variants `universal`/`wa030`), 32 removed; Iris6 13/13 identical; DSPF 6/6 changed; sparrow2 49 unchanged/53 changed/20 new; 39/39 known-hash checks pass (`zv902-1600-full.md`, `reversing/index/fw-1600-full.csv.gz`) | Unchanged files covered by 1400 index; 14 unchanged ARM32 ELFs not re-indexed; `Image_k2` changed raw kernel non-ELF; DSPF/TAs key-blocked |
 | G3 `01.00.16.00` Sparrow2 radio (2026-12-20) | 60/60 IM*H/TBIE `.img` containers across 12 dirs decrypted into 86 chunks (0 failures, both checksums verified); 62 non-TBIE files skipped; 68 unique plaintexts = 48 existing + 4 FreeFPV + **20 new (17 ARM + 3 DSP)** | New 17-program raw ARM/Thumb Ghidra index: **23,589 rows, 45 named, 0 empty/failures** (3 `l1c_L1C2` residuals recovered with `GHIDRA_MAX_BADDATA=100000`; 0 collisions); `universal`/`wa030` new variants and `wa530` changed, all add `L1C3` (`0x731D8000`), no new SCP; 11 unique 1600 DSP payloads parse as record containers, 3 new (`universal`/`wa030`/`wa530`) = 66 records (44 t1/21 t2, 2/6 segments); published `reversing/index/zv902-1600-radio-new.csv.gz` and `dsp/data/g3-dsp-1600-record-analysis.csv` (`zv902-1600-radio.md`) | Radio containers fully decrypted/verified; DSP function bodies/CFG still open; 62 SDRH/bootarea files are not TBIE containers (bootarea inner keyed layer remains blocked) |
-| Public indexes | `findings/reversing/index/fw-1400zv902.csv.gz`; additive `zv902-1400-plus.csv.gz` (2026-12-20, updated); `fw-1600-full.csv.gz` / `fw-1600-partial.csv.gz`; `zv902-1600-radio-new.csv.gz`; rebuilt `g3-matrix/index/*.json` (local); `findings/reversing/raw/g3-mcu/index.csv.gz` | 845 programs/509,400 named rows in original; plus index **966 programs / 689,598 rows / 522,548 named / 1 empty hash**; full 1600 ELF index **135 programs / 136,274 rows** (partial 13 programs / 17,042 rows); 1600 new-radio index **17 programs / 23,589 rows**; raw MCU index 5,054 rows; g3-matrix 8-release JSONs total 4,153,305 functions | No published CSV for `0029`–`1300` system partitions; full 1600 published as `fw-1600-full.csv.gz`; 1400-lineage radio payloads are in the additive plus index; 1600 new radio payloads are in `zv902-1600-radio-new.csv.gz` |
+| G3 `01.00.16.00` `Image_k2` crash kernel (2026-12-20) | Changed raw ARM64 kernel 5,212,168 B, SHA-256 `18698d64…`; diff vs 1400 = **161 bytes / 24 ranges** (banners/UTS/vermagic, build-id note, empty-initramfs cpio mtimes), **0 bytes in function bodies** | Full kallsyms recovered: **35,923 symbols identical to 1400** (0 add/remove/address change; 16,833/17,154 Ghidra entries mapped; System.map published); Ghidra raw index **17,154 rows, 0 failures/empty**; vs 1400 17,147 identical hashes and **7 string-literal-only changed bodies**; published `reversing/index/fw-1600-image-k2.csv.gz` (`zv902-1600-image-k2.md`) | No functional/crashdump/driver/DJI code change; production kernel remains inside encrypted `normal.img` (out of scope) |
+| Public indexes | `findings/reversing/index/fw-1400zv902.csv.gz`; additive `zv902-1400-plus.csv.gz` (2026-12-20, updated); `fw-1600-full.csv.gz` / `fw-1600-partial.csv.gz`; `zv902-1600-radio-new.csv.gz`; `fw-1600-image-k2.csv.gz`; rebuilt `g3-matrix/index/*.json` (local); `findings/reversing/raw/g3-mcu/index.csv.gz` | 845 programs/509,400 named rows in original; plus index **966 programs / 689,598 rows / 522,548 named / 1 empty hash**; full 1600 ELF index **135 programs / 136,274 rows** (partial 13 programs / 17,042 rows); 1600 new-radio index **17 programs / 23,589 rows**; 1600 Image_k2 index **17,154 rows**; raw MCU index 5,054 rows; g3-matrix 8-release JSONs total 4,153,305 functions | No published CSV for `0029`–`1300` system partitions; full 1600 published as `fw-1600-full.csv.gz`; 1400-lineage radio payloads are in the additive plus index; 1600 new radio payloads are in `zv902-1600-radio-new.csv.gz`; 1600 crash kernel in `fw-1600-image-k2.csv.gz` |
 | Frida / dynamic | No G3 Frida scripts, logs, hooks or traces | n/a | **Zero G3 Frida coverage**; live G3 work used ADB/DUML/shell/mods |
 
 ---
@@ -251,11 +252,17 @@ eight releases.
 **Closure update (2026-12-20):** `Image_k2` was imported into Ghidra (17,154
 rows, 0 failures) and `ramdisk_k2.img` was classified; the x86-64 busybox was
 indexed from its byte-identical N3 copy (2,929 rows, 1 documented `.rodata`
-false positive). See `../firmware/zv902-decompilation-closeout.md`.
+false positive). The 1600 `Image_k2` was likewise indexed (17,154 rows, 0
+failures/empty; 161-byte metadata-only diff vs 1400; 35,923 identical kallsyms
+symbols; 7 string-literal-only body hashes changed) — see
+[`zv902-1600-image-k2.md`](zv902-1600-image-k2.md). See
+`../firmware/zv902-decompilation-closeout.md`.
 
 - **`root/bin/Image_k2`** (5,212,168 B): raw ARM64 Linux Image (the kexec crash
   kernel, not an ELF). Indexed in Ghidra on 2026-12-20 (17,154 rows, 0
-  failures).
+  failures); the 1600 image is indexed separately in
+  `../reversing/index/fw-1600-image-k2.csv.gz` (17,154 rows, 0 failures/empty;
+  kallsyms System.map in `data/zv902-1600-image-k2-System.map.gz`).
 - **`root/bin/ramdisk_k2.img`** (1,717,613 B): gzip+cpio archive not unpacked by
   the sweep. Contents include:
   - `/bin/busybox`: 32-bit ARM, byte-identical to `/xbin/busybox`;
@@ -453,12 +460,18 @@ the 384-byte signature region (payload/checksums identical); 11 vendor ELFs
 unchanged. Non-ELF deltas include `build.prop`, `dji.json` (+164 leaves, new
 `interconnect_service`), `app_liveview_pipe.json` bitRate 10M→20M, changed
 `bootarea.img` (`plain_cksum` changed, inner keyed payload blocked) and changed
-raw `system/bin/Image_k2`. Full details:
-[`zv902-1600-full.md`](zv902-1600-full.md) and local report
-`/home/lenny/.opendji-safe/g3-1600-full/analysis/zv902-1600-full-report.md`.
+raw `system/bin/Image_k2` (analyzed: 161 metadata-only changed bytes, 0
+function-body bytes; 35,923 identical kallsyms symbols; Ghidra index 17,154
+rows / 0 failures, 7 string-only body changes; `fw-1600-image-k2.csv.gz`,
+System.map published). Full details:
+[`zv902-1600-full.md`](zv902-1600-full.md),
+[`zv902-1600-image-k2.md`](zv902-1600-image-k2.md),
+[`zv902-1600-radio.md`](zv902-1600-radio.md) and local reports under
+`/home/lenny/.opendji-safe/g3-1600-full/`.
 **Remaining:** 1,920 unchanged paths covered by the 1400 index; 14 unchanged
-ARM32 ELFs not re-indexed; encrypted containers/TA/DSPF/radio payloads need
-key-based decryption and indexing (see separate 1600 radio analysis).
+ARM32 ELFs not re-indexed; encrypted/TEE/OTP-blocked containers (SoC
+`normal`/`tos`/`scp`/`bootarea` inner layer, TAs, DSPF) remain distinct from
+missing work (radio containers are fully decrypted/indexed).
 
 ---
 
@@ -481,8 +494,10 @@ if dynamic coverage becomes a requirement, it is a separate device-gated task.
    readable copies/access for `bin/secilc`, `bin/logd`, `xbin/su` for
    `0029`–`1300`, and add a 32-bit ARM Ghidra pass for the 14 excluded ELFs per
    release.
-3. (Done 2026-12-20) Import `Image_k2` and index/extract `ramdisk_k2.img`
-   (including the unique x86-64 busybox).
+3. (Done 2026-12-20; 1600 delta done 2026-12-20) Import `Image_k2` and
+   index/extract `ramdisk_k2.img` (including the unique x86-64 busybox);
+   1600 `Image_k2` indexed (17,154 rows, 0 failures/empty; 161 metadata-only
+   bytes, 35,923 kallsyms symbols identical, 7 string-only body diffs).
 4. (Done 2026-12-20) Extract and inventory `vendor.img` for `0029`–`1300`.
 5. (ARM radio done 2026-12-20; 1600 radio closed 2026-12-20; DSP record-aware
    segmentation + motif encoding work done 2026-12-20; bodies open) Produce
