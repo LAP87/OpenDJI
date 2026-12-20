@@ -21,5 +21,6 @@
 | [`firmware/zv300-firmware-matrix.md`](zv300-firmware-matrix.md) | ZV300 `0112`–`1300` SHA-256 catalog (`antirollback=0`), 12-dimension security audit (`otacerts` testkey, `/xbin/su`), `0900→1000` diff, downgrade routes | ✅ |
 | [`firmware/decompilation-map.md`](decompilation-map.md) | ZV300 `0900` 601-ELF inventory (`335,189` functions), subsystem map, `wlm_cfg.json` & `disp_agent` glue | ✅ |
 | [`firmware/zv902-decompilation-gaps.md`](zv902-decompilation-gaps.md) | ZV902 (Goggles 3) decompilation coverage audit across `0029`–`1400`: 8 releases, baseline 825 failed rows; 2026-12-18 closure recovered `secilc`/`logd`/`su` and all 14 ELF32 binaries (18,074/18,076 ok); remaining nested kernel/ramdisk, vendor/OTA/radio/CEVA-X gaps, published-CSV named-only filtering, `1600` missing, no Frida coverage | ⚠️ STATIC |
+| [`firmware/zv902-decompilation-closeout.md`](zv902-decompilation-closeout.md) | 2026-12-20 static closeout for fw `1400` live set: additive `zv902-1400-plus.csv.gz` index (**866 programs / 555,683 rows / 17 documented empty hashes**), including seven ARM radio cores + LK (7,618 rows, 0 empty); DSP segmentation is separate | ⚠️ STATIC |
 
 For analog video, see [host CPU and media service observations](analog-cpu-re.md).
