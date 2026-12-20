@@ -10,17 +10,21 @@
  *   mb[0]:  tick counter
  *   mb[1]:  magic 0x50494732 ("PIG2")
  *   mb[2]:  cmd (0=idle, 1=PEEK32, 2=CAP_184K, 3=BURST, 4=STREAM_15M36,
- *                5=SET_NF, 6=STREAM_7M68)
- *   mb[3]:  src addr (or NF u16 for CMD_SET_NF)
- *   mb[4]:  count / halves limit / table mask
+ *                5=SET_NF, 6=STREAM_7M68, 7=MMU_INFO, 8=PIN_GAIN)
+ *   mb[3]:  src addr (or NF u16 for SET_NF / gain u16 for PIN_GAIN)
+ *   mb[4]:  count / halves limit / table mask / PIN_GAIN mode (1=on, 0=off, 2=once)
  *   mb[5]:  completed count or fault count
  *   mb[6]:  total wait loop iterations
  *   mb[7]:  timeouts
  *   mb[8]:  live ring write seq (consumed by pigeon_iq_tx)
- *   mb[9]:  last CMD_SET_NF value written
+ *   mb[9]:  last CMD_SET_NF value written / TTBR1 for MMU_INFO
  *   mb[10]: active IQ16->IQ8 right-shift tier (0/2/4/6/8)
  *   mb[11]: last sampled peak |IQ16|
- *   mb[12]: halves where wait==0 (ring overrun/missed DMA half indicator)
+ *   mb[12]: halves where wait==0 (ring overrun/missed DMA half indicator) /
+ *           CPACR for MMU_INFO
+ *   mb[13..15]: MMU_INFO / PIN_GAIN results
+ *   mb[16..17]: PIN_GAIN state magic (PINO/PIN1) + gain value; kept in the
+ *               mailbox because the hook image has no writable .data/.bss
  *   0x0F801000..0x0F804FFF: PEEK32 output buffer
  */
 
@@ -206,34 +210,34 @@ static void copy_half_iq8_sh##SH(u32 src_addr, u32 dst_addr) { \
 }
 
 /* 2x decimated 7.68 MSPS copy: takes even samples r4, r6, r8, r10 -> 8 B out per 32 B in */
+#define IQ8_NEON7M_SHIFT_0 ""
+#define IQ8_NEON7M_SHIFT_2 "vshr.u16 q0, q0, #2\n"
+#define IQ8_NEON7M_SHIFT_4 "vshr.u16 q0, q0, #4\n"
+#define IQ8_NEON7M_SHIFT_6 "vshr.u16 q0, q0, #6\n"
+#define IQ8_NEON7M_SHIFT_8 "vshr.u16 q0, q0, #8\n"
+
+/* 7.68 MSPS decimation: one VLD2.32 burst reads 8 complex IQ16 samples
+ * (32 B), leaving the 4 even samples in q0; narrow to 8 IQ8 bytes and write.
+ * Input 92,160 B -> output 23,040 B in 2880 iterations. */
 #define DEFINE_COPY_IQ8_7M_SHIFT(SH) \
 __attribute__((naked)) \
 static void copy_half_iq8_7m_sh##SH(u32 src_addr, u32 dst_addr) { \
     (void)src_addr; (void)dst_addr; \
     __asm__ volatile( \
-        "push {r4-r11, lr}\n" \
+        ".fpu neon\n" \
+        "push {lr}\n" \
+        "vpush {d0-d3}\n" \
         "mov  r2, #2880\n" \
         "1:\n" \
-        "ldmia r0!, {r4-r11}\n" \
-        "ubfx r3, r4, #" #SH ", #8\n" \
-        "ubfx lr, r4, #" #SH "+16, #8\n" \
-        "orr  r3, r3, lr, lsl #8\n" \
-        "ubfx lr, r6, #" #SH ", #8\n" \
-        "orr  r3, r3, lr, lsl #16\n" \
-        "ubfx lr, r6, #" #SH "+16, #8\n" \
-        "orr  r4, r3, lr, lsl #24\n" \
-        "ubfx r3, r8, #" #SH ", #8\n" \
-        "ubfx lr, r8, #" #SH "+16, #8\n" \
-        "orr  r3, r3, lr, lsl #8\n" \
-        "ubfx lr, r10, #" #SH ", #8\n" \
-        "orr  r3, r3, lr, lsl #16\n" \
-        "ubfx lr, r10, #" #SH "+16, #8\n" \
-        "orr  r5, r3, lr, lsl #24\n" \
-        "stmia r1!, {r4, r5}\n" \
+        "vld2.32 {q0, q1}, [r0]!\n" \
+        IQ8_NEON7M_SHIFT_##SH \
+        "vmovn.u16 d2, q0\n" \
+        "vst1.8 {d2}, [r1]!\n" \
         "subs r2, r2, #1\n" \
         "bne  1b\n" \
         CLEAN_HALF_7M_ASM \
-        "pop  {r4-r11, pc}\n" \
+        "vpop {d0-d3}\n" \
+        "pop  {pc}\n" \
     ); \
 }
 
@@ -249,16 +253,24 @@ DEFINE_COPY_IQ8_7M_SHIFT(4)
 DEFINE_COPY_IQ8_7M_SHIFT(6)
 DEFINE_COPY_IQ8_7M_SHIFT(8)
 
-static u32 g_pin_gain_on = 0U;
-static u32 g_pin_gain_val = 0U;
+/* Pin state lives in reserved mailbox words (mb[16]/mb[17]) because the hook
+ * image has no writable .bss/.data: CP maps the hook code region read-only, and
+ * an uninitialised .bss previously aliased unrelated cp_RTOS code bytes. */
+#define MB_PIN_STATE 16U
+#define MB_PIN_VALUE 17U
+#define PIN_MAGIC_OFF 0x50494E4FU /* "PINO" */
+#define PIN_MAGIC_ON  0x50494E31U /* "PIN1" */
 
 static u32 pin_gain_apply(u32 val) {
     u32 f = 0U;
     u32 ctx = safe_read32_asm(0x101D6A74U, &f);
     if (ctx == 0U || (f & 0x80000000U)) return 0U;
+    /* RX config context: FUN_101d7b98() = ctx + 0x20F1C.  The AMT parser
+     * and reset path write the two manual-gain u16 fields at puVar4[6]/[7]
+     * (byte offsets 0x0C/0x0E), not 0x10/0x12 (which are frequency/band). */
     u32 base = ctx + 0x20F1CU;
-    safe_write16_asm(base + 0x10U, val, &f);
-    safe_write16_asm(base + 0x12U, val, &f);
+    safe_write16_asm(base + 0x0CU, val, &f);
+    safe_write16_asm(base + 0x0EU, val, &f);
     return f ? 0U : 1U;
 }
 
@@ -465,16 +477,17 @@ void rta7_hook_body(void) {
         mb[12] = cpacr;
         mb[2] = 0U;
     } else if (cmd == CMD_PIN_GAIN) {
-        g_pin_gain_val = mb[3] & 0xFFFFU;
+        u32 val = mb[3] & 0xFFFFU;
         u32 mode = mb[4];
+        mb[MB_PIN_VALUE] = val;
         if (mode == 2U) {
-            g_pin_gain_on = 0U;
-            mb[13] = pin_gain_apply(g_pin_gain_val);
+            mb[MB_PIN_STATE] = PIN_MAGIC_OFF;
+            mb[13] = pin_gain_apply(val);
         } else {
-            g_pin_gain_on = mode ? 1U : 0U;
-            mb[13] = g_pin_gain_on;
+            mb[MB_PIN_STATE] = mode ? PIN_MAGIC_ON : PIN_MAGIC_OFF;
+            mb[13] = mode ? 1U : 0U;
         }
-        mb[14] = g_pin_gain_val;
+        mb[14] = val;
         mb[2] = 0U;
     } else if (cmd == CMD_SET_NF) {
         u32 nf = mb[3];
@@ -500,8 +513,10 @@ void rta7_hook_body(void) {
         mb[2] = 0U;
     }
 
-    if (g_pin_gain_on) {
-        pin_gain_apply(g_pin_gain_val);
+    if (mb[MB_PIN_STATE] == PIN_MAGIC_ON) {
+        pin_gain_apply(mb[MB_PIN_VALUE] & 0xFFFFU);
+    } else if (mb[MB_PIN_STATE] != PIN_MAGIC_OFF) {
+        mb[MB_PIN_STATE] = PIN_MAGIC_OFF;
     }
 
     dcache_clean_inv_line(MB_BASE);

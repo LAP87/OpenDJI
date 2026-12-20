@@ -5,6 +5,7 @@ SECTIONS {
         *(.text.entry)
         *(.text*)
         *(.rodata*)
+        *(.data*)
     }
     /DISCARD/ : { *(.ARM.exidx*) *(.comment*) *(.note*) }
 }

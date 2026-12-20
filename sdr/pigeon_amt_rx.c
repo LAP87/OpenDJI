@@ -471,7 +471,7 @@ static int pin_gain(u32 gain, u32 on) {
     mb[4] = on ? 1U : 0U;
     mb[2] = 8U; /* CMD_PIN_GAIN */
     int ok = 0;
-    for (int i = 0; i < 200; i++) {
+    for (int i = 0; i < 1000; i++) {
         struct timespec ts = {0, 1000000};
         sc3(SYS_nanosleep, (i32)&ts, 0, 0);
         if (mb[2] == 0U) { ok = 1; break; }
@@ -481,6 +481,51 @@ static int pin_gain(u32 gain, u32 on) {
     out_str(" gain=0x"); out_hex16((u16)mb[14]);
     out_str("\n");
     if (!ok) mb[2] = 0U;
+    sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
+    return 0;
+}
+
+/* Read up to 64 words through the hook's VBAR-guarded CMD_PEEK32 path. */
+static int peek_words(u32 va, u32 count) {
+    if (count == 0U || count > 64U) count = 16U;
+    i32 fd = sc3(SYS_open, (i32)"/dev/mem", O_RDWR | O_SYNC, 0);
+    if (fd < 0) { out_str("open /dev/mem failed\n"); return -1; }
+    i32 map = sc6(SYS_mmap2, 0, (i32)CAP_MAP_SIZE, PROT_READ | PROT_WRITE,
+                  MAP_SHARED, fd, (i32)(MB_PHYS >> 12));
+    sc3(SYS_close, fd, 0, 0);
+    if (map < 0 && map > -4096) { out_str("mmap2 failed\n"); return -2; }
+    volatile u32 *mb = (volatile u32 *)(u32)map;
+    if (mb[1] != 0x50494732U) {
+        out_str("RTA7 hook magic missing\n");
+        sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
+        return -3;
+    }
+    mb[3] = va & ~3U;
+    mb[4] = count;
+    mb[5] = 0U;
+    mb[2] = 1U; /* CMD_PEEK32 */
+    int ok = 0;
+    for (int i = 0; i < 1000; i++) {
+        struct timespec ts = {0, 1000000};
+        sc3(SYS_nanosleep, (i32)&ts, 0, 0);
+        if (mb[2] == 0U) { ok = 1; break; }
+    }
+    out_str("PEEK ok="); out_dec(ok);
+    out_str(" faults="); out_dec((i32)mb[5]);
+    out_str("\n");
+    if (ok) {
+        const volatile u32 *out = (const volatile u32 *)((u32)map + MB_OUT_OFF);
+        for (u32 i = 0; i < count; i++) {
+            u32 addr = (va & ~3U) + i * 4U;
+            out_str("0x"); out_hex16((u16)(addr >> 16));
+            out_hex16((u16)addr);
+            out_str(": 0x"); out_hex16((u16)(out[i] >> 16));
+            out_hex16((u16)out[i]);
+            out_str("\n");
+        }
+    } else {
+        mb[2] = 0U;
+    }
     sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
     return 0;
 }
@@ -498,6 +543,20 @@ int c_main(int argc, char **argv) {
     }
     if (argc >= 2 && xstreq(argv[1], "unpin")) {
         return pin_gain(0U, 0U);
+    }
+
+    if (argc >= 2 && xstreq(argv[1], "peek")) {
+        u32 va = 0x110772D4U;
+        u32 count = 16U;
+        if (argc >= 3 && parse_hex(argv[2], &va) != 0) {
+            out_str("bad va_hex\n");
+            return 1;
+        }
+        if (argc >= 4 && parse_hex(argv[3], &count) != 0) {
+            out_str("bad count_hex\n");
+            return 1;
+        }
+        return peek_words(va, count);
     }
 
     if (argc >= 2 && xstreq(argv[1], "mmu")) {
@@ -639,7 +698,7 @@ int c_main(int argc, char **argv) {
         return rc < 0 ? 1 : 0;
     }
 
-    out_str("usage: pigeon_amt_rx <status | rx [nf_hex=0a39] [bw=3] [ant=3] [gain_dbm] | exit>\n");
+    out_str("usage: pigeon_amt_rx <status | rx [nf_hex=0a39] [bw=3] [ant=3] [gain_dbm] | pin [gain_hex] [once] | unpin | mmu [va_hex] | peek [va_hex] [count_hex] | cap [va_hex] [out] | bench [src_hex] [n] | exit>\n");
     return 1;
 }
 
