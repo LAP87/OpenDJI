@@ -194,7 +194,7 @@ if [ -f video_state.h ] && [ -f test_video_state.c ] && command -v gcc >/dev/nul
 fi
 
 if [ -f search_hold_proto.h ] && [ -f test_search_hold.c ] && command -v gcc >/dev/null 2>&1; then
-    for target in TARGET_G3_1400 TARGET_G3_1600_UNIVERSAL TARGET_G3_1600_WA030 TARGET_G3_1600_WA530; do
+    for target in TARGET_G3_1400 TARGET_G3_WM1695 TARGET_G3_1600_UNIVERSAL TARGET_G3_1600_WA030 TARGET_G3_1600_WA530; do
         gcc -O2 -Wall -Wextra -D$target test_search_hold.c -o "$BUILD_TMP"/test_search_hold_build
         "$BUILD_TMP"/test_search_hold_build
         rm -f "$BUILD_TMP"/test_search_hold_build
