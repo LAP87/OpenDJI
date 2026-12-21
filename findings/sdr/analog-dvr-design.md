@@ -140,20 +140,32 @@ Pure helpers in the `video_state.h` pattern, each with a host test:
    mapped). `e3t_h264_testenc` links `lib264_drv.so` + `libvenc_util.so` +
    `libion.so`; `e3t_venc_test` links `libduml_vcodec.so` + `libduml_async_remux.so`
    + `libion.so`. `/system/etc/venc_test/venc_iq_debug_static.cfg` defaults to
-   `wl 0 0` (debug dump disabled). Confirming live stream output and the
-   standalone ioctl ABI from a freestanding process remains open (requires
-   stopping/coordinating with `dji_media_server`).
+   `wl 0 0` (debug dump disabled).
+   **Live hardware encode verified (2026-12-21, N3 `0900`/`29024` SD-OS, RAM
+   tmpfs, concurrent with live `dji_media_server` and `dji_glasses`):**
+   - PAL `640×288 @ 50 fps`: `e3t_h264_testenc` returned `RC=0` (`1116 KB` ION
+     buffer, `lu_stride=768`), producing `72,332 B` Annex-B (`h264 High`,
+     level `5.2`, `yuv420p`, `640×288`, `10/10` frames; `ffmpeg` decode clean).
+   - NTSC `640×240 @ 60 fps`: `e3t_h264_testenc` returned `RC=0`, producing
+     `65,590 B` Annex-B (`h264 High`, level `5.2`, `yuv420p`, `640×240`,
+     `10/10` frames; `ffmpeg` decode clean).
+   - Default `e3t_h264_testenc` options are all-intra (`IntraPeriod=1`),
+     `CABAC=0`, `RateControlEnable=0`. Multi-instance hardware encoding works
+     without stopping `dji_media_server`; raw ioctl ABI for a freestanding
+     caller remains to be captured.
 2. **Storage (`LIVE` on N3 `0900`/`29024` SD-OS, 2026-12-21):**
    - `/data/local/tmp` (`mmcblk0p2` ext4): `4.3 GiB` free / `7.8 GiB` total; `32 MiB` sequential write + `sync` in `1535 ms` (**~21.9 MB/s** sustained; buffered `dd` alone `0.240 s`).
    - `/mnt/media_rw/emulated` (`mmcblk0p3` exFAT, `sdcard0` symlink): `51 GiB` free / `51 GiB` total; `32 MiB` sequential write + `sync` in `1564 ms` (**~21.5 MB/s** sustained; buffered `dd` alone `0.215 s`).
    - Both comfortably exceed the `1 MB/s` (8 Mbit/s) H.264 target; re-measuring while live demod + USB streaming are active remains open.
-3. **Geometry:** accepted input strides/resolutions (640×288/240), display
-   DAR for the SAR default.
+3. **Geometry:** `640×288` (PAL) and `640×240` (NTSC) are **accepted LIVE** by
+   `e3t_h264_testenc` (`lu_stride=768`, `ch_stride=512`/`768`); display DAR for
+   the SAR default remains to be checked on-device.
 4. **Integration:** `dvr-start` on a locked VTX → file pulls via adb → plays
    on the host; verify field count and gap behaviour across a retune.
 5. **Thermal soak:** 10-minute recording while monitoring `scaling_cur_freq`
-   (`200000..1200000` kHz observed **LIVE** on N3 `0900`/`29024`) and
-   `/sys/kernel/debug/ddr_temp_monitor/` (`/sys/class/thermal` is empty on that build).
+   (`200000..1200000` kHz observed **LIVE** on N3 `0900`/`29024`),
+   `/sys/bus/platform/drivers/omc-v1/f8046000.omc/temp0..temp4` (SoC), and
+   `/sys/kernel/debug/ddr_temp_monitor/` (DRAM MR4; `/sys/class/thermal` is empty).
 
 ## 8. Open questions
 
