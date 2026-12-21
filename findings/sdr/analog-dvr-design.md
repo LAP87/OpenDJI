@@ -133,10 +133,20 @@ Pure helpers in the `video_state.h` pattern, each with a host test:
    50,600 B, `e3t_hevc_testenc` 32,040 B, `e3t_venc_test` 125,368 B; loaded modules
    `codec_h264e_e3t` refcount `1`, `codec_h265e_e3t`, `codec_cdma_e3t`, `codec_r2t_e3t`;
    nodes `/dev/codec-h264e` `10,69`, `/dev/codec-h265e` `10,72`, `/dev/codec-cdma` `10,71`,
-   `/dev/codec-r2t` `10,70`); confirm stream output and identify the ioctl surface a
-   freestanding process needs.
-2. **Storage:** `df` on `/data` — free-space budget for the bitrate targets;
-   sustained f2fs write throughput while demod + USB are live.
+   `/dev/codec-r2t` `10,70`). `dji_media_server` holds `/dev/codec-h264e`,
+   `/dev/codec-r2t`, and `/dev/codec-cdma` open (with `lib264_drv.so`,
+   `libvenc_util.so`, `libduml_vcodec.so`, `libOmxVC8000Enc.so`,
+   `libOmxLcdcWBSource.so`, `libOmxRecorder.so`, and `libOmxLastDurRemux.so`
+   mapped). `e3t_h264_testenc` links `lib264_drv.so` + `libvenc_util.so` +
+   `libion.so`; `e3t_venc_test` links `libduml_vcodec.so` + `libduml_async_remux.so`
+   + `libion.so`. `/system/etc/venc_test/venc_iq_debug_static.cfg` defaults to
+   `wl 0 0` (debug dump disabled). Confirming live stream output and the
+   standalone ioctl ABI from a freestanding process remains open (requires
+   stopping/coordinating with `dji_media_server`).
+2. **Storage (`LIVE` on N3 `0900`/`29024` SD-OS, 2026-12-21):**
+   - `/data/local/tmp` (`mmcblk0p2` ext4): `4.3 GiB` free / `7.8 GiB` total; `32 MiB` sequential write + `sync` in `1535 ms` (**~21.9 MB/s** sustained; buffered `dd` alone `0.240 s`).
+   - `/mnt/media_rw/emulated` (`mmcblk0p3` exFAT, `sdcard0` symlink): `51 GiB` free / `51 GiB` total; `32 MiB` sequential write + `sync` in `1564 ms` (**~21.5 MB/s** sustained; buffered `dd` alone `0.215 s`).
+   - Both comfortably exceed the `1 MB/s` (8 Mbit/s) H.264 target; re-measuring while live demod + USB streaming are active remains open.
 3. **Geometry:** accepted input strides/resolutions (640×288/240), display
    DAR for the SAR default.
 4. **Integration:** `dvr-start` on a locked VTX → file pulls via adb → plays
@@ -147,7 +157,7 @@ Pure helpers in the `video_state.h` pattern, each with a host test:
 
 ## 8. Open questions
 
-- `/data` free size and sustained write throughput (bench step 2).
+- `/data` free size and sustained write throughput: **measured on SD-OS** (`4.3 GiB` / `~21.9 MB/s` ext4; `51 GiB` / `~21.5 MB/s` exFAT media volume); re-measure under active demod + USB load.
 - Codec device node + ioctl ABI from a `-nostdlib` process (bench step 1).
 - Default display DAR for the SAR (bench step 3).
 - Whether the hardware encoder tolerates the demod's variable field cadence
