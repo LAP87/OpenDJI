@@ -35,6 +35,14 @@ Backlight `/sys/class/backlight/aw99703-bl` reads `cur=1453`, `act=1453`,
 - `/sys/kernel/debug/cpumon` exposes `act`, `cpumon_ctrl`, `dsp_info`, `ktop_control`, and `ktop_enable`. No matching `bat`/`temp`/`therm`/`chg`/`fan`/`pwm`/`power` entries appeared in `getprop`.
 - `dmesg` shows `aw99703-bl` initialized to `818` during `vop0_dly_work_t` (`24.78 s`) and updated to `1453` by `lcd_bright_task` (`31.03 s`).
 
+**Milestone B5 — Live `omc-v1` SoC temperature monitor & daemon wiring (`LIVE` + `HOST`, 2026-12-21):**
+- `/sys/bus/platform/drivers/omc-v1/f8046000.omc/` exposes active SoC temperature and voltage telemetry on N3 `0900`/`29024` SD-OS: `start=2` (non-zero active; `0` = stopped), `time_interval=50` ms, `temp0..temp4` in millidegrees C, and `voltage0..voltage11` in mV.
+- Two read-only snapshots separated by 2 s confirmed live updates:
+  - Read 1: `66250`, `64666`, `64666`, `64666`, `63250` m°C (integer median `64 °C`).
+  - Read 2 (+2 s): `66000`, `64666`, `64666`, `64333`, `63750` m°C (integer median `64 °C`).
+- Earlier read of `voltage0..voltage11`: `504, 393, 806, 488, 485, 1740, 1297, 1288, 1038, 216, 193, 212` mV (rail mapping unverified).
+- Updated [`sdr/soc_temp.h`](../../sdr/soc_temp.h) (`odji_parse_omc_start`, `odji_median_soc_temp_c`) and [`sdr/s2_sdr_daemon.c`](../../sdr/s2_sdr_daemon.c) to read the median of `omc-v1/temp0..temp4` when `start > 0` (suppressing output if `start == 0`), falling back to `thermal_zone0/temp` only if `omc-v1` is absent, and never emitting hardcoded `42`. Verified on host (`sdr/test_soc_temp.c`) and freestanding AArch64 `clang -fsyntax-only`.
+
 The [external settings implementation](https://github.com/tinkerglass-org/tinkerglass/blob/15b351fdea266b165b106f8e7b87a1a9f24db115/docs/architecture.md)
 reads the median of active SoC monitor channels in millidegrees and
 suppresses the value when the monitor is stopped. Keep this read-only.

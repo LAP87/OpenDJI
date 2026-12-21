@@ -48,6 +48,43 @@ int main(void)
     check_invalid("999999999999");
     check_invalid(NULL);
 
+    /* omc-v1 start parser */
+    int running = -1;
+    if (!odji_parse_omc_start("2\n", &running) || running != 1) {
+        printf("FAIL omc_start(2)\n"); g_fail++;
+    }
+    if (!odji_parse_omc_start("1", &running) || running != 1) {
+        printf("FAIL omc_start(1)\n"); g_fail++;
+    }
+    if (!odji_parse_omc_start("0\n", &running) || running != 0) {
+        printf("FAIL omc_start(0)\n"); g_fail++;
+    }
+    if (odji_parse_omc_start("", &running) ||
+        odji_parse_omc_start("abc", &running) ||
+        odji_parse_omc_start(NULL, &running)) {
+        printf("FAIL omc_start invalid\n"); g_fail++;
+    }
+
+    /* median helper */
+    int med = -1;
+    const int n3_live[5] = { 66, 64, 64, 64, 63 };
+    if (!odji_median_soc_temp_c(n3_live, 5, &med) || med != 64) {
+        printf("FAIL median n3_live: got %d\n", med); g_fail++;
+    }
+    const int even_s[2] = { 60, 64 };
+    if (!odji_median_soc_temp_c(even_s, 2, &med) || med != 62) {
+        printf("FAIL median even: got %d\n", med); g_fail++;
+    }
+    const int one_s[1] = { 55 };
+    if (!odji_median_soc_temp_c(one_s, 1, &med) || med != 55) {
+        printf("FAIL median single: got %d\n", med); g_fail++;
+    }
+    if (odji_median_soc_temp_c(n3_live, 0, &med) ||
+        odji_median_soc_temp_c(n3_live, 9, &med) ||
+        odji_median_soc_temp_c(NULL, 5, &med)) {
+        printf("FAIL median invalid\n"); g_fail++;
+    }
+
     if (g_fail) {
         printf("soc_temp test: %d FAILED\n", g_fail);
         return 1;

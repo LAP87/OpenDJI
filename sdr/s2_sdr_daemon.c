@@ -465,7 +465,33 @@ static int s2_cmd(int fd, u32 cmd, u32 a0, u32 a1, u32 a2, u32 a3,
 /* ---- Read E3T CPU/SoC temperature in Celsius ---- */
 static int read_soc_temp_c(s32 *out_c)
 {
+    static const char *const omc_temps[5] = {
+        "/sys/bus/platform/drivers/omc-v1/f8046000.omc/temp0",
+        "/sys/bus/platform/drivers/omc-v1/f8046000.omc/temp1",
+        "/sys/bus/platform/drivers/omc-v1/f8046000.omc/temp2",
+        "/sys/bus/platform/drivers/omc-v1/f8046000.omc/temp3",
+        "/sys/bus/platform/drivers/omc-v1/f8046000.omc/temp4",
+    };
     char tmp[32];
+    if (read_sys_str("/sys/bus/platform/drivers/omc-v1/f8046000.omc/start",
+                     tmp, sizeof(tmp)) == 0) {
+        int running = 0;
+        if (!odji_parse_omc_start(tmp, &running) || !running)
+            return 0;
+        int ch[5], n = 0, med = 0;
+        for (int i = 0; i < 5; i++) {
+            int v = 0;
+            if (read_sys_str(omc_temps[i], tmp, sizeof(tmp)) == 0 &&
+                odji_parse_soc_temp_c(tmp, &v)) {
+                ch[n++] = v;
+            }
+        }
+        if (odji_median_soc_temp_c(ch, n, &med)) {
+            *out_c = (s32)med;
+            return 1;
+        }
+        return 0;
+    }
     if (read_sys_str("/sys/class/thermal/thermal_zone0/temp", tmp, sizeof(tmp)) == 0) {
         int v = 0;
         if (odji_parse_soc_temp_c(tmp, &v)) {
