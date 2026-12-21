@@ -9,6 +9,7 @@ lifecycle, use the framework report.
 |---|---|---|
 | [`mods-and-ui/display-compositor-and-ui.md`](display-compositor-and-ui.md) | `libew_gls.so`, `dji_display` (51 `'D'` ioctls), `CompositorPriv`, `analog-menu` v0.3.0 + `sdr-view` + `input-guard`, `buzzer-mute`, 1080p60 OMX PC tunnel | ✅ / ⚠️ |
 | [`mods-and-ui/mod-framework-and-bionic.md`](mod-framework-and-bionic.md) | `odji-mods` loader (`flock` crash guard, `0.02` load delta), bionic API 28 `LD_PRELOAD` deadlock rule, render health signal, `aw99703-bl` powersave | ✅ |
+| [`mods-and-ui/g2-analog-options.md`](g2-analog-options.md) | HaloOS, Tinkerglass 0.8.1 and Raven analog compared by CP / AP / host demod layer; what a Halo-style four-antenna Pigeon path needs | ⚠️ EXTERNAL / HYPOTHESIS |
 
 ## Related reports
 
