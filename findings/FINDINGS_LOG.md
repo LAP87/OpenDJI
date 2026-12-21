@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-21
+
+| Finding | Status | Source |
+|---|---|---|
+| **G3 SD OS 1600 deep live validation (2026-12-20/21):** read-only flock-serialized validation on G3 `e3t_zv902`/38460 SD OS: root `u:r:su:s0`, SELinux Permissive, only SD `mmcblk1` partitions (internal eMMC absent), G3ROOT/G3VENDOR/G3VIDEO mounts; stock UI/display LIVE from `/proc/display/*` (VOP0 1920x1080@100 `DSI2DSI(on:1)` gfx0/gfx1/wrb users, VOP1 1280x720@59, VOP IRQ error 0, LCDC writeback ~50 fps) and Seeya panel/Iris6 `0x6936` firmware light-up + continuous compositor/PQ/temperature logs; camera `dji_camera3`, DSP `ss_dsp_manager` boot IRQs and OP-TEE 3.2/`tee-supplicant` readiness checked (expected absent-eMMC TEES CID error); DVR config/G3VIDEO ready. Real View/VST control paths mapped (`test_binder_fifo` + `test_record_script.sh`/`cam_test_vst.sh`, `liveview_vst_state 0 1/0`; DUML `toggle_vst.sh`), but pixel frame dump, VST in/out, actual DVR clip and reboot persistence remain BLOCKED after a concurrent mods-track session lost SD OS to an unresponsive stock USB composite lacking `G3SDADB`/DUML/autoboot; cold power cycle required. `custom_os_hook` cannot be safely tested on current card (bootstrap pins card `sdsvc.x` hash; needs separate provisioned card and full payload/overlay). | ✅/⚠️ LIVE, partial; live items BLOCKED | [SD OS validation](firmware/zv902-1600-sdos-live.md), [log](log/2026-12-21.md) |
+
 ## 2026-12-20
 
 | Finding | Status | Source |
