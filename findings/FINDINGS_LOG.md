@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-21
+
+| Finding | Status | Source |
+|---|---|---|
+| **N3 runtime SELinux permissive.** A kernel module loaded from a `system_file`-labelled ext4 image writes `/sys/fs/selinux/enforce`. The image sits in an all-zero slice of the inactive vendor slot, mapped with `dm-linear`. `enable`, `disable` and `restore` work end to end, and `restore` zeroes the slice. | ✅ live (N3 `0900`/29024) | [SELinux runtime permissive](root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module) |
+
 ## 2026-12-18
 
 | Finding | Status | Source |

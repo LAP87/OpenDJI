@@ -95,7 +95,8 @@ signal. Verified live on N3: 144 MiB inactive `vendor` and 624 MiB inactive
 
 `19/31` is **fw-0900-only** (the fw-1000 whitelist closes it). On fw 1000+ the
 same `dji_services` exec must come from the `0x54/0x30` md-upgrade sink (or a
-permissive window), which is not implemented here yet.
+permissive window), which is not implemented here yet. A fw-0900 permissive
+toggle exists, see [runtime permissive](../../findings/root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module).
 
 ## Safety Gates (restore refuses unless ALL pass)
 
