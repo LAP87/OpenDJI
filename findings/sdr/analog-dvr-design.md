@@ -124,7 +124,12 @@ Pure helpers in the `video_state.h` pattern, each with a host test:
 | [`sdr/dvr_au.h`](../../sdr/dvr_au.h) | sanitize decision (coverage → record/skip), field ordering, SAR table per standard | **HOST** (`sdr/test_dvr_helpers.c`) |
 | [`sdr/dvr_mux.h`](../../sdr/dvr_mux.h) | Annex-B start-code writer; minimal ISO BMFF box/`ftyp` header writer (pure byte writer, host-tested) | **HOST** (`sdr/test_dvr_helpers.c`) |
 
-`test_dvr_helpers.c` verifies all three freestanding headers on the host; adding a synthetic field-sequence emitter to `test_fm_cvbs.c` for end-to-end tap testing remains open.
+`test_dvr_helpers.c` verifies all three freestanding headers on the host;
+[`sdr/test_dvr_e2e.c`](../../sdr/test_dvr_e2e.c) exercises the end-to-end
+synthetic FM-CVBS I/Q → `fm_cvbs_demod_t` → `dvr_au.h` sanitizer →
+drop-oldest `dvr_ring.h` → `dvr_mux.h` Annex-B/`ftyp` path (**HOST**:
+NTSC `6/6` recorded `h=240`, PAL `6/6` recorded `h=288`, `2` forced drops each,
+short/duplicate field rejection, SAR and retune-gap checks all passing).
 
 ## 7. Bench plan — needs the goggles
 
