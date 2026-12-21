@@ -52,8 +52,13 @@ Frequency, standard and received strength were not measured.
   RXDFE free-run capture banding and occasional CP resets. Hook-side gain
   pinning is safe after the `.bss` aliasing fix but does not disable the
   SEARCH AGC. The CP SDR `SET_ANALOG_MODE` command (`set=1, id=0x2e`) is a
-  log-only stub on this firmware and does not change gain or mode. Bench
-  measurements and CP dispatch analysis:
+  log-only stub on this firmware and does not change gain or mode. A
+  CP-native `set=3,id=0x12` frame on `/dev/dmi_msg_local_cmd` runs the full
+  AMT handler and reliably enters mode-3 AMT on a fresh bringup; in AMT the
+  hook command `pigeon_amt_rx cfg <nf> <bw> <ant> <gain>` updates the gain
+  live without a CP reset. AMT `bw=3` stayed alive and needs the pending live
+  demod/picture check after the G2 reconnects. Bench measurements and CP
+  dispatch analysis:
   [`findings/sdr/g2-pigeon-analog-rx-and-display.md`](../../findings/sdr/g2-pigeon-analog-rx-and-display.md)
   and
   [`findings/sdr/pigeon-sdr-command-map.md`](../../findings/sdr/pigeon-sdr-command-map.md).

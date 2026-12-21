@@ -212,3 +212,44 @@ volatile LK mode-0 boot. **Methods:** LIVE on the unit plus REPLAY
   stability run (only the separate G3 ADB device remained on host USB); the
   next live test requires a charged/reconnected G2 and a fresh volatile
   bringup.
+
+## 2026-12-21 follow-up: CP-native AMT entry and live gain update (bw=3)
+
+**Device:** Goggles 2 (`e3t_zv900`, build `10.00.81.84`), Pigeon `2ca3:5002`,
+volatile LK mode-0 boot. **Methods:** LIVE on the unit; the G2 host USB
+disconnected before the bw=3 stream/picture test, so the demod and display
+checks remain pending.
+
+- **CP-native `set=3,id=0x12` AMT entry works on a fresh CP boot (LIVE):**
+  The 13-byte RX config payload can be sent directly as a `CE FA ED FE` frame
+  to `/dev/dmi_msg_local_cmd` while `dji_hdvt_gnd` is briefly stopped (the
+  device returns `EBUSY` while hdvt holds it). Unlike the hook-side `cfg`
+  call, this runs the complete CP handler `0x1018de94`: it resets the RX
+  context (`0x101959f0`), parses the payload (`0x1018d9dc`), reconfigures the
+  DSP/RF blocks, sets the CP core state to 6 (`0x101d6428(6)`), and sends
+  message `0x1d` (`0x1019c2f8`). Starting from SEARCH (`0xFFFC111C` low byte
+  7), a mode-3 `bw=4` frame (`p[1]=3`, `p[5..6]=-25`, `p[7..8]=0x0a3a`,
+  `p[10]=4`, `p[11]=3`) moved the low byte to 6, populated the RX context at
+  `0x110772D4`, and kept the CP alive >10 s. Re-sending the same frame while
+  already in AMT to change `bw=4→3` reset the CP within ~1 s (state byte 0),
+  so each AMT configuration needs a fresh bringup.
+- **AMT mode 3 `bw=3` stays alive but needs live gain tuning (LIVE):** A fresh
+  bringup followed by one CP-native mode-3 frame with `p[10]=3` entered
+  state 6 and remained alive. At gain `-25` the RX signal was very weak in
+  the asynchronous AP `/dev/mem` buffer scan (`cap`: pk 64, std ≈4; hook
+  `bench` pk 9). While in AMT, the hook command `CMD_APPLY_CFG`
+  (`pigeon_amt_rx cfg <nf> <bw> <ant> <gain>`, which writes the RX context
+  fields and calls `0x1019c2f8`) updated gain live without resetting the CP:
+  `-5` gave `cap` pk 692, std ≈27; `-10` gave pk 2807, std ≈21–31, with state
+  byte 6 staying alive for the whole run. Those AP `cap` scans took 63–187 ms
+  and are **not coherent** (the DFE overwrites much faster), so the
+  amplitudes are only indicative; the live demod/picture check was not run.
+  `CMD_APPLY_CFG` now refuses unless the RX context field 0 is 1 (AMT
+  configured) and `nf`/`bw`/`ant` are within the CP parser's valid ranges.
+- **AMT `bw=3` hook bench (LIVE):** from the same state, 100-half
+  `CMD_STREAM` gave `ms=411 done=1 seq=100 wait=233368 timeouts=0 zw=0 pk=9
+  sh=0`; after `cfg … -5`, 10 halves gave `ms=163 wait=21982`. The stream
+  completed with zero timeouts/zero-wait halves; copy-vs-DFE coherence and
+  picture stability still need the live demod run when the G2 is reconnected.
+- **Hook binary:** the AMT-context guard keeps the freestanding hook text-only
+  (3212 B, no `.bss`).
