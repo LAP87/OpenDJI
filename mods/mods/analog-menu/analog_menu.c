@@ -132,7 +132,7 @@ typedef struct {
 } am_settings_t;
 
 typedef struct {
-    int  link, armed, signal_db, temp_c, frames, uptime_s;
+    int  link, armed, signal_db, temp_c, temp_valid, frames, uptime_s;
     int  recording;      /* DVR recording state, if the backend reports it */
     char die[32];
     char air_model[48], air_sw[32], air_hw[32];
@@ -713,6 +713,14 @@ void am_status_defaults(am_status_t *st)
     snprintf(st->scan_mask, sizeof st->scan_mask, "0");
 }
 
+static void am_fmt_temp(const am_status_t *st, char *buf, size_t sz)
+{
+    if (st && st->temp_valid)
+        snprintf(buf, sz, "%d C", st->temp_c);
+    else
+        snprintf(buf, sz, "--");
+}
+
 void am_status_parse(const char *text, am_status_t *st)
 {
     /* Merge into the last known good status. A backend that truncates and
@@ -720,10 +728,30 @@ void am_status_parse(const char *text, am_status_t *st)
      * would briefly clear "armed" and defeat the interlock. */
     am_status_t n = *st;
     int any = 0;
+    int tv = 0, has_tv = 0;
+    char tstr[32];
     if (am_get_int(text, "link", &n.link) == 0) any = 1;
     if (am_get_int(text, "armed", &n.armed) == 0) any = 1;
     if (am_get_int(text, "signal_db", &n.signal_db) == 0) any = 1;
-    if (am_get_int(text, "temp_c", &n.temp_c) == 0) any = 1;
+    if (am_get_int(text, "temp_valid", &tv) == 0) {
+        any = 1;
+        has_tv = 1;
+        n.temp_valid = (tv != 0);
+    }
+    if (am_get_str(text, "temp_c", tstr, sizeof tstr) == 0) {
+        char *end = NULL;
+        long tc = strtol(tstr, &end, 10);
+        int numeric = (end && end != tstr);
+        while (numeric && (*end == ' ' || *end == '\t')) end++;
+        numeric = numeric && (*end == '\0');
+        any = 1;
+        if (numeric && tc >= -20 && tc <= 125) {
+            n.temp_c = (int)tc;
+            if (!has_tv) n.temp_valid = 1;
+        } else if (!has_tv) {
+            n.temp_valid = 0;
+        }
+    }
     if (am_get_int(text, "frames", &n.frames) == 0) any = 1;
     if (am_get_int(text, "uptime_s", &n.uptime_s) == 0) any = 1;
     if (am_get_int(text, "recording", &n.recording) == 0) any = 1;
@@ -1241,20 +1269,21 @@ static void am_draw_signal_strip(uint32_t *fb, int stride, const am_theme_t *t,
                                  const am_settings_t *s, const am_status_t *st,
                                  int x, int y, int w)
 {
-    char buf[96];
+    char buf[96], tbuf[16];
+    am_fmt_temp(st, tbuf, sizeof tbuf);
     am_rect(fb, stride, x, y, w, 1, t->line);
     if (!st->link) {
-        snprintf(buf, sizeof buf, "NO LINK   DIE %s   TEMP %d C",
-                 st->die, st->temp_c);
+        snprintf(buf, sizeof buf, "NO LINK   DIE %s   TEMP %s",
+                 st->die, tbuf);
         am_text(fb, stride, x + 4, y + 8, buf, 1, t->quiet);
         return;
     }
     if (s->signal_readout == 0)
-        snprintf(buf, sizeof buf, "LINK %s   DIE %s   TEMP %d C",
-                 st->link ? "UP" : "-", st->die, st->temp_c);
+        snprintf(buf, sizeof buf, "LINK %s   DIE %s   TEMP %s",
+                 st->link ? "UP" : "-", st->die, tbuf);
     else
-        snprintf(buf, sizeof buf, "LINK %s   SIGNAL %d DB   DIE %s   TEMP %d C",
-                 st->link ? "UP" : "-", st->signal_db, st->die, st->temp_c);
+        snprintf(buf, sizeof buf, "LINK %s   SIGNAL %d DB   DIE %s   TEMP %s",
+                 st->link ? "UP" : "-", st->signal_db, st->die, tbuf);
     am_text(fb, stride, x + 4, y + 8, buf, 1, t->quiet);
     if (st->recording)
         am_text(fb, stride, x + w - 70 - am_text_w("REC", 1) - 14, y + 8,
@@ -1341,7 +1370,7 @@ static void am_draw_stats(uint32_t *fb, int stride, const am_theme_t *t,
             else snprintf(buf, sizeof buf, "NO LINK");
             break;
         case 2: snprintf(buf, sizeof buf, "%s", st->die); break;
-        case 3: snprintf(buf, sizeof buf, "%d C", st->temp_c); break;
+        case 3: am_fmt_temp(st, buf, sizeof buf); break;
         /* The SDR backend reports its own counters; when it is not running
          * (or has not written analog.status yet) show the live UI numbers
          * instead of a misleading 0. */

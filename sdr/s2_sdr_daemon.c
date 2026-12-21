@@ -36,6 +36,7 @@ typedef unsigned long      size_t;
 #include "iq_wrap.h"
 #include "rx_diversity.h"
 #include "video_state.h"
+#include "soc_temp.h"
 
 /* ---- Linux aarch64 syscall numbers ---- */
 #define SYS_unlinkat      35
@@ -462,15 +463,17 @@ static int s2_cmd(int fd, u32 cmd, u32 a0, u32 a1, u32 a2, u32 a3,
 #endif
 
 /* ---- Read E3T CPU/SoC temperature in Celsius ---- */
-static s32 read_soc_temp_c(void)
+static int read_soc_temp_c(s32 *out_c)
 {
     char tmp[32];
     if (read_sys_str("/sys/class/thermal/thermal_zone0/temp", tmp, sizeof(tmp)) == 0) {
-        s32 v = parse_dec(tmp);
-        if (v > 1000) v /= 1000;
-        if (v >= 0 && v <= 125) return v;
+        int v = 0;
+        if (odji_parse_soc_temp_c(tmp, &v)) {
+            *out_c = (s32)v;
+            return 1;
+        }
     }
-    return 42;
+    return 0;
 }
 
 /* ---- Atomic file writer ---- */
@@ -1117,11 +1120,18 @@ static u32 g_search_hold = 0u, g_gain_db = 0u, g_slow_dc = 0u;
 static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_s)
 {
     char buf[3072], *p = buf;
-    s32 tc = read_soc_temp_c();
+    s32 tc = 0;
+    int tc_ok = read_soc_temp_c(&tc);
     p = buf_str(p, "link=");      p = buf_u64(p, (u64)(link ? 1 : 0)); p = buf_str(p, "\n");
     p = buf_str(p, "armed=0\n");
     p = buf_str(p, "signal_db="); p = buf_s64(p, signal_db);           p = buf_str(p, "\n");
-    p = buf_str(p, "temp_c=");    p = buf_s64(p, tc);                  p = buf_str(p, "\n");
+    if (tc_ok) {
+        p = buf_str(p, "temp_valid=1\n");
+        p = buf_str(p, "temp_c="); p = buf_s64(p, tc);                 p = buf_str(p, "\n");
+    } else {
+        p = buf_str(p, "temp_valid=0\n");
+        p = buf_str(p, "temp_c=unknown\n");
+    }
     p = buf_str(p, "frames=");    p = buf_u64(p, frames);              p = buf_str(p, "\n");
     p = buf_str(p, "uptime_s=");  p = buf_u64(p, uptime_s);            p = buf_str(p, "\n");
     p = buf_str(p, "die=Sparrow2-USB3-5G\n");

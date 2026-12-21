@@ -3,10 +3,17 @@
 ## Temperature and battery provenance
 
 Source review, 18 December 2026. [OpenDJI's daemon](../../sdr/s2_sdr_daemon.c)
-reads `thermal_zone0/temp` and substitutes 42 °C on read failure or an
-out-of-range result. The [menu](../../mods/mods/analog-menu/analog_menu.c)
-displays that number without a validity flag. A flat 42 °C trace is
-ambiguous and must be excluded from thermal qualification without raw data.
+formerly substituted 42 °C on `thermal_zone0/temp` read failure or an
+out-of-range result. Updated 21 December 2026 (**STATIC / HOST** verified):
+[`sdr/soc_temp.h`](../../sdr/soc_temp.h) strictly parses degrees or
+millidegrees (`sdr/test_soc_temp.c`), `s2_sdr_daemon.c` now emits
+`temp_valid=0` and `temp_c=unknown` instead of `42`, and
+[`analog_menu.c`](../../mods/mods/analog-menu/analog_menu.c) renders `--`
+when `temp_valid=0` while staying backward-compatible with legacy status
+files that supply numeric `temp_c` without `temp_valid`. Earlier flat 42 °C
+traces remain ambiguous and must be excluded from thermal qualification
+without raw data; on-device thermal and battery channel qualification per
+build remains open.
 
 The [external settings implementation](https://github.com/tinkerglass-org/tinkerglass/blob/15b351fdea266b165b106f8e7b87a1a9f24db115/docs/architecture.md)
 reads the median of active SoC monitor channels in millidegrees and
