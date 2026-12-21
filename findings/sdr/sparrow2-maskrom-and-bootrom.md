@@ -24,7 +24,7 @@ read primitive.
 | CP (`BLLK` + `CP2` at `0x73078000`) | `0x70000000` | Cortex-M7 |
 | L1C (`BLLK` + `L1C2` at `0x73018000`) | `0x71000000` | Cortex-M7 |
 | SCP (`BLM0`) | `0x5FFEC000` | Cortex-M0 |
-| DSP | `0x20730000` | vendor DSP ISA |
+| DSP | `0x73200000` | CEVA-X family DSP (container `entry`/`BLLK`; earlier `0x20730000` reconciled in [`n3-live-verification.md`](../dsp/n3-live-verification.md#2-live-dspimg-integrity)) |
 
 LK vector table: `SP = 0x61116440`, `reset = 0x61100de1`. AP: `SP = 0x2006e500`,
 `reset = 0x00003889`. CP: `SP = 0x2006de50`. L1C: `SP = 0x2008fa48`.

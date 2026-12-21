@@ -4,6 +4,17 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-21
+
+| Finding | Status | Source |
+|---|---|---|
+| **Temperature telemetry provenance fixed (host-only):** added freestanding `sdr/soc_temp.h` (`sdr/test_soc_temp.c`), changed `s2_sdr_daemon.c` to emit `temp_valid=0`/`temp_c=unknown` instead of hardcoded `42`, and updated `analog_menu.c` to parse `temp_c` strictly, preserve legacy numeric status compatibility, and render `--` when invalid. On-device thermal/battery channel qualification per build remains open. | ⚠️ static / host-verified | [Temperature provenance](sdr/radio-control-and-telemetry.md#temperature-and-battery-provenance) |
+| **All 26 `mods/mods/` directories documented; 17/17 standalone host tests pass:** added `README.md` guides for the 9 previously undocumented diagnostic/probe/marker mods (`duml-probe`, `duss-probe`, `ftp-creds-watch`, `memfd-probe`, `mount-test`, `resource-redirect`, `sdr-status`, `usb-adb-toggle`, `vendor-test`) and ran every `mods/mods/*/test_host.sh` (all exit `0`). | ⚠️ static / host-verified | [Mod catalog](../mods/README.md) |
+| **Sparrow2 DSP container address discrepancy reconciled statically:** `tools/pigeon/pigeon_unpack.py` parses `entry` as raw 8 bytes and `BLLK` chunk addresses as `<Q`. Live N3 `0900` `dsp.img` uses `0x73200000` (LE bytes `00 00 20 73 00 00 00 00`), matching `HARQRAM0` staging and startup refs (`0x733F4800`, `0x733403E2`); earlier `0x20730000` corresponds to reading `entry[2:6]` as big-endian. Any DSP-side hardware bus-alias remapping remains unverified. | ⚠️ static | [N3 DSP verification](dsp/n3-live-verification.md#2-live-dspimg-integrity) |
+| **Consolidated N3 (`ZV300`) coverage roadmap added:** unifies subsystem coverage across firmware, early boot/`kexec`, Sparrow2 SDR/telemetry, DSP, DVR, all 26 mods, and display/O4, with beep-muting recorded as Step 0 before interactive bench sessions. No device writes were executed in this pass. | ⚠️ static / roadmap | [N3 coverage roadmap](firmware/n3-coverage-roadmap.md) |
+
+---
+
 ## 2026-12-18
 
 | Finding | Status | Source |
