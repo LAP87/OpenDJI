@@ -28,6 +28,13 @@ stock `dji_charger` remains the likely owner of battery telemetry (unverified).
 Backlight `/sys/class/backlight/aw99703-bl` reads `cur=1453`, `act=1453`,
 `max=2047`; CPUfreq `scaling_cur_freq=1200000` (range `200000..1200000` kHz).
 
+**Milestone B2 — I2C, `dji_charger`, PWM & thermal follow-up (`LIVE`, 2026-12-21, same N3 SD-OS boot):**
+- `dji_charger` holds no `/dev/i2c-*`, `/dev/tty*`, or battery sysfs descriptors open (only sockets, `/dev/binder`, `eventpoll`/`eventfd`, and cpuset task files), indicating battery telemetry is exchanged via IPC/DUML rather than direct userspace sysfs.
+- `/sys/bus/i2c/devices/` enumerates only 4 client devices across Synopsys DesignWare adapters `i2c-{0,7,11,12,13,15}`: `0-003e` (`sgm3804`), `7-0010` (`mfi`), `11-0036` (`aw99703-bl`), and `12-0051` (`pcf85063a` RTC). No battery fuel-gauge or charger IC is exposed via Linux I2C sysfs.
+- Two `/sys/kernel/debug/ddr_temp_monitor/` reads separated by 3 s confirmed live LPDDR MR4 polling: `channel 0 rank 0 MR4` shifted `0x8000008 -> 0x2000002` while `rank 1` remained `0x2000002`, `max_temp=0x2`, `ddr_temp_max=40`, `temp0=40`.
+- `/sys/kernel/debug/cpumon` exposes `act`, `cpumon_ctrl`, `dsp_info`, `ktop_control`, and `ktop_enable`. No matching `bat`/`temp`/`therm`/`chg`/`fan`/`pwm`/`power` entries appeared in `getprop`.
+- `dmesg` shows `aw99703-bl` initialized to `818` during `vop0_dly_work_t` (`24.78 s`) and updated to `1453` by `lcd_bright_task` (`31.03 s`).
+
 The [external settings implementation](https://github.com/tinkerglass-org/tinkerglass/blob/15b351fdea266b165b106f8e7b87a1a9f24db115/docs/architecture.md)
 reads the median of active SoC monitor channels in millidegrees and
 suppresses the value when the monitor is stopped. Keep this read-only.
