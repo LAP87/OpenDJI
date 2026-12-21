@@ -1,7 +1,8 @@
 # G3 CEVA-X DSP boundary-width v2 and B3C8 operand fields (2026-12-20)
 
-**Evidence:** STATIC (offline record-aware parsing of the ten G3 `dsp_BLLK`
-type-1 code segments; no device access). This is the follow-up to
+**Evidence:** STATIC (offline record-aware parsing of the ten primary G3
+`dsp_BLLK` type-1 code segments plus the three new 1600 payloads in §4; no
+device access). This is the follow-up to
 [`g3-motif-encodings.md`](g3-motif-encodings.md): it refines the `bits15:14=11`
 boundary rule, absorbs extension cells into their owner instructions, solves
 the B3C8 second-cell register partition, and reports the resulting primary
@@ -149,3 +150,43 @@ of exact function bodies; SDK-baseline 93 entry-undecodable / width-aware 74
 entry-undecodable figures in `g3-segmentation.md` remain the verified-width
 reference. Per-variant delta table:
 [`data/g3-dsp-primary-v2-delta.csv`](data/g3-dsp-primary-v2-delta.csv).
+
+## 4. G3 `01.00.16.00` new DSP payloads (added 2026-12-20)
+
+The same boundary-v2 parser and primary-v2 traversal were run offline on the
+three new 1600 DSP record containers (`universal`, `wa030`, `wa530`); their
+metrics are kept separate from the ten-variant totals above and from the
+original `data/g3-dsp-boundary-v2-per-variant.csv` / `g3-dsp-primary-v2-delta.csv`
+tables. **Heuristic caveat unchanged:** only SDK-recognized lengths and verified
+`top2<=2` widths are SDK-grounded; the `top2=11` rule remains a heuristic and
+these primary counts are upper bounds, not verified function bodies.
+
+| Payload | Code cells | Boundary entries (rec / 3Dxx ctrl / unk) | Exact tiling / edge notes | 3Dxx headers body-end / crossing | Linear unknown runs / cells | Boundary unknown runs / entries / cells | Newly absorbed ext cells |
+|---|---:|---|---:|---|---:|---:|---:|
+| `universal` | 87,184 | 45,758 (16,454 / 1,694 / 27,610) | 2/2 segments ✓ / 0 | 1,694/1,694 ✓ / 1,694/1,694 ✓ | 11,590 / 51,979 | 8,951 / 27,610 / 54,884 | 3,833 |
+| `wa030` | 87,184 | 45,758 (16,454 / 1,694 / 27,610) | 2/2 segments ✓ / 0 | 1,694/1,694 ✓ / 1,694/1,694 ✓ | 11,590 / 51,979 | 8,951 / 27,610 / 54,884 | 3,833 |
+| `wa530` | 87,056 | 45,682 (16,434 / 1,685 / 27,563) | 2/2 segments ✓ / 0 | 1,685/1,685 ✓ / 1,685/1,685 ✓ | 11,565 / 51,892 | 8,932 / 27,563 / 54,794 | 3,829 |
+
+| Payload | In-code primaries / vector stubs | Targeted rec / unk | Bit-14 resolved / undecodable | `wv` = `wr` complete/partial/undecodable/other | Decoded insns | Opaque insns / cells | `wr` calls / returns |
+|---|---:|---|---:|---|---:|---:|---:|
+| `universal` | 364 / 5 | 257 / 107 | 11 / 96 | 359 / 0 / 0 / 5 | 17,242 | 28,973 / 55,937 | 1,941 / 362 |
+| `wa030` | 364 / 5 | 257 / 107 | 11 / 96 | 359 / 0 / 0 / 5 | 17,242 | 28,973 / 55,937 | 1,941 / 362 |
+| `wa530` | 363 / 5 | 255 / 108 | 11 / 97 | 358 / 0 / 0 / 5 | 17,278 | 29,126 / 56,205 | 1,951 / 361 |
+
+- `universal` and `wa030` are the same main code/loader and differ by one
+  type-2 data byte at logical `0x549C`; their identical analysis rows are
+  expected. `wa530` has distinct main code and one fewer in-code primary.
+- These primary figures use the in-code primary definition (out-of-code primary
+  candidates excluded, matching the `361` G3 `1400` baseline). The wider
+  record-analysis `primary_call_or_vector` field also counts 28/28/28
+  out-of-code primary candidates (392 / 392 / 391), as tabulated in
+  `g3-dsp-1600-record-analysis.csv`.
+- The 5 `other` bodies per variant are the 5 self-branch vector stubs
+  (`no_return_unconditional_flow`); the width rule has 0 violations on
+  14,736/14,736/14,707 one-cell and 1,408/1,408/1,408 two-cell SDK entries.
+- Data:
+  [`data/g3-dsp-1600-boundary-v2.csv`](data/g3-dsp-1600-boundary-v2.csv),
+  [`data/g3-dsp-1600-primary-v2.csv`](data/g3-dsp-1600-primary-v2.csv); loader
+  hash correction and variant relation are also recorded in
+  [`../firmware/zv902-1600-radio.md`](../firmware/zv902-1600-radio.md) §3 and
+  [`g3-segmentation.md`](g3-segmentation.md) §7.

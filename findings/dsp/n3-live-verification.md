@@ -59,54 +59,46 @@ The G3 `01.00.1600` plaintext `dsp_BLLK.bin` from `EklavyaSehraway/FreeFPV`
 | First differing byte | offset `0x361` | — |
 | Differing bytes in common prefix | 186,771 of 244,800 | — |
 
-The 14 vector-table stubs and the reset/entry sequence are shared; the bodies diverge from
-`0x361` onward. This independently supports the SDK's claim that the same core and memory
-map are present on G3, while confirming that the two builds are distinct releases.
+The 15 vector-table `SQ.brr` stubs and the record-aware reset/entry sequence are shared; the
+bodies diverge from `0x361` onward. This independently supports the SDK's claim that the
+same core and memory map are present on G3, while confirming that the two builds are
+distinct releases.
 The live G3 `01.00.1400` plaintext in the local archive is byte-identical to this G3
 `01.00.1600` plaintext (same SHA-256); see [`g3-verification.md`](g3-verification.md).
 
-## 4. Live N3 image disassembly check
+## 4. Live N3 image disassembly check (record-aware, 2026-12-20)
 
-Using the reference SDK (`cevax.disassemble` with memory-order cells, base 0; re-run with
-SDK commit `71dff17` on 2026-12-18):
+The earlier flat-file sweep decoded the 64 CEVA record headers and 20 type-2 data
+records as if they were one continuous 16-bit stream, so its addresses and counts are
+superseded. Re-running the record-aware parser ([`g3-segmentation.md`](g3-segmentation.md))
+on the live plaintext `dsp_bllk.bin` (SHA-256 `b1b0892e…`, 244,800 B) gives:
 
-| Metric | Value |
-|---|---|
-| Cells (16-bit) | 122,400 |
-| Decoded entries (`show_nops=True`) | 108,344 |
-| Recognized instructions | 44,286 |
-| Cells consumed by recognized instructions | 58,342 |
-| Unknown cells printed `.cells XXXX` | 64,058 |
-| `nop` entries | 5,087 |
-| Raw zero cells `0x0000` (decoded as `SC.adds r0,#0,r0`) | 25,217 (23,003 decoded entries) |
-| Other recognized instruction entries | 16,196 |
+| Record-aware metric | Value |
+|---|---:|
+| Container records | 64 (43 type-1, 20 type-2, terminator) |
+| Type-1 segments | 2: main `0x00000000` 168,160 B (42 records) + loader `0x73340000` 1,312 B |
+| Type-2 segments | 5 (73,280 B total: `0x0`, `0x2400`, `0x15200`, `0x7F000`, `0x733EF000`) |
+| Loader SHA-256 | `35eb2ce4190da3bb9ac44a7721106aeafa234e6dc8d0da6f57e501cbbf1b6bf3` |
+| Code cells | 84,736 |
+| Linear entries (`show_nops=True`) | 70,691 = **20,265 recognized + 50,426 unknown `.cells`** |
+| `nop` / raw zero cells | 5,087 / 3,085 |
+| Calls / branches / loops / returns / stack ops | 1,964 / 1,625 / 120 / 320 / 668 |
+| Unique in-code call targets / out-of-code call refs | 343 / 150 |
+| Target rows | 1,654 = 358 in-code primary call/vector + 1,237 branch-only + 59 out-of-code |
+| Vector stubs | 15 (same addresses/targets as every G3 image) |
+| In-code primary entries | 254 recognized / 103 unknown / 1 mid-linear (`entry_cells`/missing) |
+| Loader segment | 451 entries / 282 recognized / 169 unknown / 10 calls / 21 branches / 8 returns |
 
-The first run with SDK `4f6afae` on 2026-12-15 gave 108,360 decoded, 44,270 recognized,
-58,310 consumed and 64,090 unknown cells; the small differences come from later
-disassembler/PC-relative branch fixes, not from a changed image.
-
-Most common non-zero recognized mnemonics: `SC.mov` 3,001 · `S.mov` 1,190 ·
-`SQ.brr{t,ext}` 1,118 · `LS0.st{dw}` 1,037 · `SQ.call{t,ds1}` 659 · `SQ.call{t}` 579 ·
-`LS0.ld{dw}` 448 · `S.shift{dw,ar}` 439 · `SQ.call{t,ds4}` 375 · `SQ.call{t,ds2}` 337 ·
-`LS0.push` 336 · `LS0.pop` 332 · `SQ.ret` 320 · `SQ.mov` 147 · `SQ.bkrep` 120 ·
-`VB.vlbf` 55. Vector load/store/ALU forms are present as well.
-
-The high `.cells` count is expected: the image mixes code with data/constants and the
-encoder deliberately prints unknown encodings as `.cells`; it is not a claim that 52% of
-instructions are undecodable. Zero-filled regions decode as a valid instruction
-(`0x0000` = `SC.adds r0,#0,r0`) only because the opcode exists, and should not be read as
-real code.
-
-Checks that matched the documentation on the live N3 image:
+Full row: [`data/n3-dsp-record-analysis.csv`](data/n3-dsp-record-analysis.csv). The old
+flat-file figures (122,400 cells / 44,286 recognized / 64,058 unknown / 108,344 decoded
+entries) are superseded and not used here; the record-aware checks are:
 
 | Check | Live N3 `0900` result |
 |---|---|
-| Reset/first stub | logical `0x20`: `SQ.brr{t,ext} 0x2F0` |
-| Vector-table layout | stubs at `0x20, 0x40, 0x60, 0x80, 0xA0, 0xE0, 0x120, 0x160, 0x1A0, 0x1E0, 0x220, 0x260, 0x2A0, 0x2E0` |
-| IRQ vector at P `0x80` | `SQ.brr{t,ext} 0x608` (matches CORE.md IRQ entry P `0x80`) |
-| `SQ.trap3` P `0x2C0` | zero-filled in this build; `0x2E0` is a self-branch stub |
-| Early entry code | `0x304 SQ.brr{t,ext} 0x342,?prg0`; `0x30C S.mov{u} #0x7FC,a4`; `0x314 S.mov #0x733F4800,a2`; `M0.add a4,a2,a4`; `SC.mov a4,sp`; calls 0x488E / 0x733403E2 / 0x46A4 / 0x4746 |
-| Segment re-encode | 18 decoded instructions in `0x300`–`0x35E` re-encode byte-identically; 0 mismatches |
+| Vector table (`0x0`–`0x2FF`) | 15 `SQ.brr` stubs identical to G3: `0x00→0x2D0`, `0x20→0x20` (self), `0x40→0x5E4`, `0x60→0x5E8`, `0x80→0x6484`, `0xC0→0xC0` (self), `0x100→0x100` (self), `0x140→0x68A6`, `0x180→0x68AA`, `0x1C0→0x1C0` (self), `0x200→0x5EC`, `0x240→0x618`, `0x280→0x644`, `0x2C0→0x2C0` (self), `0x2E4→0x322,?prg0` |
+| IRQ vector at P `0x80` | `SQ.brr{t,ext} 0x6484` |
+| Reset target `0x2D0` | `.cells F9CC FCA3 8731 8146`, `nop` at `0x2D8`, `.cells C9D4 C420 3943`, `nop` at `0x2E0`/`0x2E2`, predicated `SQ.brr{t,ext} 0x322,?prg0` at `0x2E4` |
+| Early bootstrap | `0x2EC S.mov{u} #0x7FC,a4`; `0x2F4 S.mov #0x733F4800,a2`; `0x2FC M0.add a4,a2,a4`; `0x306 SC.mov a4,sp`; calls at `0x30A→0x486E`, `0x312→0x733403C2` (loader), `0x31A→0x4684`; entry `0x322` calls `0x4726` |
 | SDK self-test | `python3 tests/test_sdk.py` → `simulated 10 examples / OK` |
 
 We also spot-checked the G2 Pigeon `dsp_X164.bin` with the same disassembler: it
@@ -123,8 +115,9 @@ container and address map. That is offline evidence only; no G2 live test was do
   [`vector.md`](vector.md) and [`examples.md`](examples.md) are the reference author's
   N3/G3 results, not re-run by us.
 - `0x4500131F` (version register) was not read live; it is from the source's device run.
-- The live N3 image's `.cells` regions and data/code boundary are not classified yet; that
-  is the next static step.
+- The live N3 image's exact `.cells` regions/function-body semantics are not classified
+  yet; record-aware segmentation, call/function-target map and primary entry
+  classification are closed (see §4).
 - The G2 Pigeon X164/X450/X451 live test and the address reconciliation (`0x73200000` vs
   `0x20730000`) remain open.
 

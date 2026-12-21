@@ -58,6 +58,10 @@ three Pigeon images on the bench set (`normal.img 0x762f4fb3`,
 python3 tools/pigeon/pigeon_unpack.py list normal.img
 python3 tools/pigeon/pigeon_unpack.py list cp.img --json
 
+# Keyless integrity check of the encrypted payload (IM*H v2 encr_cksum)
+python3 tools/pigeon/pigeon_unpack.py verify-encrypted normal.img
+python3 tools/pigeon/pigeon_unpack.py verify-encrypted --json bootarea.img
+
 # Decrypt and write each chunk
 python3 tools/pigeon/pigeon_unpack.py extract normal.img \
   --ogs-path /path/to/dji-firmware-tools --key-name TBIE-2020-02 --out pigeon-out
@@ -100,8 +104,8 @@ extracts the LK `BLLK`/`BLFA` chunks (load `0xFAB80000`/`0xFABAE000`).
 - Python 3.10+
 - One AES backend: `cryptography` (preferred) or `pycryptodome`.
 
-The `list` command has no crypto dependency. `selftest` and the unit tests skip
-if neither backend is installed.
+The `list` and `verify-encrypted` commands have no crypto dependency.
+`selftest` and the unit tests skip if neither AES backend is installed.
 
 ## Tests
 
@@ -110,8 +114,8 @@ python3 -m unittest discover -s tools/pigeon -p 'test_*.py' -v
 ```
 
 The tests build synthetic `IM*H` v2 containers and cover the continuous CTR
-stream, the per-chunk `plain_cksum`, and the keyless `list` path. They never
-touch a device or a vendor image.
+stream, the per-chunk `plain_cksum`, and the keyless `list` /
+`verify-encrypted` paths. They never touch a device or a vendor image.
 
 ---
 

@@ -243,8 +243,11 @@ flat-file-offset DSP figures (45,889 / 66,924 /
 container sweep over all 56 `dsp` plaintexts in `ddd-*`/`g3-1400-live`/`zv902-*`
 yields 21 unique hashes = 10 covered G3 + 9 additional G3-layout images (each
 byte-identical in main code to a covered twin, differing by 1 byte in type-2
-data) + 2 N3-layout images; all share the identical 1,312-byte loader. Full
-function bodies and execution remain open.
+data) + 2 N3-layout images; all 21 share the identical 1,312-byte loader
+(`35eb2ce4…`). The three new G3 1600 payloads (`universal`/`wa030`/`wa530`)
+carry a distinct 1,312-byte loader (`e3335f60…`) at the same address; their
+boundary-v2/primary-v2 metadata is in `../dsp/g3-dsp-boundary-v2.md` §4 and
+`../dsp/data/g3-dsp-1600-*.csv`. Full function bodies and execution remain open.
 
 ## 3. Remaining static/hardware work
 
@@ -315,7 +318,8 @@ programs via the historical-radio finalize script gives the published
   [`zv902-1600-full.md`](zv902-1600-full.md).
 - **Closed 2026-12-20 (1600 radio):** all **60/60** IM*H/TBIE Sparrow2 radio
   containers from the 1600 tree decrypted into 86 chunks (both DJI checksums
-  verified; 62 non-TBIE files skipped), **68 unique plaintexts = 48 existing +
+  verified; 62 files skipped by the offset-0 sweep, including `bootarea.img`
+  whose `IM*H` container is at `+0x400`), **68 unique plaintexts = 48 existing +
   4 FreeFPV + 20 new (17 ARM/Thumb + 3 DSP)**. Root/`za530_pro`, `wa020`,
   `wa140`, `wa233`, `wa520`, `wa521`, `wm1695` and `za530_lite` match 1400
   plaintexts; `universal`/`wa030` are new and `wa530` changed, all three adding
@@ -332,15 +336,25 @@ programs via the historical-radio finalize script gives the published
   [`../reversing/index/fw-1600-image-k2.csv.gz`](../reversing/index/fw-1600-image-k2.csv.gz);
   System.map in [`data/zv902-1600-image-k2-System.map.gz`](data/zv902-1600-image-k2-System.map.gz);
   notes in [`zv902-1600-image-k2.md`](zv902-1600-image-k2.md).
-- Encrypted SoC containers (`normal`/`tos`/`scp`/`bootarea`) and standalone
-  firmware blobs (TAs, `dspf`, CPLD; GNSS/WCN/GFSK indexed; Iris6 format parsed
-  in [`zv902-iris6-firmware.md`](zv902-iris6-firmware.md)) remain key/container
-  blocked. The older-release `za530_pro` radio variant is not missing: its
-  ciphertext duplicates `g3-1400-live` (manifest `dup_of`), so
+- **Blockers closeout (2026-12-20):** encrypted SoC containers
+  (`normal`/`tos`/`scp`/`bootarea`; outer `+0x400` container parsed for
+  `bootarea`, inner layer blocked), TEE TAs (`djita`/`teeta`) and DSPF payloads
+  remain key/TEE/OTP-blocked. All **23/23** audit containers parse and pass
+  keyless `encr_cksum` verification; six published o-gs `TBIE` keys fail
+  `plain_cksum`; prior key-search is 320 candidates / 1,280 attempts / 0 PASS.
+  See [`zv902-blockers-closeout.md`](zv902-blockers-closeout.md) and
+  [`data/zv902-blockers-closeout.csv`](data/zv902-blockers-closeout.csv).
+  (`CPLD` is a non-code bitstream; GNSS/WCN/GFSK are indexed; Iris6 format is
+  parsed in [`zv902-iris6-firmware.md`](zv902-iris6-firmware.md).) The
+  older-release `za530_pro` radio variant is not missing: its ciphertext
+  duplicates `g3-1400-live` (manifest `dup_of`), so
   `decrypted-all/zv902-za530_pro/` is empty only by ciphertext dedupe; older
   `ddd-*`/`fw1000-za530_pro` decrypted outputs also exist locally.
-- DSP function-body recovery, CFG semantics and the load/execute path remain
-  open static work.
+- DSP exact function-body recovery, CFG semantics and the load/execute path
+  remain open (not key-blocked; see
+  [`zv902-blockers-closeout.md`](zv902-blockers-closeout.md) §5). Closed
+  offline in the audit: 1600 new-payload boundary/primary-v2 metadata and N3
+  record-aware recount ([`../dsp/data/n3-dsp-record-analysis.csv`](../dsp/data/n3-dsp-record-analysis.csv)).
 
 ## 4. Reproduce
 
