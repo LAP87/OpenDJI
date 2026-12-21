@@ -28,3 +28,31 @@ Covers the N3/G3 graphics, input, Embedded Wizard (`libew_gls.so`), overlay/menu
 
 - **Digital PC → goggles video (1080p60 H.264/H.265, visually confirmed 2026-12-04):** Uses the hardware OpenMAX tunnel `OMX.dji.video_decoder.avc.vc8000d` (`port 1`) → `OMX.dji.iv_renderer.yuv.extra_blending` (`port 0`, sink URL `0x0100000D`, NV12 stride `2048`, 16 decoder-in + 7 sink-sub buffers allocated *before* `OMX_SetupTunnel`/Idle) over TCP `5572` (`[u32le len][Annex-B AU]`). Requires `ODJI_PC_DISPLAY_RELEASE=1` release-fork (closing inherited fds and releasing the stock display owner) because opening `extra_blending` inside the live UI process hits `OMX_ErrorTimeout` (`0x80001011`).
 - **Button beep mute (owner-confirmed 2026-12-04):** Button beeps come from the PWM buzzer (`buzzer_play(type, name, loop, vol)` / `buzzer_stop()` in `libapp_util.so`, driven by `/system/etc/audio/buzzer.json`), **not** `/system/etc/audio/*.wav`. Interposing or GOT-patching `buzzer_play` (return `1`) and `buzzer_stop` (return `0`) silences all buzzer sounds.
+
+---
+
+## 4. Live N3 Display, Backlight & Interrupt Profile (2026-12-21, SD-OS `0900`/`29024`)
+
+Read-only measurement on `e3t_zv300` (fw `01.00.0900` / build `29024`, booted on
+SD-card OS, zero UI actions, zero beeps):
+
+- **No Android DRM/SurfaceFlinger stack:** `/sys/class/drm/`,
+  `/sys/class/graphics/`, and `/sys/kernel/debug/dri/0` are absent; `dumpsys
+  SurfaceFlinger` and `dumpsys display` report service not found. Display runs
+  solely through `/dev/dji_display` (`10,122`) and `/dev/dji_c2d` (`10,121`).
+- **Debugfs nodes:** `/sys/kernel/debug/dji_lcdc_debug/lcdc/sv_tests/` and
+  `/sys/kernel/debug/dsi_host0/sv_tests/` contain self-test entries only (not
+  triggered during read-only probing).
+- **Live `/system/etc/gui/zv90x_gui_disp.json`:** confirmed `1920×1080`,
+  `DUSS_PIXFMT_ARGB8_I32`, `DUSS_DISP_PORT_DSI`, `DUSS_DISP_PLANE_GRAP0`,
+  `composer: "lcdc"`, `trigger_update: true`, `watchdog_enable: true`,
+  `glb_alpha: 255`.
+- **Backlight (`/sys/class/backlight/aw99703-bl`):** `brightness=1453`,
+  `actual_brightness=1453`, `max_brightness=2047`, `bl_power=0`, `type=raw`,
+  `scale=unknown`.
+- **Live interrupt deltas (1 s window, idle UI):**
+  - `f34c0000.c2d` (IRQ 66): `60325 -> 60389` (**+64/s**).
+  - `vop0_bld` (IRQ 218): `242260 -> 242513` (**+253/s**); `vop1_bld` (IRQ 219): `0`.
+  - `dsi_host0_dsi_irq` (IRQ 64): `0`.
+  - End-to-end glass-to-glass latency (live `sdr-view` / `pc-display`) remains to
+    be measured with an external video/optical source.
