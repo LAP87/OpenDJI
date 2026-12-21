@@ -4,6 +4,9 @@
 `universal`/`wa030`/`wa530` SDR profiles and `wm1695`-style static derivation added 2026-12-20,
 then live-validated for tune/scan/bw/restore, search-hold, gain/DC and the D-cache quiet-window
 probe on all three variants (packed L1C scan record, hold/clamp words, gain/DC DTCM tables — see §4).
+The distinct `wm1695` hold/clamp, gain-control and DC layouts were derived statically from its
+decrypted L1C2 plaintext (see §4.6); its hardware live re-test remains pending because the G3
+was left in stock USB-composite mode without ADB (`G3SDADB` absent).
 **Companion docs:** [`sparrow2-g3-live-surface-scan.md`](sparrow2-g3-live-surface-scan.md) (`32055` / `01.00.14.00` baseline),
 [`rxdfe-and-iq-streaming.md`](rxdfe-and-iq-streaming.md) (RXDFE + Band 4 expansion),
 [`sparrow2-firmware-map.md`](sparrow2-firmware-map.md) (static census),
@@ -267,7 +270,8 @@ host test `sdr/test_s2_ap_bringup_1600_variants.py` locks all 12 aligned words p
       unaligned control word and restores each record's saved original.
     - `ODJI_HOLD_GAIN_UNSUPPORTED=0`; runtime validators still fail closed
       (`ODJI_ERR_UNSUPPORTED_LAYOUT = 0xe0000005`) on any stock/layout mismatch
-      (e.g. N3 `0900` or `wm1695`).
+      (e.g. N3 `0900` or cross-variant stock words; `wm1695` has its own layout,
+      §4.6).
   - Hook size note: AP hook lives at `0x51000`; on `wa030` AP rodata/init tables start at
     `0x53000`, so the new-variant hooks must stay below `0x2000` bytes. Enabling packed
     scan + tune/bw/scan/restore initially pushed `wa030` to 8409 B and overwrote the
@@ -326,3 +330,73 @@ negative control changed 0 bytes. `ODJI_M7_DCACHE=1` stays off by default.
 A `za530_pro` regression with the same hook build also passed hold/gain/restore
 (`hold status` stock `branch=0xe027e146 clamp=0xfe1ff7fb`, `gain stock`
 `tbl0_a=0x0aec1900 tbl0_b=0x06121e2d`, `restore` OK).
+
+### 4.6 `wm1695` search-hold, gain and DC layout (STATIC from L1C2 plaintext)
+
+The native `wm1695` L1C2 overlay is a separate older build loaded at `0x73190000`
+(not the shared `0x73018000` of `za530_pro`/`universal`/`wa030`/`wa530`), so the
+other layouts do not apply.  Derivation is from
+`radio-analysis/decrypted/wm1695/l1c_L1C2.bin` (SHA-256 `0c3d6b8d…`, load base
+`0x73190000`) with the Ghidra/capstone disassembly and cross-checked against the
+`wm1695` `l1c_BLLK.bin` accessors; no proprietary plaintext is copied here.
+
+- **Search-hold branch/clamp.** The `tbb` search state machine is at
+  `0x731a13bc` (`[r4]` cases 0–10); case 2 jumps directly to `0x731a1522` and
+  case 3 through a 16-bit branch stub at `0x731a15ba`.  The shared keep-window
+  block is `0x731a15f6` (flag-dependent output `0xbd`/`0xba` followed by the
+  counter updates and `thunk_EXT_FUN_0001c660`), and the closing path writes
+  `#0xbb` at `0x731a1580`/`0x731a163e`.  The hook redirects both cases to the
+  keep-window block with two 16-bit stores (both sites are 2-byte aligned):
+  - case 2, `0x731a1522`: stock `0xf1ba` = low half of `cmp.w sl,#1`;
+    patch `0xe068` = `b 0x731a15f6`.
+  - case 3 stub, `0x731a15ba`: stock `0xe040` = `b 0x731a163e`;
+    patch `0xe01c` = `b 0x731a15f6`.
+  - ANT clamp: `FUN_731a73aa` inlines the clamp instead of calling a helper.
+    At `0x731a7624` stock `0xd10d2805` = `cmp r0,#5; bne 0x731a7644` guards
+    two clamps (`mode==5 && count>2 -> 2` at `0x731a7628..0x731a762e`, then
+    `local_28==1 && count>1 -> 1` at `0x731a7632..0x731a7640`).  Patch
+    `0xbf00e00e` = `b 0x731a7644; nop` skips both clamps and leaves the
+    original count byte in `[r4+0x72]` (same effect as the `mov r0,r1` + NOP
+    patch on the newer L1C2 builds).
+  - `ODJI_G3_HOLD_BRANCH16=1`, `ODJI_G3_HOLD_WM1695=1`; validation requires
+    both branch half-words and the clamp word to match stock or patched values,
+    so N3 `0900` (`0x21062001`/`0x71aaf204`) and all other variant words still
+    fail closed with `ODJI_ERR_UNSUPPORTED_LAYOUT = 0xe0000005`.
+- **Gain-control tables.** The wm1695 analog of the newer gain-control
+  structure is initialized by `FUN_731b840c` at DTCM local `0x20082cf0`
+  (AP `0x71282cf0`), 2 chips x 4 subcontexts x 5 records; record base is
+  `+4 + i*0x124` and the record stride is `0x124`.  Each record carries 12
+  max-gain clamp bytes at `record+0x24..0x2f`, initialized to `0x2d` (45) for
+  every entry; records 0–4 therefore give 5 tables at AP `0x71282d18` with
+  three 32-bit words per record (offset 0, +4, +8) all stock `0x2d2d2d2d`.
+  BLLK `FUN_7101d34c` clamps `record+0x48` gain shorts against these
+  `record+0x24[entry]` bytes, and `FUN_731a067e`/`FUN_731a12dc` drive the
+  per-entry gain updates; the hook stores the same `gain_db` byte in all three
+  words (12 clamp bytes) of all 5 records, preserving the original words for
+  `gain stock`/restore.  (The older wm1695 BLLK setter `FUN_71036874` reads its
+  three nominal mode steps `[-20, 10, 45]` from the static BLLK table at local
+  `0x499c4` = AP `0x710499c4`; the hook intentionally does not touch L1C code
+  RAM and instead limits the DTCM clamp bytes consumed by the gain loop.)
+- **DC-correction records.** `FUN_73191544` is the wm1695 analog of the newer
+  L1C2 DC setup (`FUN_7302e3d4`): it takes the base literal
+  `0x733c3b14` (HARQRAM1, inside the hook's `0x73000000..0x733fffff` R12 map),
+  indexes 4 antennas (`+0, +0x1c, +0x38, +0x54`) per context (`*0x70`) and
+  writes the control byte at `+0x14` in each 0x1c record.  Therefore the
+  16-record DC table starts at AP `0x733c3b28` (`base + 0x14`), stride `0x1c`,
+  count 16 (4 antennas x 4 bandwidths), 4-byte aligned (`DC_WORD_UNALIGNED=0`).
+  `FUN_73194f48` initializes all 4x4 records with `FUN_731918b2`, which stores
+  bytes `00 01 00 01` at record `+0x14..+0x17`, so all 16 stock words are
+  `0x01000100` (no records 4–7 alternate on wm1695); slow tracking `0x00000100`.
+- **Hook size.** With the extra 16-bit branch, wm1695 clamp and third gain word,
+  the LTO `s2_ap_hook_g3_wm1695.bin` is 7995 B (below the 8192 B limit; new
+  variants unchanged at 8111/8107/8111 B).  Host `test_search_hold.c` covers
+  `TARGET_G3_WM1695` in the build target loop.
+- **Live status (2026-12-21):** NOT live-verified in this pass.  The G3 was
+  left in stock USB-composite mode without ADB (`G3SDADB` absent; USB 3-2
+  `2ca3:0020` product `Goggles3-753XNAD702G1G8` with 8 stock interfaces;
+  `adb devices -l` at `2026-12-21T05:04+01:00` listed no devices), so
+  no live read/write was attempted (N3 was never targeted).  Remaining live
+  verification: bringup `--variant wm1695 --stage-dir /data/local/odji`,
+  `hold status/on/off`, `gain 44 slowdc`/`gain 20 slowdc`/`gain stock`,
+  `scan 0a3b` before/after hold, `restore`, and DTCM/HARQRAM readback at
+  `0x71282d18` / `0x733c3b28` (prepared in `/tmp/opencode/wm1695_track2_live_test.sh`).

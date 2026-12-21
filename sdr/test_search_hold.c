@@ -29,6 +29,40 @@ int main(void)
 #if ODJI_G3_1600_NEW_LAYOUT
     CHECK(odji_hold_words_valid(0xe027e146u, 0xfe1ff7fbu) == 0,
           "za530_pro hold words rejected on new layout");
+#elif ODJI_G3_WM1695_LAYOUT
+    CHECK(ODJI_G3_HOLD_BRANCH_ADDR == 0x731a1522u, "wm1695 hold case2 address");
+    CHECK(ODJI_G3_HOLD_BRANCH2_ADDR == 0x731a15bau, "wm1695 hold case3 address");
+    CHECK(ODJI_G3_ANT_CLAMP_ADDR == 0x731a7624u, "wm1695 clamp address");
+    CHECK(ODJI_G3_HOLD_BRANCH16 == 1, "wm1695 hold branches are 16-bit");
+    CHECK(ODJI_G3_GAIN_TABLE_BASE == 0x71282d18u, "wm1695 gain table base");
+    CHECK(ODJI_G3_GAIN_TABLE_STRIDE == 0x124u, "wm1695 gain stride");
+    CHECK(ODJI_G3_GAIN_EXTRA_WORD == 1, "wm1695 gain extra word");
+    CHECK(ODJI_G3_DC_WORD_BASE == 0x733c3b28u, "wm1695 DC base");
+    CHECK(ODJI_G3_DC_WORD_COUNT == 16u, "wm1695 DC count");
+    CHECK(ODJI_G3_DC_WORD_UNALIGNED == 0, "wm1695 DC is 4-byte aligned");
+    CHECK(odji_hold_words_valid(0xe02de140u, 0xfb6af7fdu) == 0,
+          "new 1600 hold words rejected on wm1695 layout");
+    CHECK(odji_hold_branch2_valid(ODJI_G3_HOLD_BRANCH2_STOCK) == 1,
+          "wm1695 branch2 stock valid");
+    CHECK(odji_hold_branch2_valid(ODJI_G3_HOLD_BRANCH2_PATCH) == 1,
+          "wm1695 branch2 patch valid");
+    CHECK(odji_hold_branch2_valid(0x0000u) == 0, "wm1695 bad branch2 rejected");
+    CHECK(odji_hold_layout_valid(ODJI_G3_HOLD_BRANCH_STOCK,
+                                 ODJI_G3_HOLD_BRANCH2_STOCK,
+                                 ODJI_G3_ANT_CLAMP_STOCK) == 1,
+          "wm1695 full stock layout valid");
+    CHECK(odji_hold_layout_valid(ODJI_G3_HOLD_BRANCH_STOCK,
+                                 0x1234u,
+                                 ODJI_G3_ANT_CLAMP_STOCK) == 0,
+          "wm1695 full layout rejects bad branch2");
+    CHECK(odji_hold_is_active_full(ODJI_G3_HOLD_BRANCH_PATCH,
+                                   ODJI_G3_HOLD_BRANCH2_PATCH,
+                                   ODJI_G3_ANT_CLAMP_PATCH) == 1,
+          "wm1695 full patch active");
+    CHECK(odji_hold_is_active_full(ODJI_G3_HOLD_BRANCH_PATCH,
+                                   ODJI_G3_HOLD_BRANCH2_STOCK,
+                                   ODJI_G3_ANT_CLAMP_PATCH) == 0,
+          "wm1695 half-patch not active");
 #else
     CHECK(odji_hold_words_valid(0xe02de140u, 0xfb6af7fdu) == 0,
           "new 1600 hold words rejected on za530_pro layout");
@@ -39,27 +73,37 @@ int main(void)
         ODJI_G3_GAIN_STOCK_A, ODJI_G3_GAIN_STOCK_A, ODJI_G3_GAIN_STOCK_A,
         ODJI_G3_GAIN_STOCK_A, ODJI_G3_GAIN_STOCK_A
     };
-    uint32_t wm_a[ODJI_G3_GAIN_TABLE_COUNT] = { 0u, 1u, 0u, 0u, 0u };
+    uint32_t bad_a[ODJI_G3_GAIN_TABLE_COUNT] = { 0u, 1u, 0u, 0u, 0u };
     CHECK(odji_gain_tables_stock_valid(good_a) == 1, "5 stock gain tables valid");
-    CHECK(odji_gain_tables_stock_valid(wm_a) == 0, "wm1695 gain tables rejected");
+    CHECK(odji_gain_tables_stock_valid(bad_a) == 0, "bad gain tables rejected");
 
 #if ODJI_G3_1600_NEW_LAYOUT
     const uint32_t b_std = 0x2d1e082du, b_alt = 0x281e0828u;
+    const uint32_t corrupt_mask = 0x00000001u;
+#elif ODJI_G3_WM1695_LAYOUT
+    const uint32_t b_std = 0x2d2d2d2du, b_alt = 0x2d2d2d2du;
+    const uint32_t corrupt_mask = 0x00000100u;
 #else
     const uint32_t b_std = 0x06121e2du, b_alt = 0x06121e28u;
+    const uint32_t corrupt_mask = 0x01000000u;
 #endif
     uint32_t good_b[ODJI_G3_GAIN_TABLE_COUNT];
     for (uint32_t i = 0u; i < ODJI_G3_GAIN_TABLE_COUNT; i++) {
         good_b[i] = (i == 3u) ? b_alt : b_std;
     }
     CHECK(odji_gain_b_tables_stock_valid(good_b) == 1, "5 stock gain b words valid");
-#if ODJI_G3_1600_NEW_LAYOUT
-    good_b[2] ^= 0x00000001u;
-#else
-    good_b[2] ^= 0x01000000u;
-#endif
+    good_b[2] ^= corrupt_mask;
     CHECK(odji_gain_b_tables_stock_valid(good_b) == 0, "corrupt gain b word rejected");
 
+#if ODJI_G3_WM1695_LAYOUT
+    CHECK(odji_gain_extra_stock_valid(0u, 0x2d2d2d2du) == 1, "wm1695 gain extra stock valid");
+    CHECK(odji_gain_extra_stock_valid(0u, 0x2c2c2c2cu) == 0, "wm1695 corrupt gain extra rejected");
+    CHECK(odji_gain_pack_a(0x2d2d2d2du, 0x2cu) == 0x2c2c2c2cu, "wm1695 pack_a 44 dB");
+    CHECK(odji_gain_pack_a(0x2d2d2d2du, 0x14u) == 0x14141414u, "wm1695 pack_a 20 dB");
+    CHECK(odji_gain_pack_b(0x2d2d2d2du, 0x2cu) == 0x2c2c2c2cu, "wm1695 pack_b 44 dB");
+    CHECK(odji_gain_pack_extra(0x2d2d2d2du, 0x2cu) == 0x2c2c2c2cu, "wm1695 pack_extra 44 dB");
+#else
+    CHECK(odji_gain_extra_stock_valid(0u, 0u) == 1, "no extra gain word on this layout");
     CHECK(odji_gain_pack_a(0x0aec1900u, 0x2cu) == 0x2c2c1900u, "pack_a 44 dB");
     CHECK(odji_gain_pack_a(0x0aec1900u, 0x14u) == 0x14141900u, "pack_a 20 dB");
 #if ODJI_G3_1600_NEW_LAYOUT
@@ -68,6 +112,7 @@ int main(void)
 #else
     CHECK(odji_gain_pack_b(0x06121e2du, 0x2cu) == 0x06121e2cu, "pack_b std 44 dB");
     CHECK(odji_gain_pack_b(0x06121e28u, 0x2cu) == 0x06121e2cu, "pack_b tbl4 44 dB preserves top24");
+#endif
 #endif
 
     /* DC-correction words and dB range validation */

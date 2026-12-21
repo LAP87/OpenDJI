@@ -123,6 +123,31 @@ class TestWm1695Bringup(unittest.TestCase):
         with mock.patch.dict(os.environ, {"ODJI_MODEM_VARIANT": "wm1695"}, clear=True):
             self.assertEqual(bringup.parse_args([]).variant, "wm1695")
 
+    def test_wm1695_hold_gain_dc_layout_and_target_tests(self) -> None:
+        src = (SDR_DIR / "s2_ap_hook.c").read_text()
+        proto = (SDR_DIR / "search_hold_proto.h").read_text()
+        test_c = (SDR_DIR / "test_search_hold.c").read_text()
+        build = (SDR_DIR / "build.sh").read_text()
+        # Statically derived wm1695 L1C2/HARQRAM/DTCM constants.
+        for token in ("0x731a1522u", "0xf1bau", "0xe068u",
+                      "0x731a15bau", "0xe040u", "0xe01cu",
+                      "0x731a7624u", "0xd10d2805u", "0xbf00e00eu",
+                      "0x71282d18u", "0x124u", "0x2d2d2d2du",
+                      "0x733c3b28u"):
+            self.assertIn(token, proto)
+        self.assertRegex(proto, r"#define ODJI_G3_HOLD_BRANCH16\s+1")
+        self.assertRegex(proto, r"#define ODJI_G3_GAIN_EXTRA_WORD\s+1")
+        self.assertIn("odji_hold_layout_valid", src)
+        self.assertIn("odji_hold_is_active_full", src)
+        self.assertIn("ODJI_G3_GAIN_EXTRA_OFF", src)
+        # N3 0900 still rejected by the host guard test and target loop covers wm1695.
+        self.assertIn("ODJI_G3_WM1695_LAYOUT", test_c)
+        self.assertIn("TARGET_G3_WM1695", build)
+        self.assertIn("N3 0900 rejected", test_c)
+        binary = SDR_DIR / "s2_ap_hook_g3_wm1695.bin"
+        if binary.exists():
+            self.assertLessEqual(binary.stat().st_size, 8192)
+
 
 if __name__ == "__main__":
     unittest.main()
