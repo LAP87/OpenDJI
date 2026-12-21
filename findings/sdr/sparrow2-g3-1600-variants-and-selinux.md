@@ -272,10 +272,15 @@ host test `sdr/test_s2_ap_bringup_1600_variants.py` locks all 12 aligned words p
     `0x53000`, so the new-variant hooks must stay below `0x2000` bytes. Enabling packed
     scan + tune/bw/scan/restore initially pushed `wa030` to 8409 B and overwrote the
     AP `omc_init` table (hardfault at `pc=0xeef41f2e`); adding hold/gain/DC took the
-    non-LTO build to 8765 B. Final LTO hooks are `8111/8107/8111` B
-    (`universal`/`wa030`/`wa530`) with `-flto`, `-ffunction-sections -fdata-sections
-    -Wl,--gc-sections` and the single weak `odji_atan_q8` LUT; `sdr/build.sh` now
-    rejects any new-variant hook above 8192 B.
+    non-LTO build to 8765 B. Final LTO hooks are `7133/7129/7133` B default and
+    `8108/8104/8108` B with `ODJI_M7_DCACHE=1` (`universal`/`wa030`/`wa530`) with
+    `-flto`, `-ffunction-sections -fdata-sections -Wl,--gc-sections` and the single weak
+    `odji_atan_q8` LUT. The D-cache fit came from outlining the shared RXDFE dump-engine
+    arm/stop helpers, shortened logs, and omitting the bench-only
+    `CMD_IQ_CAPTURE_ALIGN` command (`ODJI_TARGET_G3_1600_NEW`) on these three targets;
+    packed scan, tune/scan/bw, hold/gain/DC, IQ capture/stream/demod, dump, ping and
+    D-cache remain. `sdr/build.sh` rejects any new-variant hook above 8192 B in both
+    modes.
 - `s2_ap_bringup.py` sets `scan_layout_supported=True` for all three live-validated
   profiles and still rejects unprofiled G3 variants (`wa020`, `wa140`, `wa233`, `wa520`,
   `wa521`, `za530_lite`) instead of silently using the base G3 hook.
@@ -292,9 +297,10 @@ host test `sdr/test_s2_ap_bringup_1600_variants.py` locks all 12 aligned words p
 `EXPECTED_AP_SIZES` updated for container `ap.img` sizes: `universal=390336`,
 `wa030=345024`, `wa530=388992` (plus existing `za530_pro=317344`, `wm1695=309600`,
 N3 `298688`); host tests cover stage redirection of the 7 modem files and preflight.
-The quiet-window question is cleared for all three, but a D-cache-enabled build of
-these hooks is ~9.0 KB (>8 KiB) and is refused by `build.sh` until code size is reduced;
-`ODJI_M7_DCACHE=1` remains off by default.
+The quiet-window question is cleared for all three, and the hooks now fit the 8 KiB
+slot in both modes (`7133/7129/7133` B default; `8108/8104/8108` B with
+`ODJI_M7_DCACHE=1`). `ODJI_M7_DCACHE=1` remains off by default. See §4.6 for the
+2026-12-20/21 D-cache live status and the CCSIDR maintenance fix.
 
 ### 4.5 Live validation (2026-12-20, G3 build 38460, volatile RAM)
 
@@ -326,3 +332,28 @@ negative control changed 0 bytes. `ODJI_M7_DCACHE=1` stays off by default.
 A `za530_pro` regression with the same hook build also passed hold/gain/restore
 (`hold status` stock `branch=0xe027e146 clamp=0xfe1ff7fb`, `gain stock`
 `tbl0_a=0x0aec1900 tbl0_b=0x06121e2d`, `restore` OK).
+
+### 4.6 D-cache live status (2026-12-20/21, pre-fix binary unless noted)
+
+The `ODJI_M7_DCACHE=1` hooks are now `8108/8104/8108` B
+(`universal`/`wa030`/`wa530`, <=8192 B). Live validation on G3 SD OS build
+38460 with the earlier `8104/8100/8104` B D-cache hooks:
+
+* `wa030`: full flow passed: ping/tune/bw/scan/hold/gain/restore, `iq`
+  capture (262144 B), `stream` (131072 B), `streamraw` (131072 B), and three
+  `demods8 0x40000 0x04 0 --dcache` pairs gave 262144 B phase at
+  `4.93/4.60/4.82` MB/s vs `4.41/4.32/4.30` MB/s uncached, no `0xe0000005`;
+  afterwards `CCR` = `0x00040200` (DC clear), RNR=13 RASR = 0, and ping showed
+  `dump_dst=0x73340000`.
+* `universal`: non-D-cache commands passed; `demods8 --dcache` crashed the
+  AP/USB (`bulk IN rc=-108`) because `m7c_all` used CCSIDR's minus-one
+  NumSets/Associativity fields (maintained 63×3 instead of 64×4). Fixed in
+  `sdr/m7_cache.h` with `test_m7_cache.c` T11; fixed binary 8108 B.
+* `wa530`: bringup/ping/hold worked, but `tune 0a3b` timed out (`cur_nf=0`),
+  `scan` returned `nsamp=0`, `gain 44 slowdc` returned `0xe0000005`, and later
+  stream commands timed out; the G3 then left SD-OS ADB for stock USB composite
+  without `G3SDADB`.
+
+The fixed D-cache binaries are built and host-tested, but a clean live re-run
+on all three variants remains pending because G3SDADB was unavailable
+afterwards. `ODJI_M7_DCACHE=1` stays off by default.

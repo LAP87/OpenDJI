@@ -1,6 +1,6 @@
 # D-cache for the M7 phase packer: mechanism, ring placement, bench plan
 
-> **2026-12-20 status update:** The G3 1600 Sparrow2 plaintexts are now decrypted and
+> **2026-12-21 status update:** The G3 1600 Sparrow2 plaintexts are decrypted and
 > indexed (see [`../firmware/zv902-1600-radio.md`](../firmware/zv902-1600-radio.md)).
 > The live probe on G3 `01.00.1600` made the quiet window eligible for `wm1695` and the
 > shared `za530_pro`/1600 layout; `TARGET_G3_1400` remains excluded. The new 1600 variants
@@ -8,7 +8,13 @@
 > (`ODJI_RING_QUIET=0` when D-cache is off, `M7C_TARGET_G3_1600` when on); their packed
 > scan/NF, search-hold and gain/DC layouts are live-validated, and their own live
 > quiet-window probes returned `CONFIRMED` on 2026-12-20 (quiet window 0 changed bytes;
-> `HARQRAM0` positive control moving; §2.3.1). `ODJI_M7_DCACHE=1` remains off by default.
+> `HARQRAM0` positive control moving; §2.3.1). The hooks now fit the 8 KiB slot in both
+> modes (`7133/7129/7133` B default, `8108/8104/8108` B with `ODJI_M7_DCACHE=1`), so
+> `build.sh` accepts both builds. Live D-cache validation found and fixed a CCSIDR
+> off-by-one in whole-cache maintenance (`m7c_all` skipped the last set/way; §2.3.1);
+> `wa030` passed a full pre-fix cached/uncached run, while re-validation of the fixed
+> binaries on all three variants is pending because the G3 left SD-OS ADB.
+> `ODJI_M7_DCACHE=1` remains off by default.
 > Historical statements below that "G3 images are encrypted / cannot be analysed" refer to
 > the pre-decryption state.
 
@@ -96,8 +102,11 @@ copied; the technique is re-implemented in our own code.
 * Ring move on, cache off (the default build): N3 image changes (the ring constants are
   in it); the G3 images stay byte-identical because `ODJI_RING_QUIET` is forced to 0 on
   both G3 targets — the window is unverified there.
-* Cache on: `+855 B` of text on N3 (8621 → 9476 B of the 24 KiB ITCM slot), entry still at
+* Cache on: `+951 B` on N3 (7541 → 8492 B of the 24 KiB ITCM slot), entry still at
   `0x00051000`, `arm-none-eabi-nm -u` empty on all three targets (libgcc-free).
+  The G3 `1600` new-variant hooks are `7133/7129/7133` B default and
+  `8108/8104/8108` B with `ODJI_M7_DCACHE=1` (`universal`/`wa030`/`wa530`),
+  both below the 8192 B limit below `wa030` AP rodata at `0x53000`.
 * Even with the cache switch on, the old path is what an unmodified host gets: the cached
   path needs bit 25 of `a3`, which only `demods8 --dcache` sets.
 
@@ -117,7 +126,7 @@ copied; the technique is re-implemented in our own code.
    `M7C_ERR_STOCK_CACHEABLE`.  `CCR.DC` is a core-wide switch: a cacheable stock region
    anywhere would start allocating lines for memory stock hands to a DMA, which stock has
    no reason to clean.  Returns the region number so the hook can log it
-   (`[ODJI-AP] dcache refused rc=-4 stockR=5`).
+   (`[ODJI-AP] dcache rc=-4 s=5 o=...`, shortened for the 8 KiB hook budget).
 4. `RNR=13`, `RBAR = region_base | VALID | 13`, `RASR = XN|AP=3|TEX=001|C=1|B=1|SRD|SIZE|EN`,
    `dsb; isb`.
 5. If `CCR.DC` is clear: **invalidate the whole cache by set/way (`DCISW`), then set
@@ -296,10 +305,53 @@ Probe run on the G3 in SD-OS root ADB with each new-variant hook staged at
 | `wa530` | **0** | 11,329,697 / 29 | 0 | **CONFIRMED** |
 
 All three have the same `M7C_TARGET_G3_1600` window policy as `wm1695`. The
-quiet-window question is cleared; shipping `ODJI_M7_DCACHE=1` on these variants
-still needs ~0.9 KB of code-size reduction to fit the 8 KiB hook slot (the
-current D-cache build is ~9.0 KB and `build.sh` rejects it), so the option stays
-off by default.
+quiet-window question is cleared.
+
+**Size fix (2026-12-20/21).** The three new 1600 hooks now build in both modes
+within the 8 KiB copy from `0x51000` (wa030 AP rodata starts at `0x53000`):
+default `7133/7129/7133` B and `ODJI_M7_DCACHE=1` `8108/8104/8108` B
+(`universal`/`wa030`/`wa530`, GCC 16.2 `-Os -flto`). The reductions were:
+outlining the shared RXDFE dump-engine stop/arm/L1C-start sequences used by
+capture/stream/demod, shortening the hook log strings, and omitting the
+bench-only `CMD_IQ_CAPTURE_ALIGN` command (and its `fm_sync_detect`/`iq_wrap`
+helpers) on the three new 1600 targets via `ODJI_TARGET_G3_1600_NEW`; packed
+scan, tune/scan/bw, hold/gain/DC, IQ capture/stream/demod, dump, ping and the
+D-cache path all remain. `build.sh` enforces <=8192 B in both modes.
+
+**Live D-cache run on G3 build 38460, 2026-12-20 (pre-fix binary unless noted).**
+Each variant was staged from `/data/local/odji` with
+`s2_ap_bringup.py --product e3t_zv902 --variant <name>` (D-cache hook, sizes
+were `8104/8100/8104` before the CCSIDR fix):
+
+* `wa030`: bringup/ping, `tune 0a3b` (`lock_ms=140`), `bw 4`, `scan 0a3b`,
+  `hold status/on/off`, `gain 44 slowdc` / `gain stock` (`status=0`),
+  `restore` (`scan_bw=0x000403fc`), `iq` dump (262144 B, 21.18 MB/s),
+  `stream` (131072 B, 7.92 MB/s), `streamraw` (131072 B, 14.74 MB/s) and
+  `demods8` uncached/cached pairs all completed. Three `demods8 0x40000
+  0x04 0 --dcache` runs returned 262144 B phase each and no `0xe0000005` at
+  `4.93/4.60/4.82` MB/s vs uncached `4.41/4.32/4.30` MB/s. After the runs
+  `r32 0xe000ed14` = `0x00040200` (CCR.DC clear), RNR=13 RASR = 0, and
+  `ping` reported `dump_dst=0x73340000`.
+* `universal`: bringup/ping, tune/bw/scan, hold/gain/restore, IQ dump,
+  stream, streamraw and uncached `demods8` (4.44 MB/s) all succeeded; the
+  first `demods8 --dcache` dropped the AP/USB endpoint (`bulk IN rc=-108`).
+  Root cause found offline: `m7c_all` used the raw CCSIDR NumSets and
+  Associativity fields, which ARMv7-M encodes minus one, so it maintained
+  only 63 sets × 3 ways and left the last set and last way stale/dirty.
+  `m7_cache.h` now adds one and `test_m7_cache.c` T11 plants a stale and a
+  dirty line in the last set/way to cover both invalidate and clean.
+* `wa530`: bringup/ping and hold status/on/off worked, but `tune 0a3b` timed
+  out (`cur_nf=0`, `lock_ms=800`), `scan` got `nsamp=0`, and `gain 44 slowdc`
+  returned `0xe0000005` (stock-table validation failed); subsequent stream
+  commands timed out and the hook endpoint disappeared. Shortly afterwards the
+  G3 itself dropped off SD-OS ADB into the stock USB composite without
+  `G3SDADB` (no further live commands were issued; N3 was never touched).
+
+The fixed D-cache binaries (`8108/8104/8108` B) have been built and covered
+by host tests, but a clean live re-run on all three variants (bringup, ping,
+tune/scan, hold/gain/restore, `demods8 --dcache` vs uncached and phase/rate
+check) is still pending because the G3 SD-OS ADB transport was unavailable
+after the failed run. `ODJI_M7_DCACHE=1` stays off by default.
 
 ### 2.4 G3 1400 — nothing established
 
@@ -501,18 +553,23 @@ Ordered by how badly they end.
    the default analog capture is being corrupted by stock and that is a bigger finding
    than the cache.
 
-**Unsafe targets, stated plainly:** G3 1400 and G3 1600.  No plaintext image, therefore no
-evidence, therefore the code refuses and the default build has no cache code at all.
+**Unsafe targets, stated plainly:** G3 1400 remains excluded (no plaintext image, so
+`m7c_range_ok` refuses it).  The pre-decryption statement that G3 1600 was also excluded
+is superseded by the decrypted plaintexts and the live quiet-window probes in §2.3.1;
+the G3 1600 targets are eligible with `ODJI_M7_DCACHE=1` and the feature remains off by
+default pending the fixed-binary live re-run.
 
 ---
 
 ## 6. What remains unverifiable offline
 
-* Whether the D-cache actually makes the packer faster, and by how much.  Everything in
-  §4's expected range is an inference from their cycles/sample and our stub measurement.
-* Whether `0x73340000..0x733bffff` is quiet at run time.  Static absence of references is
-  the strongest statement the images can support; `quiet_window_probe.py` is the step that
-  turns it into a measurement.
+* Whether the D-cache actually makes the packer faster, and by how much.  The pre-fix
+  `wa030` live pairs measured only `4.30–4.41` MB/s uncached vs `4.60–4.93` MB/s cached
+  (`bw=4`, 256 KiB phase payloads); long payloads and a soak are still needed to separate
+  cache gains from USB/discriminator limits.
+* Whether `0x73340000..0x733bffff` is quiet at run time on every G3 target.  The G3 1600
+  live probes returned `CONFIRMED` (§2.3.1); static absence of references remains the
+  offline evidence, and `quiet_window_probe.py` is the per-unit guard.
 * Whether the dump engine behaves identically with a base other than `0x731d8000`.  The
   register write is the same one we already do; no capture has been taken at the new base.
 * Whether the 4-subframe ring costs the packer continuity in practice (risk 5).

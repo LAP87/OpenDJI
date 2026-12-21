@@ -25,8 +25,22 @@
 #include "fm_s8_ap.h"
 #include "search_hold_proto.h"
 #include "fm_fe_m7.h"
+
+/* The three G3 01.00.1600 universal/wa030/wa530 hooks must fit the 8 KiB
+ * (0x2000-byte) ITCM copy at 0x51000 because wa030 AP rodata/init tables start
+ * at 0x53000.  They omit the bench-only field-aligned capture command (and its
+ * fm_sync_detect/iq_wrap helper) to leave room for packed scan, hold/gain/DC
+ * and the optional D-cache window.  All other targets keep the command. */
+#if defined(TARGET_G3_1600_UNIVERSAL) || defined(TARGET_G3_1600_WA030) || \
+    defined(TARGET_G3_1600_WA530)
+#define ODJI_TARGET_G3_1600_NEW 1
+#else
+#define ODJI_TARGET_G3_1600_NEW 0
+#endif
+#if !ODJI_TARGET_G3_1600_NEW
 #include "fm_sync_detect.h"
 #include "iq_wrap.h"
+#endif
 #define CMD_IQ_CAPTURE_ALIGN 20u
 
 typedef int      (*omc_init_fn)(void);
@@ -464,6 +478,46 @@ static uint32_t get_live_dump_base(void)
     return base;
 }
 
+/* Shared RXDFE dump-engine arm/stop sequences.  Outlined so the capture,
+ * stream and demod paths do not each carry their own copy in the 8 KiB hook. */
+static __attribute__((noinline)) void dump_stop(uint32_t base)
+{
+    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
+    REG32(base + 0x38u) = 1u;
+    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+}
+
+static __attribute__((noinline)) void dump_release(uint32_t base)
+{
+    REG32(base + 0x38u) = 0u;
+}
+
+static __attribute__((noinline)) void dump_arm_ring(uint32_t base, uint32_t cfg,
+                                                     uint32_t len, uint32_t dst)
+{
+    REG32(base + 0x20u) = 0x55aau;
+    REG32(base + 0x24u) = cfg;
+    REG32(base + 0x28u) = len;
+    REG32(base + 0x2cu) = dst;
+    (void)REG32(base + 0x5cu);
+    REG32(base + 0x5cu) = 0u;
+    REG32(base + 0x30u) = 1u;
+    __asm__ volatile("isb sy\n\tdsb sy\n\t" ::: "memory");
+    REG32(base + 0x30u) = 0u;
+}
+
+static __attribute__((noinline)) void dump_l1c_start(uint32_t sf_count, uint32_t ctl)
+{
+    REG32(L1C_RXDFE_DUMP_CTL + 0x04u) = 0u;
+    REG32(L1C_RXDFE_DUMP_CTL + 0x08u) = sf_count & 0xffffu;
+    REG32(L1C_RXDFE_DUMP_CTL + 0x0cu) = 0u;
+    REG32(L1C_RXDFE_DUMP_CTL + 0x10u) = 0u;
+    REG32(L1C_RXDFE_DUMP_CTL + 0x14u) = 0u;
+    REG32(L1C_RXDFE_DUMP_CTL + 0x20u) = 0u;
+    __asm__ volatile("dsb sy\n\t" ::: "memory");
+    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = ctl;
+}
+
 /* 5 GHz NF band validator (5.13-5.249 GHz & expanded Band 4: 5.4705-5.9695 GHz) */
 static int is_valid_n3_5g_nf(uint32_t nf)
 {
@@ -818,28 +872,10 @@ static void run_iq_stream_i8(void *dev, uint32_t ant_sel, uint32_t decim,
     }
 
     /* Arm continuous circular DMA ring (post-filter tap=1) */
-    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
-    REG32(base + 0x38u) = 1u;
-    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
-    REG32(base + 0x38u) = 0u;
-    REG32(base + 0x20u) = 0x55aau;
-    REG32(base + 0x24u) = 0x00103100u;
-    REG32(base + 0x28u) = ring_len;
-    REG32(base + 0x2cu) = ring_base;
-    (void)REG32(base + 0x5cu);
-    REG32(base + 0x5cu) = 0u;
-    REG32(base + 0x30u) = 1u;
-    __asm__ volatile("isb sy\n\tdsb sy\n\t" ::: "memory");
-    REG32(base + 0x30u) = 0u;
-
-    REG32(L1C_RXDFE_DUMP_CTL + 0x04u) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x08u) = 0xffffu;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x0cu) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x10u) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x14u) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x20u) = 0u;
-    __asm__ volatile("dsb sy\n\t" ::: "memory");
-    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 1u | (1u << 8) | (ant_mask << 16);
+    dump_stop(base);
+    dump_release(base);
+    dump_arm_ring(base, 0x00103100u, ring_len, ring_base);
+    dump_l1c_start(0xffffu, 1u | (1u << 8) | (ant_mask << 16));
 
     uint32_t t0 = XTASK_GET_TICK();
     struct odji_rsp hdr = { ODJI_MAGIC, CMD_IQ_STREAM_I8, t0, total_out_bytes };
@@ -931,9 +967,7 @@ static void run_iq_stream_i8(void *dev, uint32_t ant_sel, uint32_t decim,
     }
 
 stop:
-    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
-    REG32(base + 0x38u) = 1u;
-    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+    dump_stop(base);
 }
 
 /* On-AP FM-S8 discriminator: phase-difference bytes from the live DMA ring.
@@ -968,7 +1002,7 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
              * be attributed to the wrong data path. */
             int why = m7c_stock_cacheable(&g_m7c_hw);
             int ovl = m7c_overlap_cacheable(&g_m7c_hw, IQ_DUMP_DST, IQ_WINDOW_BYTES);
-            AP_LOG(4, "[ODJI-AP] dcache refused rc=%d stockR=%d ovlR=%d\r\n", crc, why, ovl);
+            AP_LOG(4, "[ODJI-AP] dcache rc=%d s=%d o=%d\r\n", crc, why, ovl);
             struct odji_rsp err = { ODJI_MAGIC, CMD_IQ_DEMOD_S8, 0xe0000005u, 0u };
             (void)usb_send_all(dev, (const uint8_t *)&err, sizeof(err));
             return;
@@ -981,30 +1015,12 @@ static void run_iq_demod_s8(void *dev, uint32_t total_out_bytes, uint32_t ant_ma
 #endif
 
     /* Arm continuous circular DMA ring. */
-    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
-    REG32(base + 0x38u) = 1u;
-    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
-    REG32(base + 0x38u) = 0u;
+    dump_stop(base);
+    dump_release(base);
     /* The dump is stopped; changing bw here cannot land on an armed engine. */
     if (bw_code >= 1u && bw_code <= 6u) (void)set_bw_code(bw_code);
-    REG32(base + 0x20u) = 0x55aau;
-    REG32(base + 0x24u) = (tap ? 0x00103100u : 0x00123100u);
-    REG32(base + 0x28u) = ring_len;
-    REG32(base + 0x2cu) = ring_base;
-    (void)REG32(base + 0x5cu);
-    REG32(base + 0x5cu) = 0u;
-    REG32(base + 0x30u) = 1u;
-    __asm__ volatile("isb sy\n\tdsb sy\n\t" ::: "memory");
-    REG32(base + 0x30u) = 0u;
-
-    REG32(L1C_RXDFE_DUMP_CTL + 0x04u) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x08u) = 0xffffu;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x0cu) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x10u) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x14u) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x20u) = 0u;
-    __asm__ volatile("dsb sy\n\t" ::: "memory");
-    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 1u | (tap << 8) | ((ant_mask & 0xffu) << 16);
+    dump_arm_ring(base, tap ? 0x00103100u : 0x00123100u, ring_len, ring_base);
+    dump_l1c_start(0xffffu, 1u | (tap << 8) | ((ant_mask & 0xffu) << 16));
 
     uint32_t t0 = XTASK_GET_TICK();
     struct odji_rsp hdr = { ODJI_MAGIC, CMD_IQ_DEMOD_S8, t0, total_out_bytes };
@@ -1132,9 +1148,7 @@ stop_s8:
 #if ODJI_M7_DCACHE
     if (cache_on) m7c_off(&g_m7c_hw);
 #endif
-    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
-    REG32(base + 0x38u) = 1u;
-    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+    dump_stop(base);
 }
 
 /* Zero-copy continuous raw 16-bit I/Q DMA streamer (CMD_IQ_STREAM_RAW):
@@ -1153,31 +1167,12 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
     const uint32_t ring_base = IQ_DUMP_DST;
     const uint32_t ring_len  = IQ_RAW_RING_LEN; /* whole 64 KiB slices, see placement */
 
-    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
-    REG32(base + 0x38u) = 1u;
-    __asm__ volatile("dsb sy\n\t" ::: "memory");
+    dump_stop(base);
     VTASK_DELAY(2);
-
-    REG32(base + 0x38u) = 0u;
+    dump_release(base);
     if (bw_code >= 1u && bw_code <= 6u) (void)set_bw_code(bw_code);
-    REG32(base + 0x20u) = 0x55aau;
-    REG32(base + 0x24u) = (tap ? 0x00103100u : 0x00123100u);
-    REG32(base + 0x28u) = ring_len;
-    REG32(base + 0x2cu) = ring_base;
-    (void)REG32(base + 0x5cu);
-    REG32(base + 0x5cu) = 0u;
-    REG32(base + 0x30u) = 1u;
-    __asm__ volatile("isb sy\n\tdsb sy\n\t" ::: "memory");
-    REG32(base + 0x30u) = 0u;
-
-    REG32(L1C_RXDFE_DUMP_CTL + 0x04u) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x08u) = 0xffffu;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x0cu) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x10u) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x14u) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x20u) = 0u;
-    __asm__ volatile("dsb sy\n\t" ::: "memory");
-    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 1u | (tap << 8) | (ant_mask << 16);
+    dump_arm_ring(base, tap ? 0x00103100u : 0x00123100u, ring_len, ring_base);
+    dump_l1c_start(0xffffu, 1u | (tap << 8) | (ant_mask << 16));
 
     uint32_t t0 = XTASK_GET_TICK();
     struct odji_rsp hdr = { ODJI_MAGIC, CMD_IQ_STREAM_RAW, t0, total_out_bytes };
@@ -1259,9 +1254,7 @@ static void run_iq_stream_raw(void *dev, uint32_t total_out_bytes, uint32_t ant_
         (void)usb_send_all(dev, (const uint8_t *)stats, sizeof(stats));
 #endif
 stop_raw:
-    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
-    REG32(base + 0x38u) = 1u;
-    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+    dump_stop(base);
 }
 
 static int usb_send_all(void *dev, const uint8_t *src, uint32_t len)
@@ -1617,31 +1610,14 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     uint32_t tap = ((cfg & 0x00020000u) == 0u) ? 1u : 0u; /* bit17=0 -> post-filter, bit17=1 -> raw ADC */
 
     /* 1. Stop any previous RXDFE dump and release latched stop bit (+0x38) */
-    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
-    REG32(base + 0x38u) = 1u;
-    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
-    REG32(base + 0x38u) = 0u;
+    dump_stop(base);
+    dump_release(base);
 
     /* 2. Arm Channel 1 hardware DMA ring (keep Channel 0 +0x08/+0x14/+0x18 untouched!) */
-    REG32(base + 0x20u) = 0x55aau;
-    REG32(base + 0x24u) = cfg;
-    REG32(base + 0x28u) = len;
-    REG32(base + 0x2cu) = IQ_CAPTURE_DST;
-    (void)REG32(base + 0x5cu);
-    REG32(base + 0x5cu) = 0u;
-    REG32(base + 0x30u) = 1u;
-    __asm__ volatile("isb sy\n\tdsb sy\n\t" ::: "memory");
-    REG32(base + 0x30u) = 0u;
+    dump_arm_ring(base, cfg, len, IQ_CAPTURE_DST);
 
     /* 3. Enable L1C RXDFE_DUMP_CTRL so L1C sets descriptor +0x9c bit 5 on active RXDFE2/3 */
-    REG32(L1C_RXDFE_DUMP_CTL + 0x04u) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x08u) = (sf_count & 0xffffu);
-    REG32(L1C_RXDFE_DUMP_CTL + 0x0cu) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x10u) = 0u; /* countdown=0, dumped_sf=0 */
-    REG32(L1C_RXDFE_DUMP_CTL + 0x14u) = 0u;
-    REG32(L1C_RXDFE_DUMP_CTL + 0x20u) = 0u;
-    __asm__ volatile("dsb sy\n\t" ::: "memory");
-    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 1u | (tap << 8) | ((ant_mask & 0xffu) << 16);
+    dump_l1c_start(sf_count, 1u | (tap << 8) | ((ant_mask & 0xffu) << 16));
 
     /* 4. Wait until hardware DMA fills full len (wrap or end) or sf_count completes & settles */
     uint32_t st = 0u;
@@ -1685,9 +1661,7 @@ static uint32_t run_iq_capture(uint32_t cfg, uint32_t len, uint32_t ant_mask, ui
     }
 
     /* 5. Clean freeze so SHARERAM snapshot is 100% coherent during USB3 readout */
-    REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
-    REG32(base + 0x38u) = 1u;
-    __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
+    dump_stop(base);
 
     if (out_st) *out_st = wrapped ? (st | 1u) : st;
     /* Report what actually landed, not what was asked for: a dead window must
@@ -1702,7 +1676,7 @@ static void odji_sdr_task(void *arg)
 {
     (void)arg;
     VTASK_DELAY(1500);
-    AP_LOG(4, "[ODJI-AP] task tick=%u usb0bulk10\r\n", XTASK_GET_TICK());
+    AP_LOG(4, "[ODJI-AP] start tick=%u\r\n", XTASK_GET_TICK());
 
     void *dev = NULL;
     for (int i = 0; i < 50 && !dev; i++) {
@@ -1710,17 +1684,17 @@ static void odji_sdr_task(void *arg)
         if (!dev) VTASK_DELAY(200);
     }
     if (!dev) {
-        AP_LOG(4, "[ODJI-AP] usb0bulk10 missing\r\n");
+        AP_LOG(4, "[ODJI-AP] usb nodev\r\n");
         for (;;) VTASK_DELAY(1000);
     }
 
     uint32_t dev_id = *(uint32_t *)((uint8_t *)dev + 12);
     void *opened = DEV_OPEN_ID(dev_id, 3u);
     if (!opened) {
-        AP_LOG(4, "[ODJI-AP] usb0bulk10 fail id=0x%08x\r\n", dev_id);
+        AP_LOG(4, "[ODJI-AP] usb fail id=%x\r\n", dev_id);
         for (;;) VTASK_DELAY(1000);
     }
-    AP_LOG(4, "[ODJI-AP] usb0bulk10 ok dev=%p id=0x%08x base=0x%08x\r\n",
+    AP_LOG(4, "[ODJI-AP] ok %p %x %x\r\n",
            opened, dev_id, get_live_dump_base());
 
     for (;;) {
@@ -1778,6 +1752,7 @@ static void odji_sdr_task(void *arg)
             send_rsp(opened, CMD_READ_MEM, 0u, (const void *)(uintptr_t)addr, len);
             break;
         }
+#if !ODJI_TARGET_G3_1600_NEW
         case CMD_IQ_CAPTURE_ALIGN: {
             /* Bench only, bw=4. Scan a stopped snapshot, never the live ring. */
             uint32_t win = req->a0, ant = req->a1, lane = req->a3;
@@ -1804,6 +1779,7 @@ static void odji_sdr_task(void *arg)
             if (first < win) usb_send_all(opened, ring, win - first);
             break;
         }
+#endif
         case CMD_IQ_CAPTURE: {
             uint32_t st = 0u;
             uint32_t cap_len = run_iq_capture(req->a0, req->a1, req->a2, req->a3, 500u, &st);
@@ -1890,10 +1866,8 @@ static void odji_sdr_task(void *arg)
                 break;
             }
             uint32_t base = get_live_dump_base();
-            REG32(L1C_RXDFE_DUMP_CTL + 0x00u) = 0u;
-            REG32(base + 0x38u) = 1u;
-            __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
-            REG32(base + 0x38u) = 0u;
+            dump_stop(base);
+            dump_release(base);
             uint32_t rb = set_bw_code(bw);
             send_rsp(opened, CMD_SET_BW_EX, 0u, &rb, 4u);
             break;
@@ -2132,6 +2106,6 @@ int odji_omc_hook(void)
     attr.rsv[2]     = 0u;
 
     int rc = KAL_TASK_CREATE(&g_task_handle, &attr);
-    AP_LOG(4, "[ODJI-AP] hook ret=%d rc=%d h=%p\r\n", ret, rc, g_task_handle);
+    AP_LOG(4, "[ODJI-AP] hook %d %d %p\r\n", ret, rc, g_task_handle);
     return ret;
 }
