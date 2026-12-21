@@ -160,4 +160,7 @@ window starts on a different row.
 | `s2_usb3_ctl align <out> <win> <offset> [ant] [flags]` | | prints the metadata |
 
 Default off: nothing in the daemon calls it. It is a bench command until the
-on-device correlation test above passes.
+on-device correlation test above passes. The three 8 KiB G3 1600 new-variant
+hooks (`universal`/`wa030`/`wa530`, both default and `ODJI_M7_DCACHE=1`) omit
+this bench-only command (and its `fm_sync_detect`/`iq_wrap` helpers) to stay
+<=8192 B below `wa030` AP rodata; all other hook targets keep it.

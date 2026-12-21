@@ -215,15 +215,17 @@ static inline int m7c_range_ok(uint32_t target, uint32_t base, uint32_t len)
 
 /* One maintenance operation on every line of the cache, by set and way.  Reading
  * CCSIDR is what makes this independent of the 8 KiB/4-way geometry; it is also why
- * this is 256 register writes instead of one per 32-byte line of the window. */
+ * this is 256 register writes instead of one per 32-byte line of the window.
+ * CCSIDR encodes NumSets and Associativity minus one (ARMv7-M CCSIDR), so add
+ * one; looping over the raw field leaves the last set and last way untouched. */
 static inline void m7c_all(const struct m7_cache_hw *hw, uint32_t reg)
 {
     uint32_t id, sets, ways, s, w;
     hw->wr(M7C_SCB_CSSELR, 0u);
     hw->barrier();
     id   = hw->rd(M7C_SCB_CCSIDR);
-    sets = (id >> 13) & 0x7fffu;
-    ways = (id >> 3) & 0x3ffu;
+    sets = ((id >> 13) & 0x7fffu) + 1u;
+    ways = ((id >> 3) & 0x3ffu) + 1u;
     for (s = 0u; s < sets; s++)
         for (w = 0u; w < ways; w++)
             hw->wr(reg, (s << 5) | (w << 30));

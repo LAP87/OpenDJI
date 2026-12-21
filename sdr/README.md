@@ -14,7 +14,7 @@ See [`../findings/sdr/sparrow2-architecture.md`](../findings/sdr/sparrow2-archit
 
 | File | Target | Role |
 |---|---|---|
-| `s2_ap_hook.c` / `s2_ap_hook.ld` | Sparrow2 AP (Cortex-M7) | Volatile ITCM hook (`0x00051000`): builds `s2_ap_hook.bin` for N3 `0900`; `s2_ap_hook_g3.bin` via `-DTARGET_G3_1400` for G3 `1400` and `1600 za530_pro` (identical plaintexts); `s2_ap_hook_g3_wm1695.bin` via `-DTARGET_G3_WM1695`; and live-validated `s2_ap_hook_g3_{universal,wa030,wa530}.bin` via `-DTARGET_G3_1600_{UNIVERSAL,WA030,WA530}` (AP symbols/Band-4/dump map + packed L1C scan record, hold/clamp and gain/DC layouts verified live; tune/scan/bw/hold/gain/restore work, `ODJI_ERR_UNSUPPORTED_LAYOUT=0xe0000005` still guards mismatched layouts such as N3/`wm1695`). Opens `usb0bulk10` (`iface 10`), maps SHARERAM RW (`R12`), enforces `bw` in `{4, 5}` with a 35 ms post-lock RFIC settle delay, provides `CMD_TUNE_5G`, `CMD_SCAN_CH`, `CMD_IQ_CAPTURE`, `CMD_IQ_STREAM_I8`, `CMD_IQ_STREAM_RAW` (`25.52 MB/s` live on G3), `CMD_IQ_DEMOD_S8` (on-AP FM-S8), and `CMD_RESTORE_DIGITAL` (`cmd=14`). D-cache/ring policy: N3 `0900` always has the quiet ring at `0x73340000` (4 × 122,880 B subframes + 32 KiB frame buffer; `-DODJI_RING_QUIET=0` restores `0x731d8000`); all G3 `1600` targets (`wm1695`, `universal`, `wa030`, `wa530`) keep the quiet ring only with `-DODJI_M7_DCACHE=1` and then target `M7C_TARGET_G3_1600`; G3 `1400` always forces the old ring and refuses the D-cache window (`M7C_TARGET_G3_1400`). `-DODJI_M7_DCACHE=1` is off by default and additionally lets `CMD_IQ_DEMOD_S8` a3 bit 25 run the packer through a write-back D-cache window in MPU `R13`; see [`findings/sdr/m7-dcache.md`](../findings/sdr/m7-dcache.md), `m7_cache.h`, and `quiet_window_probe.py` (live quiet-window probes cover G3 `1600` `wm1695` and `universal`/`wa030`/`wa530`). |
+| `s2_ap_hook.c` / `s2_ap_hook.ld` | Sparrow2 AP (Cortex-M7) | Volatile ITCM hook (`0x00051000`): builds `s2_ap_hook.bin` for N3 `0900`; `s2_ap_hook_g3.bin` via `-DTARGET_G3_1400` for G3 `1400` and `1600 za530_pro` (identical plaintexts); `s2_ap_hook_g3_wm1695.bin` via `-DTARGET_G3_WM1695`; and live-validated `s2_ap_hook_g3_{universal,wa030,wa530}.bin` via `-DTARGET_G3_1600_{UNIVERSAL,WA030,WA530}` (AP symbols/Band-4/dump map + packed L1C scan record, hold/clamp and gain/DC layouts verified live; tune/scan/bw/hold/gain/restore work, `ODJI_ERR_UNSUPPORTED_LAYOUT=0xe0000005` still guards mismatched layouts such as N3/`wm1695`). Opens `usb0bulk10` (`iface 10`), maps SHARERAM RW (`R12`), enforces `bw` in `{4, 5}` with a 35 ms post-lock RFIC settle delay, provides `CMD_TUNE_5G`, `CMD_SCAN_CH`, `CMD_IQ_CAPTURE`, `CMD_IQ_STREAM_I8`, `CMD_IQ_STREAM_RAW` (`25.52 MB/s` live on G3), `CMD_IQ_DEMOD_S8` (on-AP FM-S8), and `CMD_RESTORE_DIGITAL` (`cmd=14`). The 8 KiB new 1600 variant hooks share the outlined RXDFE arm/stop helpers and omit the bench-only `CMD_IQ_CAPTURE_ALIGN` command (`ODJI_TARGET_G3_1600_NEW`); all other targets keep it. D-cache/ring policy: N3 `0900` always has the quiet ring at `0x73340000` (4 × 122,880 B subframes + 32 KiB frame buffer; `-DODJI_RING_QUIET=0` restores `0x731d8000`); all G3 `1600` targets (`wm1695`, `universal`, `wa030`, `wa530`) keep the quiet ring only with `-DODJI_M7_DCACHE=1` and then target `M7C_TARGET_G3_1600`; G3 `1400` always forces the old ring and refuses the D-cache window (`M7C_TARGET_G3_1400`). `-DODJI_M7_DCACHE=1` is off by default and additionally lets `CMD_IQ_DEMOD_S8` a3 bit 25 run the packer through a write-back D-cache window in MPU `R13`; see [`findings/sdr/m7-dcache.md`](../findings/sdr/m7-dcache.md), `m7_cache.h`, and `quiet_window_probe.py` (live quiet-window probes cover G3 `1600` `wm1695` and `universal`/`wa030`/`wa530`). |
 | `s2_sdr_agent.c` / `s2_sdr.ld` | Sparrow2 AP (bare-metal) | Standalone LK-chainable probe agent for raw register & `RXDFE` inspection. |
 | `s2_sdr_daemon.c` | E3T Linux (ARM64) | Freestanding `-nostdlib` daemon (`~168 KB`, links `fm_cvbs_demod.c` + `analog_routes.c` + `rx_diversity.c`): drives `usb0bulk10`, runs the selected `host16`/`host8`/`ap8`/`raw` route and `auto`/`ant2`/`ant3`/`rx0`/`rx1`/`mimo`/`div` antenna mode, renders live decoded NTSC/PAL video into `sdr-canvas.bin` when H-sync locks (or FFT/waterfall/Raceband fallback), runs the 47/67-ch scanner, handles `<100 ms` `DIGITAL ↔ ANALOG` switches, bridges IPC with `analog-menu` & `sdr-view`, and samples the receive cycle on demand (`gate-scan`) with a DMA-pointer stall watchdog (`stall`/`dma_ptr` in `analog.status`, `stall.flag` on an unrecovered stall). |
 | `fm_cvbs_demod.c` / `.h`, `test_fm_cvbs.c` | E3T Linux / Host | Freestanding NTSC/PAL FM-CVBS demodulator + synthetic 5.8 GHz FPV VTX host test suite (live-verified on real `5805 MHz` NTSC VTX); also hosts the `host8` int8 and `ap8` phase front-ends. NTSC and PAL chroma (PAL swinging burst), capture-gap staging (`fm_cvbs_reset_line()`) and gap-tolerant row carry (`fm_cvbs_set_gap()` / `fm_cvbs_gap()`, §17.1 of the intake findings), short-dropout repair and VBI blanking. Host suite: 16 tests. `ODJI_DUMP_CVBS` / `ODJI_DUMP_IQ16` write the NTSC composite / FM I/Q for an external TX; `ODJI_DUMP_PAL_CVBS` / `ODJI_DUMP_PAL_IQ16` write the same for the PAL 625i/50 test image. `ODJI_SWEEP_CSV=<path>` runs a 30..0 dB NTSC sweep and writes luma-PSNR / chroma-MAE / colour-lock / chroma-gain / `est_snr_db` per point. |
@@ -115,10 +115,20 @@ The new `universal`/`wa030`/`wa530` 1600 targets follow the same compile-time
 1600 ring/D-cache policy and map to `M7C_TARGET_G3_1600`; their scan/NF,
 search-hold and gain/DC layouts are live-validated, and their own live
 quiet-window probes returned `CONFIRMED` (quiet window 0 changed bytes while
-`HARQRAM0` moved). `ODJI_M7_DCACHE` remains off by default. With hold/gain/DC
-enabled, a D-cache build of the new-variant hooks is ~9.0 KB and fails the 8 KiB
-size guard, so `ODJI_M7_DCACHE=1` is not yet shippable for those three variants
-(the quiet-window question itself is cleared).
+`HARQRAM0` moved). `ODJI_M7_DCACHE` remains off by default. Shared outline helpers
+for the RXDFE arm/stop sequence, shortened logs and omitting the bench-only
+`CMD_IQ_CAPTURE_ALIGN` on the three new 1600 targets brought them to
+7133/7129/7133 B default and 8108/8104/8108 B with `ODJI_M7_DCACHE=1`
+(`universal`/`wa030`/`wa530`), so both builds now pass the 8192 B guard.
+Live D-cache status: `wa030` ran the full new-variant command set including
+three `demods8 --dcache` pairs (no `0xe0000005`; phase data at 4.93/4.60/4.82
+MB/s vs 4.41/4.32/4.30 MB/s uncached; CCR.DC clear and MPU R13 dropped after).
+The first `universal` D-cache run crashed the AP because `m7c_all` used the
+raw CCSIDR NumSets/Associativity fields (encoded minus one) and skipped the
+last set/way; `m7_cache.h` now adds one and `test_m7_cache.c` T11 covers it.
+Live re-validation of the fixed binary on all three variants is still pending
+because the G3 left SD-OS ADB after the failed run (see
+[`findings/sdr/m7-dcache.md`](../findings/sdr/m7-dcache.md) §2.3.1).
 `ODJI_RAW_STATS_TAIL=1` is for paired raw benchmark builds only. The bench
 capture includes four extra 32-bit words. Never mix that build with a normal
 raw consumer. Both options are off by default.
@@ -313,7 +323,7 @@ Offline decode of any capture:
 
 ## Build
 
-Requires `arm-none-eabi-gcc` (for Cortex-M7 hooks), `clang` (with `--target=aarch64-linux-gnu` for static E3T binaries), and optionally `gcc` (to run the offline `fm_cvbs_demod` host test). `./build.sh` builds all hook targets: N3 `s2_ap_hook.bin`, G3 `s2_ap_hook_g3.bin` (1400/1600 za530_pro), `s2_ap_hook_g3_wm1695.bin`, and the live-validated 1600 variants `s2_ap_hook_g3_{universal,wa030,wa530}.bin` (8111/8107/8111 B with `-flto`; the new-variant hooks must stay <8 KiB because `wa030` AP rodata starts at `0x53000`; `build.sh` rejects any new-variant hook above 8192 B):
+Requires `arm-none-eabi-gcc` (for Cortex-M7 hooks), `clang` (with `--target=aarch64-linux-gnu` for static E3T binaries), and optionally `gcc` (to run the offline `fm_cvbs_demod` host test). `./build.sh` builds all hook targets: N3 `s2_ap_hook.bin`, G3 `s2_ap_hook_g3.bin` (1400/1600 za530_pro), `s2_ap_hook_g3_wm1695.bin`, and the live-validated 1600 variants `s2_ap_hook_g3_{universal,wa030,wa530}.bin` (7133/7129/7133 B default and 8108/8104/8108 B with `ODJI_M7_DCACHE=1`, all `-flto`; the new-variant hooks must stay <=8192 B because `wa030` AP rodata starts at `0x53000`; `build.sh` rejects any new-variant hook above 8192 B in either mode):
 
 ```sh
 ./sdr/build.sh
@@ -375,5 +385,13 @@ records, and `restore` restores the stock record (`scan_bw=0x000403fc`, hopping
 `0x03fc <-> 0x0a00`). The live quiet-window probe for `ODJI_M7_DCACHE=1` on all
 three new variants returned `CONFIRMED` (quiet window 0 changed bytes while
 `HARQRAM0` moved); `ODJI_M7_DCACHE` stays off by default. New-variant hooks use
-`-flto` and are `8111/8107/8111` B (under the 8192 B limit below `wa030` AP
-rodata at `0x53000`); `build.sh` enforces the limit.
+`-flto` and are `7133/7129/7133` B default (`8108/8104/8108` B with
+`ODJI_M7_DCACHE=1`) under the 8192 B limit below `wa030` AP rodata at `0x53000`;
+`build.sh` enforces the limit in both modes. These three targets omit the
+bench-only `CMD_IQ_CAPTURE_ALIGN` command to make room for packed scan,
+hold/gain/DC and the optional D-cache window (all other targets keep it). Live
+`demods8 --dcache` validation on the fixed D-cache build is still pending for
+`universal`/`wa030`/`wa530`; pre-fix `wa030` passed three cached/uncached
+pairs with phase output and no `0xe0000005`, while `universal` exposed a
+CCSIDR off-by-one in whole-cache maintenance that is now fixed (see
+[`findings/sdr/m7-dcache.md`](../findings/sdr/m7-dcache.md) §2.3.1).

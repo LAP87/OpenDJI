@@ -2,7 +2,10 @@
 """Offline tests for the new G3 1600 universal/wa030/wa530 SDR profiles."""
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -88,10 +91,51 @@ class TestG3_1600_VariantProfiles(unittest.TestCase):
         # The new-variant hooks must fit the 8 KiB ITCM copy below AP rodata.
         self.assertIn("-flto", build)
         self.assertIn('if [ "$size" -gt 8192 ]', build)
+        self.assertIn("ODJI_M7_DCACHE=1", build)
+        # The 8 KiB new-variant targets omit the bench-only capture-align path;
+        # other targets keep it.
+        self.assertIn("#define ODJI_TARGET_G3_1600_NEW 1", src)
+        self.assertIn("#if !ODJI_TARGET_G3_1600_NEW", src)
+        self.assertIn("case CMD_IQ_CAPTURE_ALIGN:", src)
         for variant in EXPECTED:
             binary = SDR_DIR / f"s2_ap_hook_g3_{variant}.bin"
             if binary.exists():
                 self.assertLessEqual(binary.stat().st_size, 8192, variant)
+
+    @unittest.skipUnless(shutil.which("arm-none-eabi-gcc"), "Cortex-M7 cross compiler not installed")
+    def test_new_variant_hooks_fit_8k_default_and_dcache(self) -> None:
+        """Compile every new-variant hook in both build modes and enforce <= 8192 B."""
+        with tempfile.TemporaryDirectory() as td:
+            for variant in EXPECTED:
+                for dcache in ("0", "1"):
+                    with self.subTest(variant=variant, dcache=dcache):
+                        out = Path(td) / f"{variant}-{dcache}.elf"
+                        cmd = [
+                            "arm-none-eabi-gcc",
+                            "-mcpu=cortex-m7", "-mthumb", "-Os",
+                            "-ffreestanding", "-fno-builtin", "-nostdlib",
+                            "-ffunction-sections", "-fdata-sections",
+                            "-Wl,--gc-sections", "-Wall", "-Wextra",
+                            f"-DODJI_M7_DCACHE={dcache}",
+                            "-flto", f"-DTARGET_G3_1600_{variant.upper()}",
+                            "-T", "s2_ap_hook.ld",
+                            "s2_ap_hook.c", "fm_fe_m7.c", "fm_sync_detect.c",
+                            "-o", str(out),
+                        ]
+                        res = subprocess.run(
+                            cmd, cwd=SDR_DIR, text=True, capture_output=True
+                        )
+                        self.assertEqual(res.returncode, 0, res.stderr)
+                        bin_path = out.with_suffix(".bin")
+                        subprocess.run(
+                            ["arm-none-eabi-objcopy", "-O", "binary", str(out), str(bin_path)],
+                            cwd=SDR_DIR, check=True,
+                        )
+                        size = bin_path.stat().st_size
+                        self.assertLessEqual(
+                            size, 8192,
+                            f"{variant} dcache={dcache} hook is {size} B (> 8192 B)",
+                        )
 
     def test_g3_base_label_mentions_1400_and_1600(self) -> None:
         label = bringup.PROFILES["e3t_zv902"]["label"]

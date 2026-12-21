@@ -27,7 +27,11 @@ PGO_FLAG=""
 # of CMD_IQ_DEMOD_S8 / CMD_IQ_STREAM_*).  The streaming ring then has to live in
 # the quiet 512 KiB at 0x73340000; on G3 targets that is only true when this
 # flag is set (see the override in s2_ap_hook.c).  Off by default: the shipped
-# hooks run with the core's D-cache disabled, exactly like stock.
+# hooks run with the core's D-cache disabled, exactly like stock.  Both modes
+# must keep the three G3 01.00.1600 universal/wa030/wa530 hooks <= 8192 B: the
+# hook is copied as 0x2000 B from 0x51000 and wa030 AP rodata starts at 0x53000.
+# D-cache adds ~0.95 KiB, so those three targets omit the bench-only
+# CMD_IQ_CAPTURE_ALIGN path (ODJI_TARGET_G3_1600_NEW in s2_ap_hook.c).
 DCACHE_FLAG=""
 [ "${ODJI_M7_DCACHE:-0}" = 1 ] && DCACHE_FLAG="-DODJI_M7_DCACHE=1"
 # Matched raw bench binaries only. Ordinary readers require exact payloads.
@@ -37,7 +41,8 @@ RAW_STATS_FLAG=""
 CFLAGS="-mcpu=cortex-m7 -mthumb -Os -ffreestanding -fno-builtin -nostdlib -ffunction-sections -fdata-sections -Wl,--gc-sections -Wall -Wextra $DCACHE_FLAG $RAW_STATS_FLAG"
 # LTO keeps the new 1600 variant hooks under the 8 KiB ITCM slot: on wa030
 # AP rodata/init tables start at 0x53000, immediately after the 0x2000-byte
-# copy starting at 0x51000.
+# copy starting at 0x51000.  Measured with GCC 16.2 -Os -flto: default
+# 7133/7129/7133 B, ODJI_M7_DCACHE=1 8108/8104/8108 B (universal/wa030/wa530).
 HOOK_CFLAGS="$CFLAGS -flto"
 
 if command -v arm-none-eabi-gcc >/dev/null 2>&1; then
@@ -86,7 +91,7 @@ for variant in universal wa030 wa530; do
     size=$(stat -c%s s2_ap_hook_g3_${variant}.bin)
     echo "Built s2_ap_hook_g3_${variant}.bin ($size bytes)"
     if [ "$size" -gt 8192 ]; then
-        echo "ERROR: s2_ap_hook_g3_${variant}.bin is $size B (> 8192 B); it would overwrite AP rodata at 0x53000" >&2
+        echo "ERROR: s2_ap_hook_g3_${variant}.bin is $size B (> 8192 B, ODJI_M7_DCACHE=${ODJI_M7_DCACHE:-0}); it would overwrite AP rodata at 0x53000" >&2
         exit 1
     fi
     $ARM_NM s2_ap_hook_g3_${variant}.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
