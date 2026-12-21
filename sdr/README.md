@@ -335,7 +335,7 @@ Offline decode of any capture:
 
 ## Build
 
-Requires `arm-none-eabi-gcc` (for Cortex-M7 hooks), `clang` (with `--target=aarch64-linux-gnu` for static E3T binaries), and optionally `gcc` (to run the offline `fm_cvbs_demod` host test). `./build.sh` builds all hook targets: N3 `s2_ap_hook.bin`, G3 `s2_ap_hook_g3.bin` (1400/1600 za530_pro), `s2_ap_hook_g3_wm1695.bin` (7995 B with the wm1695 hold/gain/DC layout), and the live-validated 1600 variants `s2_ap_hook_g3_{universal,wa030,wa530}.bin` (7133/7129/7133 B default and 8108/8104/8108 B with `ODJI_M7_DCACHE=1`, all `-flto`; the new-variant hooks must stay <=8192 B because `wa030` AP rodata starts at `0x53000`; `build.sh` rejects any new-variant hook above 8192 B in either mode):
+Requires `arm-none-eabi-gcc` (for Cortex-M7 hooks), `clang` (with `--target=aarch64-linux-gnu` for static E3T binaries), and optionally `gcc` (to run the offline `fm_cvbs_demod` host test). `./build.sh` builds all hook targets: N3 `s2_ap_hook.bin`, G3 `s2_ap_hook_g3.bin` (1400/1600 za530_pro), `s2_ap_hook_g3_wm1695.bin` (7601 B default / 8564 B with `ODJI_M7_DCACHE=1` with the wm1695 hold/gain/DC layout), and the live-validated 1600 variants `s2_ap_hook_g3_{universal,wa030,wa530}.bin` (7133/7129/7133 B default and 8108/8104/8108 B with `ODJI_M7_DCACHE=1`, all `-flto`; the new-variant hooks must stay <=8192 B because `wa030` AP rodata starts at `0x53000`; `build.sh` rejects any new-variant hook above 8192 B in either mode):
 
 ```sh
 ./sdr/build.sh

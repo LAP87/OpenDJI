@@ -146,7 +146,10 @@ class TestWm1695Bringup(unittest.TestCase):
         self.assertIn("N3 0900 rejected", test_c)
         binary = SDR_DIR / "s2_ap_hook_g3_wm1695.bin"
         if binary.exists():
-            self.assertLessEqual(binary.stat().st_size, 8192)
+            # wm1695's AP plaintext ends at 0x4baf4 (before the hook at 0x51000),
+            # so the wa030 8 KiB rodata limit does not apply; its LTO hooks are
+            # 7601 B default / 8564 B with ODJI_M7_DCACHE=1 (0x3000 copy).
+            self.assertLessEqual(binary.stat().st_size, 12288)
 
 
 if __name__ == "__main__":

@@ -419,8 +419,10 @@ other layouts do not apply.  Derivation is from
   bytes `00 01 00 01` at record `+0x14..+0x17`, so all 16 stock words are
   `0x01000100` (no records 4–7 alternate on wm1695); slow tracking `0x00000100`.
 - **Hook size.** With the extra 16-bit branch, wm1695 clamp and third gain word,
-  the LTO `s2_ap_hook_g3_wm1695.bin` is 7995 B (below the 8192 B limit; new
-  variants unchanged at 8111/8107/8111 B).  Host `test_search_hold.c` covers
+  the LTO `s2_ap_hook_g3_wm1695.bin` is 7601 B default and 8564 B with
+  `ODJI_M7_DCACHE=1` (the wm1695 AP plaintext ends at 0x4baf4, so the wa030
+  8 KiB rodata limit does not apply; new-variant hooks are 7133/7129/7133 B
+  default and 8108/8104/8108 B with D-cache). Host `test_search_hold.c` covers
   `TARGET_G3_WM1695` in the build target loop.
 - **Live status (2026-12-21):** NOT live-verified in this pass.  The G3 was
   left in stock USB-composite mode without ADB (`G3SDADB` absent; USB 3-2
