@@ -253,3 +253,56 @@ checks remain pending.
   picture stability still need the live demod run when the G2 is reconnected.
 - **Hook binary:** the AMT-context guard keeps the freestanding hook text-only
   (3212 B, no `.bss`).
+
+## 2026-12-21 follow-up: clipped-sync reconstruction gives a live 240-row picture
+
+**Device:** Goggles 2 (`e3t_zv900`, build `10.00.81.84`), Pigeon `2ca3:5002`,
+volatile LK mode-0 boot. **Methods:** LIVE on the unit, plus OFFLINE replay of
+a 32-half ring capture through the current host demod. This is the OpenDJI
+Pigeon path (not Tinkerglass).
+
+- **Root cause of the noisy/partial fields (LIVE / OFFLINE):** in SEARCH mode
+  the DFE 10 MHz channel filter passes active video and blanking, but the
+  most-negative FM deviation at each H-sync tip (`~5 MHz` below blanking)
+  falls outside the passband: the IQ amplitude there drops to noise (~2 % of
+  active) and its atan2 phase is random. The host demod therefore loses H-sync
+  (a 32-half clean-state capture decoded with `hsync=327`, `rows_last=220`,
+  `snr_db=4.6`; earlier captures had `hsync=111`, `rows_last=205`, `lock=0`).
+- **SEARCH mode does not follow the patched nf tables (LIVE):** the blanking /
+  front-porch frequency in clean captures stayed at `-1.90..-1.96 rad/sample`
+  across images built with `--freq` 5786, 5794, 5796, 5798, 5801 and 5804,
+  both with and without `--lock-all-tables --lock-5g8-search`. The missed
+  X164 5.8 GHz table at `0x0DE936..0x0DE944` was also patched in `v16`
+  (`--freq 5802`) with no meaningful shift (`-1.90` vs `-1.94 rad`). Sending
+  the DSP RX-config message `0x1d` from a bench hook in SEARCH (`CMD_APPLY_CFG`
+  relaxed to accept the `0x7fff` SEARCH context) kept the CP alive in state 7
+  but switched the DFE to an AMT-like bursty output (~25 % dead gaps with a
+  2400-sample period), so that path is not usable for continuous video.
+- **Fix: reconstruct the clipped sync tip in `pigeon_iq_tx.c` (LIVE / OFFLINE):**
+  `convert_half_to_fms8()` now computes a per-half reference peak (max
+  `|I|,|Q|` over every 8th 32-bit IQ8 word, valid when `ref >= 16`). Samples
+  with both `|I|` and `|Q|` below `30 %` of that reference are treated as the
+  clipped sync tip: the absolute phase is extrapolated with a fixed negative
+  step `SYNC_DIFF_Q8 = 146` (`-110` signed Q8, about `-2.72 rad/sample`)
+  instead of using the noise-corrupted atan2 phase. On the 32-half capture
+  (`v16_good32.bin`), the raw IQ8 path gave `frames=2 hsync=327 vsync=3
+  rows_last=220 lock=1 color=1 snr=4.6`, while the reconstructed phase8 path
+  gave `frames=2 hsync=743 vsync=3 rows_last=240 lock=1 color=1 snr=1.2`.
+  The 640×360 canvas decoded from live data now shows a recognizable scene
+  instead of the previous H-sync noise band.
+- **Live end-to-end result (LIVE):** `v9` image (`--freq 5801
+  --lock-all-tables --lock-5g8-search`), original hook, rebuilt
+  `pigeon_iq_tx` with `600 budget=6`, and host `pigeon_sdr_daemon --ntsc
+  --freq 5802` produced `halves=4800 dt_ms=27653 kBps=3999 ovr=0 zw=79` on
+  Pigeon and `locked=1 color=1 rows=238-240 snr_db=21-29 dB` in
+  `analog.status` / daemon log. A pulled `sdr-canvas.shm` snapshot (`seq=3306`,
+  `mode=1`, `freq_mhz=5802`, `signal_db=29`) held a clean 640×360 scene.
+- **Remaining instability (LIVE):** CP SEARCH still cycles between a strong
+  gain state (`pk=4095`, clean 240-row picture) and a low-gain/no-signal state
+  (ring amplitude ~3.6, daemon `locked=0 rows=0`) on ~10-30 s timescales. This
+  was reproduced with a single `pigeon_iq_tx` process and `ovr=0`, so it is
+  not a ring overrun or host throughput artifact; the search AGC/gain switch
+  is still unidentified. Wall-clock daemon `fps` is 1-9 while streaming at
+  `budget=6` (~4 MB/s paced hook, ~0.26× real time), and the host demod caps
+  consumption near 4-6 MB/s. Pigeon CP also resets/reflashes stock every few
+  minutes and needs a fresh LK bringup.

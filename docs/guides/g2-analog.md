@@ -63,6 +63,19 @@ Frequency, standard and received strength were not measured.
   and
   [`findings/sdr/pigeon-sdr-command-map.md`](../../findings/sdr/pigeon-sdr-command-map.md).
 
+- **2026-12-21 clipped-sync fix (LIVE):** SEARCH-mode H-sync tips are
+  attenuated by the DFE channel filter (near-zero IQ amplitude, random phase),
+  which caused noisy/partial fields. [`pigeon_iq_tx.c`](../../sdr/pigeon_iq_tx.c)
+  now detects samples below 30 % of each half's peak and emits a fixed
+  negative sync-tip phase step (`-110` Q8). On the current demod this raised a
+  32-half capture from `hsync=327 rows=220` to `hsync=743 rows=240`, and the
+  live daemon (`--ntsc --freq 5802`, `pigeon_iq_tx 600 budget=6`) reached
+  `locked=1 color=1 rows=238-240 snr_db=21-29 dB` with `ovr=0` and a clean
+  `sdr-canvas.shm` scene. Remaining: CP SEARCH gain-state cycling still drops
+  the picture for ~10-30 s stretches; wall-clock fps is 1-9 at ~4 MB/s paced
+  streaming. Details in the
+  [G2 Pigeon bench findings](../../findings/sdr/g2-pigeon-analog-rx-and-display.md#2026-12-21-follow-up-clipped-sync-reconstruction-gives-a-live-240-row-picture).
+
 Still open: runtime CEVA `X164` frequency-change path without LK reload, a
 stable gain/AGC mode without CP resets, live verification of CP
 `0xFEEDFACE` frames on `/dev/dmi_msg_remote_cmd`, and the stock
