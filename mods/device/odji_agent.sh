@@ -138,7 +138,10 @@ build_preload() {
         [ "$(preload_for "$id")" = "1" ] || continue
         [ "$(target_for "$id")" = "ui" ] || continue
         so=$(so_for "$id")
-        [ -n "$so" ] && pl="$pl:$MODS/$so"
+        # Desired defaults may not be built/installed; listing a missing .so
+        # in LD_PRELOAD makes start_ui's preflight abort.  Load only present
+        # interposers (the loader still discovers any .so in the mods dir).
+        [ -n "$so" ] && [ -f "$MODS/$so" ] && pl="$pl:$MODS/$so"
     done
     printf '%s\n' "$pl"
 }
@@ -262,11 +265,31 @@ start_ui() {
 
     setsid /system/bin/sh -c "exec env ODJI_STATE_DIR=$STATE ODJI_MODS_DIR=$MODS LD_PRELOAD=$preload $UI_BIN $UI_ARGS" \
         > "$STATE/agent-ui.out" 2>&1 </dev/null &
-    sleep 8
-
-    pid=$(pidof dji_glasses 2>/dev/null || true)
+    # Poll during the settle window so a dead/crashed manual UI is rolled back
+    # immediately instead of holding the stock UI down for the full 8 s.
+    seen=0
+    tick=0
+    pid=""
     after=$before
-    [ -f "$STATE/loader.log" ] && after=$(wc -c < "$STATE/loader.log" 2>/dev/null || echo "$before")
+    while [ "$tick" -lt 16 ]; do
+        sleep 0.5
+        tick=$((tick + 1))
+        pid=$(pidof dji_glasses 2>/dev/null || true)
+        after=$before
+        [ -f "$STATE/loader.log" ] && after=$(wc -c < "$STATE/loader.log" 2>/dev/null || echo "$before")
+        if [ -n "$pid" ] && [ "$after" -gt "$before" ]; then
+            seen=1
+        fi
+        if [ "$seen" = "1" ] && [ -z "$pid" ]; then
+            rollback "manual UI exited during startup (pid gone, loader.log $before->$after); see $STATE/agent-ui.out"
+            return 1
+        fi
+        if [ "$tick" -ge 8 ] && [ -z "$pid" ]; then
+            rollback "no UI pid after 4s (loader.log $before->$after); see $STATE/agent-ui.out"
+            return 1
+        fi
+    done
+
     if [ -n "$pid" ] && [ "$after" -gt "$before" ]; then
         log "start: OK pid=$pid loader.log grew $before->$after domain=$dom"
         return 0

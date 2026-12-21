@@ -42,6 +42,10 @@ G3 01.00.1600: `dji_media_server` 9.2–9.4 % → 2.6–2.7 % of all four cores,
   `.rodata 0x1241d0`).
 - State paths honor `ODJI_STATE_DIR` and auto-detect G3
   `/data/local/odji`; manifest lists `devices = ["n3", "g3"]`.
+- G3 1600 SD OS staging/hash verification passed live 2026-12-20; live UI
+  runtime (`clip-poll.log` arming + `clip-poll.state` counters) is still
+  pending/blocked after the first modded-UI start lost `G3SDADB`
+  (`findings/mods-and-ui/g3-1600-mods-audit.md` §7).
 
 ## Safety rules
 

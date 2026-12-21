@@ -7,7 +7,8 @@ system tabs, a live stats page and role-based themes. It is a regular
 `dji_glasses`.
 
 Status: **v0.4.0 framework + GUI, host-tested and live-verified on N3**;
-G3 1600 static-audit + state-path port ready, live G3 bench pending. The
+G3 1600 static-audit + state-path port ready; staged live 2026-12-20, G3 UI
+runtime bench blocked (see `findings/mods-and-ui/g3-1600-mods-audit.md` §7). The
 on-device hook points are the same dmabuf/pre-push path that `overlay-panel`
 already proved on the N3. Live runs cover the DIGITAL→ANALOG trial +
 15 s revert and OK-keep, touch select/activate, the channel grid, the STATS counters, the

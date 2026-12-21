@@ -7,8 +7,9 @@
  * mods (see mods/NOTICE) — the code here is written from scratch, no
  * tinkerglass/natartos code copied.
  *
- * Rules file (default /vendor/odji/resources/redirect.conf, override with
- * ODJI_REDIRECT_CONF for host tests):
+ * Rules file: on N3 legacy layout /vendor/odji/resources/redirect.conf, on
+ * G3 1400/1600 <state>/resources/redirect.conf (state=/data/local/odji);
+ * override with ODJI_REDIRECT_CONF for host tests:
  *
  *     # comment lines start with #
  *     /vendor/etc/fonts/dji_font.png=/vendor/odji/resources/my_font.png
@@ -24,8 +25,9 @@
  *   - A redirect target must exist and be readable, otherwise the stock path
  *     is used untouched (a missing resource file degrades to stock behaviour).
  *   - Rules are loaded once at init(); hooks after that only read them.
- *   - All hooks log to a file (default /data/local/tmp/odji/resource-redirect.log,
- *     override with ODJI_REDIRECT_LOG), capped so a hot path cannot fill /data.
+ *   - All hooks log to <state>/resource-redirect.log (N3 defaults to
+ *     /data/local/tmp/odji), override with ODJI_REDIRECT_LOG, capped so a hot
+ *     path cannot fill /data.
  *
  * Interposition scope (important, verified on host in mods/tests):
  *   A dlopen()ed library CANNOT retroactively re-bind the host binary's
@@ -40,8 +42,9 @@
  *   LD_PRELOAD path and the loader's mods-dir path must be the SAME FILE PATH,
  *   otherwise the .so is mapped twice with two private rule sets and the
  *   hooks bind to the copy with no rules. install_mods.py preloads
- *   $DEV_ROOT/mods/mod_resource_redirect.so — the same path the loader
- *   discovers — so there is one instance with one rule set.
+ *   $DEV_ROOT/mod_resource-redirect.so — the same path the loader discovers
+ *   — so there is one instance with one rule set.  On G3 1600/1400 the
+ *   state dir is /data/local/odji (system_data_file).
  */
 #define _GNU_SOURCE
 #include <stdio.h>
@@ -128,12 +131,27 @@ static const char *log_path(void)
     return buf;
 }
 
+/* Resolve the real access() lazily.  map_path() probes the replacement with
+ * access(); fopen/open/stat/__open_2 can all be called before access(), so
+ * assuming the access wrapper ran first dereferenced NULL on a matching rule
+ * (host-test regression). */
+static int ensure_real_access(void)
+{
+    if (!real_access)
+        *(void **)&real_access = dlsym(RTLD_NEXT, "access");
+    return real_access != NULL;
+}
+
 /* Returns the replacement path, or NULL to keep the stock path. */
 static const char *map_path(const char *path)
 {
     int i;
     if (in_hook || !g_loaded || !path) return NULL;
     in_hook = 1;
+    if (!ensure_real_access()) {
+        in_hook = 0;
+        return NULL;
+    }
     for (i = 0; i < g_nrules; i++) {
         rr_rule_t *r = &g_rules[i];
         const char *tail;

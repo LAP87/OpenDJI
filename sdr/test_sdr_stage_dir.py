@@ -289,6 +289,59 @@ class TestSdrStageDir(unittest.TestCase):
                 )
             )
 
+    def test_start_script_serial_and_resource_redirect_preload(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = make_mock_adb(tmp, log_file)
+            repo = prepare_sandbox_repo(tmp)
+            (repo / "mods" / "build" / "mod_resource_redirect.so").write_bytes(b"RR")
+            start_sh = str(repo / "sdr" / "odji_analog_start.sh")
+            env = {**os.environ, "ADB": str(mock_adb), "SKIP_SCAN": "1"}
+
+            res = subprocess.run(
+                [
+                    start_sh,
+                    "--skip-bringup",
+                    "--stage-dir",
+                    "/data/local/odji",
+                    "--dir",
+                    "/data/local/odji",
+                    "--serial",
+                    "G3SDADB",
+                ],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertIn("mod_resource_redirect.so", res.stdout)
+
+            entries = read_adb_log(log_file)
+            self.assertTrue(entries)
+            for entry in entries:
+                self.assertEqual(entry["args"][:2], ["-s", "G3SDADB"])
+            pushes = [e["args"] for e in entries if "push" in e["args"]]
+            self.assertTrue(
+                any(p[-1] == "/data/local/odji/mods/mod_resource_redirect.so" for p in pushes),
+                pushes,
+            )
+
+    def test_start_script_rejects_invalid_serial(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            mock_adb = make_mock_adb(tmp, tmp / "adb.jsonl")
+            repo = prepare_sandbox_repo(tmp)
+            start_sh = str(repo / "sdr" / "odji_analog_start.sh")
+            res = subprocess.run(
+                [start_sh, "--status", "--serial", "bad;id"],
+                env={**os.environ, "ADB": str(mock_adb)},
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("Invalid serial", res.stderr)
+
     def test_gain_sweep_refuses_non_1400_variants(self) -> None:
         for variant in ("wm1695", "universal", "wa030", "wa530"):
             with self.subTest(variant=variant):

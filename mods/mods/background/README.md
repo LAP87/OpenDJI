@@ -12,7 +12,9 @@ is absent/inaccessible. The mod now also interposes bionic fortified
 `__open_2` (used by `dji_glasses` on 1400/1600) in addition to `open`/`openat`.
 `fopen`-based image loads are not covered by this mod (use `resource-redirect`,
 which already interposes `fopen`/`access`/`__open_2`; audit:
-`findings/mods-and-ui/g3-1600-mods-audit.md`).
+`findings/mods-and-ui/g3-1600-mods-audit.md`). G3 1600 staging/hash verification
+passed live 2026-12-20; live UI runtime image-override validation remains
+pending/blocked (see audit §7).
 
 ## What it changes
 

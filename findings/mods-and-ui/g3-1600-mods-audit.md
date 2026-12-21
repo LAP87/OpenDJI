@@ -104,9 +104,9 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
 | `input-guard` | `EwBspKeyEventProcess` (4-arg) / `EwBspTouchEventProcess` (**5-arg on 1600**) | exported by `libew_gls.so` @ `0x968300` / `0x968410`; GOT JUMP_SLOT relocations @ `0x6cdff38` / `0x6cdff40` still reference the local symbols, so LD_PRELOAD preemption works. 1600 EW caller passes 5 args to Touch (`param_5` used by implementation); 1400/N3 4-arg impl ignores extra x4 (AArch64). Key remains 4-arg | **fixed**: interposer/forwarder now takes/forwards all 5 touch args; host test covers 4-arg key + 5-arg touch; G3 enabled |
 | `sounds` | `buzzer_play` / `buzzer_stop` in `dji_glasses`; `gs_buzzer_*` in `libapp_util.so` | `dji_glasses` imports both via JUMP_SLOT; `libapp_util` exports `buzzer_play` @ `0x2398d4`, `buzzer_stop` @ `0x239920`, `gs_buzzer_playback` @ `0x262808`, `gs_buzzer_play_note` @ `0x262e3c`, `gs_buzzer_warning` @ `0x263328`, `gs_buzzer_pairing` @ `0x262f5c`, `gs_buzzer_pairing_done` @ `0x2630e0`, `gs_buzzer_BatWarning` @ `0x262cb4`, `gs_buzzer_enable_bat` @ `0x262bfc`; all have JUMP_SLOT entries in `libapp_util` | compatible; G3 enabled |
 | `buzzer-mute` | inline hooks on 13 `BuzzerManager`/`SoundWithBuzzerPolicy` mangled symbols + `gs_buzzer_*` | all 13 mangled symbols present in 1600 `libapp_util.so` dynsyms, but 1600 packs `SoundWithBuzzerPolicy` methods into **8-byte/12-byte thunks** back-to-back (`0x25d3dc..0x25d410`); the 16-byte `odji_hk_patch_entry` overwrites adjacent functions | **N3-only**: removed `g3` from manifest `devices`; runtime build guard refuses G3 1400/1600 and logs; use `sounds` on G3 1600 |
-| `clip-poll` | `media_recorder_get_param` (exported by unchanged `libMediaRecorderClient.so`, called via PLT in changed `libapp_util.so`) | `libMediaRecorderClient`/`Server` byte-identical; `libapp_util` still imports `media_recorder_get_param` via JUMP_SLOT @ `0x37e8a0`; 1600 `RecordManager::bgRecTask @0x23eefc` initializes param at vaddr `0x316b50` = `0x0000000100000010` (`mask=0x10, recorder=1`) and calls the PLT with handle `RecordManager+0x18`; stale 1400 comment addresses updated | compatible; G3 enabled (live-validated 2026-12-20) |
-| `resource-redirect` | `open`/`openat`?/`fopen`/`access`/`stat`/`__open_2` | `dji_glasses` imports `fopen`, `access`, `popen`, `__open_2` on both 1400 and 1600; no open/fopen/access import removed; `open` is imported by `libapp_util`/`libduml_*` | compatible; **`__open_2` wrapper added** (fortified open gap closed for read paths); G3 enabled, state-dir paths ported |
-| `background` | `open`/`openat`/`__open_2` | same import picture as 1400: `dji_glasses` uses `__open_2` directly, other UI libs use `open`; state-dir paths ported | **`__open_2` wrapper added**; `fopen` image loads still require `resource-redirect` (documented); G3 enabled, live-validated 2026-12-20 (basic loader/run; image override check pending) |
+| `clip-poll` | `media_recorder_get_param` (exported by unchanged `libMediaRecorderClient.so`, called via PLT in changed `libapp_util.so`) | `libMediaRecorderClient`/`Server` byte-identical; `libapp_util` still imports `media_recorder_get_param` via JUMP_SLOT @ `0x37e8a0`; 1600 `RecordManager::bgRecTask @0x23eefc` initializes param at vaddr `0x316b50` = `0x0000000100000010` (`mask=0x10, recorder=1`) and calls the PLT with handle `RecordManager+0x18`; stale 1400 comment addresses updated | compatible; G3 enabled; staged + hashes matched live 2026-12-20, UI runtime bench blocked (§7) |
+| `resource-redirect` | `open`/`fopen`/`access`/`stat`/`__open_2` | `dji_glasses` imports `fopen`, `access`, `popen`, `__open_2` on both 1400 and 1600; no open/fopen/access import removed; `open` is imported by `libapp_util`/`libduml_*` | compatible; **`__open_2` wrapper added**; **`map_path` now lazily resolves `RTLD_NEXT access`** (calling `fopen`/`open`/`__open_2` before any `access` previously dereferenced NULL on a matching rule; fixed + host LD_PRELOAD test); added to Makefile/Docker build (`mod_resource_redirect.so`); G3 enabled, staged live 2026-12-20, runtime bench blocked (§7) |
+| `background` | `open`/`openat`/`__open_2` | same import picture as 1400: `dji_glasses` uses `__open_2` directly, other UI libs use `open`; state-dir paths ported | **`__open_2` wrapper added**; `fopen` image loads still require `resource-redirect` (documented); G3 enabled, staged live 2026-12-20, UI runtime/image-override bench blocked (§7) |
 | `analog-menu` / `sdr-view` / `overlay-panel` / `capture` | no external symbols; scan `/proc/self/maps` for 1920×1080×4 `dmabuf` | 1600 `system/etc/display_frame_rate_map.json` lists only `DUSS_DISP_RES_1920X1080_*` timings; 1600 `system/etc/gui/zv902_gui_input.json` has the same 5 devices and 6 key mappings (`158/28/108/103/106/105`) as 1400/N3 | compatible surface/input assumptions; state-dir paths ported |
 | `compositor-hook` | `liblw_compositor_wrapper.so` `compositor_init` / `compositor_register_postprocess_callback` / `compositor_resume`; `odji_overlay_blit_frame` | wrapper byte-identical; symbols preserved; loader/mod lookup paths updated | compatible; G3 enabled |
 | `menu-inject` | hardcoded N3 GOT offsets `libew_gls+0x6316bf0` / `+0x6319460` | 1600 `libew_gls.so` is changed massively; bytes at those offsets are non-pointer data (`0x1cde246d08eae20f`, `0xc74c01a798e51691`); only build `29024` is gated in `supported_build()` | **N3-only, build-gated**; explicit G3 1600 rejection log; manifest `devices=["n3"]` |
@@ -155,7 +155,19 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
 - `mods/host/odji_ctl.py`: per-model path overrides from
   `[devices.g3]` in `mods/manifest.toml`; transport/product/USB selection;
   G3 state writes use the shared push fallback; `install-persist` refuses G3
-  clearly; G3 remains behind `--allow-g3` / `ODJI_ALLOW_G3=1` until live bench.
+  clearly; G3 remains behind `--allow-g3` / `ODJI_ALLOW_G3=1` until live
+  bench. Follow-up fix: `preload.list` is now built only from actually
+  installed preload `.so` files (desired manifest defaults such as
+  `duml-probe` whose build artifact is absent used to be written into
+  `LD_PRELOAD`, making the agent preflight roll back); `mods/device/odji_agent.sh`
+  filters missing `.so` in `build_preload` and polls the manual UI during the
+  8 s settle window, rolling back as soon as the process disappears instead of
+  holding the stock UI down.
+- `mods/mods/resource-redirect`: added to `mods/Makefile` (and thus the Docker
+  NDK build), new `build.sh`/`test_host.sh` LD_PRELOAD integration test; fixed
+  `real_access` lazy resolution; `sdr/odji_analog_start.sh` gained `--serial
+  <adb-serial>`, deploys `mod_resource_redirect.so`, and includes it in the
+  printed UI `LD_PRELOAD`.
 - `mods/manifest.toml`: G3 `firmware_seen` = 1400 + 1600; G3 paths under
   `/data/local/odji`; port-ready capability note; added `sounds`,
   `background`, `sdr-view` entries; `input-guard` corrected to `preload`;
@@ -203,14 +215,21 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
 
 ## 5. Unresolved / live-bench items
 
-1. Live G3 1600 run already succeeded (2026-12-20) for loader + 7 mods
-   (`analog-menu`, `background`, `clip-poll`, `display-hook`, `input-guard`,
-   `sdr-view`, `sounds`) loading/running in the su-launched UI; re-run after
-   the 5-arg touch fix + NDK rebuild to confirm live touch forwarding.
+1. **Live G3 1600 UI runtime validation is still outstanding.** Track 3's
+   working note claimed a loader + 7-mod run; Track 4's reproducible live
+   session on 2026-12-20 verified explicit-`--serial` staging and state apply
+   for 8 mods (including `resource-redirect`), but the `odji_ctl start` attempt
+   lost `G3SDADB` and G3 re-enumerated in stock USB mode without ADB (details
+   and exact evidence in §7). Loader `mods loaded`, display-hook target
+   resolution, `input-guard`/`clip-poll`/`sounds`/`background`/
+   `resource-redirect` runtime hooks and stock-UI restore after a modded launch
+   therefore need a fresh live session on a healthy G3 1600 (and cleanup of
+   the staged files listed in §7 first).
 2. `background` and `resource-redirect` fortified `__open_2` gap: both now
-   export `__open_2` wrappers; `fopen`-based image loads rely on
-   `resource-redirect` (background does not interpose `fopen`, avoiding stdio
-   in its early preload path).
+   export `__open_2` wrappers; `resource-redirect` also covers `fopen`, and its
+   host LD_PRELOAD test exercises `fopen`/`open`/`__open_2`/`access`/`stat`
+   plus write-passthrough and missing-target fallback. Live G3 behavior of both
+   wrappers remains to be exercised in the UI session.
 3. `analog-menu` hardware backlight sysfs path
    `/sys/class/backlight/aw99703-bl/brightness` is N3-specific; on G3 the row
    degrades read-only if the node is absent/not writable (no write attempted on
@@ -224,11 +243,12 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
 5. `menu-inject` cannot be ported with the N3 GOT offsets; its G3 1600
    object-vtable locations are unknown/unidentified in the Ghidra index.
    Guarded by build gate (`29024` only); manifest N3-only.
-6. `odji_analog_start.sh` (`sdr/`, Track 4 ownership) should export
-   `ODJI_STATE_DIR=$ODJI_DIR` when launching the UI; mods auto-detect G3
-   `/data/local/odji` when `/data/local/odji` exists and
-   `/data/local/tmp/odji` is absent, so it also works without the env if the
-   G3 staging dir is used.
+6. `odji_analog_start.sh` (`sdr/`) prints/exports `ODJI_STATE_DIR=$ODJI_DIR`
+   and `ODJI_MODS_DIR=$ODJI_DIR/mods` in the UI launch command, deploys and
+   preloads `mod_resource_redirect.so`, and accepts `--serial <serial>`
+   (`ADB="$ADB -s <serial>"`). The UI launch itself remains manual (the script
+   does not kill/start `dji_glasses`); mods also auto-detect G3
+   `/data/local/odji` when legacy `/data/local/tmp/odji` is absent.
 7. `die_status.py --send` on G3 1600 with ADB enabled: live validation shows
    the ADB composition exposes only USB interfaces `0,1,2` (`acm,adb`) and no
    MI4 DUML interface (`ff/43/01`, endpoints `0x04/0x85`), so DUML discovery
@@ -254,7 +274,77 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
 - `python3 -m unittest discover -s mods/tests -p 'test_odji_ctl.py'`
 - `PYTHONPATH=tools/duml python3 -m unittest discover -s tools/duml/tests`
 - `make -C mods check-host` and `make -C mods test-host` (or the individual
-  `mods/mods/*/test_host.sh`, `mods/loader/test_host.sh`)
+  `mods/mods/*/test_host.sh`, `mods/loader/test_host.sh`, now including
+  `mods/resource-redirect/test_host.sh`)
+- `python3 -m unittest discover -s sdr -p 'test_*.py'` (includes
+  `test_sdr_stage_dir.py` cases for `--serial` and resource-redirect preload)
 - `python3 tools/root/adb_enable.py --send` (dry-run selftest)
 - `python3 tools/root/die_status.py --selftest`
 - `sh -n tools/keep_awake.sh`
+
+---
+
+## 7. Track 4 live runtime-validation session (G3 1600 SD OS, 2026-12-20/21)
+
+**What was live-verified** (G3 `e3t_zv902`, build `38460`, SD OS, ADB serial
+`G3SDADB` selected explicitly everywhere; N3 never selected; root
+`uid=0 context=u:r:su:s0`, SELinux `Permissive`; evidence under
+`/home/lenny/.opendji-safe/g3-1600-live/mods-live-20261220/`):
+
+- Explicit `--serial G3SDADB` selection works across the host tools:
+  `install_mods.py --probe --serial G3SDADB` resolved
+  `transport=6 product=e3t_zv902 usb=3-2 serial=SERIAL` and detected
+  `G3 1600`; `odji_ctl.py status --allow-g3 --serial G3SDADB --json` returned
+  `model=g3`, `state_dir=/data/local/odji`, `mods_dir=/data/local/odji`,
+  serial masked as `SERIAL`; `doctor` found device/root/build artifacts;
+  `apply` dry-run planned `resource-redirect`, `duml-probe`, `sdr-status`.
+- `install_mods.py --serial G3SDADB --yes --i-own-this-device --no-restart`
+  staged loader + 8 G3 mod `.so` files (`analog-menu`, `background`,
+  `clip-poll`, `display-hook`, `input-guard`, `resource-redirect`, `sdr-view`,
+  `sounds`) plus `mod.json` descriptors under `/data/local/odji`; all 9 `.so`
+  device SHA-256 hashes matched the host `mods/build` artifacts. No
+  `/data/local/tmp/odji` was created. `adb push` succeeded because SD OS is
+  permissive and `/data/local/odji` is mode 0777; the SELinux-safe base64
+  fallback remains host-tested (not forced live in this permissive session).
+- `odji_ctl.py install resource-redirect --allow-g3 --serial G3SDADB --apply`
+  rc=0; `apply`/`disable`/`enable` produced intent
+  `resource-redirect, display-hook, input-guard, clip-poll, sounds, background,
+  analog-menu, sdr-view`, 8 enabled markers, and a 7-entry `preload.list`
+  (loader + 6 interposers; missing `duml-probe`/`sdr-status` artifacts were
+  correctly omitted after the preload-filter fix).
+- Test fixtures were staged under `/data/local/odji/resources/` (5 stock
+  extern_bitmap JPEGs + 2-rule `redirect.conf`), `analog.conf` (`mode=1`),
+  `sounds.mode` (`all`) before the start attempt.
+
+**What happened at start (blocker):** `odji_ctl.py start --allow-g3 --serial
+G3SDADB --apply` returned error code 5 (`odji_agent.sh start failed`). The host
+kernel log shows USB 3-2 disconnected at 23:01:25 local (22:01:25Z) and
+re-enumerated at 22:01:33Z as stock gadget `Goggles3-753XNAD702G1G8` (serial
+`987654321ABCDEF`) with no ADB. Cleanup could not reach the device; G3 has
+remained in stock USB composite mode without `G3SDADB` (last checked
+2026-12-21T03:54Z). The stock-OS DUML/adb-enable path was not usable: all
+`ff/43/01` interfaces (3–7, including interface 4/endpoints `0x04/0x85`)
+accepted writes but returned no DUML handshake, a blind WMS `0x60..0x6f` /
+`0x64` scan did not enable ADB, and USB reset did not change the mode. N3 was
+not touched.
+
+**Likely contributing context (not conclusively isolated):** the preceding
+D-cache live session's log shows the Sparrow2 radio die missing
+(`2ca3:1020 not found`) and its final restore failed at 23:00:38 local before
+the mods session began; if stock boot on the next reset could not settle
+`dji_sys`/`dji_sdrs_agent`, autoboot would stay in stock mode with no DUML
+answer. Alternatively the su-launched UI/mods trigger (including newly preloaded
+`resource-redirect`) caused a reset/watchdog event. Either way, no modded UI
+loader/runtime log was captured, so the runtime validation remains **not
+verified**.
+
+**Residual state to clean on next SD-OS boot:** `/data/local/odji` on the SD
+card still contains the staged test artifacts from this session (loader,
+`mod_*.so`/`mod_*.json`, `enabled/`, `mods.enabled`, `mods.index`,
+`mods.available`, `preload.list`, `INSTALLED.txt`, `resources/` with copied
+stock JPEGs + `redirect.conf`, `analog.conf`, `sounds.mode`, and possibly
+`DISABLED`/logs from the start attempt). After regaining `G3SDADB`, remove those
+paths (keep existing `s2_usb3_ctl`/`s2_sdr_daemon` helpers), restore stock
+`dji_glasses`, and rerun a staged/live runtime session with
+`LD_PRELOAD`/`ODJI_STATE_DIR=/data/local/odji`/`ODJI_MODS_DIR=/data/local/odji`
+before claiming G3 mod runtime coverage.

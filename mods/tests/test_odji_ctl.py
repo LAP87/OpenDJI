@@ -488,9 +488,23 @@ class StateTests(unittest.TestCase):
             "/data/local/tmp/odji/enabled/mod_duml-probe.so"))
         preload = self.dev.read("/data/local/tmp/odji/preload.list")
         self.assertTrue(preload.startswith("/vendor/libodji_loader.so"))
+        # Missing build artifacts must not be listed in LD_PRELOAD.
+        self.assertNotIn("mod_resource-redirect.so", preload)
+        self.assertNotIn("mod_duml-probe.so", preload)
+        self.assertNotIn("mod_sdr-status.so", preload)  # hook, not preload
+
+        # Once installed, preload mods are included; hook-only mods still are not.
+        vendor = self.dev.file("/vendor")
+        vendor.mkdir(parents=True, exist_ok=True)
+        for name in ("mod_resource-redirect.so", "mod_duml-probe.so",
+                     "mod_sdr-status.so"):
+            (vendor / name).write_bytes(b"x")
+        rc, data, out, err = run(["apply", "--apply", "--json"], self.dev.env)
+        self.assertEqual(rc, 0, err)
+        preload = self.dev.read("/data/local/tmp/odji/preload.list")
         self.assertIn("/vendor/mod_resource-redirect.so", preload)
         self.assertIn("/vendor/mod_duml-probe.so", preload)
-        self.assertNotIn("mod_sdr-status.so", preload)  # hook, not preload
+        self.assertNotIn("mod_sdr-status.so", preload)
 
     def test_g3_apply_odji_and_shell_base64_fallback(self):
         specs = [{"serial": "SAME", "state": "device", "product": "e3t_zv902",
@@ -510,7 +524,17 @@ class StateTests(unittest.TestCase):
             "/data/local/odji/enabled/mod_resource-redirect.so"))
         preload = dev.read("/data/local/odji/preload.list")
         self.assertTrue(preload.startswith("/data/local/odji/libodji_loader.so"))
+        # Not installed on this empty fake device: omitted from LD_PRELOAD.
+        self.assertNotIn("mod_resource-redirect.so", preload)
+        # Install it, re-apply: now it is preloaded and defaults not built are not.
+        (dev.file("/data/local/odji") / "mod_resource-redirect.so").write_bytes(b"x")
+        rc, data, out, err = run(
+            ["apply", "--apply", "--json", "--allow-g3", "--transport", "27"],
+            dev.env)
+        self.assertEqual(rc, 0, out + err)
+        preload = dev.read("/data/local/odji/preload.list")
         self.assertIn("/data/local/odji/mod_resource-redirect.so", preload)
+        self.assertNotIn("mod_duml-probe.so", preload)
         # no files under the N3 paths
         self.assertFalse(dev.exists("/data/local/tmp/odji/mods.enabled"))
         self.assertNotIn("SAME", out)
@@ -612,6 +636,29 @@ class AgentTests(unittest.TestCase):
         self.assertIn("# <<< odji-mods persist END", text)
         self.assertIn("uninstall-persist", text)
         self.assertIn("DISABLED", text)
+
+    def test_agent_reconcile_skips_missing_preload_entries(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            state, mods = root / "state", root / "mods"
+            state.mkdir(); mods.mkdir()
+            (state / "mods.enabled").write_text("resource-redirect\nclip-poll\n")
+            (state / "mods.index").write_text(
+                "# id\tso\tpreload\ttarget\ttype\n"
+                "resource-redirect\tmod_resource-redirect.so\t1\tui\tpreload\n"
+                "clip-poll\tmod_clip-poll.so\t1\tui\tpreload\n")
+            (mods / "mod_resource-redirect.so").write_bytes(b"x")
+            env = dict(os.environ, ODJI_STATE_DIR=str(state),
+                       ODJI_MODS_DIR=str(mods),
+                       ODJI_LOADER=str(mods / "libodji_loader.so"))
+            r = subprocess.run(["sh", str(AGENT), "reconcile"], env=env,
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            preload = (state / "preload.list").read_text()
+            self.assertIn("/mods/mod_resource-redirect.so", preload)
+            self.assertNotIn("mod_clip-poll.so", preload)
+            self.assertTrue((state / "enabled" / "mod_resource-redirect.so").exists())
+            self.assertFalse((state / "enabled" / "mod_clip-poll.so").exists())
 
 
 if __name__ == "__main__":

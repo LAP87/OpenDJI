@@ -208,4 +208,7 @@ injection); `dji_services` cannot map `system_data_file` `.so` files.
 G3 1600 mod support/limits are documented in
 [`../findings/mods-and-ui/g3-1600-mods-audit.md`](../findings/mods-and-ui/g3-1600-mods-audit.md)
 (`menu-inject` N3-only, `pc-display`/WMS tools N3-only, audited UI/SDR mods
-enabled for G3 1600 in the manifest).
+enabled for G3 1600 in the manifest). Explicit `--serial G3SDADB` staging +
+`odji_ctl` state apply were live-verified on G3 1600 SD OS 2026-12-20; the
+modded-UI runtime bench is still pending/blocked after the start attempt lost
+`G3SDADB` (see audit §7).
