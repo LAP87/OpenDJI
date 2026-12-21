@@ -4,6 +4,14 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-21
+
+| Finding | Status | Source |
+|---|---|---|
+| G2 M7/fg_pm keepalive: a real 300 s `dji_glasses` timer crossing with one extra `fg_pm` reference dropped `runtime_usage` 2 -> 1 at uptime 580–584 s while status stayed active, all ICC directions stayed OPEN, `GFLY048.DAT` kept growing (index unchanged), and a 95 s live bridge capture across the transition delivered 19,001 samples / 95.008 s = 199.993 Hz with no host gap >47.2 ms; no reboot/suspend occurred. Combined with the controlled 330 s `power/control=on` run and exact `fg_pm -u` simulation, the single-reference keepalive mechanism is validated (controlled exclusive crossing remains optional). | ✅ real timer crossing + live continuity; ⚠️ optional controlled exclusive crossing | [G2 head tracking](protocol/g2-headtracking.md#fg_pm-runtime-pm-reference-counting-keepalive-root-cause), [odji-vr-shim](mods-and-ui/odji-vr-shim.md), [21 December log](log/2026-12-21.md) |
+| Optional G2 tick pacing (`--tick-paced --jitter-ms MS`, `odji-vr-shim` `90875d4`, 30/30 tests): 18 s live captures showed raw host interval stdev 5.54 ms / p99 18.58 ms / max 25.70 ms / 31 gaps >20 ms; 60 ms jitter gave stdev 0.606 ms / p99 5.14 ms / max 37.87 ms / 1 gap >20 ms; 100 ms jitter gave stdev 0.332 ms / p99 5.14 ms / max 18.36 ms / 0 gaps >20 ms, all ~200.0 Hz. | ✅ live G2 + host tests | [odji-vr-shim](mods-and-ui/odji-vr-shim.md), [G2 head tracking](protocol/g2-headtracking.md#gfly-gls_flyctrl-orientation-source-and-userspace-shim-path) |
+| External Issue #84 follow-up (Eimead): preliminary simultaneous PC video + head tracking on G2 in MSFS reported 3,407 orientations at 113.83 Hz effective, median tracking RTT 8.21 ms, max gap 35.39 ms; video 23.18 FPS, median decode 37.50 ms, 899/899 accepted renders, 0 errors and no black bands, with some latency/stutter. Sanitized captures and runtime transport/display/timing details requested (comment `7921702162`). | ⚠️ external preliminary; not locally reproduced | [G2 head tracking](protocol/g2-headtracking.md#external-issue-84-report), [odji-vr-shim](mods-and-ui/odji-vr-shim.md) |
+
 ## 2026-12-20
 
 | Finding | Status | Source |

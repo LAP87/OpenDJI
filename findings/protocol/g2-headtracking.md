@@ -9,9 +9,9 @@
 |---|---|
 | Device | DJI Goggles 2 (ZV900), `ro.product.device=e3t_zv900` |
 | Firmware | `ro.dji.build.version=10.00.81.84`, incremental `19109` (Android 9 userdebug/test-keys) |
-| Date | 2026-12-15 to 2026-12-20 (live bench + GitHub Issue #84 cross-report + static closure) |
+| Date | 2026-12-15 to 2026-12-21 (live bench + GitHub Issue #84 cross-report + static closure) |
 | Method | **STATIC** disassembly of AP binaries (`dji_sys`, `libapp_util.so`, `libduml_hal.so`, `libduml_osal.so`), `dji.json` routes and kernel module (`icc_chnl.ko`); **LIVE** root ADB on the bench G2, `/blackbox/system/system.log`, `/proc/driver/icc`, `GFLY*.DAT` blackbox logs and controlled DUSS framing through an experimental `dji_upgrade`-domain harness; **EXTERNAL** GitHub Issue #84 reports from other G2 owners; **HOST** parser and codec tests |
-| Evidence status | **STATIC** message/layout, lifecycle, route and consumer analysis; **HOST** tests pass; **LIVE** exhaustive `0x15/0x08` injection matrix delivered/ACKed with no native `0x15/0x02`; **LIVE** M7 300 s disable and ICC state transitions observed; **LIVE** GFLY `0x4A4D`/`0x089C` IMU records decoded (200/50 Hz, unit quaternion), streamed to a PC over root ADB/TCP, and kept continuous for 579 s with periodic `dji_glasses` restarts and >330 s with a held `fg_pm` reference; **STATIC** closure: `0x15/0x02` is an aircraft-gimbal-only command gated by FC/UAV link and UI, not a pose stream, and GFLY supersedes it for VR |
+| Evidence status | **STATIC** message/layout, lifecycle, route and consumer analysis; **HOST** tests pass; **LIVE** exhaustive `0x15/0x08` injection matrix delivered/ACKed with no native `0x15/0x02`; **LIVE** M7 300 s disable and ICC state transitions observed; **LIVE** GFLY `0x4A4D`/`0x089C` IMU records decoded (200/50 Hz, unit quaternion), streamed to a PC over root ADB/TCP, and kept continuous for 579 s with periodic `dji_glasses` restarts and >330 s with a held `fg_pm` reference, with a real 300 s `dji_glasses` timer crossing observed (extra reference, usage 2->1) while ICC stayed OPEN and GFLY stayed continuous; **HOST** tick-paced output option verified live; **STATIC** closure: `0x15/0x02` is an aircraft-gimbal-only command gated by FC/UAV link and UI, not a pose stream, and GFLY supersedes it for VR |
 
 The G2 head-tracking path is internal DUSS/ICC traffic between the MCU, `dji_sys`
 and `dji_glasses`. No stock USB/RNDIS pose stream was found in the inspected AP
@@ -202,7 +202,20 @@ runtime-PM references, not a standalone periodic M7 timer:
   new `fg do rpm suspend` appeared. An exact `fg_pm -u` (`0x4606`) simulation
   dropped usage 2 -> 1 and stayed active. The concurrent G2 SDR/analog session
   killed `dji_glasses` at ~198 s before the real 300 s timer fired, so a clean
-  exclusive timer-crossing run remains; `power/control` was restored to `auto`.
+  exclusive timer-crossing run was not completed in that 20 December run;
+  `power/control` was restored to `auto`.
+- **Real 300 s timer crossing (2026-12-21, fresh G2 boot):** with one extra
+  `fg_pm` reference present (from a SIGKILLed prior `dji_glasses`) and a
+  manually started `tgd`/`dji_glasses` (`PID 2923`, uptime ~283 s), a 95 s live
+  capture spanned the real 300 s timer expiry at uptime 580–584 s:
+  `runtime_usage` dropped **2 -> 1**, `runtime_status` stayed `active`, all
+  four ICC directions stayed `OPEN`, the same `GFLY048.DAT` file kept growing
+  (latest index remained `48`), and the host bridge received **19,001 samples
+  / 95.008 s = 199.993 Hz** with no host gap above 47.2 ms (host bursts; p99
+  20.5 ms). No `Set M7 Reboot`/suspend occurred. The controlled 330 s held-ref
+  run and exact close-ioctl simulation above cover the held-ref side; a
+  repeated `power/control=on` crossing in a fully exclusive session is optional
+  confirmation rather than a blocker.
 - **Restart-loop UI side effects:** each SIGKILL/restart logs VOP plane release
   (`disp_vop_deinit`), `ext_touch`/`ext_key` disconnects and ~1.1–1.5 s later a
   new VOP/input init; expect UI/menu reset and transient blank/flicker (not
@@ -335,6 +348,17 @@ Another experimenter (`Eimead`) reported on 2026-12-15 and clarified on
   whether a separate path carries roll/raw gyroscope/full orientation, whether
   handler registration depends on system/radio mode, and how ICC relates to
   the MCU/M7 lifecycle.
+- **2026-12-20 external follow-up (Eimead, issue comment `7921702162` thread):**
+  preliminary simultaneous PC video + head tracking on G2 in Microsoft Flight
+  Simulator: 3,407 orientations, **113.83 Hz** effective tracking, median
+  tracking RTT **8.21 ms**, max gap **35.39 ms**; video **23.18 FPS**, median
+  decode 37.50 ms, **899/899** accepted renders, 0 errors and no black bands.
+  They reported some latency/stuttering in flight and offered sanitized
+  captures/details (runtime USB composition/descriptors, video transport,
+  display sink, keepalive and timing methodology); we requested those details
+  and shared our `fg_pm` keepalive and tick-pacing results. This is an external
+  preliminary report, not locally reproduced; its exact video transport/display
+  path is still unknown.
 
 The 300 s M7 disable is reproduced locally (above). Our local GFLY result below
 answers the GFLY/`0x15/0x02` question: GFLY records inertial samples at
@@ -424,7 +448,13 @@ follow-up reply was posted yet at the time of writing.
   host bridge now defaults to world-frame recentering
   (`q_cur * conj(q_ref)`), which keeps tilted-reference world-yaw drift in yaw
   instead of mapping it into roll (`conj(q_ref) * q_cur`, selectable with
-  `--recenter-frame body`).
+  `--recenter-frame body`). Optional **tick pacing** (`--tick-paced
+  --jitter-ms MS`) schedules output on the 3.84 MHz device-tick timeline with a
+  jitter buffer: in 18 s live captures, raw output had interval stdev 5.54 ms /
+  p99 18.58 ms / max 25.70 ms (31 gaps >20 ms); `--jitter-ms 60` gave stdev
+  0.606 ms / p99 5.14 ms / one 37.9 ms gap; `--jitter-ms 100` gave stdev
+  0.332 ms / p99 5.14 ms / max 18.36 ms / zero gaps >20 ms, all at ~200.0 Hz.
+  The tradeoff is the added jitter-buffer latency.
 
 ## ICC and service-domain observations
 
@@ -524,8 +554,9 @@ for cleanup after the investigation.
   the rooted unit; M7 auto-disables after ~300 s, but holding one `fg_pm`
   reference (`power/control=on`) kept ICC/GFLY continuous for 330 s at
   199.9998 Hz with no tick gap >6 ms (and the older restart loop kept 579 s).
-  A clean exclusive real-300 s-timer crossing with the held reference, visual
-  UI assessment and rootless acquisition remain open. Rootless acquisition is
+  A clean exclusive real-300 s-timer crossing with `power/control=on` held
+  (a real crossing with one extra ref was observed on 21 December), visual UI
+  assessment and rootless acquisition remain open. Rootless acquisition is
   still unsolved: the stock MI04 generic `0x00/0x2A` file server is blocked by
   the plaintext allowlist + production LOGH encryption, uses untested normal
   DUSS mode, and exports snapshots rather than a tail (see rootless survey

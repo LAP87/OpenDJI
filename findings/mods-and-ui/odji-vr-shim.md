@@ -10,8 +10,8 @@
 | Target | DJI Goggles 2 (`ZV900`, build `10.00.81.84`) live; Goggles 3 (`ZV902`, build `10.00.67.17`) read-only inspection + host loop |
 | Date | 2026-12-20 |
 | Method | **LIVE** root G2 helper + host bridge over ADB/UDP, keepalive and pose/drift characterization; **HOST** unit/end-to-end tests + real `eyepiece-pc`/`eyepiece-xr` with a fake G3 bridge; **STATIC/EXTERNAL** review of tinkerglass/`eyepiece-pc`, G2 USB video/composition and DUSS closure |
-| Repository | https://github.com/LAP87/odji-vr-shim — public MIT repo, branch `main`; commits `e40013a` (initial), `93afa3a` (tools), `1aae1bf` (live capture smoke), `aff9cf2` (keepalive/recenter/calibration/video codec) and `839f34c` (rootless blackbox file helpers) |
-| Status | ✅ G2 live 200 Hz OpenTrack UDP path + 330 s single-ref `fg_pm` keepalive; ✅ G3 host loop with real `eyepiece-pc` 100 Hz; ⚠️ G3 hardware is stock/read-only and not driven; ⚠️ G2 live video injection and rootless G2 acquisition not done |
+| Repository | https://github.com/LAP87/odji-vr-shim — public MIT repo, branch `main`; commits `e40013a` (initial), `93afa3a` (tools), `1aae1bf` (live capture smoke), `aff9cf2` (keepalive/recenter/calibration/video codec), `839f34c` (rootless blackbox file helpers) and `90875d4` (optional G2 tick pacing) |
+| Status | ✅ G2 live 200 Hz OpenTrack UDP path, 330 s held-ref run and real 300 s timer crossing (extra ref, usage 2->1); ✅ optional tick-paced output live-tested; ✅ G3 host loop with real `eyepiece-pc` 100 Hz; ⚠️ G3 hardware is stock/read-only and not driven; ⚠️ G2 live video injection and rootless G2 acquisition not done |
 
 ## What was built
 
@@ -32,7 +32,9 @@ G3: tinkerglass/eyepiece-pc --OpenTrack UDP----------------> odji-vr-shim --+-->
     `--recenter-frame body` for `conjugate(q_ref) * q_current`), ZYX
     yaw/pitch/roll, optional sign inversion (`--invert-yaw/pitch/roll`),
     `SIGUSR1` recenter. World-frame recenter keeps tilted-reference world-yaw
-    drift in yaw instead of mapping it into roll.
+    drift in yaw instead of mapping it into roll. Optional `--tick-paced
+    --jitter-ms MS` schedules output on the 3.84 MHz device-tick timeline to
+    smooth bursty ADB arrivals (adds jitter-buffer latency).
   - `g3` / `udp` input: OpenTrack "UDP over network" packet input (six
     little-endian float64 `x, y, z, yaw, pitch, roll`) with optional Euler
     recentering.
@@ -77,7 +79,16 @@ G3: tinkerglass/eyepiece-pc --OpenTrack UDP----------------> odji-vr-shim --+-->
 - G2 M7 keepalive root cause: `fg_pm` runtime-PM reference counting;
   `dji_glasses` drops its reference at ~300 s. `power/control=on` holds one
   extra ref with no service restart; the old restart loop leaked one ref per
-  SIGKILL and tore down VOP/input for ~1.1–1.5 s each cycle.
+  SIGKILL and tore down VOP/input for ~1.1–1.5 s each cycle. 2026-12-21 real
+  300 s timer crossing with one extra reference: usage 2->1 at uptime
+  580–584 s while status stayed active, ICC stayed OPEN, `GFLY048.DAT` kept
+  growing and a 95 s bridge capture delivered 19,001 samples (199.993 Hz, no
+  host gap >47.2 ms).
+- **Tick pacing live test (G2, 18 s per mode, 2026-12-21):** raw interval stdev
+  5.54 ms / p99 18.58 ms / max 25.70 ms / 31 gaps >20 ms; `--tick-paced
+  --jitter-ms 60`: stdev 0.606 ms / p99 5.14 ms / max 37.87 ms / 1 gap >20 ms;
+  `--jitter-ms 100`: stdev 0.332 ms / p99 5.14 ms / max 18.36 ms / 0 gaps
+  >20 ms, all ~200.0 Hz. Repo commit `90875d4`.
 - G3/OpenTrack UDP CLI path: five synthetic OpenTrack UDP packets were
   forwarded unchanged (`yaw=12.50, pitch=-3.25, roll=4.75`). Actual G3
   hardware was only read-only inspected (stock `10.00.67.17`, `adb` USB mode,
@@ -89,11 +100,11 @@ G3: tinkerglass/eyepiece-pc --OpenTrack UDP----------------> odji-vr-shim --+-->
   `--invert-*` and `SIGUSR1` worked. Shim → `eyepiece-xr` → fake Monado TCP
   produced 10 valid 376-byte `mndrmt3\0` packets (yaw 90° → center quaternion
   `(0,-0.707107,0,0.707107)`, position `(0,1.6,0)`).
-- Offline suite: **25/25 tests pass**, covering quaternion/Euler math,
+- Offline suite: **30/30 tests pass**, covering quaternion/Euler math,
   recentering frames/signs, G2 line parsing, OpenTrack packet codec, fake-G2
   TCP→UDP, G3/UDP→UDP loops, CSV/print capture, GFLY decoder,
-  axis-calibration math, the G2 Virtual Flight protocol codec and the G2
-  blackbox rootless file helpers.
+  axis-calibration math, the G2 Virtual Flight protocol codec, the G2
+  blackbox rootless file helpers and the tick pacer.
 - AArch64/bionic builds of both `device/g2/gfly_shim.c` and
   `device/g2/gfly_live.c` with NDK r27c passed; top-level `./build.sh` builds
   both and runs the tests.
@@ -184,7 +195,12 @@ simultaneous video/pose analysis found:
   `mod_g2_video0` plane hook), but needs display ownership/arbitration, pacing,
   keepalive interaction and latency work. External Eimead reports 1080p60/
   24 Mbps over RNDIS `192.168.60.2`; exact descriptors/protocol/display sink/
-  keepalive/source are still unconfirmed.
+  keepalive/source are still unconfirmed. A 2026-12-20 external preliminary
+  MSFS test reported simultaneous PC video + tracking working: 113.83 Hz
+  effective tracking, median 8.21 ms tracking RTT, max 35.39 ms gap, 23.18 FPS
+  video, 37.50 ms median decode, 899/899 accepted renders and no black bands,
+  with reported latency/stutter; sanitized captures and transport/display
+  details were requested.
 
 ## Limitations and next checks
 
@@ -198,12 +214,14 @@ simultaneous video/pose analysis found:
   block plaintext GFLY export, the transport is untested normal DUSS mode, and
   export is snapshot-only (no tail). Do not remove `/data/enable_uvc` on the
   bench G2 to return to stock mode; a read-only stock-MI04 bench test remains.
-  The single-ref `fg_pm` keepalive works over 330 s, but a clean exclusive run
-  crossing the real 300 s timer, visual UI assessment, and Virtual Flight
-  coexistence remain.
+  The single-ref `fg_pm` keepalive works over 330 s and a real 300 s timer
+  crossing with one extra reference was observed (usage 2->1, ICC OPEN, GFLY
+  continuous); visual UI assessment, an exclusive controlled crossing and
+  Virtual Flight coexistence remain.
 - Physical axis/sign calibration is provided by `axis_calibrate.py` but still
   needs a human bench run; stationary drift was ~0.5°/min yaw on the tilted
-  bench unit and host arrival is bursty (up to ~47 ms without extra ADB load).
+  bench unit and raw host arrival is bursty (up to ~47 ms without extra ADB
+  load), mitigated by optional `--tick-paced` (adds jitter-buffer latency).
 - G2 live video injection (stock MI04 composition switch or device-side
   receiver) is not implemented/tested; the offline protocol codec is included.
   G2/G3 simultaneous video + pose remains the main hardware follow-up; for G3
