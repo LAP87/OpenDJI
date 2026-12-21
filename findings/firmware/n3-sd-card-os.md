@@ -6,7 +6,14 @@ comparison with [`earlynerd/second-sight`](https://github.com/earlynerd/second-s
 the same day's live early-hook and pre-free `.init` capture test, with stock
 restoration, is in [N3 early boot hook](n3-early-boot-hook.md). Later that day the
 host-built N3 bundle, load-only `kexec` gate and SD-card deployment were exercised;
-the first actual SD-OS boot has not been run yet.
+a live **N3 SD-card OS boot** was subsequently observed read-only on 2026-12-21
+(`e3t_zv300`, fw `01.00.0900` / build `29024`, `Permissive`, `androidboot.init_rc=/sdsvc.x`,
+`initcall_blacklist=kpanic_init,dji_minidump_init`): `/sys/block/` exposes only
+`mmcblk0` (`f9304000.dwsd0`, **no eMMC `dwmmc0`**); `mmcblk0p2` (`7.8G`, `4.2G` avail)
+backs `/` (`ro`) and `/data`, `/cache`, `/blackbox`, `/cali`, `/factory_data` (`rw`);
+`mmcblk0p3` (`51G`, exFAT) is mounted at `/mnt/media_rw/emulated` with `sdcard0`
+symlinked to it; `mmcblk0p4` is mounted at `/vendor` (`rw`); `dji_glasses` and
+stock services are running.
 
 ## What second-sight does on G3
 

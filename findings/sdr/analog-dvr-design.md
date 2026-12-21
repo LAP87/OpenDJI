@@ -68,7 +68,7 @@ valid and the file remains playable. No special handling.
 |---|---|---|---|
 | **Raw ARGB8888 frames** | 737 KB/field × 50 fields/s (PAL) ≈ **37 MB/s → 2.2 GB/min** | none (memcpy only) | Too big for `/data` beyond a few minutes; keep as a *verification/debug* dump (mirrors `ODJI_DUMP_CVBS`), not the shipped format |
 | **Hardware H.264** | 8 Mbit/s ≈ 1 MB/s → **3.6 GB/h** (4 Mbit/s → 1.7 GB/h) | near zero (offload) | **Primary.** The firmware catalog already carries `codec_h264e_e3t.ko` / `codec_h265e_e3t.ko` and the test binaries `e3t_h264_testenc` / `e3t_hevc_testenc` / `e3t_venc_test` (see `findings/reversing/FUNCTION_INDEX.md`) — the encoder exists on-device, bring-up is a bench step, not a research step |
-| **Software encode on the E3T** | same bitrate, software cost | 640×360 @ 25 fps on a Cortex-A53 (~1.8 GHz, thermally drops to ~1.2 GHz) while demod + USB are also running | Feasible only for a simple intra/low-complexity encoder; thermal risk; fallback if the hardware encoder proves unusable from a freestanding process |
+| **Software encode on the E3T** | same bitrate, software cost | 640×360 @ 25 fps on a Cortex-A53 (`200..1200 MHz` observed live on N3 `0900`/`29024`) while demod + USB are also running | Feasible only for a simple intra/low-complexity encoder; thermal risk; fallback if the hardware encoder proves unusable from a freestanding process |
 | **Host-side encode** | stream frames over USB to a PC | zero on-device | USB already carries the I/Q input; adds a host process and a second transport; only worth it if the on-device encoder fails |
 
 **Container.** Record an **Annex-B elementary stream** on-device (start-code
@@ -118,28 +118,32 @@ the existing raw syscalls, encoder via raw ioctls (section 7).
 
 Pure helpers in the `video_state.h` pattern, each with a host test:
 
-| Helper | Covers |
-|---|---|
-| `dvr_ring.h` | ring put/take/drop-oldest policy, drop counting |
-| `dvr_au.h` | sanitize decision (coverage → record/skip), field ordering, SAR table per standard |
-| `dvr_mux.h` | Annex-B start-code writer; minimal MP4/fMP4 box writer (pure byte writer, host-tested) |
+| Helper | Covers | Status |
+|---|---|---|
+| [`sdr/dvr_ring.h`](../../sdr/dvr_ring.h) | ring put/take/drop-oldest policy, drop counting | **HOST** (`sdr/test_dvr_helpers.c`) |
+| [`sdr/dvr_au.h`](../../sdr/dvr_au.h) | sanitize decision (coverage → record/skip), field ordering, SAR table per standard | **HOST** (`sdr/test_dvr_helpers.c`) |
+| [`sdr/dvr_mux.h`](../../sdr/dvr_mux.h) | Annex-B start-code writer; minimal ISO BMFF box/`ftyp` header writer (pure byte writer, host-tested) | **HOST** (`sdr/test_dvr_helpers.c`) |
 
-`test_fm_cvbs.c` gains a known field-sequence emitter so the tap + sanitize
-logic can be exercised end-to-end on the host (synthetic VTX, no hardware).
+`test_dvr_helpers.c` verifies all three freestanding headers on the host; adding a synthetic field-sequence emitter to `test_fm_cvbs.c` for end-to-end tap testing remains open.
 
 ## 7. Bench plan — needs the goggles
 
-1. **Encoder bring-up:** run `e3t_h264_testenc` on-device (already in the
-   firmware); confirm `codec_h264e_e3t.ko` produces a valid stream; identify
-   the device node and the ioctl surface a freestanding process needs.
+1. **Encoder bring-up:** run `e3t_h264_testenc` on-device (confirmed present
+   **LIVE** on N3 `0900`/`29024` SD-OS boot 2026-12-21: `/system/bin/e3t_h264_testenc`
+   50,600 B, `e3t_hevc_testenc` 32,040 B, `e3t_venc_test` 125,368 B; loaded modules
+   `codec_h264e_e3t` refcount `1`, `codec_h265e_e3t`, `codec_cdma_e3t`, `codec_r2t_e3t`;
+   nodes `/dev/codec-h264e` `10,69`, `/dev/codec-h265e` `10,72`, `/dev/codec-cdma` `10,71`,
+   `/dev/codec-r2t` `10,70`); confirm stream output and identify the ioctl surface a
+   freestanding process needs.
 2. **Storage:** `df` on `/data` — free-space budget for the bitrate targets;
    sustained f2fs write throughput while demod + USB are live.
 3. **Geometry:** accepted input strides/resolutions (640×288/240), display
    DAR for the SAR default.
 4. **Integration:** `dvr-start` on a locked VTX → file pulls via adb → plays
    on the host; verify field count and gap behaviour across a retune.
-5. **Thermal soak:** 10-minute recording while monitoring
-   `scaling_cur_freq` / thermal zone (the E3T drops 1.8 → 1.2 GHz under load).
+5. **Thermal soak:** 10-minute recording while monitoring `scaling_cur_freq`
+   (`200000..1200000` kHz observed **LIVE** on N3 `0900`/`29024`) and
+   `/sys/kernel/debug/ddr_temp_monitor/` (`/sys/class/thermal` is empty on that build).
 
 ## 8. Open questions
 

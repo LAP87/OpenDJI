@@ -15,6 +15,19 @@ traces remain ambiguous and must be excluded from thermal qualification
 without raw data; on-device thermal and battery channel qualification per
 build remains open.
 
+**Live N3 SD-OS read-only observation (2026-12-21, `e3t_zv300`, fw `01.00.0900`
+/ build `29024`, kernel `5.4.123-rt59-g9f5c230d0af7-ab29024`, `Permissive`):**
+`/sys/class/thermal`, `/sys/class/power_supply`, and `/sys/class/hwmon` are all
+empty, and `/sys/devices/platform/*{thermal,temp,tsens,adc}*` are absent —
+confirming live why `thermal_zone0/temp` failed and triggered the legacy
+`42 °C` fallback. Under debugfs, `/sys/kernel/debug/ddr_temp_monitor/` exposes
+`ddr_temp` (LPDDR MR4 rank registers: `rank 0 MR4 : 0x8000008`, `rank 1 MR4 :
+0x2000002`, `max_temp : 0x2`), `ddr_temp_max` (`40`), and `temp0` (`40`). Keep
+DDR MR4 temperature strictly separate from SoC die and battery-pack sensors;
+stock `dji_charger` remains the likely owner of battery telemetry (unverified).
+Backlight `/sys/class/backlight/aw99703-bl` reads `cur=1453`, `act=1453`,
+`max=2047`; CPUfreq `scaling_cur_freq=1200000` (range `200000..1200000` kHz).
+
 The [external settings implementation](https://github.com/tinkerglass-org/tinkerglass/blob/15b351fdea266b165b106f8e7b87a1a9f24db115/docs/architecture.md)
 reads the median of active SoC monitor channels in millidegrees and
 suppresses the value when the monitor is stopped. Keep this read-only.
