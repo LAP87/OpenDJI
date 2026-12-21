@@ -8,6 +8,6 @@
   },
   "default": true,
   "preload": true,
-  "note": "Read-only asset redirection: rewrites allowlisted stock paths to /vendor/odji/resources/ via open/fopen/access/stat interposition. MUST be in LD_PRELOAD itself (not only dlopen by the loader) or it cannot redirect; install_mods.py handles this via the 'preload' flag. Write opens are never redirected.",
+  "note": "Read-only asset redirection: rewrites allowlisted stock paths to the state-dir resources/ tree (/vendor/odji/resources on N3; /data/local/odji/resources on G3) via open/fopen/access/stat/__open_2 interposition. MUST be in LD_PRELOAD itself (not only dlopen by the loader) or it cannot redirect; install_mods.py handles this via the 'preload' flag. Write opens are never redirected. Host-tested; G3 1600 SD OS staging verified 2026-12-20, UI runtime bench pending (§7 of g3-1600-mods-audit.md).",
   "type": "hook"
 }

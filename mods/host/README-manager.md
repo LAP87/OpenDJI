@@ -120,9 +120,14 @@ python3 mods/host/odji_tui.py
 `Goggles 3` is behind two locks: the manifest `[capabilities] g3 = false` and
 the explicit `--allow-g3` / `ODJI_ALLOW_G3=1`. The G3 1600 host port
 (`/data/local/odji` paths, base64 shell push fallback, 1600 symbol audit,
-`firmware_seen` 1400+1600) is host-tested and port-ready, but `g3` stays
-`false` until the live G3 bench is complete. See
-[`../../findings/mods-and-ui/g3-1600-mods-audit.md`](../../findings/mods-and-ui/g3-1600-mods-audit.md).
+`firmware_seen` 1400+1600) is host-tested; live staging/install/apply with
+explicit `--serial G3SDADB` was verified on SD OS 2026-12-20 (loader + 8 mods,
+matching hashes, preload list omitting missing default artifacts), but the
+modded-UI runtime bench lost `G3SDADB` and `g3` stays `false` until a full
+runtime session is complete. `preload.list` now includes only installed
+preload `.so` files (missing defaults no longer break `odji_agent.sh`
+preflight). See
+[`../../findings/mods-and-ui/g3-1600-mods-audit.md`](../../findings/mods-and-ui/g3-1600-mods-audit.md) §7.
 
 ## Commands
 

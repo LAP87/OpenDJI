@@ -13,7 +13,7 @@
 #   ./sdr/odji_analog_start.sh --stop           # Stop daemon and restore stock DIGITAL 2ca3:1020
 #
 # Optional env:
-#   ADB="adb -t <id>"   Select specific ADB transport
+#   ADB="adb -t <id>"   Select specific ADB transport (or pass --serial)
 #   SKIP_SCAN=1         Do not run initial 47-channel scan on start
 #   ODJI_ROUTE=host16   host16 | host8 | ap8 | raw
 #   ODJI_ANT=auto       auto | ant2 | ant3 | rx0 | rx1 | mimo/div/combine |
@@ -28,12 +28,14 @@
 #   ODJI_PRODUCT=...    Override E3T product passed to s2_ap_bringup.py
 #
 # Additional flags: --stage-dir <dir> --dir <dir> --variant <name> --product <name>
+#                   --serial <adb-serial>  (sets ADB="adb -s <serial>")
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 ADB="${ADB:-adb}"
+SERIAL=""
 MODE="start"
 SKIP_BRINGUP=0
 if [ -n "${ODJI_STAGE_DIR:-}" ]; then
@@ -63,8 +65,9 @@ while [ $# -gt 0 ]; do
         --dir)          need_arg "$1" "${2:-}"; ODJI_DIR="$2"; shift 2 ;;
         --variant)      need_arg "$1" "${2:-}"; MODEM_VARIANT="$2"; shift 2 ;;
         --product)      need_arg "$1" "${2:-}"; PRODUCT="$2"; shift 2 ;;
+        --serial)       need_arg "$1" "${2:-}"; SERIAL="$2"; shift 2 ;;
         -h|--help)
-            sed -n '2,29p' "$0"
+            sed -n '2,32p' "$0"
             exit 0
             ;;
         *)
@@ -73,6 +76,14 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
+
+if [ -n "$SERIAL" ]; then
+    if ! printf '%s' "$SERIAL" | grep -Eq '^[A-Za-z0-9._-]+$'; then
+        echo "Invalid serial (expected [A-Za-z0-9._-]+): $SERIAL" >&2
+        exit 2
+    fi
+    ADB="$ADB -s $SERIAL"
+fi
 
 validate_device_dir() {
     local d="$1" label="$2"
@@ -228,7 +239,8 @@ for f in libodji_loader.so; do
     fi
 done
 for mod in mod_display_hook.so mod_menu_inject.so mod_analog_menu.so mod_sdr_view.so \
-           mod_sounds.so mod_background.so mod_input_guard.so mod_clip_poll.so; do
+           mod_sounds.so mod_background.so mod_input_guard.so mod_clip_poll.so \
+           mod_resource_redirect.so; do
     if [ -f "$REPO_ROOT/mods/build/$mod" ]; then
         adb_push_file "$REPO_ROOT/mods/build/$mod" "$ODJI_DIR/mods/$mod"
     else
@@ -267,7 +279,7 @@ if [ "${SKIP_SCAN:-0}" -eq 0 ]; then
 fi
 
 UI_PRELOAD="$ODJI_DIR/libodji_loader.so"
-for mod in mod_display_hook.so mod_sounds.so mod_background.so mod_input_guard.so mod_clip_poll.so; do
+for mod in mod_resource_redirect.so mod_display_hook.so mod_sounds.so mod_background.so mod_input_guard.so mod_clip_poll.so; do
     [ -f "$REPO_ROOT/mods/build/$mod" ] && \
         UI_PRELOAD="$UI_PRELOAD:$ODJI_DIR/mods/$mod"
 done

@@ -61,7 +61,10 @@ Static audit on `01.00.16.00` / build `38460`: `libew_gls.so` still exports
 `EwBspKeyEventProcess` (`0x968300`) and `EwBspTouchEventProcess` (`0x968410`)
 with GOT JUMP_SLOT entries (`0x6cdff38`/`0x6cdff40`), so the same LD_PRELOAD
 PLT interposition applies. State paths honor `ODJI_STATE_DIR`
-(`/data/local/odji` on G3 1600). Live G3 validation pending.
+(`/data/local/odji` on G3 1600). Host-tested (including 5-arg touch forward);
+staged with matching SHA-256 on G3 1600 SD OS 2026-12-20. Live UI runtime
+validation of key/touch resolution and `overlay-on` suppression remains
+pending/blocked; see `findings/mods-and-ui/g3-1600-mods-audit.md` §7.
 
 ## Status
 

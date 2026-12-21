@@ -61,6 +61,21 @@ class AdbSelectTests(unittest.TestCase):
             with self.assertRaises(adb_select.SelectionError):
                 adb_select.select_adb([str(stub)], product="e3t")
 
+    def test_explicit_distinct_serial_selection(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            stub = make_fake_adb(td, """
+                print("List of devices attached")
+                print("G3SDADB\\tdevice product:e3t_zv902 model:e3t_zv902 device:e3t_zv902 transport_id:27 usb:3-2")
+                print("987654321ABCDEF\\tdevice product:e3t_zv300 model:e3t_zv300 device:e3t_zv300 transport_id:34 usb:3-1")
+            """)
+            sel = adb_select.select_adb([str(stub)], serial="G3SDADB")
+            self.assertEqual(sel.serial, "G3SDADB")
+            self.assertEqual(sel.product, "e3t_zv902")
+            self.assertEqual(sel.prefix, [str(stub), "-s", "G3SDADB"])
+            with self.assertRaises(adb_select.SelectionError):
+                adb_select.select_adb([str(stub)], serial="NOPE")
+
     def test_single_device_auto_select(self):
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)

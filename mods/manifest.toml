@@ -34,10 +34,12 @@ index_file = "/data/local/tmp/odji/mods.index"
 n3 = true
 # Goggles 3 is behind an explicit capability flag. The G3 1600 port paths
 # (/data/local/odji, base64 shell push fallback, 1600 symbol audit) are
-# host-tested and port-ready, but g3 stays false until the live bench session
-# in README-manager.md. Set ODJI_ALLOW_G3=1 (or pass --allow-g3) to bench.
+# host-tested; live staging/apply with explicit --serial was verified on
+# 2026-12-20, but the UI runtime bench lost G3SDADB and g3 stays false until a
+# full runtime session in README-manager.md. Set ODJI_ALLOW_G3=1 (or pass
+# --allow-g3) to bench.
 g3 = false
-g3_1600 = "port-ready (host-tested; live bench pending)"
+g3_1600 = "staging/apply live-verified 2026-12-20; UI runtime bench blocked (see audit section 7)"
 g3_selinux = "su: /data/local/odji (system_data_file); no shell_data_file"
 # How the boot hook is installed: opt-in append to the proven boot primitive.
 persist = "boot-adb.sh (opt-in, removable)"
@@ -88,7 +90,7 @@ default = true
 needs_ui_restart = true
 host_helper = "mods/host/theme_pack.py"
 log = "resource-redirect.log"
-description = "Read-only open/fopen/access/stat interposition; rewrites allowlisted stock assets to /vendor/odji/resources via a rules file. Must be in LD_PRELOAD itself."
+description = "Read-only open/fopen/access/stat/__open_2 interposition; rewrites allowlisted stock assets to the state-dir resources/ tree (/data/local/odji/resources on G3) via a rules file. Must be in LD_PRELOAD itself."
 
 [mods.duml-probe]
 id = "duml-probe"
@@ -296,7 +298,7 @@ default = false
 needs_ui_restart = true
 host_helper = "mods/host/analog_theme.py"
 log = "analog.status"
-description = "Full analog settings UI composited into live dmabuf surfaces while <state>/analog-on exists; blades/tabs/rows, pending + 15 s trial, channel grid, stats, role themes. State dir honors ODJI_STATE_DIR (G3 1600: /data/local/odji). Host-tested, live G3 hooks pending."
+description = "Full analog settings UI composited into live dmabuf surfaces while <state>/analog-on exists; blades/tabs/rows, pending + 15 s trial, channel grid, stats, role themes. State dir honors ODJI_STATE_DIR (G3 1600: /data/local/odji). Host-tested; staged live 2026-12-20, G3 UI runtime bench blocked."
 
 [mods.sdr-view]
 id = "sdr-view"

@@ -596,12 +596,19 @@ def _marker(name: str) -> str:
     return name
 
 
-def _preload_line(manifest: Manifest, ids: Iterable[str]) -> str:
+def _preload_line(manifest: Manifest, ids: Iterable[str],
+                  installed: set[str] | None = None) -> str:
+    """Build LD_PRELOAD.  When install-state is known, only installed .so
+    files are listed: desired defaults whose build artifact is missing must
+    not become a broken LD_PRELOAD entry (agent preflight would roll back)."""
     parts = [manifest.loader]
     for mid in ids:
         m = manifest.mods.get(mid)
-        if m and m.preload and m.target == "ui":
-            parts.append(f"{manifest.mods_dir}/{m.so}")
+        if not (m and m.preload and m.target == "ui"):
+            continue
+        if installed is not None and m.so not in installed:
+            continue
+        parts.append(f"{manifest.mods_dir}/{m.so}")
     return ":".join(parts)
 
 
@@ -641,8 +648,9 @@ def reconcile_plan(manifest: Manifest, model: str, desired: list[str],
                     "detail": "user intent (one id per line)"})
     actions.append({"action": "write", "path": manifest.index_file,
                     "detail": "id -> device filename mapping for odji_agent.sh"})
+    installed = set(state.installed) if state else None
     actions.append({"action": "write", "path": manifest.preload_file,
-                    "detail": _preload_line(manifest, desired)})
+                    "detail": _preload_line(manifest, desired, installed)})
     dji = [m for m in manifest.supported(model)
            if m.id in desired and m.target == "dji_sys"]
     if dji:
@@ -680,7 +688,7 @@ def apply_state(manifest: Manifest, model: str, desired: list[str],
             continue
         marker = f"{s}/enabled/{m.so}"
         want = m.id in desired
-        if want and installed and m.so not in installed:
+        if want and m.so not in installed:
             warnings.append(f"{m.id}: {m.so} is not installed in {manifest.mods_dir}; "
                             f"run `odji_ctl.py install {m.id} --apply`")
         cmd = (f"touch {shlex.quote(marker)}" if want
@@ -689,7 +697,8 @@ def apply_state(manifest: Manifest, model: str, desired: list[str],
     _write_remote(adb, manifest.intent_file,
                   "\n".join(desired) + ("\n" if desired else ""), False)
     _write_remote(adb, manifest.index_file, _index_text(manifest, model), False)
-    _write_remote(adb, manifest.preload_file, _preload_line(manifest, desired) + "\n", False)
+    _write_remote(adb, manifest.preload_file,
+                  _preload_line(manifest, desired, installed) + "\n", False)
     dji = [m for m in manifest.supported(model)
            if m.id in desired and m.target == "dji_sys"]
     if dji:

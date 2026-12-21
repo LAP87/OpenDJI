@@ -54,4 +54,8 @@ TCP 5572 stream) is documented in `findings/mods-and-ui/display-compositor-and-u
 G3 1600 static audit: `libduml_hal.so` exports `duss_hal_display_push_frame`
 (`0x1fd3c`) and `libdisp_eng.so` imports it via JUMP_SLOT (`0x1ffc0`); the
 callsite passes three arguments `(handle, plane, buf)`. State paths honor
-`ODJI_STATE_DIR` (`/data/local/odji` on G3 1600). Live G3 validation pending.
+`ODJI_STATE_DIR` (`/data/local/odji` on G3 1600). Host-tested; staged with
+matching SHA-256 on G3 1600 SD OS 2026-12-20. Live UI runtime validation
+(`real` target resolution + pushes/frames) is still pending/blocked: the first
+G3 modded-UI start attempt lost `G3SDADB` and G3 re-enumerated in stock USB
+mode; see `findings/mods-and-ui/g3-1600-mods-audit.md` §7.

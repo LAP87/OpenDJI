@@ -67,6 +67,11 @@ future warning is never silenced by `UI`.
 | `<state>/sounds.log` | first decisions + mode changes |
 | `<state>/sounds.state` | muted/forwarded counters on clean exit |
 
+G3 1600 status: host-tested, static symbol/PLT audit passed, and staged with
+matching SHA-256 on SD OS 2026-12-20; live UI buzzer runtime validation remains
+pending/blocked after the first modded-UI start lost `G3SDADB` (see
+`findings/mods-and-ui/g3-1600-mods-audit.md` §7).
+
 ## Build & test
 
 ```sh
