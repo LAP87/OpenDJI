@@ -32,6 +32,8 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 - `tools/kernel/build_kernel_module.py` + `minimal_module.c` — real-header build chain from `kheaders.ko` via `clang --target=aarch64-linux-gnu` + `ld.lld`, verifying `struct module`, arm64 placeholder sections and vermagic; tests in `test_build_kernel_module.py`; see [kernel module build chain](../findings/root-and-security/kernel-module-build-chain.md).
 - `tools/kernel/dji_config_matrix.py` — config matrix and kallsyms/export presence for DJI kernel options; tests in `test_dji_config_matrix.py`; see [DJI kernel subsystems](../findings/root-and-security/dji-kernel-subsystems.md).
 - `tools/kernel/g3_storage_check.py` — read-only ext4 geometry/bitmap and 124 MiB slice inspector; tests in `test_g3_storage_check.py`; see [G3 storage/init offline](../findings/firmware/g3-storage-init-offline.md).
+- `tools/kernel/n3_probe_baseline.py` + `n3_probe_baseline.h`/`n3_probe_symvers.txt`, `n3_ro_probe.c` — N3 `0900` read-only SD-OS diagnostic module baseline/build and source/ELF policy tests; see [N3 SD-OS probe](../findings/firmware/n3-sdos-probe.md).
+- `tools/kernel/n3_sdos_preflight.py` — read-only backup/payload/card/live stock preflight gates before controlled SD-OS `kexec`; tests in `test_n3_sdos_preflight.py`; see [N3 SD-OS bring-up gates](../docs/guides/n3-sdos-bringup-gates.md).
 
 ### `tools/safe-restore/` — Partition Backup & BootROM Die Rescue
 - [`tools/safe-restore/README.md`](safe-restore/README.md) — 9 safety gates and brick recovery matrix.
