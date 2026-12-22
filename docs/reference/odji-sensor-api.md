@@ -63,6 +63,19 @@ clients so new fields can be added without a version bump.
 | `air_sw` | string | hook build tag |
 | `air_hw` | string | `Sparrow2-RXDFE` |
 | `scan_mask` | 22 hex chars | 88-bit channel scan mask |
+| `usb_async` | 1 | present only when daemon `--usb-async` is enabled |
+| `usb_chunk` | int | async chunk bytes (default 8192, range 1024..65536) |
+| `usb_depth` | int | async URBs in flight (default 8, range 1..32) |
+| `usb_calls` | int | async bulk-IN streams executed |
+| `usb_bytes` | int | bytes consumed by async streams |
+| `usb_high_water` | int | deepest observed async URB pipeline |
+| `usb_fallbacks` | int | streams that used the synchronous fallback |
+| `usb_fallback_bytes` | int | bytes read through synchronous fallback |
+| `usb_errors` | int | async stream errors |
+
+`usb_*` keys are emitted only when the daemon is explicitly launched with
+`--usb-async` (or `ODJI_USB_ASYNC=1` via the launcher); default synchronous
+mode emits none of them.
 
 `ant_mode` is the **requested** mode.  `ant_mask` is the **applied** hardware
 mask.  They differ on N3 when a G3-only mode falls back to `0x0c`; this is

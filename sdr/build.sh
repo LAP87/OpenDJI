@@ -130,7 +130,7 @@ if command -v clang >/dev/null 2>&1; then
             *) echo "Invalid ODJI_CVBS_MODE" >&2; exit 2 ;;
         esac
         # -mtune=cortex-a55 schedules for the E3T A55 while keeping the A53 ISA.
-        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $DCACHE_FLAG $PROFILE_FLAG $MATH_FLAG $LTO_FLAG $PGO_FLAG -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static $AARCH64_LD -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c rx_diversity.c
+        clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 -Wall -Wextra $DCACHE_FLAG $PROFILE_FLAG $MATH_FLAG $LTO_FLAG $PGO_FLAG -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static $AARCH64_LD -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c rx_diversity.c usb_bulk.c usb_async.c
         echo "Built s2_sdr_daemon ($(stat -c%s s2_sdr_daemon) bytes)"
     fi
     if [ -f fm_cvbs_demod.c ]; then
@@ -168,6 +168,13 @@ if [ -f usb_bulk.c ] && [ -f test_usb_bulk.c ] && command -v gcc >/dev/null 2>&1
     gcc -O2 -Wall -Wextra usb_bulk.c test_usb_bulk.c -o "$BUILD_TMP"/test_usb_bulk_build
     "$BUILD_TMP"/test_usb_bulk_build
     rm -f "$BUILD_TMP"/test_usb_bulk_build
+fi
+# Daemon depth-N usbfs adapter: config/parse, out-of-order delivery, fallback,
+# failed/timeout/cancel paths and byte-exact ordering, with fake syscalls.
+if [ -f usb_async.c ] && [ -f test_usb_async.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra usb_bulk.c usb_async.c test_usb_async.c -o "$BUILD_TMP"/test_usb_async_build
+    "$BUILD_TMP"/test_usb_async_build
+    rm -f "$BUILD_TMP"/test_usb_async_build
 fi
 
 if [ -f video_state.h ] && [ -f test_video_state.c ] && command -v gcc >/dev/null 2>&1; then

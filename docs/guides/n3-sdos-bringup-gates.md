@@ -177,3 +177,22 @@ functions, never writes GPIO 0/96/99, never stops `dji_sdrs_agent` and never tou
 RF/TX. Keep `ODJI_TX_ENABLE` unset and do not run pool-widen unless an explicit
 volatile-hook bench is approved. See
 [N3 SDR baseline](../../findings/sdr/n3-sdr-baseline.md).
+
+### Phase 5.1 daemon depth-N async host gate
+
+Build and host-test the opt-in daemon async adapter before any active bench:
+
+```sh
+gcc -O2 -Wall -Wextra sdr/usb_bulk.c sdr/test_usb_bulk.c -o /tmp/t_ub && /tmp/t_ub
+gcc -O2 -Wall -Wextra sdr/usb_bulk.c sdr/usb_async.c sdr/test_usb_async.c -o /tmp/t_ua && /tmp/t_ua
+( cd sdr && python3 -m unittest test_sdr_stage_dir -v )
+bash sdr/test_n3_ap8.sh   # includes QEMU --usb-async CLI smoke
+```
+
+Only on an approved SD-OS or volatile-hook bench with IPC/output under `/tmp`
+(or SD-OS rootfs), build the daemon with `ODJI_PROFILE=1 ./sdr/build.sh` and run
+the same route/window with `ODJI_USB_ASYNC=0` and `ODJI_USB_ASYNC=1` (e.g.
+`ODJI_ROUTE=host16 ODJI_USB_ASYNC_CHUNK=8192 ODJI_USB_ASYNC_DEPTH=8 ./sdr/odji_analog_start.sh --skip-bringup`)
+and compare `analog.status` `cpu_usb`, `loop_ms`, `in_mbps`, frames, `usb_*`
+stats and canvas/state equality. Default daemon mode remains synchronous;
+progressive AP8 stays synchronous. Do not use stock eMMC for staging.

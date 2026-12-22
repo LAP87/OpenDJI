@@ -247,6 +247,55 @@ class TestSdrStageDir(unittest.TestCase):
                 },
             )
 
+    def test_start_script_usb_async_env(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = make_mock_adb(tmp, log_file)
+            repo = prepare_sandbox_repo(tmp)
+            start_sh = str(repo / "sdr" / "odji_analog_start.sh")
+            env = {
+                **os.environ,
+                "ADB": str(mock_adb),
+                "SKIP_SCAN": "1",
+                "ODJI_USB_ASYNC": "1",
+                "ODJI_USB_ASYNC_CHUNK": "2048",
+                "ODJI_USB_ASYNC_DEPTH": "4",
+            }
+            res = subprocess.run(
+                [start_sh, "--skip-bringup", "--stage-dir", "/data/local/odji"],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            entries = read_adb_log(log_file)
+            shell_cmds = [e["args"][1] for e in entries if e["args"][0] == "shell"]
+            self.assertTrue(
+                any(
+                    "--usb-async --usb-async-chunk 2048 --usb-async-depth 4" in c
+                    for c in shell_cmds
+                )
+            )
+            for bad in (
+                {"ODJI_USB_ASYNC": "1", "ODJI_USB_ASYNC_CHUNK": "1023"},
+                {"ODJI_USB_ASYNC": "1", "ODJI_USB_ASYNC_DEPTH": "33"},
+                {"ODJI_USB_ASYNC": "0", "ODJI_USB_ASYNC_CHUNK": "8192"},
+                {"ODJI_USB_ASYNC": "2"},
+            ):
+                with self.subTest(bad=bad):
+                    bad_env = {**env, **bad}
+                    for key in ("ODJI_USB_ASYNC", "ODJI_USB_ASYNC_CHUNK", "ODJI_USB_ASYNC_DEPTH"):
+                        if key not in bad:
+                            bad_env.pop(key, None)
+                    res_bad = subprocess.run(
+                        [start_sh, "--skip-bringup", "--stage-dir", "/data/local/odji"],
+                        env=bad_env,
+                        text=True,
+                        capture_output=True,
+                    )
+                    self.assertEqual(res_bad.returncode, 2, bad)
+
     def test_start_script_rejects_invalid_dirs(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
