@@ -74,9 +74,12 @@
   `0900`/29024 Enforcing. `dmslice` mapped/removed a 4 MiB inactive-vendor-slot
   slice and refused mounted devices; the absent-dmslice `restore` path was found
   broken live and fixed to temporarily install/remove the host helper from
-  `--build` (verified on clean state and simulated partial cleanup).
-  `vendor_push.rce_cmd()` now rejects >254-byte payloads and the push script was
-  shortened to 204 bytes. A resident GPL v2 no-op module loaded/unloaded cleanly
+  `--build`, run every cleanup step in `finally` without masking slice errors,
+  and clean the staged image even when the host helper is missing (verified on
+  clean state and simulated partial cleanup). `vendor_push.rce_cmd()` now
+  encodes the command and rejects client strings over 254 bytes including
+  `foo;`, and its push script was shortened to 200 bytes (204 with prefix; was
+  283/287 wrapping the length byte). A resident GPL v2 no-op module loaded/unloaded cleanly
   from the `system_file`-labelled ext4 carrier under Enforcing, while tmpfs and
   `/data/local/odji` copies were denied `module_load` (`permissive=0`); final
   state was Enforcing, `/vendor` `ro`, slice zeroed, dmslice absent, TCP 4444

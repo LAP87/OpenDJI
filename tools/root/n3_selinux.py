@@ -534,11 +534,17 @@ def cmd_restore(a) -> None:
     if not had_dmslice:
         helper = os.path.join(a.build, "n3_selinux_dmslice")
         if not os.path.isfile(helper):
+            try:
+                vp.shell("rm", "-f", IMAGE_STAGE, serial=a.serial, check=False)
+            except Exception:  # noqa: BLE001
+                pass
             raise SystemExit(
                 f"dmslice is not installed and {helper} is missing; "
                 "pass --build with built artifacts so restore can inspect the vendor slice")
-        dmslice_install(a.build, a.serial)
+    active_error = None
     try:
+        if not had_dmslice:
+            dmslice_install(a.build, a.serial)
         vs = vendor_slice_locate(a.serial)
         have, label = vendor_slice_read(vs)
         if label == IMAGE_LABEL:
@@ -547,14 +553,39 @@ def cmd_restore(a) -> None:
                 raise SystemExit("vendor slice did not read back as zeros")
         elif have != zeros_sha256(vs["size"]):
             raise SystemExit("vendor slice holds unknown data, not touching it")
+    except BaseException as exc:
+        active_error = exc
+        raise
     finally:
         # Remove dmslice whether it was pre-existing or installed temporarily, and
         # always clean any staged host image. /vendor is remounted read-only by main.
-        mount_vendor_rw(a.serial)
-        services_shell_run(f"rm -f {DMSLICE}")
-        vp.shell("rm", "-f", IMAGE_STAGE, serial=a.serial, check=False)
-        if dmslice_is_installed(a.serial):
-            raise SystemExit(f"could not delete {DMSLICE}")
+        # Best effort: run every cleanup step, then report a cleanup failure only
+        # if the restore itself succeeded (never mask the original slice error).
+        cleanup_errors = []
+        try:
+            mount_vendor_rw(a.serial)
+        except BaseException as exc:  # noqa: BLE001
+            cleanup_errors.append(exc)
+        try:
+            services_shell_run(f"rm -f {DMSLICE}")
+        except BaseException as exc:  # noqa: BLE001
+            cleanup_errors.append(exc)
+        try:
+            vp.shell("rm", "-f", IMAGE_STAGE, serial=a.serial, check=False)
+        except BaseException as exc:  # noqa: BLE001
+            cleanup_errors.append(exc)
+        try:
+            still_present = dmslice_is_installed(a.serial)
+        except BaseException as exc:  # noqa: BLE001
+            still_present = False
+            cleanup_errors.append(exc)
+        if still_present:
+            cleanup_errors.append(SystemExit(f"could not delete {DMSLICE}"))
+        if cleanup_errors:
+            detail = "; ".join(str(e) for e in cleanup_errors)
+            if active_error is None:
+                raise SystemExit(f"restore cleanup failed: {detail}")
+            print(f"WARNING: restore cleanup failed: {detail}", file=sys.stderr)
     if had_dmslice:
         print("restored: vendor slice zeroed and verified, dmslice removed")
     else:

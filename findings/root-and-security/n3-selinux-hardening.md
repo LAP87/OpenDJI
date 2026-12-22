@@ -23,12 +23,12 @@ All results below are **STATIC/REPLAY** host evidence unless marked otherwise.
 | `n3_selinux_mod.c` error checks | `prepare_kernel_cred` failure returns `-ENOMEM`; `filp_open` decodes `PTR_ERR`; `kernel_write` errors/short writes checked; `filp_close` errors checked; `revert_creds` + `n3_put_cred` always run; success still returns `-ECANCELED` | Host mock-kernel tests for success, open/write/close errors, short write, positive close, missing cred, refcount decrement |
 | `n3_selinux_dmslice.c` mount guard | `/proc/self/mountinfo` parsed strictly and compared by `st_rdev` major:minor; unreadable/malformed tables refuse the map (fail closed) | 175 C checks (gcc/clang, UBSan/ASan) include aliases, mismatch, malformed/truncated lines, unreadable mount table |
 | `n3_selinux_dmslice.c` alignment/parsing | `_Alignas(struct dm_ioctl)` buffer + static layout assertions; strict decimal/hex `strtoull` replacement with overflow/trailing/sign rejection; `BLKGETSIZE64` range check; bounded target params/layout validation; dm name validation | 175 C checks + `-Wcast-align`/`-Wpedantic` host compile |
-| `n3_selinux.py` slot/install checks | Strict `vendor_slot_inactive()` (two distinct absolute targets, one exact `/vendor` mount, denied/stderr/ambiguous/missing rejected); `dmslice_is_installed()` uses exact `test -f -a -x` | 56 Python unit tests |
+| `n3_selinux.py` slot/install checks | Strict `vendor_slot_inactive()` (two distinct absolute targets, one exact `/vendor` mount, denied/stderr/ambiguous/missing rejected); `dmslice_is_installed()` uses exact `test -f -a -x` | 64 Python unit tests |
 | `n3_selinux.py` remote shell/remount | `services_shell_run()` sends `exec 2>&1` first so remote stderr is returned; `mount_vendor_ro()` checks return code/stderr and verifies `ro` from mount info, warning on failure/rw/unverifiable state | Mocked shell/socket tests for stderr, timeout, warnings and cleanup |
-| `n3_selinux.py` disable/restore | `cmd_disable()` checks host-built image SHA-256 in addition to ext4 label; `cmd_restore()` always inspects/zeroes its own slice, refuses foreign data and cleans the staged image; when dmslice is absent it temporarily installs the host-built helper from `--build`, removes it again in a `finally` cleanup, and reports `dmslice is not installed` | Unit tests for present/absent/foreign/SHA-mismatch cases; live stock Enforcing flow and simulated partial-cleanup recovery (§6.2) |
-| `vendor_push.py` RCE payload | `rce_cmd()` rejects client strings over 254 bytes instead of wrapping the one-byte length field; the flat `/vendor` push script was shortened (204 bytes for dmslice) while md5 verification and staging cleanup stay over adb | Oversized-command unit test; live two-domain dmslice install in §6.2 |
+| `n3_selinux.py` disable/restore | `cmd_disable()` checks host-built image SHA-256 in addition to ext4 label; `cmd_restore()` always inspects/zeroes its own slice, refuses foreign data without writing the slice and cleans the staged image; when dmslice is absent it temporarily installs the host-built helper from `--build` inside the guarded block, removes it in `finally` even on install/read/foreign failures, reports `dmslice is not installed`, and preserves the original error if cleanup also fails | Unit tests for present/absent/foreign/SHA-mismatch, temp-install failure, cleanup failure/error preservation and deletion verification; live stock Enforcing flow and simulated partial-cleanup recovery (§6.2) |
+| `vendor_push.py` RCE payload | `rce_cmd()` encodes first and rejects client commands over 254 bytes (including `foo;`) instead of wrapping the one-byte length field; the flat `/vendor` push script was shortened to 200 bytes (204 with the prefix) while md5 verification and staging cleanup stay over adb | Boundary/multibyte unit tests; live two-domain dmslice install in §6.2 |
 | TCP 4444 | Busybox `nc` v1.26.2 lacks `-s <bind-address>`, so the listener remains all-interface and is documented as residual exposure; stop now uses `pkill -9 -f 'nc -ll -p 4444'; exit` with RCE fallback | Offline busybox help/strings; unit tests for stop/fallback; live host TCP connect refused after each command |
-| CI | `tools/root/tests/test_n3_selinux*.py` (host, dmslice C wrapper, module build/ELF/behavior) wired into `.github/workflows/test.yml` | Locally 77 tests discovered, 76 OK with 1 optional kheaders test skipped by default; 17/17 module tests (77/77 total) with all four real `kheaders.ko` set |
+| CI | `tools/root/tests/test_n3_selinux*.py` (host, dmslice C wrapper, module build/ELF/behavior) wired into `.github/workflows/test.yml` | Locally 83 tests discovered, 82 OK with 1 optional kheaders test skipped by default; 17/17 module tests (83/83 total) with all four real `kheaders.ko` set |
 
 ## 2. Module credential layout and cleanup
 
@@ -107,14 +107,20 @@ the static Android binary build itself was not executed offline.
   SHA-256 before loading the enforcing module.
 - `cmd_restore()` always inspects the inactive vendor slice: it zeroes and
   verifies its own label, refuses foreign data without writing the slice,
-  removes `IMAGE_STAGE`, and always removes dmslice in a `finally` cleanup so a
-  failed run cannot leave the helper behind. If dmslice is already absent,
-  `restore` requires the host-built `n3_selinux_dmslice` from `--build`,
-  temporarily installs it through the two-domain push to map and inspect the
-  slice, then removes it again and reports `dmslice is not installed`.
-- `vendor_push.rce_cmd()` rejects commands longer than the 254-byte client
-  string limit; `push()` uses a shortened 204-byte script for dmslice and keeps
-  md5 verification/staging cleanup on the adb path.
+  removes `IMAGE_STAGE`, and always removes dmslice in a `finally` cleanup
+  (also after install, read or foreign-data failures) so a failed run cannot
+  leave the helper behind. The cleanup runs every step independently; it
+  preserves the original slice error (printing a warning if cleanup also
+  fails) and raises only if a successful restore's cleanup fails. If dmslice is
+  already absent, `restore` requires the host-built `n3_selinux_dmslice` from
+  `--build`, temporarily installs it through the two-domain push inside the
+  guarded block to map and inspect the slice, then removes it again and reports
+  `dmslice is not installed`; a missing host helper still removes the staged
+  image before failing.
+- `vendor_push.rce_cmd()` encodes the client command first and rejects it when
+  it exceeds 254 bytes (including the `foo;` prefix); `push()` uses a shortened
+  200-byte script (204 with prefix) for dmslice and keeps md5
+  verification/staging cleanup on the adb path.
 - `services_shell_stop()` sends `pkill -9 -f 'nc -ll -p 4444'; exit` and falls
   back to the blackbox RCE path if TCP or `pkill` fails.
 
@@ -130,12 +136,12 @@ an open root listener and stop it explicitly.
 ## 5. Verification and remaining live checks
 
 - `python3 -m unittest discover -s tools/root/tests -p 'test_n3_selinux*.py' -v`:
-  **77 tests discovered, 76 OK (1 optional kheaders test skipped)**; with all
+  **83 tests discovered, 82 OK (1 optional kheaders test skipped)**; with all
   four `OPENDJI_KHEADERS_*` variables set, the 17 module tests include all four
-  real `cred.h`/layout checks and **77/77 pass**.
-- `tools/root/tests/test_n3_selinux.py`: **58 tests OK** (host unit tests);
-  dmslice wrapper: **2 tests OK**; module tests: **17 tests OK** (1 skipped by
-  default).
+  real `cred.h`/layout checks and **83/83 pass**.
+- `tools/root/tests/test_n3_selinux.py`: **64 tests OK** (host unit tests);
+  dmslice wrapper: **2 tests OK**; module tests: **17 discovered (16 OK + 1
+  optional kheaders test skipped by default; 17/17 with real headers)**.
 - `tools/root/n3_selinux_build.sh` end-to-end packaging was exercised with host
   clang and a Zig 0.15.2 `aarch64-linux-musl` `CC_DEVICE` wrapper: static
   dmslice 42,584 B, both ARM64 `.ko` files 3,504 B each with N3 `0900`
@@ -255,10 +261,12 @@ boots came up with ADB off, empty `ro.boot.init_rc`, `/vendor` `ro` with its
 `/data/dji/n3sd_autoboot.log` unchanged (SHA-256
 `d6de46c1aefd056428351e5cf785470d78705415474ced6a71e23594247d63ed`; no new
 `start ctx` lines), confirming the trigger was not re-armed and the autoboot
-script did not run. `/system`, RPMB/boot partitions and active slots were not
-touched.
+script did not run. `/system`, RPMB/boot partitions and raw boot/system slot
+partitions were not written; active `/vendor` was modified only to remove the
+autoboot hook files and later hold the temporary `n3_selinux_dmslice` helper,
+ending at its stock 14-entry `ro` state.
 
-**Host artifacts (`LIVE` build, no NDK).** Built from the repository sources
+**Host artifacts (REPLAY/STATIC host build, no NDK).** Built from the repository sources
 with host clang and a Zig 0.15.2 `aarch64-linux-musl` `CC_DEVICE` wrapper:
 `n3_selinux_dmslice` 42,584 B, SHA-256
 `2859ad451133623a4640ba3c99c0a35b19287ca3fb89886ed0b604cee7caf2f8`;
@@ -310,14 +318,17 @@ undefined symbols) labelled `system_file`.
   even when `restore` had removed it; the unit tests had mocked `vendor_slice_read`
   and missed this. Fixed `cmd_restore()` to require the host-built dmslice from
   `--build` only when absent, temporarily install it through the two-domain
-  push, inspect/zero/verify the slice, and remove it in `finally` (including on
-  foreign-data errors). The fix was live-tested on clean state (idempotent
-  restore: temp helper installed, slice inspected as zero, helper removed,
-  output `restored: vendor slice zeroed and verified, dmslice is not
-  installed`) and on a simulated partial cleanup (`enable` -> `disable` ->
-  manually removed `/vendor/n3_selinux_dmslice` leaving the image in the slice
-  -> restore detected label `n3_selinux`, zeroed/verified the slice, removed
-  the temporary helper and returned the same message). Final state:
+  push inside the guarded block, inspect/zero/verify the slice, and remove it
+  in `finally` (including on install/read/foreign-data errors; every cleanup
+  step runs and an original slice error is not masked by a cleanup failure).
+  The fix was live-tested on clean state (idempotent restore: temp helper
+  installed, slice inspected as zero, helper removed, output `restored: vendor
+  slice zeroed and verified, dmslice is not installed`) and on a simulated
+  partial cleanup (`enable` -> `disable` -> manually removed
+  `/vendor/n3_selinux_dmslice` leaving the image in the slice -> restore
+  detected label `n3_selinux`, zeroed/verified the slice, removed the temporary
+  helper and returned the same message); the clean restore was re-run after
+  the final cleanup refactor with the same result. Final state:
   `dmslice: absent`, `/vendor` `ro` with 14 entries, stock prop hashes intact.
 - Resident no-op module from the labelled ext4 carrier under Enforcing: with
   the probe-bearing image enabled and `disable` returning Enforcing,
@@ -325,7 +336,8 @@ undefined symbols) labelled `system_file`.
   /dev/n3_probe_mnt/opendji_probe.ko` returned `rc=0`; `/sys/module/opendji_probe`
   existed and `/proc/modules` showed `opendji_probe 16384 0 - Live ... (O)`;
   `rmmod opendji_probe` returned `rc=0` and both entries disappeared; unmount
-  and dmslice `remove` returned `rc=0`. No `/system` or active-slot writes, no
+  and dmslice `remove` returned `rc=0`. No `/system` or raw boot/system-slot
+  writes (active `/vendor` only held the temporary helper during the run), no
   crash, taint remained `4097`.
 - Negative `module_load` paths under Enforcing as `dji_services`: `/tmp` is
   writable by `dji_services` (a copy there got label
@@ -343,12 +355,13 @@ undefined symbols) labelled `system_file`.
   `/dev/n3_selinux_mnt`, no `n3_selinux*`/`opendji_probe` module; taint `4097`
   until reboot.
 
-**Also fixed during Phase 2.2:** `vendor_push.rce_cmd()` now rejects client
-strings over 254 bytes instead of wrapping the one-byte length field; the flat
-`/vendor` push script was shortened from 287 bytes (which had worked live but
-exceeded the documented protocol limit) to 204 bytes, with md5 verification
-and staging cleanup remaining on the adb path. The shortened push was
-live-verified by the fixed restore's temporary dmslice install.
+**Also fixed during Phase 2.2:** `vendor_push.rce_cmd()` encodes the client
+command and rejects it over 254 bytes (including the `foo;` prefix) instead of
+wrapping the one-byte length field; the flat `/vendor` push script was
+shortened from 283 bytes (287 with prefix; it had worked live but exceeded the
+documented protocol limit) to 200 bytes (204 with prefix), with md5
+verification and staging cleanup remaining on the adb path. The shortened push
+was live-verified by the fixed restore's temporary dmslice install.
 
 **Not tested / remaining:** spare microSD dedicated Linux-FS-GPT partition and
 its direct-mount/vold behavior (no spare card/reader attached), `panic`

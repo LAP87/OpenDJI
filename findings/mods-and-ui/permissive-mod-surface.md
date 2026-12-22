@@ -6,12 +6,12 @@ input, buzzer and DVR on the Goggles N3.
 
 **Device/build and method:** Goggles N3 `e3t_zv300`, fw `01.00.0900`, build `29024`,
 Android 9 (API 28), kernel `5.4.123-rt59`; repository review on 2026-12-22 based on
-`fix/phase0-reconcile` (`origin/main` including PR #92 `971e737`, PR #93 and PR #94). Kernel
-configuration facts come from embedded `autoconf.h` in `kheaders.ko` (N3 `0900`, G3
-`1400`/`1600`) and export facts from the N3 `0900` production kernel
-`__ksymtab`/`__ksymtab_gpl` (**STATIC**). Nothing in this page is a new hardware
-measurement. Existing live results are cited with their source dates; other
-statements are static analysis, external reports or hypotheses.
+`research/phase2-stock-live` (`origin/main` including PR #92 `971e737`, PR #93, PR #94
+and Phase 2.2 live validation). Kernel configuration facts come from embedded
+`autoconf.h` in `kheaders.ko` (N3 `0900`, G3 `1400`/`1600`) and export facts from
+the N3 `0900` production kernel `__ksymtab`/`__ksymtab_gpl` (**STATIC**). No new
+hardware measurements were run for this page; live results are cited with their
+source dates and links.
 
 **Evidence labels** follow [findings/README.md](../README.md#reading-the-evidence):
 **LIVE**, **REPLAY**, **STATIC**, **EXTERNAL**, **HYPOTHESIS**, **DISPROVEN**,
@@ -323,7 +323,9 @@ have effective `CAP_SYS_ADMIN`/`CAP_SYS_PTRACE`.
    `sched_rt_runtime_us`/`sched_rt_period_us` still exist). A functional module must
    stay loaded until reboot/unload and be verified with a rollback/power-cycle plan;
    confirm debugfs `kprobes` access is read-only and no radio/UI is disturbed. No
-   kernel-module work is complete or verified.
+   functional resident driver module is complete or verified; the Phase 2.2
+   GPL v2 no-op only proves the `system_file`-labelled ext4 load/unload path and
+   `module_load` gate on N3 `0900` Enforcing ([hardening §6.2](../root-and-security/n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22)).
 
 ---
 

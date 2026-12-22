@@ -272,8 +272,10 @@ It does **not** contain `Module.symvers`, kernel source, or `.config`/`auto.conf
   [DJI kernel subsystems](dji-kernel-subsystems.md), including the static
   observation that `dji_display_wait_vsync` enqueues/dequeues a wait entry with
   no `schedule()` call. The module build chain is verified with real headers
-  ([kernel module build chain](kernel-module-build-chain.md)); live loading
-  remains untested.
+  ([kernel module build chain](kernel-module-build-chain.md)); N3 `0900`
+  one-shot and GPL v2 no-op loads/unloads from the labelled ext4 carrier were
+  live-validated on stock Enforcing (2026-12-22), while G3, functional drivers
+  and kprobe/API paths remain untested ([hardening](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22)).
 
 Corrections to the "kheaders + kallsyms means no offset guessing" claim:
 
@@ -282,7 +284,9 @@ Corrections to the "kheaders + kallsyms means no offset guessing" claim:
   prove symbol availability/licensing. Compiling the real headers reproduces
   `struct module` `0x380` (name `0x18`, init `0x188`, exit `0x330`) across all
   four targets with clang 23 ([module build chain](kernel-module-build-chain.md));
-  live loading/vermagic/struct ABI on hardware still needs separate validation.
+  N3 `0900` GPL v2 no-op load/unload and one-shot module loads were
+  live-validated on stock Enforcing (2026-12-22); G3 and non-trivial
+  symbol/API paths still need separate validation.
 - `kheaders.ko` is itself a loadable module (`CONFIG_IKHEADERS_MODULE=1`), not a
   built-in. Its archive can be extracted offline from the `.ko`; loading it to
   expose `/sys/kernel/kheaders.tar.xz` requires the same module-load policy,
