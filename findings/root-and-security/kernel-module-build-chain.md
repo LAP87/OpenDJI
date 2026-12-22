@@ -326,7 +326,14 @@ N3-specific accidents: the same layout and sections reproduce from the N3
 `0900`/`1000` and G3 `1400`/`1600` headers. The new chain is reusable for a
 real module that calls kernel APIs, but such a module still needs symbol/GPL/
 namespace verification and a live load test; the no-op fixture deliberately
-does not exercise those paths.
+does not exercise those paths. The Phase 4.1 read-only N3 probe
+([`n3_ro_probe.c`](../../tools/kernel/n3_ro_probe.c),
+[N3 SD-OS probe](../firmware/n3-sdos-probe.md)) now exercises custom-source
+compilation with a generated `Module.symvers`-style policy: 21 undefined
+exports (including GPL-only `register_kprobe`, `probe_kernel_read`,
+`pm_runtime_get_if_in_use`, `__clk_is_enabled`, `clk_get_rate`, `put_device`)
+resolve against the N3 `0900` export table and its ELF reports `GPL v2` and
+the exact `ab29024` vermagic. Live load and runtime resolution remain untested.
 
 ## Reproducible vs live
 

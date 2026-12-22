@@ -2,6 +2,20 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **N3 SD-OS Phase 4.1 read-only probe and preflight.** Added
+  `tools/kernel/n3_probe_baseline.py`/`n3_probe_baseline.h`/`n3_probe_symvers.txt`
+  (N3 `0900` image/kheaders/FDT baseline; proves `sdhci_dji_ops+0xC8` is
+  `dji_save_tuning` `0xffffffc01082bc08`), `n3_ro_probe.c` (one-shot GPL v2
+  read-only real-header module: transient kprobe lookup + `probe_kernel_read`,
+  runtime-PM-guarded DMAC/DDR-trace `ioremap` reads, LCDC/MCTF clock-gate
+  inspection via `__clk_is_enabled`; no MMIO writes, returns `-ECANCELED`), and
+  `n3_sdos_preflight.py` (backup/payload/card/read-only ADB stock gates). Host
+  build verified against N3 `0900` `kheaders.ko` (14,256 B, 21 exports resolved,
+  exact vermagic); live read-only preflight passed 39/0 with 2 warnings; 51
+  `tools/kernel` tests OK (1 optional skip). Live module load and first
+  controlled `kexec -e` remain pending. See
+  [N3 SD-OS probe](findings/firmware/n3-sdos-probe.md) and
+  [bring-up gates](docs/guides/n3-sdos-bringup-gates.md).
 - **N3 runtime SELinux permissive.** `tools/root/n3_selinux.py` switches a fw `0900`
   N3 between enforcing and permissive. A kernel module loads from a labelled ext4
   image in an all-zero slice of the inactive vendor slot, and `restore`
