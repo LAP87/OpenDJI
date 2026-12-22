@@ -8,6 +8,7 @@ lifecycle, use the framework report.
 | Document | Summary | Status |
 |---|---|---|
 | [`mods-and-ui/display-compositor-and-ui.md`](display-compositor-and-ui.md) | `libew_gls.so`, `dji_display` (51 `'D'` ioctls), `CompositorPriv`, `analog-menu` v0.3.0 + `sdr-view` + `input-guard`, `buzzer-mute`, 1080p60 OMX PC tunnel | ✅ / ⚠️ |
+| [`mods-and-ui/n3-display-vsync-input-dvr.md`](n3-display-vsync-input-dvr.md) | Phase 4.2 N3 display/VSync/input/PWM/codec-ABI: plane/format map, non-passive `test_disp` risks, live stock `/proc/display` baseline, passive 60.000 Hz VSync/config kprobe, fixed passive `input_handler` observer (NULL `id_table` crash recorded), PWM/ION/`codec-h264e` ioctl ABI map | ✅ live read-only baseline/probes + ⚠️ static ABI; active display/codec tests pending |
 | [`mods-and-ui/permissive-mod-surface.md`](permissive-mod-surface.md) | Runtime-permissive injection gates (LD_PRELOAD/ptrace/bind), BackgroundRecord storage redirect limits, kernel-module opportunities (display/VSync/overlay, input, PWM, DVR), live N3 SD-OS telemetry | ⚠️ static/offline + live SD-OS |
 | [`mods-and-ui/mod-framework-and-bionic.md`](mod-framework-and-bionic.md) | `odji-mods` loader (`flock` crash guard, `0.02` load delta), bionic API 28 `LD_PRELOAD` deadlock rule, render health signal, `aw99703-bl` powersave | ✅ |
 

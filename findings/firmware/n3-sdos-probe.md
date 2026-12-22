@@ -302,7 +302,10 @@ Read-only `dji_services` capture (**LIVE**) on stock `0900`:
   `/sys/fs/pstore/console-ramoops-0` was present (83,937 B, mode `0440
   system:log`), showing the ramoops buffer/record persisted across the kexec
   transition without writing to pstore. A fresh panic-record survival test was
-  not forced to avoid incrementing `crash_counter`/risk of LK slot fallback.
+  not forced here; an unintended Phase 4.2 input-probe panic later produced a
+  61,906 B `console-ramoops-0` record that stock `dji_crashdump` moved to
+  `/blackbox/system/pstore/console-ramoops-0` without a non-zero `crash_counter`
+  ([N3 display/VSync/input/DVR](../mods-and-ui/n3-display-vsync-input-dvr.md#3-passive-input_handler-observer-live-with-one-fixed-crash)).
 
 ## Controlled one-shot kexec and stock rollback (2026-12-22)
 
@@ -354,10 +357,10 @@ host route re-added, TCP 4444 refused; final preflight 39/0/2. The test log
   a quiesce sequence must stop display/camera/radio clients (and `sys_perf_log`
   for DDR trace bit 2), re-check the measured state, then be tested with
   watchdog/rollback before use.
-- A fresh ramoops panic record survival test remains optional/risky (avoid
-  repeated abnormal boots and `crash_counter`/slot fallback); the existing
-  buffer was observed across stock and SD-OS boots and stock moves
-  `console-ramoops-0` to `/blackbox/system/pstore/`.
+- A fresh ramoops panic record survival test was observed indirectly after the
+  Phase 4.2 input-probe crash (61,906 B record saved by kpanic and moved to
+  `/blackbox/system/pstore/console-ramoops-0`; `crash_counter=0`); do not force
+  further abnormal boots because repeated resets risk LK slot fallback.
 - On-card `.n3-boot` payload/checksum drift: the card holds the working
   `499e8c61…` Image with matching core `payload.sha256`, while the newer
   `n3-card-update2` build (`c84c71cb…`) was only staged on the host; decide

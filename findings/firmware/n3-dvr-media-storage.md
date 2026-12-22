@@ -178,3 +178,6 @@ build `29024`, zero recording triggers, zero beeps; stock eMMC
 - `dji_media_server` holds `/dev/dji_c2d` (×4), `/dev/dji_display`, `/dev/ion`
   (×3), `/dev/mem` (×2), `/dev/codec-h264e`, `/dev/codec-r2t`,
   `/dev/codec-cdma`, `/dev/binder`, and active `/dmabuf:` allocations.
+- The `/dev/codec-h264e` ioctl numbers/arguments and legacy ION/GET_PA ABI are
+  mapped in [N3 display/VSync, input/PWM and codec ABI](../mods-and-ui/n3-display-vsync-input-dvr.md#5-devcodec-h264e-ioctl-abi-iondmabuf-and-dvr-userspace-plan);
+  zero-copy dmabuf import into `codec_h264e_e3t.ko` remains a hypothesis.
