@@ -8,8 +8,8 @@ following the [PR #92 review follow-ups](runtime-permissive-surface.md#7-pr-92-c
 |---|---|
 | Devices / builds | Target N3 `e3t_zv300`, fw `01.00.0900`, build `29024`; header/config cross-checks on N3 `1000` and G3 `1400`/`1600` `kheaders.ko` |
 | Date | 2026-12-22 |
-| Method | **STATIC/REPLAY** host-side source review, header extraction, AArch64 freestanding compile, ELF inspection and unit tests (mocked shell/socket/device boundaries); `qemu-arm`/strings inspection of the extracted N3 busybox binary. No ADB, USB, network or device state was touched. |
-| Limitations | No live load of the hardened modules or dmslice under `dji_services`; Android NDK `aarch64-linux-android28-clang` was not installed, so dmslice was host-compiled only. `dji_services` access to `/proc/self/mountinfo` and raw block-device open for `BLKGETSIZE64` remain live checks. TCP 4444 remains an unauthenticated all-interface root listener while the tool runs because the target busybox `nc` lacks `-s` (see §4). |
+| Method | **STATIC/REPLAY** host-side source review, header extraction, AArch64 freestanding compile, ELF inspection and unit tests (mocked shell/socket/device boundaries); `qemu-arm`/strings inspection of the extracted N3 busybox binary; **LIVE** smoke test on one N3 `0900`/29024 currently booted in the SD-card OS (see §6). No `/system`, partition, vendor or eMMC writes were made. |
+| Limitations | The live smoke test ran in the SD-card OS's permissive `su:s0` context, not stock Enforcing `dji_services`; no ext4-image module load, `vendor_slot_inactive`/`dmslice_is_installed` live check, spare-SD Linux-FS partition, panic carrier, vold/USB attach_pc or Enforcing AVC test was performed. The unit rebooted back into the SD-card OS (active custom/raven vendor setup; eMMC hidden), so stock `0900` was not reachable without changing concurrent work. Android NDK `aarch64-linux-android28-clang` was not installed; dmslice host compile and a Zig `aarch64-linux-musl` static build were used instead. TCP 4444 remains an unauthenticated all-interface root listener while the tool runs because the target busybox `nc` lacks `-s` (see §4). |
 | Sources | `tools/root/n3_selinux_mod.c`, `tools/root/n3_selinux_build.sh`, `tools/root/n3_selinux_dmslice.c`, `tools/root/n3_selinux_dmslice_lib.h`, `tools/root/n3_selinux.py`; tests under `tools/root/tests/`; four archived `kheaders.ko` files; extracted N3 `0900` `root/xbin/busybox` (`2,033,320` B, SHA-256 `24c3ee12a59ce8688791accd51c6b745b14b86f3f7668a52e2f5a13c5e2af45d`). |
 
 Evidence labels follow [Reading the evidence](../README.md#reading-the-evidence).
@@ -138,8 +138,56 @@ an open root listener and stop it explicitly.
   tools/pigeon, mods/host, sdr) were run during the agent verification and
   passed.
 
-Remaining live checks (Phase 2.2): load the hardened one-shot module on N3
-`0900`, verify `dji_services` access to `/proc/self/mountinfo` and raw block
-`BLKGETSIZE64`, test the resident GPL v2 no-op module lifecycle, and test the
-zero-eMMC carrier options. TCP 4444 exposure cannot be bound to USB with the
-stock busybox `nc`; document/stop it explicitly after every run.
+Remaining live checks: stock N3 `0900` Enforcing `dji_services` access to
+`/proc/self/mountinfo` and raw block `BLKGETSIZE64`, ext4-image `module_load`
+under Enforcing, dedicated 4 MiB Linux-FS partition on a spare microSD,
+`panic` carrier and vold/USB `attach_pc`. The partial Phase 2.2 smoke results
+are in §6. TCP 4444 exposure cannot be bound to USB with the stock busybox
+`nc`; document/stop it explicitly after every run.
+
+## 6. Phase 2.2 live smoke test (partial)
+
+**Device / build:** N3 `e3t_zv300`, `ZV300 01.00.0900`, build `29024`, kernel
+`5.4.123-rt59-g9f5c230d0af7-ab29024`. The unit was booted in the SD-card OS
+(`androidboot.init_rc=/sdsvc.x`, `androidboot.selinux=permissive`, only
+`mmcblk0` from `f9304000.dwsd0`, `/vendor` on `mmcblk0p4`; `getenforce` =
+`Permissive`). A reboot returned to the same SD-card OS rather than stock; no
+attempt was made to alter the active custom/Raven vendor setup or hidden
+internal eMMC. No spare microSD/card reader was attached.
+
+**Evidence (LIVE, scoped to the SD-OS permissive context):**
+
+- `tools/kernel/build_kernel_module.py` built the minimal GPL v2 no-op
+  `opendji_probe.ko` from N3 `0900` `kheaders.ko` (3,504 B, vermagic
+  `...-ab29024`, zero undefined symbols).
+- `adb push` to `/tmp/opendji_probe.ko` (tmpfs) then `insmod` returned `rc=0`;
+  `/sys/module/opendji_probe` existed and `/proc/modules` showed
+  `opendji_probe 16384 0 - Live ... (O)`. `rmmod opendji_probe` returned
+  `rc=0` and `/sys/module/opendji_probe` and the `/proc/modules` entry
+  disappeared. Taint stayed `4096` (out-of-tree). No crash.
+- The hardened one-shot `n3_selinux_permissive.ko` was compiled with the Phase
+  2.1 freestanding flags and N3 `0900` vermagic (3,504 B; undefined symbols
+  exactly the seven intended non-GPL exports, including `__put_cred`, not
+  `put_cred`). `insmod /tmp/n3_selinux_permissive.ko` printed `Operation
+  Canceled` and returned `rc=1` as designed; no `n3_selinux` module stayed in
+  `/proc/modules`; `/sys/fs/selinux/enforce` remained `0` (`Permissive`); no
+  crash. Taint became `4097` (out-of-tree + proprietary MIT license).
+- The hardened `n3_selinux_dmslice` was built as a static
+  `aarch64-linux-musl` binary with Zig 0.15.2 (42,584 B; NDK unavailable) and
+  pushed to `/tmp`. On a mounted partition (`/dev/block/mmcblk0p2`, 0+8192
+  sectors) it printed `/dev/block/mmcblk0p2 is mounted, refusing` and returned
+  `rc=1`; zero length and an out-of-range 131072+1 slice were rejected `rc=2`;
+  a valid read-only map of an unmounted 4 MiB slice of `/dev/block/mmcblk0p1`
+  (`0+8192` sectors) printed `dev 254:0 ro` with `rc=0`, and `remove` returned
+  `rc=0` (second remove failed as expected with `No such device or address`).
+  The dm node disappeared, the binary was removed from `/tmp`, and no writes to
+  the mapped slice were made. `dmesg` showed permissive=1 AVC denials for
+  `su:s0` on `/tmp` exec/map and `/dev/device-mapper`, confirming the test was
+  not an Enforcing `dji_services` validation.
+
+**Not tested / blocked:** stock Enforcing `dji_services` ext4-image
+`module_load`, direct ext4-image carrier under Enforcing, dedicated Linux-FS-GPT
+partition on a spare microSD, `panic` carrier (eMMC hidden in SD OS),
+`vold`/`usb attach_pc`, and the full hardened `n3_selinux.py` flow. These
+remain Phase 2.2 follow-ups when a stock `0900` unit and spare card are
+available. TCP 4444 was not started in this smoke test.

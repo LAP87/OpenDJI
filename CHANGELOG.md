@@ -64,6 +64,17 @@
   as an all-interface root listener while running because stock busybox `nc`
   lacks `-s`. See
   [n3_selinux hardening](findings/root-and-security/n3-selinux-hardening.md).
+- **Phase 2.2 N3 live smoke (partial).** On an N3 `0900`/29024 booted in the
+  SD-card OS (permissive), a GPL v2 no-op `.ko` built from `kheaders.ko` loaded
+  from tmpfs and unloaded cleanly with `rmmod`; the hardened one-shot permissive
+  module returned `Operation Canceled` as designed with SELinux still Permissive
+  and no crash; a Zig-built static `aarch64-linux-musl` dmslice refused a mounted
+  partition, rejected invalid/out-of-range slices and mapped/removed a read-only
+  4 MiB slice of an unmounted SD partition cleanly. Stock Enforcing
+  `dji_services` ext4-image loading, spare-microSD Linux-FS partition, `panic`
+  carrier and vold/USB tests remain pending because the unit is on the active
+  SD-OS setup with eMMC hidden and no spare card is attached. See
+  [n3_selinux hardening](findings/root-and-security/n3-selinux-hardening.md#6-phase-22-live-smoke-test-partial).
 - **Sparrow2 DSP documentation.** The [CEVA-X reference](findings/dsp/README.md)
   separates the N3 image checks, G3 and G2 comparisons and external SDK results.
 - **Analog field timing and recovery.** AP8 shared memory publishes once
