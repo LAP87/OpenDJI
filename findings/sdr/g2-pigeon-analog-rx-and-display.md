@@ -306,3 +306,128 @@ Pigeon path (not Tinkerglass).
   `budget=6` (~4 MB/s paced hook, ~0.26× real time), and the host demod caps
   consumption near 4-6 MB/s. Pigeon CP also resets/reflashes stock every few
   minutes and needs a fresh LK bringup.
+
+
+## 2026-12-22 follow-up: AMT alternating-block artifact, SEARCH_REQ control and X164 image map
+
+**Device:** Goggles 2 (`e3t_zv900`, build `10.00.81.84`), Pigeon `2ca3:5002`,
+volatile LK mode-0 boot. **Methods:** LIVE CP-hook and AP `/dev/mem` captures on
+the unit before the host G2 USB disconnected at 01:12 CET; STATIC analysis of
+`cp_X164.bin` and `cp_RTOS.bin` afterwards. The host G2 (`987654321ABCDEF`)
+did not re-enumerate; the v24 hook/tooling below is prepared but not live-tested.
+
+### AMT writes alternating 1200-sample blocks; the frozen blocks are stale SEARCH data (LIVE)
+
+The earlier 2026-12-17/21 AMT description of a continuous, gain-controlled
+RXDFE stream is **DISPROVEN as an interpretation of that buffer** under the
+tested `set=3,id=0x12` mode-3 path:
+
+- With a cache-invalidating CP snapshot (`v23_snapinv`, `fastprobe snap`) and
+  with an independent AP `/dev/mem` dump (`pdump`), two AMT snapshots of the
+  same 1 MiB region (`0xFAD40000..`) differed only in alternating
+  1200-sample blocks (`0x12C0` bytes): 107 of 213 blocks updated, 106 were
+  byte-identical, including blocks outside the two `0x2D000` RXDFE buffers.
+- The frozen blocks held the last SEARCH IQ before AMT entry: in fresh boots
+  they had FM-like amplitude ~135 or ~4200 with phase-difference median about
+  `-1.0 rad`, while the live blocks were low-level noise (~14–22 mean
+  magnitude). Changing the CP gain context through `pigeon_amt_rx cfg` did not
+  change the frozen blocks and shifted the live blocks only slightly.
+- A block outside the active SEARCH buffers was unchanged from SEARCH to AMT
+  while other blocks in the same contiguous range alternated live/frozen. This
+  is a DMA/DFE addressing pattern of the RF-cert/AMT mode, not a coherent
+  3 ms analog stream. Earlier `pk≈100–180`/`pk≈4095` AMT observations and the
+  banded canvas are explained by copying a mix of stale strong SEARCH blocks
+  and live noise blocks; they are **SUPERSEDED** for AMT gain/picture claims.
+  SEARCH mode, where the entire active buffer updates, remains the usable
+  contiguous-IQ path.
+
+### CP `SEARCH_REQ` (`set=1,id=0x3f`) gives direct sweep control (LIVE)
+
+The CP dispatcher passes the buffer starting at the command id to handler
+`0x102150ec`, so the handler reads payload byte 0 (`buf[1]` as mode). Sending
+the 2-byte payloads with `pigeon_dmi_cmd 1 3f <payload>` after stopping
+`dji_hdvt_gnd`:
+
+| Payload | CP action | X164 / IQ result (LIVE) |
+|---|---|---|
+| `0000` | mode 0: `0x10213ca8(1)`, sends type 101 | does not restart a stopped X164; while sweeping, cycle continues |
+| `0100` | mode 1: sends type 96 action 2 | restarts the 5-state SEARCH sweep from a stopped X164 |
+| `0200` | mode 2: `0x10214e5c`, sends type 97 and sets state | X164 stops; `fastprobe sample` is constant and two snapshots 0.4 s apart are byte-identical (DMA frozen) |
+| `0300` | mode 3: sends type 96 action 0 | sweep remains active when already searching; behavior from stopped X164 not yet tested |
+
+- The SEARCH amplitude sequence is five discrete gain states repeating in
+  ~1 s: peak samples approximately `3–5`, `30–60`, `210–370`, `940–1010`,
+  `4095` (strong-state snapshots mean magnitude ~850 and ~4215 at the same
+  carrier offset and FM modulation; the strongest is clipped). The CP→X164
+  ring (channel 20) is static during the cycle except periodic type 96/type 85
+  traffic, so the five-state sweep is generated inside X164 after its initial
+  SEARCH configuration, not by per-state CP messages.
+- Sending raw DMI `set=1,id=0x3f` works only while `dji_hdvt_gnd` is stopped
+  and the local command device is free. Earlier tests with payloads `0000`,
+  `0002`, `0001` all had payload byte 0 = `00` and therefore only exercised
+  mode 0.
+
+### X164 image record map and dispatch table (STATIC)
+
+`cp_X164.bin` is not a flat image: it is a sequence of 32-byte record headers
+`{u32 type, u32 size, u32 load_addr, ...}` followed by `size` bytes, plus a
+trailing zero padding block. Parsing it gives:
+
+| Type | Load address range | Contents |
+|---|---|---|
+| 1 | `0x00000000..0x0003fb60` | program memory (64 records, last size `0xb60`) |
+| 1 | `0x11400000..0x11456440` | external/overlay code (87 records) |
+| 1 | `0x12800000..0x128002c0` | boot/config data (1 record) |
+| 2 | `0x00001a00..0x0000e3c0` | internal data records |
+| 2 | `0x11604e40..0x11645340`, `0x116d3700..0x116db800` | external data, strings, tables, handler trampolines |
+| 2 | `0x118ff000..0x118ff0a0`, `0xfac62000..0xfac67fe0` | assert/debug and RF tables |
+
+- The external data pointer table at `0x116d7d64` (615 entries, default
+  `0x11420a7a`) is indexed by CP→X164 message type. Non-default indices match
+  the CP senders: type 26 → `0x114201bc`, type 29 → `0x114200a2` (shared with
+  18/19), type 85 → `0x1142083e`, type 96 → `0x11420932`, type 97 →
+  `0x11420976`, type 101 → `0x11420954`; handler entries are short call
+  trampolines (e.g. type 96 calls `0x1141B050`, type 97 calls `0x1141B2D4`).
+  CEVA-X SDK decoding covers only ~15 % of X164 cells, so full handler
+  semantics remain STATIC-partial.
+- The earlier candidate AGC tables at file offsets `0xE6DE0`/`0xE6E30` and
+  `0xE7790`/`0xE77F4` map to X164 addresses `0x116D5660`/`0x116D56B0` and
+  `0x116D5FF0`/`0x116D6054`, next to the strings `agc can't get fine` and
+  `agc index out of range.` Zeroing those tables in v21b did not change the
+  SEARCH gain-state cycle, so they are not the active sweep control under the
+  tested image.
+
+### Prepared CP/X164 control paths for the next live session (STATIC)
+
+- **CP debug write → X164 type 26:** CP handler `0x1019efb8` for
+  `set=3,id=0x07` writes CP memory only when `processor_source == 0`; for any
+  nonzero source it calls `0x1019c4c0`, which allocates a 12-byte type-26
+  payload (`u32 addr, u32 value, u16 source, u16 data_type`) and sends it to
+  X164. Type 26 has a dispatch-table handler, so an X164 memory-write path is
+  plausible; this has not been live-tested and must be tried on a safe scratch
+  address first.
+- **Watch/select path:** `set=3,id=0x40` (`SELECT_UAV_REQ`) handler
+  `0x102152a0` copies 23 payload bytes into the RA context, takes payload bytes
+  0–3 as a 32-bit frequency descriptor and payload byte 5 as the watch-mode
+  flag (`0x101d6e10`). `0x102149d8` sends a type-96 message with action 3 when
+  that flag is 1 (action 1 otherwise) and stores the descriptor in the type-96
+  payload. Calling this path with the current descriptor, or forcing the flag
+  from the hook, is the first live test for a non-scanning watch mode that may
+  hold gain instead of cycling.
+- **v24 hook (prepared, untested):** `/tmp/opencode/hook_v24.bin` (2944 B,
+  stripped from 4092 B to fit the 4 KiB hook area) keeps PEEK32, BURST/STREAM,
+  STREAM_7M68, PEEK_FAST, SAMPLE_PEAK (now invalidates each sampled cache line
+  before reading), SNAP and POKE32, and adds `CMD_CALL` (14), `CMD_WATCH` (15,
+  sets watch flag and calls `0x102149d8` on the current frequency) and
+  `CMD_DBG_WRITE` (16, builds and sends type 26). Built into
+  `pigeon_analog_v24_tools`; `fastprobe_v24` exposes `wa`, `ca` and `g`
+  commands. Not run on hardware because the G2 host USB disappeared during
+  bringup.
+- **Next live checks:** (1) read `0x116D5FF0` / `0x11604E40` through the CP
+  hook to see whether X164 external data memory is mapped in CP VA; if yes,
+  diff it between SEARCH states to find the gain-state variable. (2) Try
+  `CMD_WATCH` and `SEARCH_REQ` payload `0300` from a stopped X164, sampling
+  peaks and snapshots. (3) Try `CMD_DBG_WRITE` with `processor_source` values
+  1–? on a stopped-buffer location or known X164 external-data scratch word
+  and read it back through CP hook. (4) If a held continuous state is found,
+  run the daemon + `pigeon_iq_tx` end to end and record the stable canvas.
