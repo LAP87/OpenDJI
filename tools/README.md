@@ -36,6 +36,7 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 - `tools/kernel/n3_blk_trace.c` + `n3_blk_trace_symvers.txt` — passive `blk_mq_start_request` kprobe ring/proc for `mmcblk0` PID/LBA write attribution; tests in `test_n3_blk_trace.py`; see [N3 SD-OS probe](../findings/firmware/n3-sdos-probe.md).
 - `tools/kernel/n3_vsync_probe.c` + `n3_vsync_probe_symvers.txt` — passive VOP VSync/TE-in/config IRQ cadence kprobe ring/proc; tests in `test_n3_vsync_probe.py`; see [N3 display/VSync/input/DVR](../findings/mods-and-ui/n3-display-vsync-input-dvr.md).
 - `tools/kernel/n3_input_probe.c` + `n3_input_probe_symvers.txt` — passive `input_handler` observer for `gpio_keys`/`omc_keys` EV_KEY events (no grab/filter/inject); tests in `test_n3_input_probe.py`; see [N3 display/VSync/input/DVR](../findings/mods-and-ui/n3-display-vsync-input-dvr.md).
+- `tools/kernel/n3_usb_spi_trace.c` + `n3_usb_spi_trace_symvers.txt` — passive GPL v2 kprobe observer for N3 internal radio URBs (`2ca3:1020`), SPI-slave callbacks, GPIO 0/96/99 setter calls and `dji_display_wait_vsync`; `/proc/n3_usb_spi_trace` read-only; tests in `test_n3_usb_spi_trace.py`; see [N3 SDR baseline](../findings/sdr/n3-sdr-baseline.md).
 - `tools/kernel/n3_sdos_preflight.py` — read-only backup/payload/card/live stock preflight gates before controlled SD-OS `kexec`; tests in `test_n3_sdos_preflight.py`; see [N3 SD-OS bring-up gates](../docs/guides/n3-sdos-bringup-gates.md).
 
 ### `tools/safe-restore/` — Partition Backup & BootROM Die Rescue
@@ -51,6 +52,7 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 ### `tools/field/`
 - [`tools/field/README.md`](field/README.md) — field controller and N3 USB census.
 - `tools/field/n3_usb_census.py` — read-only N3 USB/OTG/role/driver census over root ADB (`--live`, `--selftest`, JSON output); tests in `tools/field/tests/test_n3_usb_census.py`; see [N3 USB host/OTG baseline](../findings/digital-video/n3-usb-host-otg-baseline.md).
+- `tools/field/usb_descriptor_parse.py` — pure-stdlib USB configuration/SuperSpeed endpoint companion parser + live N3 `2ca3:1020` fixture; tests in `tools/field/tests/test_usb_descriptor_parse.py`; see [N3 SDR baseline](../findings/sdr/n3-sdr-baseline.md).
 
 ### `tools/opendji-web/`
 - [`tools/opendji-web/README.md`](opendji-web/README.md) — field client (WebUSB + in-page ADB).

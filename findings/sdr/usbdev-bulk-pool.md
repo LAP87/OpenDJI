@@ -158,7 +158,7 @@ earlier fit already predicted for the stock pool).
 | Candidate | Verdict | Evidence |
 |---|---|---|
 | (b) `DEV_WRITE` chunking in our hook | **excluded** | N3 depth ≥ 8: 8 KiB → 29.5, 16 KiB → 30.3, 32 KiB → 30.4, 64 KiB → 28.4 MB/s. If our 64 KiB chunk were the serialiser, the rows would differ. The class re-splits every call to 2 KiB anyway, so the chunk only decides how many `DEV_WRITE` calls wrap the same 32 elements. |
-| (c) `wMaxPacketSize = 512` | **not the cap, still a defect** | 2048 B is 4 packets; at 5 Gbps that is ~5 µs of wire time against 63 µs of overhead. Raising it to 1024 would shave ~2.5 µs per element (~4 %), and would break enumeration if the SS companion descriptor disagreed. Keep it as a follow-up, not the fix. |
+| (c) `wMaxPacketSize` | **not the cap; live runtime descriptor is 1024** | Static firmware analysis found a `512` synthesis path, but the **LIVE** 412-byte N3 `0900` `2ca3:1020` descriptor (2026-12-22, SHA-256 `4c1087d8…`) reports `wMaxPacketSize=0x0400` (1024) on all 22 bulk endpoints and an SS companion (`bMaxBurst=0`, `bmAttributes=0` → MaxStreams=0, `wBytesPerInterval=0`). 2048 B is 2 packets; raising max packet is not the fix and no SS companion/stream descriptor supports Bulk Streams. The static-512/runtime-1024 discrepancy is recorded as unresolved. |
 | (d) handshake / retry | **excluded** | Depth 8 → 16 → 32 is 29.5 → 28.8 → 32.6 MB/s, i.e. flat. The device never waits for the host once ≥ 8 URBs are posted; the 5-element pool is deeper than the host gap. `mode=async` in every row. |
 | (a) pool element size/count | **the cap** | §1; 62.8 µs measured vs 65.8 µs predicted for one 2 KiB element. |
 

@@ -2,6 +2,23 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **N3 SDR runtime-USB baseline and passive USB/SPI/GPIO/VSync tracer (Phase 5).**
+  Added `tools/field/usb_descriptor_parse.py` + live N3 `2ca3:1020` fixture
+  (412 B, SHA-256 `4c1087d8…`): 11 `ff/43/01` interfaces, 22 bulk endpoints
+  `wMaxPacketSize=1024`, all 22 SS companions `bMaxBurst=0`/`bmAttributes=0`
+  (`MaxStreams=0`), iface 10 `0x0b`/`0x8b` unbound, ifaces 4/7/8/9 `usbfs` —
+  Bulk Streams disproven as current capability and stale 512/no-companion claims
+  corrected. Documented that `s2_sdr_daemon` remains synchronous (depth-N only in
+  `s2_usb3_ctl bench-async`/`streamraw`), pool-widen/ap8/~507 ms remain unmeasured,
+  and 5.3 native host `.ko` is not triggered. Added passive GPL v2
+  `tools/kernel/n3_usb_spi_trace.c` (9 required probes + 5 optional module-local
+  probes; live 9/9 `match=1`, 5/5 optional resolved, `gpio_ready=3`): ~295–302 URB
+  submits/s cross-checked against `2-1/urbnum`, ep8 IN 12288 B actual ~4042–4044,
+  SPI-slave callback cycle ~5.00 ms (~200 Hz), `dw_slave_irq`/`vsync_wait`/
+  `gpio_set` 0; clean `rmmod_rc=0` and carrier/vendor restore. New tests: 7
+  descriptor parser, 5 SDR source contract, 7 kprobe module. See
+  [N3 SDR baseline](findings/sdr/n3-sdr-baseline.md) and
+  [bring-up gates](docs/guides/n3-sdos-bringup-gates.md).
 - **N3 USB-C OTG host and built-in USB drivers (Phase 4.3).** Added read-only
   `tools/field/n3_usb_census.py` (OTG/UDC/driver/binding/USB/regulator/DT census;
   9 host tests; no sysfs writes/modules) and documented N3's external USB0
