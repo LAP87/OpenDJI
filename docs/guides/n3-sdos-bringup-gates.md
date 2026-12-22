@@ -189,7 +189,8 @@ gcc -O2 -Wall -Wextra sdr/usb_bulk.c sdr/usb_async.c sdr/test_usb_async.c -o /tm
 bash sdr/test_n3_ap8.sh   # includes QEMU --usb-async CLI smoke
 ```
 
-Only on an approved SD-OS or volatile-hook bench with IPC/output under `/tmp`
+The launcher validates `ODJI_USB_ASYNC*` before local builds, bring-up or adb
+deployment. Only on an approved SD-OS or volatile-hook bench with IPC/output under `/tmp`
 (or SD-OS rootfs), build the daemon with `ODJI_PROFILE=1 ./sdr/build.sh` and run
 the same route/window with `ODJI_USB_ASYNC=0` and `ODJI_USB_ASYNC=1` (e.g.
 `ODJI_ROUTE=host16 ODJI_USB_ASYNC_CHUNK=8192 ODJI_USB_ASYNC_DEPTH=8 ./sdr/odji_analog_start.sh --skip-bringup`)

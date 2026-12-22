@@ -8,12 +8,14 @@
   1..32 default 8; strict CLI/env validation; default sync path and progressive
   AP8 unchanged). Enabled mode routes large bulk-IN payloads (commands 5/12/13/15,
   len≥16384) through depth-N submit/reap/cancel with idle timeout, exact payload
-  sink and sync fallback; errors reject partial payloads. `analog.status` adds
+  sink and sync fallback; errors reject partial payloads, and an incomplete
+  cancel poisons the static pool until fd close + `usb_async_reset()`. `analog.status` adds
   `usb_async`, `usb_chunk`, `usb_depth`, `usb_calls`, `usb_bytes`,
-  `usb_high_water`, `usb_fallbacks`, `usb_fallback_bytes`, `usb_errors` only when
-  enabled (9 flow-index records). Host tests: `test_usb_async.c` passes; `test_usb_bulk`
+  `usb_high_water`, `usb_fallbacks`, `usb_fallback_bytes` (64-bit), `usb_errors` only when
+  enabled (9 flow-index records). Launcher validates `ODJI_USB_ASYNC*` before builds/deploy.
+  Host tests: `test_usb_async.c` passes (incl. poison/reset, max depth/chunk); `test_usb_bulk`
   98 checks; `test_sdr_stage_dir.py` 7 tests; `test_n3_ap8.sh` QEMU builds/runs
-  scalar+parallel with unchanged `--verify-ap8*` hashes + CLI smoke; contract tests
+  scalar+parallel with matching `--verify-ap8*` hashes + CLI smoke; contract tests
   updated. Live N3 async A/B remains pending an approved SD-OS/volatile-hook bench.
   See [N3 SDR baseline](findings/sdr/n3-sdr-baseline.md#7-daemon-depth-n-async-opt-in-host-verified).
 - **N3 SDR runtime-USB baseline and passive USB/SPI/GPIO/VSync tracer (Phase 5).**

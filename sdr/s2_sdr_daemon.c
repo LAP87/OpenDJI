@@ -17,7 +17,8 @@
  *   clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -O2 -Wall -Wextra \
  *     -fno-stack-protector -nostdlib -nostdinc -fno-builtin -static \
  *     -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 \
- *     -o s2_sdr_daemon s2_sdr_daemon.c
+ *     -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c \
+ *     rx_diversity.c usb_bulk.c usb_async.c
  */
 
 typedef unsigned char      u8;
@@ -412,6 +413,8 @@ static void close_sparrow2_bulk10(int fd)
     u32 iface = IFACE_BULK10;
     sys_ioctl(fd, USBDEVFS_RELEASEINTERFACE, &iface);
     sys_close(fd);
+    /* close() kills/reaps any URBs left behind by a failed async cancel. */
+    usb_async_reset();
 }
 
 static s64 bulk_xfer(int fd, u32 ep, void *buf, u32 len, u32 timeout_ms)

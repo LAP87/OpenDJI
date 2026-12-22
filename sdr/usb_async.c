@@ -36,6 +36,8 @@ static ub_u8 ua_pool[UA_MAX_BUFS][USB_ASYNC_HDR_MAX_CHUNK] __attribute__((aligne
 static ub_u8 ua_sync_buf[USB_ASYNC_HDR_MAX_CHUNK] __attribute__((aligned(4096)));
 static struct usb_bulk_buf ua_bufs[UA_MAX_BUFS];
 static struct ua_usbdevfs_urb ua_urbs[UA_MAX_BUFS];
+/* Set if cancel could not reap every URB; reuse would alias kernel-owned slots. */
+static int ua_poisoned;
 
 struct ua_ctx {
     int fd;
@@ -121,6 +123,14 @@ static int ua_reap(void *ctx, struct usb_bulk_buf *out)
     }
 }
 
+/*
+ * Cancel and reap every in-flight URB.  In Linux usbfs DISCARDURB enters
+ * proc_unlinkurb() -> usb_kill_urb() and can itself block until the HCD gives
+ * the URB back, so the deadline here only bounds the completion reap loop.
+ * If any submitted URB is not reaped, mark the adapter poisoned: the kernel
+ * still references its static URB/pool slot and the next stream must not
+ * reuse either until the fd has been closed (usb_async_reset).
+ */
 static void ua_cancel(void *ctx)
 {
     struct ua_ctx *c = (struct ua_ctx *)ctx;
@@ -129,23 +139,29 @@ static void ua_cancel(void *ctx)
                  ? UA_CANCEL_TIMEOUT_MAX_US : c->timeout_us;
 
     for (i = 0u; i < c->nbuf; i++) {
+        long rc;
         if (!ua_mask_test(c, i)) continue;
-        c->io->ioctl(c->fd, UA_USBDEVFS_DISCARDURB, &ua_urbs[i]);
+        /* -EINVAL means it already completed/left the pending list; the drain
+         * loop below still has to reap it.  Other errors cannot make reuse
+         * safe either, so the reap-loop outcome decides poisoning. */
+        rc = c->io->ioctl(c->fd, UA_USBDEVFS_DISCARDURB, &ua_urbs[i]);
+        (void)rc;
     }
     c->deadline_us = c->io->now_us() + (limit ? limit : UA_IDLE_TIMEOUT_DEFAULT_US);
     while (ua_mask_any(c)) {
         struct ua_usbdevfs_urb *r = 0;
         long rc = c->io->ioctl(c->fd, UA_USBDEVFS_REAPURBNDELAY, &r);
         if (rc == 0 && r) {
-            ua_mask_clr(c, (ub_u32)(ub_u64)r->usercontext);
+            ub_u32 cookie = (ub_u32)(ub_u64)r->usercontext;
+            if (cookie >= c->nbuf) break;
+            ua_mask_clr(c, cookie);
             continue;
         }
         if (rc < 0 && rc != -UA_EAGAIN && rc != -UA_EINTR) break;
         if (c->io->now_us() >= c->deadline_us) break;
         c->io->sleep_us(50u);
     }
-    for (i = 0u; i < (ub_u32)(sizeof(c->inflight) / sizeof(c->inflight[0])); i++)
-        c->inflight[i] = 0u;
+    if (ua_mask_any(c)) ua_poisoned = 1;
 }
 
 static int ua_write(void *ctx, const ub_u8 *data, ub_u32 len)
@@ -220,6 +236,11 @@ int usb_async_cmd_supported(ub_u32 cmd, ub_u32 len)
     }
 }
 
+void usb_async_reset(void)
+{
+    ua_poisoned = 0;
+}
+
 int usb_async_stream(int fd, const struct usb_async_config *cfg, ub_u32 total,
                      ub_u32 timeout_ms, const struct usb_async_io *io,
                      int (*sink)(void *ctx, const ub_u8 *data, ub_u32 len),
@@ -235,6 +256,14 @@ int usb_async_stream(int fd, const struct usb_async_config *cfg, ub_u32 total,
         return -1;
     if (!cfg->enabled || !sink || total == 0u) return -1;
     if (usb_async_config_validate(cfg) != 0) return -1;
+    if (ua_poisoned) {
+        if (stats) {
+            stats->calls++;
+            stats->errors++;
+            stats->last_error = -16; /* EBUSY: close fd and usb_async_reset() */
+        }
+        return -16;
+    }
     nbuf = cfg->depth + 1u;
     if (nbuf > UA_MAX_BUFS) return -1;
 

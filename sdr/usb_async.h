@@ -29,12 +29,18 @@ struct usb_async_stats {
     ub_u64 bytes;
     ub_u32 high_water;
     ub_u32 fallbacks;
-    ub_u32 fallback_bytes;
+    ub_u64 fallback_bytes;
     ub_u32 errors;
     ub_s32 last_error;
 };
 
-/* Daemon-provided raw syscall callbacks (host tests supply fakes). */
+/*
+ * Daemon-provided raw syscall callbacks (host tests supply fakes).
+ *
+ * Contract: ioctl() and bulk() must return the raw Linux syscall result, i.e.
+ * a negative errno on failure (-EAGAIN/-EINTR are retried by the reaper), not
+ * the libc convention of -1 with errno set.  sleep_us() may not return early.
+ */
 struct usb_async_io {
     long (*ioctl)(int fd, unsigned long req, void *arg);
     ub_u64 (*now_us)(void);
@@ -63,5 +69,12 @@ int usb_async_stream(int fd, const struct usb_async_config *cfg, ub_u32 total,
                      ub_u32 timeout_ms, const struct usb_async_io *io,
                      int (*sink)(void *ctx, const ub_u8 *data, ub_u32 len),
                      void *sink_ctx, struct usb_async_stats *stats);
+
+/*
+ * Clear the poisoned state after the caller has closed the usbfs fd (which
+ * kills and reaps any URBs the kernel still owned).  Do not call while the fd
+ * that left URBs behind is still open.
+ */
+void usb_async_reset(void);
 
 #endif /* ODJI_USB_ASYNC_H */

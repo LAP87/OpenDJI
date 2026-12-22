@@ -84,18 +84,22 @@ validate_device_dir() {
 }
 
 validate_uint_range() {
-    local v="$1" lo="$2" hi="$3" name="$4"
+    local v="$1" lo="$2" hi="$3" name="$4" t
     case "$v" in
         ''|*[!0-9]*)
             echo "Invalid $name (expected integer $lo..$hi): $v" >&2
             exit 2
             ;;
     esac
-    if [ "${#v}" -gt 5 ]; then
+    # Strip leading zeros before the length guard so "0002048" is treated the
+    # same as the daemon's decimal parser and cannot overflow bash arithmetic.
+    t="$v"
+    while [ "${#t}" -gt 1 ] && [ "${t#0}" != "$t" ]; do t="${t#0}"; done
+    if [ "${#t}" -gt 5 ]; then
         echo "Invalid $name (expected integer $lo..$hi): $v" >&2
         exit 2
     fi
-    local n=$((10#$v))
+    local n=$((10#$t))
     if [ "$n" -lt "$lo" ] || [ "$n" -gt "$hi" ]; then
         echo "Invalid $name (expected integer $lo..$hi): $v" >&2
         exit 2
@@ -183,6 +187,33 @@ if [ "$MODE" = "stop" ]; then
 fi
 
 # --- MODE: start ---
+# Validate daemon async env before builds, bring-up or adb deployment: invalid
+# values must not trigger side effects.
+USB_ASYNC_ARGS=()
+case "${ODJI_USB_ASYNC:-0}" in
+    0|"")
+        if [ -n "${ODJI_USB_ASYNC_CHUNK:-}" ] || [ -n "${ODJI_USB_ASYNC_DEPTH:-}" ]; then
+            echo "ODJI_USB_ASYNC_CHUNK/ODJI_USB_ASYNC_DEPTH require ODJI_USB_ASYNC=1" >&2
+            exit 2
+        fi
+        ;;
+    1)
+        USB_ASYNC_ARGS+=(--usb-async)
+        if [ -n "${ODJI_USB_ASYNC_CHUNK:-}" ]; then
+            validate_uint_range "$ODJI_USB_ASYNC_CHUNK" 1024 65536 "ODJI_USB_ASYNC_CHUNK"
+            USB_ASYNC_ARGS+=(--usb-async-chunk "$ODJI_USB_ASYNC_CHUNK")
+        fi
+        if [ -n "${ODJI_USB_ASYNC_DEPTH:-}" ]; then
+            validate_uint_range "$ODJI_USB_ASYNC_DEPTH" 1 32 "ODJI_USB_ASYNC_DEPTH"
+            USB_ASYNC_ARGS+=(--usb-async-depth "$ODJI_USB_ASYNC_DEPTH")
+        fi
+        ;;
+    *)
+        echo "Invalid ODJI_USB_ASYNC (expected 0 or 1): $ODJI_USB_ASYNC" >&2
+        exit 2
+        ;;
+esac
+
 echo "[1/5] Checking local builds..."
 if [ ! -f "$SCRIPT_DIR/s2_ap_hook.bin" ] || [ ! -f "$SCRIPT_DIR/s2_ap_hook_g3.bin" ] || [ ! -f "$SCRIPT_DIR/s2_sdr_daemon" ]; then
     sh "$SCRIPT_DIR/build.sh"
@@ -240,30 +271,6 @@ if [ -z "$TARGET" ]; then
 fi
 ROUTE="${ODJI_ROUTE:-host16}"
 ANT="${ODJI_ANT:-auto}"
-USB_ASYNC_ARGS=()
-case "${ODJI_USB_ASYNC:-0}" in
-    0|"")
-        if [ -n "${ODJI_USB_ASYNC_CHUNK:-}" ] || [ -n "${ODJI_USB_ASYNC_DEPTH:-}" ]; then
-            echo "ODJI_USB_ASYNC_CHUNK/ODJI_USB_ASYNC_DEPTH require ODJI_USB_ASYNC=1" >&2
-            exit 2
-        fi
-        ;;
-    1)
-        USB_ASYNC_ARGS+=(--usb-async)
-        if [ -n "${ODJI_USB_ASYNC_CHUNK:-}" ]; then
-            validate_uint_range "$ODJI_USB_ASYNC_CHUNK" 1024 65536 "ODJI_USB_ASYNC_CHUNK"
-            USB_ASYNC_ARGS+=(--usb-async-chunk "$ODJI_USB_ASYNC_CHUNK")
-        fi
-        if [ -n "${ODJI_USB_ASYNC_DEPTH:-}" ]; then
-            validate_uint_range "$ODJI_USB_ASYNC_DEPTH" 1 32 "ODJI_USB_ASYNC_DEPTH"
-            USB_ASYNC_ARGS+=(--usb-async-depth "$ODJI_USB_ASYNC_DEPTH")
-        fi
-        ;;
-    *)
-        echo "Invalid ODJI_USB_ASYNC (expected 0 or 1): $ODJI_USB_ASYNC" >&2
-        exit 2
-        ;;
-esac
 echo "       target=$TARGET route=$ROUTE antenna=$ANT dir=$ODJI_DIR usb_async=${ODJI_USB_ASYNC:-0}"
 adb_sh 'pkill -x s2_sdr_daemon 2>/dev/null || killall s2_sdr_daemon 2>/dev/null || true; sleep 0.2'
 adb_sh "nohup $STAGE_DIR/s2_sdr_daemon --daemon --route $ROUTE --ant $ANT --target $TARGET --dir $ODJI_DIR ${USB_ASYNC_ARGS[*]:-} >$ODJI_DIR/sdr-daemon.log 2>&1 </dev/null &"

@@ -40,11 +40,14 @@ struct test_bulktransfer {
 
 struct fake_io {
     struct test_urb urbs[40];
+    struct test_urb *submitted[40]; /* pointer passed to SUBMITURB (kernel-owned) */
     int active[40];
+    int cancelled[40];
     int order[40];
     int order_len;
     int submit_calls;
     int discard_calls;
+    int discard_misses;
     int bulk_calls;
     int reap_calls;
     int sleep_calls;
@@ -85,19 +88,22 @@ static long fake_ioctl(struct fake_io *f, unsigned long req, void *arg)
         slot = (int)(unsigned long long)(unsigned long)u->usercontext;
         if (slot < 0 || slot >= 40) return -5;
         f->urbs[slot] = *u;
+        f->submitted[slot] = u; /* kernel writes completions into this address */
         len = u->buffer_length;
         if (!f->fill_on_reap && u->buffer) {
             fill_pattern((unsigned char *)u->buffer, f->submit_offset, len);
             f->submit_offset += len;
         }
         f->active[slot] = 1;
+        f->cancelled[slot] = 0;
         if (f->order_len >= 40) return -5;
         f->order[f->order_len++] = slot;
         return 0;
     }
     if (req == T_REAP) {
         struct test_urb **out = (struct test_urb **)arg;
-        int idx, slot, actual;
+        struct test_urb *u;
+        int idx, slot, actual, status;
         f->reap_calls++;
         if (f->timeout_mode) {
             f->timeout_reap_calls++;
@@ -111,9 +117,14 @@ static long fake_ioctl(struct fake_io *f, unsigned long req, void *arg)
         for (int i = idx; i + 1 < f->order_len; i++) f->order[i] = f->order[i + 1];
         f->order_len--;
         f->completion_count++;
+        status = 0;
+        actual = 0;
         if (f->completion_fail_at && f->completion_count == f->completion_fail_at) {
-            f->urbs[slot].status = -32;
-            f->urbs[slot].actual_length = 0;
+            status = -32;
+            actual = 0;
+        } else if (f->cancelled[slot]) {
+            status = -2; /* killed URB (usb_kill_urb/ENOENT) */
+            actual = 0;
         } else if (f->fill_on_reap) {
             actual = f->urbs[slot].buffer_length;
             if (f->total - f->delivered < actual) actual = f->total - f->delivered;
@@ -122,27 +133,37 @@ static long fake_ioctl(struct fake_io *f, unsigned long req, void *arg)
                 actual = f->short_first_actual;
             if (actual > 0 && f->urbs[slot].buffer)
                 fill_pattern((unsigned char *)f->urbs[slot].buffer, f->delivered, actual);
-            f->urbs[slot].status = 0;
-            f->urbs[slot].actual_length = actual;
             f->delivered += actual;
         } else {
-            f->urbs[slot].status = 0;
-            if (f->urbs[slot].actual_length <= 0)
-                f->urbs[slot].actual_length = f->urbs[slot].buffer_length;
-            f->delivered += f->urbs[slot].actual_length;
+            actual = f->urbs[slot].buffer_length;
+            f->delivered += actual;
         }
+        u = f->submitted[slot];
+        if (!u) return -5;
+        /* Like usbfs processcompl(): update and return the submitted URB. */
+        u->status = status;
+        u->actual_length = actual;
+        u->error_count = 0;
+        f->urbs[slot].status = status;
+        f->urbs[slot].actual_length = actual;
         f->active[slot] = 0;
-        *out = &f->urbs[slot];
+        f->cancelled[slot] = 0;
+        f->submitted[slot] = 0;
+        *out = u;
         return 0;
     }
     if (req == T_DISCARD) {
         struct test_urb *u = (struct test_urb *)arg;
-        int slot = (int)(unsigned long long)(unsigned long)u->usercontext;
-        f->discard_calls++;
-        if (slot >= 0 && slot < 40 && f->active[slot]) {
-            f->urbs[slot].status = -2;
-            f->urbs[slot].actual_length = 0;
+        int i;
+        for (i = 0; i < 40; i++) {
+            if (f->active[i] && f->submitted[i] == u) break;
         }
+        if (i >= 40) {
+            f->discard_misses++;
+            return -22; /* EINVAL: not pending */
+        }
+        f->discard_calls++;
+        f->cancelled[i] = 1; /* completion becomes reapable, status -2 */
         return 0;
     }
     if (req == T_BULK) {
@@ -218,6 +239,7 @@ static void test_config_and_parse(void)
     CHECK(c.enabled == 0u && c.chunk == 8192u && c.depth == 8u, "config defaults");
     CHECK(usb_async_config_validate(&c) == 0, "default valid");
     CHECK(usb_async_parse_u32("8192", &v) == 0 && v == 8192u, "parse 8192");
+    CHECK(usb_async_parse_u32("0002048", &v) == 0 && v == 2048u, "parse leading zeros");
     CHECK(usb_async_parse_u32("0", &v) == 0 && v == 0u, "parse 0");
     CHECK(usb_async_parse_u32("", &v) != 0, "reject empty");
     CHECK(usb_async_parse_u32("12x", &v) != 0, "reject trailing");
@@ -314,18 +336,20 @@ static void test_failed_urb_prefix(void)
     CHECK(usb_async_stream(4, &c, total, 1000u, &g_io, sink_cb, &s, &st) == -32, "failed urb rc");
     CHECK(s.len == 2048u, "only prefix before gap delivered");
     CHECK(st.errors == 1u && st.last_error == -32, "failed urb error stats");
-    CHECK(f.discard_calls > 0, "failed urb cancels in-flight");
+    CHECK(f.discard_calls > 0 && f.discard_misses == 0, "failed urb cancels in-flight");
 }
 
-static void test_reap_timeout_cancel(void)
+static void test_reap_timeout_cancel_poison(void)
 {
     struct fake_io f;
     struct usb_async_config c;
-    struct usb_async_stats st;
+    struct usb_async_stats st, st2;
     struct sink_buf s;
     unsigned long long t0;
+    int submits_before, bulk_before;
     memset(&s, 0, sizeof(s));
     memset(&st, 0, sizeof(st));
+    memset(&st2, 0, sizeof(st2));
     reset_fake(&f);
     f.total = 4096;
     f.timeout_mode = 1;
@@ -333,9 +357,28 @@ static void test_reap_timeout_cancel(void)
     usb_async_config_init(&c); c.enabled = 1u; c.chunk = 1024u; c.depth = 2u;
     CHECK(usb_async_stream(4, &c, 4096, 1u, &g_io, sink_cb, &s, &st) == -1, "timeout rc");
     CHECK(s.len == 0u, "timeout no bytes");
-    CHECK(f.discard_calls == 2, "timeout discards both URBs");
-    CHECK(f.now - t0 < 5000ULL, "timeout bounded by fake clock");
+    CHECK(f.discard_calls == 2 && f.discard_misses == 0, "timeout discards both URBs");
+    CHECK(f.now - t0 < 5000ULL, "timeout reap polls bounded by fake clock");
     CHECK(st.errors == 1u && st.last_error == -1, "timeout error stats");
+    /* Incomplete cancel poisons the static pool: no syscalls until reset. */
+    f.timeout_mode = 0;
+    submits_before = f.submit_calls;
+    bulk_before = f.bulk_calls;
+    CHECK(usb_async_stream(4, &c, 4096, 1000u, &g_io, sink_cb, &s, &st2) == -16,
+          "poisoned adapter rejects stream");
+    CHECK(f.submit_calls == submits_before && f.bulk_calls == bulk_before,
+          "poisoned adapter makes no syscalls");
+    CHECK(st2.errors == 1u && st2.last_error == -16, "poisoned stats");
+    /* After the caller closes the fd and resets, the pool is reusable. */
+    usb_async_reset();
+    reset_fake(&f);
+    f.total = 4096;
+    memset(&s, 0, sizeof(s));
+    memset(&st2, 0, sizeof(st2));
+    CHECK(usb_async_stream(4, &c, 4096, 1000u, &g_io, sink_cb, &s, &st2) == 0,
+          "post-reset stream rc");
+    check_pattern(&s, 4096, "post-reset pattern");
+    CHECK(st2.errors == 0u && f.discard_calls == 0, "post-reset clean");
 }
 
 static void test_sink_error_cancel(void)
@@ -352,7 +395,8 @@ static void test_sink_error_cancel(void)
     usb_async_config_init(&c); c.enabled = 1u; c.chunk = 1024u; c.depth = 2u;
     CHECK(usb_async_stream(4, &c, 4096, 1000u, &g_io, sink_cb, &s, &st) == -6, "sink error rc");
     CHECK(s.len == 1024u, "sink error ordered prefix");
-    CHECK(f.discard_calls > 0 && st.errors == 1u, "sink error cancel/stats");
+    CHECK(f.discard_calls > 0 && f.discard_misses == 0 && st.errors == 1u,
+          "sink error cancel/stats");
 }
 
 static void test_short_urb_fifo(void)
@@ -373,6 +417,37 @@ static void test_short_urb_fifo(void)
     CHECK(usb_async_stream(4, &c, total, 1000u, &g_io, sink_cb, &s, &st) == 0, "short URB rc");
     check_pattern(&s, total, "short URB byte order");
     CHECK(st.high_water == 2u && st.errors == 0u && st.fallbacks == 0u, "short URB stats");
+}
+
+static void test_max_depth_and_chunk(void)
+{
+    struct fake_io f;
+    struct usb_async_config c;
+    struct usb_async_stats st;
+    struct sink_buf s;
+    int total;
+
+    /* depth 32 (33-buffer pool): high water reaches 32 and order stays exact. */
+    total = 33 * 1024 + 500;
+    memset(&s, 0, sizeof(s));
+    memset(&st, 0, sizeof(st));
+    reset_fake(&f);
+    f.total = total;
+    usb_async_config_init(&c); c.enabled = 1u; c.chunk = 1024u; c.depth = 32u;
+    CHECK(usb_async_stream(4, &c, total, 1000u, &g_io, sink_cb, &s, &st) == 0, "depth32 rc");
+    check_pattern(&s, total, "depth32 pattern");
+    CHECK(st.high_water == 32u, "depth32 high water");
+
+    /* chunk 65536 (max): three chunks for 2*65536+123 bytes. */
+    total = 2 * 65536 + 123;
+    memset(&s, 0, sizeof(s));
+    memset(&st, 0, sizeof(st));
+    reset_fake(&f);
+    f.total = total;
+    usb_async_config_init(&c); c.enabled = 1u; c.chunk = 65536u; c.depth = 2u;
+    CHECK(usb_async_stream(4, &c, total, 1000u, &g_io, sink_cb, &s, &st) == 0, "chunk65536 rc");
+    check_pattern(&s, total, "chunk65536 pattern");
+    CHECK(st.high_water == 2u && f.submit_calls == 3, "chunk65536 chunks/high water");
 }
 
 static void test_disabled_and_sync_fail(void)
@@ -399,9 +474,10 @@ int main(void)
     test_initial_submit_refusal();
     test_mid_stream_refusal();
     test_failed_urb_prefix();
-    test_reap_timeout_cancel();
+    test_reap_timeout_cancel_poison();
     test_sink_error_cancel();
     test_short_urb_fifo();
+    test_max_depth_and_chunk();
     test_disabled_and_sync_fail();
     if (failures) {
         printf("usb_async tests: %d FAILURE(S)\n", failures);
