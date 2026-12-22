@@ -169,13 +169,23 @@ validation plan. Key caveats:
   layout (`CONFIG_DEBUG_CREDENTIALS` absent) or keeping the documented one-shot
   leak. Future modules still need a matching build ABI, `CAP_SYS_MODULE` and the
   `module_load` path; GPL-only symbol exports cannot be assumed for a non-GPL
-  module.
+  module. G3 `1600` production exports (5,418/4,707) and G3 `1400`/`1600`
+  `Image_k2` exports (identical PREL32 2,372/2,309) are now verified
+  ([kernel export matrix](kernel-export-matrix.md)).
+- **SELinux disable and writable hooks:** `CONFIG_SECURITY_SELINUX_DISABLE=1`
+  and `CONFIG_SECURITY_WRITABLE_HOOKS=1` are set on all four builds, but
+  post-policy `selinux_disable` returns `-EINVAL` because `security_load_policy`
+  marks `selinux_state[3]=1`; `selinux_hooks` sits outside `.ro_after_init`.
+  Details and symbol addresses are in
+  [DJI kernel subsystems](dji-kernel-subsystems.md).
 - **`kheaders.ko`:** present in the archived N3 `0112`–`1000` and G3
   `0029`–`1600` trees, with a build-specific vermagic (G3 `1600` uses commit
   `g4d0cc6697013-ab38460`, not the `0900`/`1400` commit). Its embedded archive
   provides that build's headers, `autoconf.h` and `utsrelease.h` (including
   `include/linux/module.h`) but no `Module.symvers`; it is itself a loadable
-  module. The archived builds' embedded configs show no
+  module. A real-header build chain from each `kheaders.ko` reproduces
+  `struct module` `0x380`/`init` `0x188`/`exit` `0x330` and target vermagic
+  ([kernel module build chain](kernel-module-build-chain.md)). The archived builds' embedded configs show no
   `CONFIG_MODULE_SIG_FORCE`/`CONFIG_MODULE_SIG`/`CONFIG_MODVERSIONS`; module
   loading still requires `CAP_SYS_MODULE`, the SELinux `module_load`/path and
   matching vermagic/ABI, and G3 module loading remains untested. The inspected

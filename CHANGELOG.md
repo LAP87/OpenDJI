@@ -35,6 +35,22 @@
   [N3 coverage roadmap](findings/firmware/n3-coverage-roadmap.md),
   [G3 1600 SD OS validation](findings/firmware/zv902-1600-sdos-live.md) and the
   [22 December log](findings/log/2026-12-22.md).
+- **Phase 1 offline kernel ABI, export matrix and DJI subsystem map.** Added
+  `tools/kernel/` offline parsers/tests and findings: N3 `0900` (5,410 non-GPL /
+  4,707 GPL-only) and G3 `1600` production exports (5,418 / 4,707, +8 non-GPL
+  including `dji_iris_*`/LZ4), identical PREL32 exports for G3 `1400`/`1600`
+  `Image_k2`; a real-header GPL v2 module build chain from `kheaders.ko`
+  confirming `struct module` `0x380`/`init` `0x188`/`exit` `0x330`, arm64
+  placeholder sections and vermagic across N3 `0900`/`1000` and G3
+  `1400`/`1600`; a DJI subsystem map covering 18 `dji_display_*` signatures,
+  `/dev/mem` `DEVMEM_ADDR_LIMIT`/`DJI_STRICT_MEM` gates, SELinux
+  disable/writable-hook conditions and monitors; and G3 storage/init checks
+  showing a free all-zero 124 MiB slice on G3 `1400` vendor images (G3 `1600`
+  raw image unavailable) and stock zram swap configuration. See
+  [kernel export matrix](findings/root-and-security/kernel-export-matrix.md),
+  [module build chain](findings/root-and-security/kernel-module-build-chain.md),
+  [DJI kernel subsystems](findings/root-and-security/dji-kernel-subsystems.md)
+  and [G3 storage/init](findings/firmware/g3-storage-init-offline.md).
 - **Sparrow2 DSP documentation.** The [CEVA-X reference](findings/dsp/README.md)
   separates the N3 image checks, G3 and G2 comparisons and external SDK results.
 - **Analog field timing and recovery.** AP8 shared memory publishes once

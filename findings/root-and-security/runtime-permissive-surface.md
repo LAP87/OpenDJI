@@ -148,6 +148,7 @@ Source: [n3_selinux_mod.c](../../tools/root/n3_selinux_mod.c), [n3_selinux_build
 |---|---|---|
 | Build | Freestanding object: no kernel headers, no libc, `-ffreestanding -fno-pic -mgeneral-regs-only -ffixed-x18`, etc.; requires a `--vermagic` string or `--stock-ko` | **STATIC** `n3_selinux_build.sh:47-64` |
 | Module struct | Hardcodes N3 `struct module` layout: `MODULE_SIZE 0x380`, name `0x18`, init `0x188`, exit `0x330`; declares its own `__this_module` blob in `.gnu.linkonce.this_module`; includes required `.plt`, `.init.plt`, `.text.ftrace_trampoline` sections | **STATIC** `n3_selinux_mod.c:43-47,67-85,101-105` |
+| Real-header build chain | Extracting each `kheaders.ko` and compiling a minimal GPL v2 module against real `include/linux/module.h`/`struct module` reproduces `sizeof(struct module) 0x380`, `name` `0x18`, `init` `0x188`, `exit` `0x330`, the three arm64 placeholder sections and target vermagic for N3 `0900`/`1000` and G3 `1400`/`1600`; zero undefined symbols for a no-op fixture | **REPLAY/STATIC** host build [kernel module build chain](kernel-module-build-chain.md) |
 | Credential/file calls | Calls `prepare_kernel_cred(0)`, `override_creds`, `filp_open("/sys/fs/selinux/enforce")`, `kernel_write`, `filp_close`, `revert_creds`; returns `-ECANCELED` from init so `insmod` prints `Operation canceled` and nothing stays resident | **STATIC** `n3_selinux_mod.c:32-37,49-63`; **LIVE** N3 `0900` [selinux-and-injection](selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module) |
 | `selinux_state` claim | The module does **not** patch a hardcoded `selinux_state` address; it writes the selinuxfs `enforce` file through kernel credentials. It still depends on exported symbols, exact vermagic, kernel ABI/config and the hardcoded N3 struct-module offsets. | **STATIC** `n3_selinux_mod.c:55-59`; correction to "exported symbols only" |
 | `.modinfo` | `license=MIT`, `name=n3_selinux_mod`, `depends=`, `import_ns=VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver`, `vermagic=...` | **STATIC** `n3_selinux_mod.c:93-99` |
@@ -196,14 +197,14 @@ It does **not** contain `Module.symvers`, kernel source, or `.config`/`auto.conf
   `CONFIG_IKHEADERS_MODULE=1`, `CONFIG_DEVMEM=1`, `CONFIG_KEXEC=1`,
   `CONFIG_SECCOMP_FILTER=1`, `CONFIG_DEBUG_FS=1`, `CONFIG_KPROBES=1`,
   `CONFIG_SECURITY_SELINUX_DISABLE=1`, `CONFIG_SECURITY_WRITABLE_HOOKS=1`.
-  The built-in USB/input/PWM/GPIO/configfs list is in §2. N3 `0900` additionally
-  has `CONFIG_INPUT_EVBUG`, `CONFIG_RT_MON`, `CONFIG_RT_THROTTLE_MON`,
-  `CONFIG_OFFCPU_TRACE`, `CONFIG_LTCMON`, `CONFIG_DJI_KEE_ISR_MONITOR`,
-  `CONFIG_DJI_REG_TRACER`, `CONFIG_DJI_POWER_MONITOR`, `CONFIG_DDR_TRACE`,
-  `CONFIG_DJI_BPF`, `CONFIG_DRM_DJI`, `CONFIG_DRM_DJI_VOP_V4` and
-  `CONFIG_VIDEO_DJI_VTX`; G3 `1400`/`1600` have `CONFIG_DJI_BPF` and
-  `CONFIG_DRM_DJI` but not `CONFIG_RT_MON` (the other N3-only options are not
-  claimed for G3).
+  The built-in USB/input/PWM/GPIO/configfs list is in §2. All four builds also
+  set `CONFIG_DJI_KEE_ISR_MONITOR`, `CONFIG_DJI_REG_TRACER`,
+  `CONFIG_DJI_POWER_MONITOR`, `CONFIG_DDR_TRACE`, `CONFIG_DJI_BPF`,
+  `CONFIG_DRM_DJI`, `CONFIG_DRM_DJI_VOP_V4` and `CONFIG_VIDEO_DJI_VTX`.
+  `CONFIG_INPUT_EVBUG`, `CONFIG_RT_MON`, `CONFIG_RT_THROTTLE_MON`,
+  `CONFIG_OFFCPU_TRACE`, `CONFIG_LTCMON` and `CONFIG_DEVMEM_ADDR_LIMIT` are
+  N3-only; the full per-build matrix is in
+  [DJI kernel subsystems](dji-kernel-subsystems.md).
 - `CONFIG_MODULE_SIG`, `CONFIG_MODULE_SIG_FORCE` and `CONFIG_MODVERSIONS` are
   not defined in these four builds' embedded configs. Module signing is therefore
   not enforced by this config; module loading still requires `CAP_SYS_MODULE`,
@@ -254,13 +255,31 @@ It does **not** contain `Module.symvers`, kernel source, or `.config`/`auto.conf
   through `register_kprobe` (**HYPOTHESIS** until built/tested); ftrace, tracefs
   and usbmon are not compiled in. `put_cred` is `static inline` in
   `include/linux/cred.h`; only `__put_cred` is exported (non-GPL).
+- Phase 1 offline verification ([kernel export matrix](kernel-export-matrix.md))
+  extends the export check: G3 `1600` production (`kernel_dump_full.img`) has
+  5,418 non-GPL / 4,707 GPL-only exports (10,125 total); all 10,117 N3 names are
+  retained with 8 G3 additions (`LZ4_*` compress/lossless helpers,
+  `dji_iris_rd`, `dji_iris_send_cmd`) and no license changes. G3 `1400`/`1600`
+  crash `Image_k2` kernels use PREL32 tables with identical 2,372 non-GPL /
+  2,309 GPL-only exports and addresses; they omit `dji_display_*`,
+  `register_kprobe` and USB/PWM exports. G3 `1400` production and N3 `1000`
+  plaintext kernels were unavailable offline, so those export counts remain
+  unverified (`kheaders.ko` only).
+- All 18 `dji_display_*` exports have signatures/behavior mapped in
+  [DJI kernel subsystems](dji-kernel-subsystems.md), including the static
+  observation that `dji_display_wait_vsync` enqueues/dequeues a wait entry with
+  no `schedule()` call. The module build chain is verified with real headers
+  ([kernel module build chain](kernel-module-build-chain.md)); live loading
+  remains untested.
 
 Corrections to the "kheaders + kallsyms means no offset guessing" claim:
 
 - The archive gives exact headers/config for **that build**, so offsets can be
   derived offline instead of guessed; it does not include `Module.symvers` or
-  prove symbol availability/licensing. The struct layout must still be compiled
-  and validated for the target kernel/compiler.
+  prove symbol availability/licensing. Compiling the real headers reproduces
+  `struct module` `0x380` (name `0x18`, init `0x188`, exit `0x330`) across all
+  four targets with clang 23 ([module build chain](kernel-module-build-chain.md));
+  live loading/vermagic/struct ABI on hardware still needs separate validation.
 - `kheaders.ko` is itself a loadable module (`CONFIG_IKHEADERS_MODULE=1`), not a
   built-in. Its archive can be extracted offline from the `.ko`; loading it to
   expose `/sys/kernel/kheaders.tar.xz` requires the same module-load policy,
@@ -338,8 +357,10 @@ Offline checks completed:
   `CONFIG_BLK_DEV_DM=1`, `CONFIG_DM_VERITY=1`, `CONFIG_ZRAM=1`, `CONFIG_KPROBES=1`,
   `CONFIG_DEBUG_FS=1`, `CONFIG_DJI_BPF=1` and `CONFIG_DRM_DJI=1`, no loop/brd,
   no ftrace/tracepoints/tracing/usbmon/block-io-trace, no Yama and no
-  `CONFIG_RT_MON`; `module.h` identical to N3. G3 symbol-export tables have not
-  been verified like N3 `0900`.
+  `CONFIG_RT_MON`; `module.h` identical to N3. G3 `1600` production exports
+  (5,418/4,707) and G3 `1400`/`1600` `Image_k2` exports (identical PREL32
+  2,372/2,309) are verified in [kernel export matrix](kernel-export-matrix.md);
+  G3 `1400` production kernel remains unavailable offline.
 - G3 CIL: `plat_pub_versioned.cil:4207` allows `dji_domain system_file_28_0
   module_load`; `dji_services` is in `dji_domain` (`vendor_sepolicy.cil:2`).
   `su` is not in `dji_domain` and has no `module_load` rule. `su` can write
@@ -364,8 +385,10 @@ Open G3 checks (live unless marked offline):
    `CapEff`/`CapPrm`/`CapBnd` for `su` and a DJI service if reachable;
    `modules_disabled`, `kexec_load_disabled`; exact `uname -r`; whether
    `/sys/fs/selinux/enforce` is readable; whether `/proc/mounts` is denied;
-   `/data/local/odji` permissions. Offline: check raw `vendor`/`vendor_2` images
-   for a free 4 MiB slice at 124 MiB and partition sizes.
+   `/data/local/odji` permissions. Offline: G3 `1400` OTA `vendor.img` and older
+   G3 `vendor_fixed.img` images have a bitmap-clean, all-zero 4 MiB slice at
+   124 MiB; G3 `1600` raw `vendor`/`vendor_2` images are unavailable offline and
+   live slot state is unverified ([G3 storage/init offline](../firmware/g3-storage-init-offline.md)).
 2. **Bootstrap test on an owned/sacrificial G3 with backup:** write a harmless
    marker via `su` into `/blackbox/system/sys_perf/` and verify whether
    `sys_perf_monitor` executes it as `u:r:dji_services:s0` (the G3 sink is
@@ -389,10 +412,11 @@ Open G3 checks (live unless marked offline):
 | Option | Evidence / status | Use and limits |
 |---|---|---|
 | Inactive vendor slot 4 MiB slice at 124 MiB + dm-linear + `dmslice` in active `/vendor` | **LIVE** N3 `0900` PR #92; **STATIC** code; image labelled `n3_selinux`, modules `system_file`; ext4 has `EXT4_FS_SECURITY=1`; loop absent, DM core present | Current default. Requires `su` remount `/vendor` plus `dji_services` flat write (two-domain push), `dji_services` block-device open and device-mapper ioctls. Writes inactive vendor slot (persistent until `restore`) and leaves `dmslice` in active `/vendor` (persistent until `restore`). LK is encrypted: whether a fallback boot checks the inactive vendor image is unknown; crash-counter slot fallback can swap active/inactive roles. Run `restore` before OTA/factory reset. |
+| G3 vendor 4 MiB slice at 124 MiB | **STATIC** G3 `1400` OTA `vendor.img` and older G3 `vendor_fixed.img` images: blocks 31744–32767 are bitmap-free and all-zero; G3 `1600` raw vendor image is unavailable offline and live slot state is unverified ([G3 storage/init offline](../firmware/g3-storage-init-offline.md)) | Same `dm-linear` geometry is plausible on the inspected G3 images, but needs a raw/live-slot check; `n3_selinux.py` currently refuses G3 and depends on the N3 `19/31` path. |
 | Dedicated Linux-FS-GPT ext4 partition on microSD (`mmcblk1p*` on stock N3) | Raw ext4 image writes to SD partitions via `dji_services` were **LIVE** in the N3 SD-OS deployment (`N3BOOT`/`N3ROOT`/`N3VENDOR`, read-back hashes matched; 2026-12-18 [n3-sd-card-os](../firmware/n3-sd-card-os.md#bench-status-and-next-checks)). N3 vold does not recognize Linux-FS GUIDs (hybrid-card vold behavior needs a spare-card bench). A dedicated 4 MiB module-carrier partition + direct mount is **HYPOTHESIS** | No eMMC writes for the carrier; card can be removed/swapped; card must be present and partition unmounted. Direct mount without dm-linear still needs a live SELinux label/mount check: ext4 stores `security.selinux`, but mount permission/context and vold interactions under Enforcing are unverified. Card naming can change in an eMMC-less SD-OS boot (`mmcblk0` in the saved evaluation). Needs `CAP_SYS_ADMIN`/policy mount permission in the loading domain. |
 | `panic` partition (GPT p3, 16 MiB) | **STATIC** partition role: p3, 16 MiB (`ptn_panic=0x0002000000,0x0001000000` in stock cmdline; live restore record in [2026-12-12-to-15](../log/2026-12-12-to-15.md)); `REHEARSE_SAFE = {"panic"}` in [safe_restore.py](../../tools/safe-restore/safe_restore.py) line 93; kpanic/kexec crash-dump sink, not a boot-chain/A-B partition ([update-engine-repair](update-engine-repair.md#8-upgrade-panic-and-meta_raw-partitions-q6); [rescue-matrix](rescue-matrix.md) mode 10) | Card-less eMMC fallback if avoiding the vendor slots. Writing a 4 MiB image overwrites crash dumps (`Image_k2`/kpanic data) and may conflict with the active kpanic sink; back it up with `safe_restore.py` and keep gates. Not a boot-chain brick vector in the inspected evidence, but not preferred over the inactive vendor slice. |
 | `/dev/ram0` (brd) | **DISPROVEN** as built-in on N3 `0900`/`1000` and G3 `1400`/`1600`: embedded `autoconf.h` has no `CONFIG_BLK_DEV_RAM`/`_MODULE` | Do not rely on `/dev/ram0`; no device evidence. |
-| `/dev/zram0` | N3 `0900`/`1000`: **DISPROVEN** (no `CONFIG_ZRAM`). G3 `1400`/`1600`: **STATIC** `CONFIG_ZRAM=1` (built-in); actual `/dev/zram0` node, labeling, disksize setup and mount/use are **HYPOTHESIS** | Only a G3 possibility, not N3; needs live read-only/initialization test, SELinux label/mount checks and memory budget. |
+| `/dev/zram0` | N3 `0900`/`1000`: **DISPROVEN** (no `CONFIG_ZRAM`). G3 `1400`/`1600`: **STATIC** `CONFIG_ZRAM=1`; stock `product_config.sh` configures `/dev/block/zram0` as 150M lz4 swap (priority 100) and resets it on boot; live Enforcing `mkswap`/`swapon` and carrier reuse remain **HYPOTHESIS** ([G3 storage/init offline](../firmware/g3-storage-init-offline.md)) | Not a free carrier: stock init assigns it to swap and resets it each boot; live read-only check/separate reversible test needed. |
 | `tmpfs` or `/data/local/*` direct `insmod` after permissive | **HYPOTHESIS** (conditional) | Permissive removes the SELinux `module_load`/read checks, so a subsequent `.ko` need not be on a `system_file`-labelled ext4 image **if** `CAP_SYS_MODULE` is effective, vermagic/struct ABI matches, the helper/path is executable/readable with DAC and no `modules_disabled`, and the module file is accessible. Still no capability/DAC bypass; `/data/local/tmp` is `su`-executable on N3, `/data/local/odji` is the G3 `system_data_file` path, and mount `noexec` flags still apply to the `insmod` helper. Not tested with a second module; permissive still resets on reboot. |
 
 Direct mounting an ext4 image without `dm-linear` needs a live SELinux
@@ -401,7 +425,7 @@ label/mount check; `dm-linear` over an already-mounted partition fails `EBUSY`
 The inspected N3 `0900`/`1000` and G3 `1400`/`1600` embedded configs have no
 `CONFIG_BLK_DEV_LOOP` or `CONFIG_BLK_DEV_RAM`; `CONFIG_ZRAM=1` is present only on
 G3 `1400`/`1600`. Storage config checks are therefore offline-resolved for those
-builds; direct-mount, `panic` and G3 zram runtime behavior still need live tests.
+builds; G3 `1400` vendor images have a free all-zero 124 MiB slice while G3 `1600` raw images are unavailable offline, and G3 zram is configured for stock swap. Direct-mount, `panic`, raw-slot and zram runtime behavior still need live tests.
 
 ## 6. Safety, persistence and security limits
 
@@ -434,16 +458,20 @@ The PR #92 implementation itself is unchanged by this review. Separate tooling c
 
 ## 8. Prioritized validation plan
 
-1. **STATIC (offline; config/signing/storage checks resolved):** for N3
-   `0900`/`1000` and G3 `1400`/`1600`, embedded `autoconf.h`/`module.h`/vermagic
-   checks are complete: module signing/MODVERSIONS absent, brd/loop absent,
-   zram only G3 `1400`/`1600`, strict devmem absent with `DJI_STRICT_MEM=1`
-   (plus N3 `0900` `DEVMEM_ADDR_LIMIT=1`), no ftrace/tracepoints/tracing/usbmon,
-   and N3 `0900` export tables are recorded in §2/§3.2. Remaining offline: check
-   raw vendor slot free space (especially G3 124 MiB slice), verify G3
-   `1400`/`1600` symbol exports, build a one-shot test module and, if needed, a
-   GPL-compatible passive kprobe test module with exact vermagic/struct offsets.
-   Obtain G3 `1500`/`35808` artifacts for its vermagic/policy.
+1. **STATIC (offline; mostly completed in Phase 1):** embedded
+   `autoconf.h`/`module.h`/vermagic are checked for N3 `0900`/`1000` and G3
+   `1400`/`1600`; module signing/MODVERSIONS absent, brd/loop absent, zram only
+   G3 `1400`/`1600` (configured as stock swap), strict devmem absent with
+   `DJI_STRICT_MEM=1` (plus N3 `0900` `DEVMEM_ADDR_LIMIT=1`), no
+   ftrace/tracepoints/tracing/usbmon. Export tables, real-header build chain,
+   DJI subsystem map and G3 storage/init checks are in
+   [kernel export matrix](kernel-export-matrix.md),
+   [kernel module build chain](kernel-module-build-chain.md),
+   [DJI kernel subsystems](dji-kernel-subsystems.md) and
+   [G3 storage/init offline](../firmware/g3-storage-init-offline.md). Remaining
+   offline gaps: G3 `1400`/`1600` raw `vendor`/`vendor_2` live-slot check, G3
+   `1500`/`35808` artifacts and N3 `1000` plaintext kernel/export table; build
+   the live one-shot/passive-kprobe test module with exact vermagic/struct ABI.
 2. **LIVE N3 `0900` (owned/bench, backup + `safe_restore` + rescue armed):**
    reproduce PR #92 `enable`; audit `CapEff`/`CapPrm`/`CapBnd` for `su` and
    `dji_services`; test `dmesg`/`/proc/iomem`/`/proc/kallsyms`/sysctls; test

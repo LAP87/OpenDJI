@@ -42,6 +42,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-user clang lld
           bash sdr/test_n3_ap8.sh
+      - name: Kernel ABI and storage helper tests (offline)
+        run: |
+          python3 tools/kernel/kernel_exports.py --self-test
+          python3 -m unittest discover -s tools/kernel -p 'test_*.py' -v
       - name: N3 DMA layout checks
         run: |
           python3 -m pip install numpy

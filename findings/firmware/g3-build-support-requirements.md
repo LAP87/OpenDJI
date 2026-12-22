@@ -125,8 +125,19 @@ trees (static; no live G3 test) show:
   `/proc/kallsyms` and `/proc/mounts`; G3 `1400`/`1600` live `su` capability
   sets, module loading, the `sys_perf` pivot and any permissive behavior on G3
   are open checks. G3 `/vendor` is raw ext4 (`mmcblk0p16`) and `/system` is
-  dm-verity (`dm-0`); active/inactive vendor slice geometry at 124 MiB for the
-  4 MiB image is not yet checked on G3 raw images.
+  dm-verity (`dm-0`); the G3 `1400` OTA `vendor.img` and older G3
+  `vendor_fixed.img` images have a bitmap-clean, all-zero 4 MiB slice at 124 MiB,
+  while G3 `1600` raw `vendor`/`vendor_2` images are unavailable offline and live
+  slot state is unverified. Stock `product_config.sh` configures
+  `/dev/block/zram0` as 150M lz4 swap on both builds, so zram is not a free
+  carrier ([G3 storage/init offline](g3-storage-init-offline.md)).
+- G3 `1400`/`1600` `kheaders.ko` headers compile a real-header GPL v2 module
+  with `struct module` `0x380`/`init` `0x188`/`exit` `0x330` and target vermagic
+  ([module build chain](../root-and-security/kernel-module-build-chain.md)); G3
+  `1600` production export tables are verified (5,418 non-GPL / 4,707 GPL-only)
+  and G3 `1400`/`1600` `Image_k2` exports are identical, but the G3 `1400`
+  production kernel is unavailable offline
+  ([kernel export matrix](../root-and-security/kernel-export-matrix.md)).
 
 Breaking the profile circle therefore still needs one of:
 

@@ -112,7 +112,10 @@ inline` and only `__put_cred` is exported.
   `dji_display_set_scale`, `dji_display_set_crop`, `dji_display_set_input_src`
   and `dji_display_set_frame_offset` symbols are concrete API candidates for a
   kernel module; using them for N3 panel timing/genlock and N3 panel cadence
-  remain **HYPOTHESIS** and unmeasured. The external survey's 100 Hz genlock gate
+  remain **HYPOTHESIS** and unmeasured. Phase 1 mapped all 18 signatures and
+  found that `dji_display_wait_vsync` only enqueues/dequeues a wait entry with
+  no `schedule()` call in static disassembly
+  ([DJI kernel subsystems](../root-and-security/dji-kernel-subsystems.md)). The external survey's 100 Hz genlock gate
   is G3-only and excludes N3 60 Hz, so VSync-IRQ/genlock is not a demonstrated N3
   "biggest latency win" ([analog-ecosystem-and-borrowables](analog-ecosystem-and-borrowables.md)
   §3). Tracefs/VOP tracepoints are not compiled; measure with optical/high-speed
