@@ -29,6 +29,6 @@ the USB-C host-role and VBUS open questions, and the policy boundary. None of
 those external driver options is live-verified on N3 or G3. External UVC,
 HDMI/AVIN and external-receiver routes were temporarily set aside during
 internal Sparrow2 analog bring-up so that track stayed focused rather than
-permanently barred; they remain valid separate optional receive-only tracks
+permanently barred; they remain valid separate optional tracks
 alongside internal Sparrow2 analog reception and the live N3 PC display over
 TCP 5572 ([receiver choices](../sdr/third-party-sdr.md#earlier-receiver-choices)).

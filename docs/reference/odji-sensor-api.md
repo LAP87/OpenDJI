@@ -237,8 +237,9 @@ core commands above without changing the app-facing files.
 
 ## 8. Compatibility and safety
 
-- **Receive-only.**  The hook hard-blocks TXDFE.  Applications must not add
-  transmit paths.
+- **Default TX guard.**  Default hook builds block TXDFE to prevent accidental
+  transmission; transmit experiments use opt-in `ODJI_TX_ENABLE=1` builds under
+  bench practice (see [tx-path.md](../../findings/sdr/tx-path.md)).
 - **N3 vs G3.**  N3 has only `0x04`/`0x08` and the `0x0c` pair.  G3 adds
   `0x01`/`0x02` and the mixed pairs.  Clients should read `ant_mask` and the
   survey `target=` header rather than assuming four chains.

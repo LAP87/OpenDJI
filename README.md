@@ -23,7 +23,7 @@ the model, firmware and test conditions in its source.
 | DJI Goggles 3 (G3) | `ZV902` | Sparrow2 | [Quick start](#quick-start) · [Firmware matrix](findings/firmware/zv902-firmware-matrix.md) · [Build requirements](findings/firmware/g3-build-support-requirements.md) |
 | DJI Goggles N3 | `ZV300` | Sparrow2 | [Quick start](#quick-start) · [Firmware matrix](findings/firmware/zv300-firmware-matrix.md) |
 
-> **Scope & Safety:** Strictly for **personally owned hardware**, **receive-only** RF operation (TXDFE register space is hard-blocked in software), and **interoperability/repair**. No DJI firmware binaries, proprietary tools, keys, or flight logs are included in this repository.
+> **Scope & Safety:** Strictly for **personally owned hardware** and **interoperability/research/repair**. Default SDR hook builds block the `TXDFE` register space to prevent accidental transmission; transmit experiments are opt-in (`ODJI_TX_ENABLE=1`, see [transmit path](findings/sdr/tx-path.md)) under standard bench practice (dummy load/attenuator, lowest power first, compliance with local RF regulations). No DJI firmware binaries, proprietary tools, keys, or flight logs are included in this repository.
 
 ---
 

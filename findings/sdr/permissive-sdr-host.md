@@ -33,7 +33,7 @@ on it. The PR #92 `.ko` and the host driver discussed here run on the **E3T** ho
 **Limits:** runtime permissive changes SELinux enforcement only. It does not change kernel
 capabilities, module ABI/vermagic checks, module signature policy, the radio die, USB
 hardware/speed, CPU throughput, or persistent boot state. See the safety notes in
-[§7](#7-receive-only-and-safety-limits).
+[§7](#7-rf-bench-safety-and-operational-limits).
 
 ### 1.2 Loading a resident host module
 
@@ -261,17 +261,9 @@ branch also records live N3 SD-OS display/backlight/PWM and hardware-H.264 telem
 not change the USB host-driver or M7-ceiling analysis above; absorb the branch docs
 when they merge.
 
-## 7. Receive-only and safety limits
+## 7. RF bench safety and operational limits
 
-- **Receive-only RF.** Use the default receive-only hook build; do not write TXDFE
-  (`0x52080000..0x5209ffff`) or CP/TX-release (`0x50013150..0x5001315f`) registers, and do
-  not use an `ODJI_TX_ENABLE=1` build for these tests. `is_write_forbidden()` in
-  `sdr/s2_ap_hook.c` blocks those writes and returns `0xe0000001`
-  ([rxdfe-and-iq-streaming](rxdfe-and-iq-streaming.md), [sensor API](../../docs/reference/odji-sensor-api.md),
-  [repository scope](../../README.md)).
-  The repository has a separate transmit-research scope note in [tx-path.md](tx-path.md),
-  but this host/USB work stays receive-only. A host driver should implement bulk-IN only
-  and issue no radio/die register or control writes.
+- **RF bench safety and default TX guard.** Transmit experiments are in scope under standard bench practice (lowest power first, dummy load/attenuator, local RF regulations; see [tx-path.md](tx-path.md)). Default `sdr/s2_ap_hook.c` builds refuse `TXDFE` (`0x52080000..0x5209ffff`) writes (`0xe0000001`) to prevent accidental transmission unless compiled with `ODJI_TX_ENABLE=1`; `CP/TX-release` (`0x50013150..0x5001315f`) stays guarded in both builds because releasing TX while CP runs corrupts the die ([rxdfe-and-iq-streaming](rxdfe-and-iq-streaming.md), [README](../../README.md)). Keep passive USB/diagnostic host-driver tests free of unintended radio register writes.
 - **Do not stop or freeze stock services.** Stopping `dji_sys` tears down the USB gadget
   and needs a power cycle; stopping `dji_glasses` kills the stock UI and can trip the
   loader health watchdog; stopping `dji_sdrs_agent` resets the die to BootROM `2ca3:0040`
