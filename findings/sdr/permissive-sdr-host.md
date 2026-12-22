@@ -1,0 +1,289 @@
+# Runtime permissive and host kernel-driver scope for Sparrow2 SDR/USB
+
+**22 December 2026.** Scope: Goggles N3 (`e3t_zv300`, fw `01.00.0900`, build `29024`) host
+Linux (`5.4.123-rt59-g9f5c230d0af7-ab29024`, arm64, SMP PREEMPT_RT), plus Goggles 3
+(`e3t_zv902`, fw `01.00.1400` build `32055`, and `01.00.1600` build `38460`) evidence
+where cited. This page is a documentation synthesis: no host kernel driver, usbmon capture
+or kprobe trace on an N3 is recorded in this repository. Driver and tracing proposals are
+marked **HYPOTHESIS** unless noted otherwise.
+
+**Terminology.** The repository calls the Sparrow2 radio die's Cortex-M7 application core
+(`SDRAP`) the **AP**. It runs FreeRTOS with CherryUSB; there is no Linux `.ko` interface
+on it. The PR #92 `.ko` and the host driver discussed here run on the **E3T** host SoC
+(quad Cortex-A55, Android 9 / Linux `5.4.123-rt59`). Radio-side changes use the volatile
+`s2_ap_hook` ITCM hook (`sdr/s2_ap_hook.c`), not a Linux module.
+
+## 1. What runtime permissive and a resident host `.ko` can change
+
+### 1.1 Runtime permissive (PR #92)
+
+**LIVE** on one N3 (`e3t_zv300`, fw `01.00.0900`, build `29024`), 2026-12-21, tool
+[`tools/root/n3_selinux.py`](../../tools/root/n3_selinux.py), documented in
+[SELinux runtime permissive](../root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module).
+
+| Item | Observed or documented behaviour |
+|---|---|
+| Mechanism | A kernel module writes `0` or `1` to `/sys/fs/selinux/enforce`, then returns `-ECANCELED` so nothing stays loaded. |
+| Loading path | `dji_services` may load modules only from `system_file`-labelled files; the tool builds a 4 MiB ext4 image with that label in an all-zero slice of the inactive vendor slot, maps it read-only with `dm-linear` (the kernel has no loop driver), and loads the module from it. |
+| Module | `tools/root/n3_selinux_mod.c`; `license=MIT`, freestanding, no kernel headers, hard-coded `struct module` offsets for kernel `5.4.123-rt59` arm64, `import_ns=VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver` for `kernel_write`. |
+| Commands | `status`, `enable`, `disable`, `restore` work end to end on the tested unit; `restore` zeroes only a slice holding this tool's image and removes `dmslice` from active `/vendor`. `/system` is not written. |
+| Persistence | Permissive state lives in RAM; after reboot the unit is Enforcing again. `enable` writes the image and `dmslice` to disk until `restore`. |
+| Prerequisites and limits | Target-locked to `e3t_zv300` / `01.00.09.00`; needs root ADB and USB networking; on fw `0900` the helper shell uses the `19/31` blackbox RCE over TCP port 4444 and stops it when done. Modules match this kernel build only. |
+
+**Limits:** runtime permissive changes SELinux enforcement only. It does not change kernel
+capabilities, module ABI/vermagic checks, module signature policy, the radio die, USB
+hardware/speed, CPU throughput, or persistent boot state. See the safety notes in
+[§7](#7-receive-only-and-safety-limits).
+
+### 1.2 Loading a resident host module
+
+PR #92 deliberately leaves no resident module. A long-lived driver would be a separate
+module with these additional requirements (all **HYPOTHESIS** / not verified on N3 unless
+stated):
+
+- **SELinux vs. kernel checks.** Under Enforcing, `dji_domain` may `module_load` only
+  `system_file`-labelled files, and no writable path has that label. Under permissive,
+  SELinux denials are logged rather than enforced, so that label gate should no longer
+  block a module from another accessible path. A file still needs to be readable by the
+  loading domain, the process needs `CAP_SYS_MODULE` (a Linux capability, not granted by
+  permissive), and the kernel still checks vermagic. Loading from a non-ext4 path after
+  `enable` is **not verified**; the repo's proven workflow is the labelled ext4 image.
+- **Vermagic and signature.** The module must carry the exact vermagic of the target
+  kernel (`5.4.123-rt59` build `29024` on N3 `0900`); PR #92 copies it from a stock `.ko`.
+  Whether module signature enforcement is enabled on this kernel is not recorded in the
+  repo; if enabled, an unsigned module will also fail. Verify before relying on it.
+- **ABI and build.** The repo reconstructs the N3 kernel image and 85,855-symbol kallsyms
+  from `/dev/fmem` ([N3 SD-card OS](../firmware/n3-sd-card-os.md)), but records no matching
+  kernel headers or driver build tree. PR #92's tiny freestanding module and hard-coded
+  `struct module` offsets are not a template for a resident USB/DMA driver.
+- **License and GPL-only symbols.** The PR #92 module uses `license=MIT`; a non-GPL license
+  taints the kernel until reboot. A driver using USB/DMA kernel APIs may need a
+  GPL-compatible license if any required symbol is exported GPL-only. Exported symbols
+  and their GPL markings (`usb_register_driver`, `usb_alloc_coherent`,
+  `dma_alloc_coherent`, etc.) are not checked against the N3 kernel in this repo. Check the
+  kernel symbol table/kallsyms or `Module.symvers` before choosing a license.
+- **Observation note.** `/proc/kallsyms` is denied to `su:s0` on N3 but readable in
+  `dji_services` per [N3 SD-card OS](../firmware/n3-sd-card-os.md); the reconstructed
+  kallsyms from the `/dev/fmem` kernel dump is also available offline.
+
+### 1.3 What a host driver can and cannot address
+
+| Target | Host `.ko` on E3T | Evidence / status |
+|---|---|---|
+| `2ca3:1020` iface 10 host transport (`usb0bulk10`, EP `0x8b` IN) | Could replace usbfs per-URB ioctls/polling/wakeups with a kernel pipeline; coherent DMA ring + mmap, async drain and interrupt/event completion are **HYPOTHESIS**. | usbfs depth-N already reaches the device cap; see §2. **LIVE** N3/G3. |
+| Stock device throughput cap ~30–32 MB/s | **Cannot change from the host.** One 2 KiB CherryUSB pool element per DMA, 5 elements. Radio-side hook has a widen lever (`ODJI_USB_POOL_WIDEN=1`, `CMD_USB_POOL` id 19), measured on G3 `1600` only. | **STATIC** N3 `0900` image; **LIVE** N3 depth sweep; **LIVE** G3 widen; N3 widen **HYPOTHESIS**. |
+| `ap8` route ceiling ~4.3–4.4 MB/s | **Cannot change.** M7 ring-read + serial demod (~5 MB/s even with arithmetic stubbed), upstream of USB. | **LIVE** G3 `1600`; [analog-intake §18](analog-intake-chroma-snr.md). |
+| ~507 ms receive cycle | Host can observe/timestamp/synchronize to it, but the cycle is L1C2 radio firmware. Radio-side hold patches changed strong-window duty on G3 `1600`; N3 `0900` layout is unsupported and unverified. | **LIVE** G3 `1400/1600`; **STATIC** L1C2; [analog-receive-cycle](analog-receive-cycle.md). |
+| Mask ROM / non-USB die paths | Cannot make mask ROM reachable or enable a CSI path; die transport is USB-only on the tested G3. | **LIVE/STATIC** [mask ROM](../sdr/sparrow2-maskrom-and-bootrom.md) and [G3 surface scan](sparrow2-g3-live-surface-scan.md). |
+| A55 decode budget (212 missed deadlines on replay) | `SCHED_FIFO` + IRQ affinity can target tail latency, not the 916 ms work per 1,001 ms input budget; host USB CPU savings would need measurement. | **REPLAY** [n3-bench](n3-bench.md); see §5. |
+| SuperSpeed Bulk Streams | Only if endpoint companion descriptor, device DWC3, host xHCI controller and a host driver all support streams; `usbfs` cannot submit streams. **HYPOTHESIS** / not end-to-end verified. | **STATIC** `max_streams=15` field only; [m7-usb-throughput](m7-usb-throughput.md) §2.2(b), §4 item 6. |
+| Runtime SELinux permissive | Lifts SELinux policy enforcement only; volatile until reboot. | **LIVE** N3 `0900`/`29024`; §1.1. |
+
+### 1.4 Corrections to the external SDR/USB claim list
+
+| Claim | Verdict | Correction and basis |
+|---|---|---|
+| "50 µs `REAPURBNDELAY` polling" | Partly correct, narrowly | **STATIC** [`sdr/s2_usb3_ctl.c`](../../sdr/s2_usb3_ctl.c): `async_reap` polls `USBDEVFS_REAPURBNDELAY` and calls `sleep_us(50)` only when no completion is returned (`EAGAIN`/`EINTR`), with a 5 s idle deadline. It is a bounded idle wait, not a fixed 50 µs sleep per transfer; completions during an active stream return immediately. A kernel driver could still remove the per-reap syscall loop; gain unmeasured. |
+| "leaked URB locks" from usbfs | **DISPROVEN** as a general usbfs defect | The wedge came from the `s2_usb_bench` tool breaking its reap loop without discarding outstanding URBs. `s2_usb3_ctl`'s async path calls `USBDEVFS_DISCARDURB` and reaps cancellations; **LIVE** G3 verification completed 16 `bench-async`, 4 `streamraw` and 2 `demods8` runs without wedging ([m7-usb-throughput](m7-usb-throughput.md) §12). |
+| Host driver + permissive "solves" the AP-side SDR bottlenecks | Overstated | A host `.ko` changes only E3T-side USB handling. Device-side caps (30–32 MB/s pool, ap8 ~4.3–4.4 MB/s), 507 ms L1C2 cycle, mask ROM and CPU decode budget are not solved by it. Pool widening is a radio-side hook lever, measured on G3 `1600` only. |
+| `usb_alloc_coherent` + mmap directly to `s2_sdr_daemon` | **HYPOTHESIS** | No driver or code exists in the repo. Export/GPL status, DMA/IOMMU/cache coherency, mmap lifetime and userspace ABI are unverified. Whether usbfs/HCD adds payload copies or bounce buffering here is also unmeasured. |
+| Bulk Streams already supported because `max_streams=15` | **HYPOTHESIS** / not supported end to end | `max_streams=15` is a static field in the DWC3 endpoint object. The runtime descriptor advertises `wMaxPacketSize=512` on a 5000M link; no endpoint companion descriptor/stream support or host xHCI stream capability is recorded; `usbfs` cannot submit streams; a driver and stream-ID/TRB-ring design are required. Device pool cap still dominates. |
+| `SCHED_FIFO` + xHCI IRQ affinity "cuts 212 missed deadlines / 107.60 ms tail" | Tail reduction **HYPOTHESIS**; throughput cause misattributed | The 212/1,799 misses, 3.17 ms median lag and 107.60 ms slowest field are **REPLAY** observations. 916 ms work per 1,001 ms synthetic input leaves ~8.5 % headroom, so missed deadlines are mainly a CPU-budget deficit. Scheduling/IRQ affinity may reduce tails but cannot close the budget or lift source ceilings. RT throttling defaults and current N3 values are unmeasured; see §5. |
+| "~507 ms L1C2 cycle is a hard circuit limit" on N3 `0900` | Scope and mechanism correction | The cycle is a frame-counted L1C2 firmware state machine, not a timer/circuit constant. Repository live measurements are on G3 `1400`/`1600`; G3 `1600` search-hold raised strong duty to 100 % on `za530_pro`. N3 `0900` is unsupported by the hold path and its cycle is not measured in the repo; [N3 analog cadence](n3-analog-cadence.md) says to check periodic gaps separately on N3. A host `.ko` can observe or schedule around it, not remove it. |
+| "Sparrow2 Mask ROM and disabled `csi_dev`" | Valid facts, scope correction | Mask ROM is not software-reachable on either G3 or N3 (**LIVE/STATIC**, [mask ROM](../sdr/sparrow2-maskrom-and-bootrom.md)); BootROM is download-only. `csi_dev@f3500000` disabled is documented live on G3 `1400` only, not on N3; no enabled parallel/MIPI die↔SoC path was found there, so transport is USB-only. A host `.ko` cannot reach either. |
+
+## 2. Evidence table: measured limits relevant to a host driver
+
+| Limit / finding | Value | Label | Device, build, method, source | Implication for host `.ko` |
+|---|---|---|---|---|
+| USB link | `2ca3:1020`, 5000M SuperSpeed, 11 vendor ifaces; iface 10 = `usb0bulk10`, EP `0x0b` OUT / `0x8b` IN | **LIVE** | N3 `0900`/`29024`, G3 `1400`/`32055`, G3 `1600`/`38460`; enumeration; [sparrow2-architecture](sparrow2-architecture.md), [m7-usb-throughput](m7-usb-throughput.md) | Link is not the ~27 MB/s wall; host depth/driver targets transfer overhead, not link rate. |
+| Depth-1 usbfs wall | 25.5–27.5 MB/s for 64 KiB blocking `USBDEVFS_BULK` (2.45 ms/transfer) | **LIVE** | N3 and G3; `CMD_READ_MEM`, `CMD_BENCH_TX`, `CMD_IQ_STREAM_RAW`; [m7-usb-throughput](m7-usb-throughput.md) §1 | A property of depth-1 host discipline, removed by depth-N usbfs; not a reason by itself for a kernel driver. |
+| Host depth-N pipeline (N3) | 8 KiB: depth 1 = 11.0, depth 8 = 29.5, 16 = 28.8, 32 = 32.6; 16 KiB d16 = 30.3; 32 KiB d8 = 30.4, d16 = 30.1; 64 KiB d1 = 8.9, d8 = 28.4 (tool prints MiB/s; ~4.9 % below MB/s) | **LIVE** | N3 `e3t_zv300` build `29024`, `za530_lite`, 2026-12-12; `bench-async`, 8 MiB from `0x731d8000`, daemon stopped; [urb-pool](urb-pool.md) §5 | Depth ≥ 8 saturates the device pool at ~30–34 MB/s (28.4–32.6 MiB/s). usbfs is not the throughput cap. |
+| Host depth-N pipeline (G3) | Pure USB depth 1 = 9–11.5, depth ≥ 8 = flat 24–29 MiB/s across 8–64 KiB chunks; live `host16raw` 16.5 → 20.9 → 23.8 MB/s at depth 1 → 8 → 32; depth 128 8 KiB wedges (1 MiB in flight > 480 KiB quiet ring) | **LIVE** | G3 `e3t_zv902` build `38460`, 2026-12-15; `s2_usb3_ctl … async`, weak VTX; [m7-usb-throughput](m7-usb-throughput.md) §12 | Practical depth 8–32. Device pool, not host, limits throughput; stock `can_widen=0` on default hook. |
+| Stock CherryUSB pool cap | `usbd_bulk_init` stores `(0x800,5)` twice; `usbd_bulk_write` copies and queues one element per DMA (`0x83c`-byte node, `buf=node+0x3c`); 2048 B / 32.6 MB/s = 62.8 µs/element; third-party G3 `1600` stock 31 MB/s | **STATIC** N3 `0900` image `ap_BLLK.bin`; **LIVE** N3 depth sweep; **EXTERNAL** 31 MB/s; **LIVE** G3 `pool` report `cfg0=2048/5`, `can_widen=0` default | [usbdev-bulk-pool](usbdev-bulk-pool.md), [urb-pool](urb-pool.md) §5–6, [m7-usb-throughput](m7-usb-throughput.md) §11 | Host driver cannot lift this ceiling. Radio-side `CMD_USB_POOL` id 19 is the known lever; default build reports only (`ODJI_USB_POOL_WIDEN=0`). |
+| Pool widening (radio-side hook) | Width 8192/16384 live build `can_widen=1`; live route 16 → 44–59 MB/s (best 58.66, high variance, occasional early URB `-75`); bare pipe 91–94 MB/s; 61.44 MB/s continuity not reached | **LIVE** | G3 `1600`/`38460`, 2026-12-15; `ODJI_USB_POOL_WIDEN=1` build, `pool widen 8192/16384`, `s2_usb3_ctl … async`; [m7-usb-throughput](m7-usb-throughput.md) §13 | Measured on G3 only; N3 `0900` widen build/benchmark not recorded. Requires radio-side hook; host driver cannot do it. |
+| `ap8` route ceiling | 4.27 MB/s uncached / 4.44 MB/s with write-back D-cache window (256 KiB complete); stock 2.8–3.0 MB/s; arithmetic-stubbed loop 4.3–4.9 MB/s; M7 demod ~5 MB/s ceiling; `demods8` is synchronous-only | **LIVE** G3 `1600`/`38460`, 2026-12-15; **LIVE** G3 `1600` arithmetic stub | [m7-usb-throughput](m7-usb-throughput.md) §12.3, [analog-intake](analog-intake-chroma-snr.md) §15–§18 | Ceiling is upstream of USB (M7 uncached ring read + serial demod). No USB depth, pool or host driver change lifts it. N3 `ap8` live re-test remains open ([n3-bench](n3-bench.md)). |
+| ~507 ms receive cycle | G3 `1400`: median 511/519 ms at two channels, ~0.33 strong duty, four chains lockstep 298/300. G3 `1600` `za530_pro`: rising edges 510/504 ms, strong windows 168–171 ms (35 %); `wm1695`: 493/528/543 ms, strong 176–186 ms (30 %). Static L1C2: 50 × 10.13 ms = 506.5 ms frame-counted branch (confidence 0.6–0.7). G3 `1600` `za530_pro` search-hold: 300/300 strong; POC 1.4 patch lengthened 343 → 514 ms with no visible gain | **LIVE** G3 `1400`/`1600`, `gate-scan` / 200 Hz trace, 2026-12-08..15; **STATIC** L1C2; **EXTERNAL** POC 1.4 | [analog-receive-cycle](analog-receive-cycle.md); [N3 cadence](n3-analog-cadence.md) notes N3 check is separate | Radio/L1C firmware behaviour. Host can only observe or align scheduling; N3 `0900` hold returns unsupported layout and cycle not measured locally. |
+| Mask ROM / CSI | Mask ROM unreachable in software on G3/N3; BootROM `2ca3:0040` download-only; `csi_dev@f3500000` disabled on live G3 `1400` device tree, no enabled parallel/MIPI path | **LIVE/STATIC** | [mask ROM](../sdr/sparrow2-maskrom-and-bootrom.md), [G3 live scan](sparrow2-g3-live-surface-scan.md) §3 | Outside host driver scope; no host-side bridge. N3 `csi_dev` state not recorded. |
+| Runtime permissive | `enable`/`disable`/`restore` live on N3 `0900`/`29024`; volatile; module unloads | **LIVE** | 2026-12-21; [SELinux doc](../root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module) | Unlocks SELinux policy for a resident module only while enabled; does not change hardware or kernel ABI checks. |
+
+## 3. Host kernel-driver hypothesis
+
+### 3.1 What it could do (HYPOTHESIS)
+
+- Bind only `2ca3:1020` interface 10 (`usb0bulk10`); leaves interfaces 4, 7, 8 and 9 owned
+  by `dji_sdrs_agent`.
+- Implement a bulk-IN URB pipeline in the kernel, replacing usbfs
+  `USBDEVFS_SUBMITURB`/`REAPURBNDELAY` per-URB setup, wakeups and the 50 µs idle sleep
+  loop with kernel-side queueing and completion notification (interrupt/eventfd/poll).
+- Provide a coherent DMA ring (`usb_alloc_coherent`/`dma_alloc_coherent`) and `mmap` to
+  `s2_sdr_daemon`, optionally with a shared producer/consumer cursor. This is a design
+  hypothesis, not existing code; export/GPL, cache coherency, IOMMU and lifetime rules are
+  unverified.
+- Keep URBs posted while the A55 is busy decoding ("async drain"), buffering completed
+  transfers in the kernel/ring instead of stalling the USB pipe on a synchronous read.
+  The live daemon currently uses synchronous `USBDEVFS_BULK` depth 1
+  (`sdr/s2_sdr_daemon.c` lines 414–444); the depth-N async implementation exists in
+  `sdr/s2_usb3_ctl.c`/`sdr/usb_bulk.c` for bench and `streamraw … async`, not in the daemon.
+  Adopting the userspace async path in the daemon is a cheaper first test than a module.
+- Enable SuperSpeed Bulk Streams only if device endpoint companion descriptors, DWC3,
+  host xHCI controller streams and a matching host driver all support them; currently
+  **HYPOTHESIS** and not an end-to-end capability.
+
+### 3.2 Expected benefits vs cost and risk
+
+| Item | Expected benefit | Cost / risk | Status |
+|---|---|---|---|
+| Throughput at stock pool | ~None: usbfs depth ≥ 8 already hits ~29–32 MiB/s N3 / ~24–29 MiB/s G3 device cap | Bench time and driver complexity; cannot exceed M7 pool cap | **HYPOTHESIS** (negative from LIVE evidence) |
+| Host CPU and jitter | Could remove per-URB ioctl/reap syscalls, polling sleep/wakeups and kernel/user transitions; size unmeasured | Needs A/B CPU accounting (`/proc/<pid>/stat`, `ODJI_PROFILE` `cpu_usb`) against existing usbfs async | **HYPOTHESIS** |
+| Coherent ring + mmap | Potential lower per-URB pin/map overhead and shared-buffer hand-off to daemon | DMA/cache/IOMMU correctness on arm64; mmap ABI; GPL/export and kernel ABI; lifetime on teardown | **HYPOTHESIS** |
+| Async drain under decode spikes | Kernel keeps posting URBs while decoder runs; could reduce drops/latency spikes | Backpressure still reaches device pool; if ring/consumer falls behind, data is dropped or stalls just as with usbfs depth-N | **HYPOTHESIS** |
+| Bulk Streams | Multiple hardware streams could hide per-transfer latency and allow independent rings | Device descriptor currently 512-byte max packet, no stream support verified; xHCI controller support unverified; requires driver + class/descriptor changes; device pool remains the cap | **HYPOTHESIS** / not verified |
+| IRQ affinity / RT reader | Tail-latency shaping only; see §5 | RT throttling, `CAP_SYS_NICE`, cpuset conflicts with display/radio work, thermal/DVFS | **HYPOTHESIS**; REPLAY baseline shows CPU deficit |
+
+### 3.3 Validation and benchmark plan (when hardware time is available)
+
+1. **Read-only preflight.** Record N3 kernel `uname -r`/vermagic from a stock `.ko`;
+   check module signature policy, `CAP_SYS_MODULE` in the loading domain, exported symbols
+   and GPL markings, `lsusb -v -d 2ca3:1020` for iface 10 (including SuperSpeed endpoint
+   companion descriptors, `wMaxPacketSize`, `bMaxStreams`), xHCI controller/driver and
+   stream capability, and `s2_usb3_ctl pool` report (`cfg0=2048/5`, `can_widen=0` on
+   default hook). Record `/proc/interrupts`, xHCI IRQ affinity, `sched_rt_runtime_us`,
+   `sched_rt_period_us`, cgroup RT settings, `scaling_cur_freq` and raw
+   `thermal_zone0/temp`.
+2. **usbfs baseline first (no module).** On N3 `0900`/`29024`, daemon stopped, run
+   `s2_usb3_ctl bench-async 0x731d8000 0x800000 <chunk> <depth>` for chunks 8/16/32/64 KiB
+   and depths 1/8/32/128; record throughput, `high_water`, mode, CPU time and completion
+   timestamp spread. Repeat with the N3 pool-widen build if a separate approved test
+   permits it (shape check, idle-only, revert after; do not leave widened across bring-up).
+   Then run the live `streamraw … async` route and a byte-identical `cmp` against sync
+   read. Also measure the daemon's synchronous loop and `ODJI_PROFILE` `cpu_usb` as the
+   baseline for any driver claim.
+3. **Prototype driver comparison.** Only after preflight, implement/minimal-load a
+   bulk-IN-only driver for iface 10 after permissive (or via the labelled ext4 image),
+   verify `CAP_SYS_MODULE`/vermagic/license, and compare the same 8 MiB bench, CPU time,
+   completion tail latency, and live stream against usbfs async. Require byte-identical
+   output and clean teardown/rmmod/rebind. Treat any crash as a bench failure; recovery is
+   reboot/full bring-up.
+4. **Streams.** Only after step 1 confirms descriptor and xHCI stream support; test
+   endpoint companion descriptor, stream allocation and stream rings; compare against
+   stock and widened pool. Do not claim stream support from the static `max_streams=15`
+   field alone.
+5. **Report** device, firmware build, kernel, hook build, pool state, USB descriptors,
+   method and limitations for every measurement.
+
+## 4. SCHED_FIFO, IRQ affinity and RT throttling
+
+**REPLAY** baseline from [n3-bench](n3-bench.md) (N3 `e3t_zv300` build `29024`, 2026-12-14..16;
+synthetic signed phase at 15.36 MS/s, 1,001 ms colour NTSC fixture; excludes file read,
+USB, display and panel):
+
+| Metric | Value |
+|---|---:|
+| Scalar with profile counters | 2,022 ms |
+| NEON + parallel worker, worker CPU1 / producer CPU0 | 916 ms |
+| Work per 1,001 ms input | 91.5 % (~8.5 % headroom) |
+| Paced run average | 59.943 fields/s |
+| Missed deadlines | 212 / 1,799 |
+| Median field lag | 3.17 ms |
+| Slowest field lag | 107.60 ms |
+| Kernel | `5.4.123-rt59-g9f5c230d0af7-ab29024 SMP PREEMPT_RT` |
+
+**Interpretation.** The replay leaves only ~85 ms of headroom per second before any live
+RF, USB or display work. The 212 missed deadlines are therefore primarily a CPU-budget /
+throughput deficit, not merely scheduler jitter; a single 107.60 ms tail already exceeds
+the headroom. `SCHED_FIFO` and xHCI IRQ affinity can reduce scheduling latency and tail
+spread (**HYPOTHESIS**, not measured) but cannot close the 916 ms vs 1,001 ms deficit or
+lift the `ap8`/DFE source ceilings.
+
+**RT throttling and prerequisites (open checks).** Mainline Linux defaults to
+`sched_rt_runtime_us=950000` per `sched_rt_period_us=1000000` (95 % RT bandwidth); the
+N3 values, cgroup RT limits and whether throttling is active are not recorded in this
+repo. If an RT thread runs continuously, throttling can introduce periodic stalls. Check
+`/proc/sys/kernel/sched_rt_runtime_us`, `/proc/sys/kernel/sched_rt_period_us` and the
+Android cgroup RT files. `SCHED_FIFO` also requires `CAP_SYS_NICE` (or a permitted
+scheduler policy); permissive SELinux does not grant capabilities. Verify IRQ affinity
+controls via `/proc/interrupts` and `smp_affinity_list`/cpuset files, and account for
+stock pinning (`dji_glasses` CPU3, `dji_media_server` CPU1+2 per
+[analog CPU RE](../firmware/analog-cpu-re.md)) and thermal/DVFS (`scaling_cur_freq`).
+The external Tinkerglass reader uses a `SCHED_FIFO` priority-10 thread, but that is
+**EXTERNAL** static source evidence, not a local measurement. Keep any RT consumer bounded
+(finite runtime/watchdog) so it cannot starve the display or radio services.
+
+## 5. Passive observability plan and open kernel checks
+
+**No repository evidence yet records** kernel configuration for `CONFIG_KPROBES`,
+`CONFIG_KPROBE_EVENTS`, `CONFIG_FTRACE`/tracepoints, `CONFIG_USB_MON`, or
+`CONFIG_DEBUG_FS`, nor tracefs/debugfs mount state or permissions on N3 `0900`. `/proc/kallsyms`
+is denied to `su:s0` but readable in `dji_services` per [N3 SD-card OS](../firmware/n3-sd-card-os.md),
+and the repo reconstructs N3 kallsyms from the `/dev/fmem` kernel dump. `usbmon` requires
+kernel support (built-in or module) plus debugfs (usually root); kprobe registration and
+some USB/GPIO APIs may be GPL-only/exported. Permissive SELinux does not supply missing
+kernel configuration or module symbols. Verify first:
+
+| Open check | What to record |
+|---|---|
+| Kernel config / symbols | `CONFIG_KPROBES`, `CONFIG_KPROBE_EVENTS`, `CONFIG_FTRACE`, tracepoints, `CONFIG_USB_MON`, `CONFIG_DEBUG_FS`/tracefs; exported symbol types (GPL-only?) from reconstructed kallsyms/kernel image or `/proc/config.gz` via `dji_services`. |
+| debugfs/tracefs | Mount points, permissions, access from `su` vs `dji_services`; whether `usbmon` device exists under debugfs/USB. |
+| Module loading | Exact vermagic, signature enforcement, `CAP_SYS_MODULE`, and whether a module from a non-ext4 path is permitted under permissive; license required for GPL-only symbols. |
+| USB host/streams | xHCI controller, IRQ number/affinity, SuperSpeed endpoint companion descriptor and stream capability for iface 10. |
+| Display / GPIO tracing | VOP/scanout tracepoints or IRQ availability; GPIO debugfs/tracepoints; no GPIO writes. |
+
+**Passive observation targets** (all **HYPOTHESIS**; no writes, no claiming `dji_sdrs_agent`
+interfaces, no stopping services):
+
+| Target | Passive method | Repository evidence and caveats |
+|---|---|---|
+| `spi-slave-nrf52810-rx.ko` vs. the ~507 ms cycle | Confirm module is a stock file and loaded; if kprobes/tracepoints exist, trace its entry/exit or SPI transfers and correlate timestamps with `gate-scan`/RXDFE cycle. | The stock N3 file hash (`00bfc2e6…`) is recorded in [N3 SD-card OS](../firmware/n3-sd-card-os.md); [FUNCTION_INDEX](../reversing/FUNCTION_INDEX.md) lists `spi-slave-nrf52810-rx.ko` and `spi-nrf52810-rx.ko` without analysis. Its purpose/relation to the 507 ms cycle is **not established**. [Radio control §5.1](radio-control-and-telemetry.md) notes the 1403 GFSK link as a weak candidate owner of the 507 ms branch and proposes correlating SPI traffic with slot counters. The cycle itself is live-measured on G3 only; `n3-analog-cadence.md` says check N3 separately. |
+| `dji_sdrs_agent` iface 4 `/bulk/s2` | Passive `usbmon` sniff or URB submit/complete tracepoints/kprobes on the internal xHCI bus; inspect only, do not bind/claim iface 4/7/8/9. | **LIVE/STATIC**: iface 4 is held by `dji_sdrs_agent`; it carries DUML v1-framed muxed traffic, not raw I/Q; stock liveview relay is on iface 4 ([log 2026-12-11](../log/2026-12-08-to-11.md), [sparrow2-architecture](sparrow2-architecture.md)). Stopping `dji_sdrs_agent` resets the die to BootROM `2ca3:0040` and needs full bring-up; do not stop it for tracing. |
+| GPIO toggles (USB hub reset / RX FEM) | Passive read/trace of `/sys/class/gpio` values or gpiolib tracepoints/kprobes if available; timestamp against cycle/USB events. | Static map in [radio control §5.3](radio-control-and-telemetry.md#53-the-rf-power-pins-are-reachable-from-userspace): `fem_power_pin` GPIO 99 (G3/P0/I3, same map on N3), `sys_power_pin` GPIO 96, `reset_pin` GPIO 0; USB hub reset appears in agent code strings but its pin number is not in the recorded `dji.json` excerpt. Live effect of toggling FEM/hub pins on the cycle is **not measured**. Do not write GPIO 0/96/99 for passive observation (0/96 take the die down). |
+| Real VOP / V-sync cadence | Timestamp existing decoder V-sync/field and shm canvas publication (`analog.status`, `fields`/`frames`/`ap8_published`, canvas field ID/epoch, `sdr-view.log`) alongside USB completion; verify panel scanout with an optical counter/high-speed camera or VOP tracepoints if available. | [n3-bench](n3-bench.md) and [N3 cadence](n3-analog-cadence.md): HAL success or a fresh decoder ID does not prove a displayed frame; N3 panel cadence is unqualified; external 60 fps reports do not distinguish unique fields. VOP tracepoint availability is **not verified**. |
+| Scheduler / IRQ / RT state | Read sysctls/cgroup/`/proc/interrupts`/affinity/frequencies; trace sched/irq events via tracefs if available. | Values not recorded for N3; see §4. |
+
+## 6. Open hypotheses and verification tests
+
+| Hypothesis / open question | Current status | Test that would verify or falsify it |
+|---|---|---|
+| Host driver lowers USB CPU/jitter vs usbfs async | **HYPOTHESIS** | Same-device A/B bench-async depth 8/32 vs driver; measure MB/s, `/proc/<pid>/stat` CPU, completion tail, daemon deadlines; require byte-identical bytes. |
+| Coherent DMA ring + mmap to daemon helps | **HYPOTHESIS** | Check symbol exports/GPL/vermagic/CAP_SYS_MODULE; minimal driver with mmap ring; compare CPU/latency and teardown; measure whether usbfs has any payload copy/bounce here. |
+| Bulk Streams usable end to end | **HYPOTHESIS** / not verified | Capture `lsusb -v` descriptors for iface 10, check endpoint companion descriptor and xHCI stream support, implement stream rings; test with stock and widened pool. |
+| Pool widening on N3 `0900` | **HYPOTHESIS** (LIVE on G3 `1600` only) | Build N3 `0900` `ODJI_USB_POOL_WIDEN=1`, verify `pool` shape and `can_widen=1`, widen/revert with magic word, bench-async + live route + `cmp`; never leave widened across bring-up. |
+| `SCHED_FIFO` + xHCI IRQ affinity reduces 107.60 ms tail / misses | **HYPOTHESIS** | N3 REPLAY A/B with `chrt`/affinity/IRQ affinity and measured RT throttling; expect tail change at best, not closing 916 ms vs 1,001 ms; then separate live run. |
+| N3 `0900` has the ~507 ms cycle and an N3-equivalent radio-side hold | **HYPOTHESIS** / not verified | Separate N3 `0900` `gate-scan`/200 Hz cycle measurement; map N3 L1C2/radio layout before any hold; do not write unsupported layouts (current hold returns layout error on N3 `0900`). |
+| `spi-slave-nrf52810-rx.ko` or 1403 SPI traffic correlates with 507 ms | **HYPOTHESIS** | Confirm module loaded/purpose; if tracefs/usbmon/kprobes available, passive trace and timestamp correlation with cycle edges; no GPIO/RF writes. |
+| usbmon/kprobes/tracepoints available on N3 | **Not verified** | Read kernel config/kallsyms, check debugfs/tracefs mounts and permissions, symbol availability/GPL, and whether `usbmon` can be loaded without disturbing the radio agent. |
+| N3 panel cadence / unique fields | **HYPOTHESIS** / unqualified | Common-clock timestamps for capture, decode, submit and presentation; optical counter/high-speed camera or VOP trace; report unique fields, gaps, repeats and misses. |
+| `ap8` ceiling on N3 vs G3 | G3 **LIVE** 4.3–4.4 MB/s; N3 not live-measured in repo | Separate N3 `ap8` route throughput test (existing open item in [n3-bench](n3-bench.md)); expect M7-bound. **Branch evidence (unmerged):** `extract_crypto_keys_goggles` records a 2026-12-22 N3 SD-OS live VTX run where `host16` delivered 2.70 fps (`in_mbps=13.5`, `loop_ms=144–145`, 34.3 % of one core, `free_wraps=0`), `host8` stalled, and `ap8` switched mid-window (`loop_ms=1133`, `in_mbps=1.4`, `ap8_published=0`); `ant-survey` gave `ANT3` ≈31× `ANT2` and `omc-v1` reported 60–61 °C. This is not a clean `ap8` ceiling measurement. |
+
+**Cross-branch note (2026-12-22).** The not-yet-merged `extract_crypto_keys_goggles`
+branch also records live N3 SD-OS display/backlight/PWM and hardware-H.264 telemetry
+(see [permissive-mod-surface](../mods-and-ui/permissive-mod-surface.md)). It does
+not change the USB host-driver or M7-ceiling analysis above; absorb the branch docs
+when they merge.
+
+## 7. Receive-only and safety limits
+
+- **Receive-only RF.** Use the default receive-only hook build; do not write TXDFE
+  (`0x52080000..0x5209ffff`) or CP/TX-release (`0x50013150..0x5001315f`) registers, and do
+  not use an `ODJI_TX_ENABLE=1` build for these tests. `is_write_forbidden()` in
+  `sdr/s2_ap_hook.c` blocks those writes and returns `0xe0000001`
+  ([rxdfe-and-iq-streaming](rxdfe-and-iq-streaming.md), [sensor API](../../docs/reference/odji-sensor-api.md),
+  [repository scope](../../README.md)).
+  The repository has a separate transmit-research scope note in [tx-path.md](tx-path.md),
+  but this host/USB work stays receive-only. A host driver should implement bulk-IN only
+  and issue no radio/die register or control writes.
+- **Do not stop or freeze stock services.** Stopping `dji_sys` tears down the USB gadget
+  and needs a power cycle; stopping `dji_glasses` kills the stock UI and can trip the
+  loader health watchdog; stopping `dji_sdrs_agent` resets the die to BootROM `2ca3:0040`
+  and requires full bring-up ([cpu-budget-and-fast-path](cpu-budget-and-fast-path.md) §8,
+  [sparrow2-architecture](sparrow2-architecture.md)). Passive tracing must not claim
+  interfaces 4/7/8/9.
+- **No GPIO/reset writes for passive observation.** Do not pulse `reset_pin` (GPIO 0),
+  drive `sys_power_pin` (GPIO 96) or toggle `fem_power_pin` (GPIO 99) as part of a passive
+  trace; GPIO 0/96 remove the die/require bring-up.
+- **Runtime permissive and module handling.** Permissive lasts until reboot; run
+  `n3_selinux.py restore` before a firmware update or factory reset; the tool target-locks
+  device/firmware and writes only its inactive vendor slice and `dmslice` (never
+  `/system`). A resident kernel module can panic/reboot the device; test on owned hardware
+  with a recovery path (power cycle/full bring-up), keep modules matched to the exact
+  kernel build, and restore the slice/tool state when finished.

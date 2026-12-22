@@ -23,7 +23,7 @@ Technical architecture and live device constraints for [`mods/`](../../mods/READ
    - `bionic` deduplicates `dlopen` by exact file path; `LD_PRELOAD` and `ODJI_MODS_DIR` must reference the same path or the `.so` loads twice with separate private state.
 3. **SELinux domain for UI mods:**
    - Relaunching `dji_glasses` directly in `u:r:su:s0` causes `"Connection failed"` and `0` accessibility nodes (vs `33` in `dji_services`).
-   - `dji_services` cannot map `.so` files from `/data/` (`system_data_file`), only flat `/vendor/*.so` (`tools/root/vendor_push.py`).
+   - `dji_services` cannot map `.so` files from `/data/` (`/data/local/odji` is `system_data_file`; `/data/local/tmp` is `shell_data_file`), only flat `/vendor/*.so` (`tools/root/vendor_push.py`).
 
 ---
 

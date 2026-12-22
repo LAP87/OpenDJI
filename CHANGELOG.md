@@ -7,6 +7,15 @@
   image in an all-zero slice of the inactive vendor slot, and `restore`
   zeroes the slice and deletes dmslice. See
   [runtime permissive](findings/root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module).
+- **Runtime-permissive surface validation.** Cross-track review of PR #92 covers
+  capability/DAC/userspace limits, module ABI and `kheaders.ko`, N3 `1000`/G3
+  applicability, storage alternatives, SD-card OS/bootchain, mods/display/input/DVR,
+  SDR/USB/RT and external USB-video driver options, with confirmed code-review
+  follow-ups and validation plans. See
+  [runtime permissive surface](findings/root-and-security/runtime-permissive-surface.md),
+  [permissive-mod surface](findings/mods-and-ui/permissive-mod-surface.md),
+  [permissive SDR host](findings/sdr/permissive-sdr-host.md) and
+  [USB host driver options](findings/digital-video/usb-host-driver-options.md).
 - **Sparrow2 DSP documentation.** The [CEVA-X reference](findings/dsp/README.md)
   separates the N3 image checks, G3 and G2 comparisons and external SDK results.
 - **Analog field timing and recovery.** AP8 shared memory publishes once

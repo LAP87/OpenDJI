@@ -4,6 +4,16 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-22
+
+| Finding | Status | Source |
+|---|---|---|
+| **Runtime permissive scope and review follow-ups validated.** PR #92 is live on one N3 `0900`/29024, but permissive only disables kernel SELinux enforcement; capabilities, DAC/mount state, seccomp, other LSMs and userspace checks remain. Saved SD-OS permissive logs show `CapEff=0x3fffffffff` and readable `dmesg`/`/proc/iomem` but `/proc/kallsyms` empty, `/dev/mem` RAM `EPERM`, tracefs `ENODEV`, and `runcon`/`setprop` still denied. PR #92 cred leak, dmslice fail-open/path compare/alignment/`strtoull`, Python slot/install/stderr/remount and TCP 4444 root-shell issues are confirmed statically. | ✅ live tool + ⚠️ static/offline + replay | [Runtime permissive surface](root-and-security/runtime-permissive-surface.md) |
+| **Kernel module ABI and G3/N3 offline matrix.** `kheaders.ko` exists across N3 `0112`–`1000` and G3 `0029`–`1600`; embedded configs show no `MODULE_SIG`/`MODULE_SIG_FORCE`/`MODVERSIONS`, no `BLK_DEV_RAM`/`LOOP`, G3-only `ZRAM`; headers lack `Module.symvers`. G3 `1600` kernel commit is `g4d0cc6697013-ab38460`. G3 CIL allows `module_load` only for `dji_domain`, while `su` can write `/blackbox` (`sys_perf_monitor` sink static-only). N3 `1000` vermagic is `ab32056` but `19/31` is closed and the tool rejects it. | ⚠️ static/offline | [Runtime permissive surface](root-and-security/runtime-permissive-surface.md), [G3 build support](firmware/g3-build-support-requirements.md) |
+| **SD-card OS/bootchain and mods/display/SDR scope reconciled.** Existing N3 `kexec` load-only and block deployment ran under Enforcing from `dji_services`; permissive does not grant `su` capabilities or replace cold-boot carriers. Module MMIO quiesce, ramoops persistence, block tracepoints, direct preload/bind/ptrace and kernel display/input/PWM/DVR paths remain hypotheses. Host `.ko` cannot lift M7/USB/CPU ceilings; "leaked URB locks" is disproven; 50 µs sleep is idle-only; Bulk Streams and tracefs/kprobes availability are unverified. Unmerged branches record live N3 SD-OS permissive/telemetry evidence to absorb separately. | ⚠️ static/offline + live G3/replay + branch live | [N3 SD-card OS](firmware/n3-sd-card-os.md#runtime-permissive-implications-and-validation-plan-2026-12-22), [Permissive-mod surface](mods-and-ui/permissive-mod-surface.md), [Permissive SDR host](sdr/permissive-sdr-host.md), [USB host drivers](digital-video/usb-host-driver-options.md) |
+
+Detailed session table: [22 December 2026](log/2026-12-22.md).
+
 ## 2026-12-21
 
 | Finding | Status | Source |

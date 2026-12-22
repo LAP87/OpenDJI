@@ -92,13 +92,52 @@ the identity values, every `/system` and `/vendor` file hash that does not live
 behind the init or kernel boundary, and the module list.
 
 The remaining quarter is exactly the set that needs either the kernel image or
-SELinux turned permissive, and the permissive toggle itself is build-specific
-(it patches `selinux_state`, whose address differs per kernel build). Breaking
-that circle needs one of:
+SELinux turned permissive. The permissive route is no longer a hardcoded
+`selinux_state` patch: PR #92's N3 `0900` tool uses a one-shot kernel module
+that writes `/sys/fs/selinux/enforce` through exported credential/file symbols,
+loaded from a `system_file`-labelled ext4 image. It is live-verified on N3
+`0900`/`29024` only; the module still depends on the target build's vermagic,
+`struct module` ABI and a `dji_services` module-load transport. See
+[Runtime SELinux permissive surface](../root-and-security/runtime-permissive-surface.md).
+
+Offline checks of extracted G3 `1400` (`32055`) and `1600` (`38460`) firmware
+trees (static; no live G3 test) show:
+
+- Both builds ship `kheaders.ko` (`5.4.123-rt59-g9f5c230d0af7-ab32055` for 1400,
+  `5.4.123-rt59-g4d0cc6697013-ab38460` for 1600), and their embedded
+  `autoconf.h` has no `CONFIG_MODULE_SIG`, `CONFIG_MODULE_SIG_FORCE` or
+  `CONFIG_MODVERSIONS`. The headers archive includes `include/linux/module.h`
+  and `include/generated/autoconf.h` but not `Module.symvers`.
+- `plat_pub_versioned.cil` is byte-identical to N3 `0900`/`1000` in both G3
+  builds and G3 `1400`'s `plat_sepolicy.cil` is also byte-identical; `dji_domain`
+  (which includes `dji_services`) still has the `system_file_28_0` `module_load`
+  allow. `su` has no `module_load` rule but can
+  write `system_data_file` (`/blackbox` is `system_data_file`), and G3
+  `sys_perf_monitor` retains the static unquoted `tar` sink; a
+  `su`→`sys_perf`→`dji_services` bootstrap is plausible but untested live.
+- The current tool is N3 `0900`-only: it refuses other `ro.product.device` /
+  `dji.prop.external_version` values, obtains its `dji_services` shell through
+  the N3 `19/31` RCE that is closed on G3 `1400`/`1600`, and reads
+  `/proc/mounts` as `su` (G3 `su` has no `/proc/mounts` allow in the 1600 CIL).
+  G3 `1500`/`35808` has no offline artifact here, so its kernel release and
+  policy are unverified.
+- G3 `su` remains denied `getenforce`, `dmesg`/`klogctl`, `/proc/iomem`,
+  `/proc/kallsyms` and `/proc/mounts`; G3 `1400`/`1600` live `su` capability
+  sets, module loading, the `sys_perf` pivot and any permissive behavior on G3
+  are open checks. G3 `/vendor` is raw ext4 (`mmcblk0p16`) and `/system` is
+  dm-verity (`dm-0`); active/inactive vendor slice geometry at 124 MiB for the
+  4 MiB image is not yet checked on G3 raw images.
+
+Breaking the profile circle therefore still needs one of:
 
 1. the TBIE key for the kernel container on that build, or
-2. a boot-state change on the unit that lifts the LSM confinement, or
+2. a permissive/boot-state change on the unit that lifts the LSM confinement.
+   N3 `0900` has a working module route; G3 still needs a per-target module build
+   (exact vermagic/ABI), a `dji_services` execution/bootstrap path, and live
+   validation; or
 3. the build's kernel image obtained from another source.
 
-Until then, a 1400/1600 profile can be assembled with the file hashes and
-identity fields, but cannot be completed or validated.
+Until a route from (1)–(3) is validated for the build, a `1400`/`1500`/`1600`
+profile can be assembled with the file hashes and identity fields, but cannot be
+completed or validated. `kheaders.ko` supplies headers/config/vermagic, not the
+kernel image, init-region constants or a completed profile.

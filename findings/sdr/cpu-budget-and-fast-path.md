@@ -10,6 +10,20 @@ a median 2,022 ms profiled scalar and 916 ms pinned parallel processing
 per 1,001 ms of synthetic NTSC. The paced run still missed 212 deadlines.
 These measurements exclude RF intake, the display consumer and panel.
 
+**Scheduler and RT note (22 December 2026).** The same **REPLAY** evidence
+gives 916 ms work per 1,001 ms input (~8.5 % headroom) with 212 of 1,799
+deadlines missed, 3.17 ms median lag and a 107.60 ms slowest field. The
+misses are primarily a CPU-budget/throughput deficit, not only scheduler
+jitter. `SCHED_FIFO` and xHCI IRQ affinity can target the tail latency
+(**HYPOTHESIS**, not measured here), but cannot close the ~85 ms budget
+deficit or lift the `ap8`/DFE source ceilings. The host kernel is already
+`5.4.123-rt59` (`PREEMPT_RT`); the N3 `sched_rt_runtime_us` /
+`sched_rt_period_us`, cgroup RT limits, `CAP_SYS_NICE` availability and
+thermal/DVFS state are not recorded in the repository and must be measured
+before relying on an RT reader. Keep any RT consumer bounded. Details and
+host-driver caveats are in
+[runtime permissive and host driver scope](permissive-sdr-host.md#4-sched_fifo-irq-affinity-and-rt-throttling).
+
 ---
 
 ## 1. TL;DR — ranked actions
