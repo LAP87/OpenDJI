@@ -8,8 +8,8 @@ Covers the exact SELinux boundaries on N3 (`e3t_zv300`, Android 9 API 28, enforc
 
 | Capability | `u:r:su:s0` (ADB root) | `u:r:dji_services:s0` (`dji_blackbox`, `dji_sys`, `dji_glasses`, `sys_perf_monitor`) |
 |---|---|---|
-| Execute `/data/local/tmp/*` (`shell_data_file`; N3 live allows `su`, G3 CIL has no `su` allow on `shell_data_file`) | **Allowed** (N3, scoped) | **Denied** (no `execute`/`execmod` on any `*_data_file` or `tmpfs`) |
-| `mmap` / `LD_PRELOAD` `.so` from `/data` | **Allowed** | **Denied** (`CANNOT LINK EXECUTABLE ... Permission denied`) |
+| Execute `/data/local/tmp/*` (`shell_data_file` in G3 CIL; **N3 live 2026-12-22 observed `u:object_r:system_data_file:s0`** for `/data/local/tmp` and adb/`su`-created files; G3 CIL has no `su` allow on `shell_data_file`) | **Allowed** (N3, scoped; `su` shell has full `CapEff=0000003fffffffff`) | **Denied** under Enforcing (`no execute/execmod` on data/tmpfs; verified `module_load`/execute denials on `system_data_file`/`dji_services_tmpfs`); **allowed** for direct `LD_PRELOAD` from `/data/local/tmp/odji` and `/tmp` under runtime Permissive (Phase 3) |
+| `mmap` / `LD_PRELOAD` `.so` from `/data` | **Allowed** | **Denied** under Enforcing (`CANNOT LINK EXECUTABLE ... Permission denied`); **allowed** under runtime Permissive for `resource-redirect` + `RTLD_NEXT` from `/data/local/tmp/odji` (`system_data_file`) and `/tmp` (`dji_services_tmpfs`) in `dji_services` (Phase 3 live) |
 | `LD_PRELOAD` `.so` from `/vendor` (`vendor_file`) | **Allowed** (`rx`) | **Allowed** (`vendor_file: execute`) |
 | Create/overwrite flat `/vendor/*.so` files | **Denied** (`neverallow` on `vendor_file` write) | **Allowed** (cannot `mkdir /vendor/odji/` or write `/vendor/etc`) |
 | `mount -o remount,rw /vendor` | **Allowed** | Denied |
@@ -130,24 +130,28 @@ validation plan. Key caveats:
 - **Scope of permissive:** runtime permissive disables kernel SELinux enforcement
   only. It does not grant Linux capabilities, change DAC/ownership, seccomp or
   other active LSMs, or bypass userspace checks. SELinux policy allows and
-  process capability sets are separate: `dji_domain` has the `sys_boot`,
-  `sys_module` and `syslog` capability allows that `su` lacks, and the load-only
-  `kexec` gate already passed from `dji_services` under Enforcing
-  ([n3-sd-card-os](../firmware/n3-sd-card-os.md#port-delta-and-blockers)).
-  Claims that `su:s0` gains `reboot`/`kexec`, `/dev/block` writes,
-  `dmesg`/`/proc/kallsyms`/`/proc/iomem` or ptrace are **HYPOTHESIS** pending a
-  live `CapEff`/policy/sysctl audit; the Enforcing block-device write denial was
-  a SELinux denial, but permissive removes only that check.
+  process capability sets are separate: the Phase 3 live audit measured
+  `CapEff=CapPrm=CapBnd=0000003fffffffff`, no seccomp and shared namespaces for
+  `su`, `dji_services`, `dji_glasses`, `dji_sys`, `dji_media_server` and
+  `dji_blackbox` on stock N3 `0900`; under Permissive `su` gained `dmesg`,
+  `/proc/iomem`, `/proc/modules`, `ptrace` read-only attach to `dji_glasses`,
+  `kexec -c -l/-u` load/unload and a backed-up `panic` block write/restore, while
+  `/proc/kallsyms` stayed 0 bytes and `/dev/mem` stayed `EPERM`/`/dev/fmem`
+  `EINVAL` ([audit](n3-runtime-permissive-live-audit.md)). `mount --bind`
+  returned `EINVAL` even under Permissive.
 - **Raw block reads (PR #93/PR #92):** raw block **reads** are **LIVE** under PR
-  #92 permissive on N3 `0900`/29024 (2026-12-22). Under Enforcing, `su` raw block
-  reads were denied (`dd: Permission denied`); during a PR #92 permissive session,
-  the same root ADB shell read all 26 dump targets and produced a complete
+  #92 permissive on N3 `0900`/29024 (2026-12-22). During a PR #92 permissive
+  session, the root ADB shell read all 26 dump targets and produced a complete
   ~7.3 GiB dump with matching host and device SHA-256 sums, recorded in the PR #93
   [n3_dump.sh](../../tools/root/n3_dump.sh) description (merged 2026-12-22 before
-  PR #94). `n3_dump.sh` is read-only/dry-run by default and does not change
-  SELinux state. Caveat: the final script was validated with mock adb after device
-  disconnect before a final live rerun, while the capture method and dump were
-  live. Block **writes** remain **HYPOTHESIS**.
+  PR #94). Phase 3 also read 512 B from `panic`/`vendor` under both Enforcing and
+  Permissive in the `service.adb.root=1` root-ADB context (earlier reports of
+  Enforcing denial may reflect a different root-entry/context and were not
+  reproduced), and performed a backed-up 512-byte `su` block write/restore under
+  Permissive ([audit](n3-runtime-permissive-live-audit.md#3-controlled-safetyinjection-tests-stock-permissive-unless-noted)).
+  `n3_dump.sh` is read-only/dry-run by default and does not change SELinux state.
+  Caveat: the final script was validated with mock adb after device disconnect
+  before a final live rerun, while the capture method and dump were live.
 - **N3 SD-OS evaluation:** the N3 SD-OS permissive evaluation
   (**LIVE**, SD-OS permissive boot with `androidboot.selinux=permissive`,
   2026-12-20, [N3 SD-OS permissive evaluation](../firmware/n3-sd-os-selinux-permissive.md),

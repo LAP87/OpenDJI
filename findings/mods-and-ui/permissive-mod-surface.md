@@ -6,12 +6,14 @@ input, buzzer and DVR on the Goggles N3.
 
 **Device/build and method:** Goggles N3 `e3t_zv300`, fw `01.00.0900`, build `29024`,
 Android 9 (API 28), kernel `5.4.123-rt59`; repository review on 2026-12-22 based on
-`research/phase2-stock-live` (`origin/main` including PR #92 `971e737`, PR #93, PR #94
-and Phase 2.2 live validation). Kernel configuration facts come from embedded
-`autoconf.h` in `kheaders.ko` (N3 `0900`, G3 `1400`/`1600`) and export facts from
-the N3 `0900` production kernel `__ksymtab`/`__ksymtab_gpl` (**STATIC**). No new
-hardware measurements were run for this page; live results are cited with their
-source dates and links.
+`research/phase3-stock-live-audit` (`origin/main` including PR #92 `971e737`,
+PR #93, PR #94, Phase 2.2 live validation and the Phase 3 stock live audit).
+Kernel configuration facts come from embedded `autoconf.h` in `kheaders.ko`
+(N3 `0900`, G3 `1400`/`1600`) and export facts from the N3 `0900` production
+kernel `__ksymtab`/`__ksymtab_gpl` (**STATIC**). Phase 3 live results on stock
+N3 Enforcing/Permissive (2026-12-22) are in the
+[N3 runtime-permissive live audit](../root-and-security/n3-runtime-permissive-live-audit.md);
+other live results are cited with their source dates and links.
 
 **Evidence labels** follow [findings/README.md](../README.md#reading-the-evidence):
 **LIVE**, **REPLAY**, **STATIC**, **EXTERNAL**, **HYPOTHESIS**, **DISPROVEN**,
@@ -29,15 +31,15 @@ drivers are covered separately in the
 
 | Claim under review | Status | Repository evidence and correction |
 |---|---|---|
-| Runtime permissive lets `dji_services` `LD_PRELOAD`/`dlopen` directly from `/data/local/tmp/odji` or tmpfs, removing `/vendor` writes | **LIVE** for the mode switch; **HYPOTHESIS** for injection | The mode switch is live on N3 `0900`/`29024` (2026-12-21, [`n3_selinux.py`](../../tools/root/n3_selinux.py), [selinux-and-injection](../root-and-security/selinux-and-injection.md) §4). SELinux denials become audit-only. DAC ownership/modes, mount flags, linker namespaces, seccomp and capabilities are not changed. Direct load from `/data/local/tmp/odji` (label `shell_data_file`) or tmpfs has not been tested from `dji_services`. |
-| All 17/17 mods work this way, including `resource-redirect` with `RTLD_NEXT` | **HYPOTHESIS**; count is outdated | Historical offline result is **STATIC** (qemu): 16/17 mods via the reflective ELF loader, with `resource-redirect` excluded because it needs `LD_PRELOAD` for `dlsym(RTLD_NEXT)` ([selinux-and-injection](../root-and-security/selinux-and-injection.md) §3). Current tree has 26 module directories, 22 manifest entries and 9 mods in `mods/Makefile`; do not repeat 17/17. `resource-redirect` requires direct `LD_PRELOAD` (its source and `mod.json`); [`install_mods.py`](../../mods/host/install_mods.py) now uses each mod's `mod.json` `preload` flag (including `resource-redirect` and `duml-probe`) after the fix. |
+| Runtime permissive lets `dji_services` `LD_PRELOAD`/`dlopen` directly from `/data/local/tmp/odji` or tmpfs, removing `/vendor` writes | **LIVE** for the mode switch and direct `dji_services` preload/interposition from both paths (2026-12-22) | Phase 3 live audit ([audit](../root-and-security/n3-runtime-permissive-live-audit.md#3-controlled-safetyinjection-tests-stock-permissive-unless-noted)): `dji_services` loaded a tiny constructor `.so` into `/system/bin/getprop` and the real `resource-redirect` mod into `/system/bin/toybox cat` via `LD_PRELOAD` from `/data/local/tmp/odji` and `/tmp` under runtime Permissive; the constructor printed `ODJI_PRELOAD_OK` and `resource-redirect` redirected reads with `dlsym(RTLD_NEXT)`. Live N3 labels differ from the earlier label note: `/data/local/tmp` and files created there via adb/`su` are `u:object_r:system_data_file:s0`; `dji_services`-created `/tmp` files are `u:object_r:dji_services_tmpfs:s0` and `/tmp` is tmpfs `rw` without `noexec`. Full UI `dji_glasses` relaunch and the full mod suite were not tested; SELinux remains permissive-only, with DAC/mount flags/seccomp unchanged. |
+| All 17/17 mods work this way, including `resource-redirect` with `RTLD_NEXT` | **HYPOTHESIS** for full mod suite; **LIVE** for `resource-redirect` direct preload | Historical offline result is **STATIC** (qemu): 16/17 mods via the reflective ELF loader, with `resource-redirect` excluded because it needs `LD_PRELOAD` for `dlsym(RTLD_NEXT)` ([selinux-and-injection](../root-and-security/selinux-and-injection.md) §3). Current tree has 26 module directories, 22 manifest entries and 9 mods in `mods/Makefile`; do not repeat 17/17. `resource-redirect` requires direct `LD_PRELOAD` (its source and `mod.json`); [`install_mods.py`](../../mods/host/install_mods.py) now uses each mod's `mod.json` `preload` flag (including `resource-redirect` and `duml-probe`) after the fix. Phase 3 built `mod_resource_redirect.so` with NDK r27c and live-tested read redirection via `RTLD_NEXT` from both `/data/local/tmp/odji` and tmpfs as `dji_services`; the full mod suite and UI process relaunch remain untested. |
 | `elf_loader.c` is obsolete in permissive mode and can replace the `gps.default.so` patch together with `sys_perf` | **HYPOTHESIS** (conditional) | Historical `elf_loader.c`/`.h` source is not present in this checkout, so the offline 16/17 result cannot be reproduced from this tree. Under Enforcing, `elf_loader` is a `process:execmem` workaround whose live `dji_services` test was still pending. If direct `/data` preload is validated, the reflective loader is unnecessary for that load path; keep it as the Enforcing fallback. `sys_perf` is the working N3 `0900` cold-boot root; `gps.default.so` is a `dji_sys` loader carrier (static artifact + external cold starts; OpenDJI has not booted a patched copy). Permissive itself is runtime-only and does not remove the need for a boot-time root/permissive mechanism ([n3-root-and-persistence](../root-and-security/n3-root-and-persistence.md), §3). |
-| RAM `mount --bind` over `buzzer.json` or `media_storage_conf.json`; redirect `BackgroundRecord` from eMMC to SD | **HYPOTHESIS** / **not supported** for `BackgroundRecord` | `mount --bind` was blocked under Enforcing (2026-12-03). Under permissive it still needs `CAP_SYS_ADMIN` and a mount namespace visible to the target. A diagnostic source exists ([`mount_test.c`](../../mods/mods/mount-test/mount_test.c)) with no recorded result. `BackgroundRecord` hardcodes `/mnt/media_rw/emulated` in `LastDurRemux`/`getPlayBackUrl`; a config bind alone cannot redirect those paths (see §4). |
-| `ptrace` injection into running `dji_glasses`/`dji_sys` without a USB drop | **HYPOTHESIS** | Under Enforcing, `ptrace` on `dji_services` is restricted to `crash_dump` (2026-12-03). Permissive removes the SELinux denial, not Linux ptrace access checks: same UID/dumpable or `CAP_SYS_PTRACE`, target dumpability and seccomp state must be tested. Embedded configs have `CONFIG_SECURITY_YAMA` absent, so there is no Yama LSM or `ptrace_scope` (**STATIC**). Patching `dji_sys` text is an in-process change; the tested helper [`odji_patch_bl`](../../tools/root/odji_patch_bl.c) is offline-built only ([n3-duss-event-self-helper](../root-and-security/n3-duss-event-self-helper.md)). Stopping/pausing `dji_sys` has documented USB gadget hazards. |
+| RAM `mount --bind` over `buzzer.json` or `media_storage_conf.json`; redirect `BackgroundRecord` from eMMC to SD | **DISPROVEN** for RAM `mount --bind` on stock N3 (2026-12-22); **not supported** by config bind for `BackgroundRecord` | Phase 3 ([audit](../root-and-security/n3-runtime-permissive-live-audit.md#3-controlled-safetyinjection-tests-stock-permissive-unless-noted)): toybox `mount --bind`/`-o bind` and a direct `mount(2)` helper returned `EINVAL` (errno 22) for directories and files under `/data/local/tmp` and on a fresh tmpfs, from both `su` and `dji_services` under stock Permissive; `mount -t tmpfs` itself succeeded and was unmounted. No bind mount was created and `/system/etc/audio/buzzer.json` was not touched. `BackgroundRecord` hardcodes `/mnt/media_rw/emulated` in `LastDurRemux`/`getPlayBackUrl`; config bind alone cannot redirect it, and live BackgroundRecord start/landing was not triggered in Phase 3 (avoiding eMMC wear; see §4). |
+| `ptrace` injection into running `dji_glasses`/`dji_sys` without a USB drop | **LIVE** read-only attach/peek/detach of `dji_glasses`; **HYPOTHESIS** for `dji_sys`/code patch | Phase 3: as `su` under runtime Permissive (`CapEff=CapPrm=CapBnd=0000003fffffffff`, no seccomp, shared namespaces) a static helper performed `PTRACE_ATTACH`/`waitpid`/`PTRACE_PEEKDATA`/`PTRACE_DETACH` on a scratch process and `dji_glasses` (pid 898): all succeeded and the target stayed alive in `u:r:dji_services:s0`. `Dumpable` is not a 5.4 procfs field; `su` shell `PR_GET_DUMPABLE=1`, targets `coredump_filter=0x23`. `CONFIG_SECURITY_YAMA` is absent (**STATIC**). `dji_sys` was not touched and no code/register patch (`odji_patch_bl patch/restore`) was attempted; stopping/pausing `dji_sys` retains documented USB gadget hazards ([n3-duss-event-self-helper](../root-and-security/n3-duss-event-self-helper.md)). |
 | VSync-IRQ/genlock on the `boe_rs035` panel is the biggest latency win | **HYPOTHESIS** | `boe_rs035_platform_shutdown` appears as a symbol in N3 kernel static analysis ([n3-sd-card-os](../firmware/n3-sd-card-os.md)); no N3 panel mode, VSync IRQ timing or glass-to-glass latency is recorded. N3 `0900` exports 18 non-GPL `dji_display_*` symbols including `dji_display_wait_vsync` and `dji_display_set_timing`/`set_timing_gen` (**STATIC** `__ksymtab`), but using them from a module remains **HYPOTHESIS**. Phase 1 maps all 18 signatures/behaviors and finds no `schedule()` call in `dji_display_wait_vsync` ([DJI kernel subsystems](../root-and-security/dji-kernel-subsystems.md)). The external survey's panel capability gate + VSync genlock is **EXTERNAL** G3 100 Hz only and explicitly excludes N3 60 Hz ([analog-ecosystem-and-borrowables](analog-ecosystem-and-borrowables.md) §3). "Biggest latency win" is not a local N3 measurement. |
 | Own hardware overlay (`VIDEO0`/`GRAPH1`) removes CPU3's 2× blit (~442 MB/s) and firmware-sensitive `libew_gls.so` vtable offsets | **STATIC/LIVE** for the blit and G2 `VIDEO0`; **HYPOTHESIS** for N3/G3 overlay; vtable claim conflates paths | The 2-surface CPU blit is recorded as ~442 MB/s of stores and 7–12 % of CPU3 ([analog-intake-chroma-snr](../sdr/analog-intake-chroma-snr.md) §10); `dji_glasses` is pinned to CPU3 by `product_config.sh` ([analog-cpu-re](../firmware/analog-cpu-re.md) §1). N3 display config uses `GRAP0`; the family plane table has `VIDEO0=4` and `GRAPH1=6`; G2 `mod_g2_video0` drives `VIDEO0` live, and N3 synthetic `VIDEO0` was captured by stock NormalRecord. Plane-6 takeover is designed but not implemented or validated on hardware (`test_disp` validation pending). `libew_gls.so` vtable/GOT offsets are used by `menu-inject`, not by the existing `sdr-view`/`analog-menu` overlay path, which uses dmabuf writes plus `duss_hal_display_push_frame` interposition. A kernel module is not required for plane ownership; exported non-GPL `dji_display_*` symbols are API candidates only. |
-| A global `input_handler` bypasses denied `EVIOCGRAB` and enables a hardware emergency combo even if `dji_glasses` hangs | **HYPOTHESIS** | `EVIOCGRAB` denial on N3 is recorded in [input-guard README](../../mods/mods/input-guard/README.md) (E420Z notes). Current `input-guard` v0.2.0 is **LD_PRELOAD GOT/PLT interposition** of `EwBspKeyEventProcess`/`EwBspTouchEventProcess`; the earlier v0.1.0 inline trampoline failed on N3 ([display-compositor-and-ui](display-compositor-and-ui.md) §2). Embedded configs have `CONFIG_INPUT_UINPUT=1`, `CONFIG_INPUT_EVDEV=1` and `CONFIG_KPROBES=1` (**STATIC**), and `input_register_handler` is exported non-GPL. Userspace `uinput` injection and an in-kernel input handler for observation/emergency combo are both untested and must not arm or transmit; the handler would see input events independent of an evdev client grab, but module observation and emergency-combo policy remain unverified. |
-| System-wide PWM buzzer control via a kernel module | **LIVE/STATIC** for existing PWM path and interposition; **HYPOTHESIS** for direct kernel control | Button beeps use the PWM buzzer via `buzzer_play`/`buzzer_stop` (`libapp_util.so`) and `/system/etc/audio/buzzer.json`; interposition is live-confirmed ([display-compositor-and-ui](display-compositor-and-ui.md) §3, [buzzer-mute](../../mods/mods/buzzer-mute/README.md)). Firmware catalog lists `leds-pwm.ko` and `test_pwm` ([FUNCTION_INDEX](../reversing/FUNCTION_INDEX.md)); `CONFIG_PWM_SYSFS=1` is built-in and N3 `0900` exports `pwm_request` GPL-only (**STATIC**). No PWM channel/pin or DT consumer mapping is recorded; direct PWM or register control is untested, and a kernel module would need a GPL-compatible license. |
+| A global `input_handler` bypasses denied `EVIOCGRAB` and enables a hardware emergency combo even if `dji_glasses` hangs | **HYPOTHESIS** for handler/injection; **LIVE** device availability | `EVIOCGRAB` denial on N3 is recorded in [input-guard README](../../mods/mods/input-guard/README.md) (E420Z notes). Current `input-guard` v0.2.0 is **LD_PRELOAD GOT/PLT interposition** of `EwBspKeyEventProcess`/`EwBspTouchEventProcess`; the earlier v0.1.0 inline trampoline failed on N3 ([display-compositor-and-ui](display-compositor-and-ui.md) §2). Embedded configs have `CONFIG_INPUT_UINPUT=1`, `CONFIG_INPUT_EVDEV=1` and `CONFIG_KPROBES=1` (**STATIC**), and `input_register_handler` is exported non-GPL. Phase 3 live-confirmed `/dev/uinput` (`10:223`, `/proc/misc` `223 uinput`) and `kprobes/enabled=1`/empty list on stock N3. Userspace `uinput` injection and an in-kernel input handler for observation/emergency combo are both untested and must not arm or transmit. |
+| System-wide PWM buzzer control via a kernel module | **LIVE** existing PWM/sysfs path and interposition; **HYPOTHESIS** for direct kernel control | Button beeps use the PWM buzzer via `buzzer_play`/`buzzer_stop` (`libapp_util.so`) and `/system/etc/audio/buzzer.json`; interposition is live-confirmed ([display-compositor-and-ui](display-compositor-and-ui.md) §3, [buzzer-mute](../../mods/mods/buzzer-mute/README.md)). Firmware catalog lists `leds-pwm.ko` and `test_pwm` ([FUNCTION_INDEX](../reversing/FUNCTION_INDEX.md)); `CONFIG_PWM_SYSFS=1` is built-in, N3 `0900` exports `pwm_request` GPL-only (**STATIC**), and Phase 3 live-confirmed `/sys/class/pwm/pwmchip0 -> .../f804c000.pwm0/pwm/pwmchip0` on stock N3. No PWM channel/pin or DT consumer mapping is recorded; direct PWM or register control is untested and a kernel module would need a GPL-compatible license. |
 | Zero-copy ION/dmabuf into `codec_h264e_e3t.ko` for DVR | **HYPOTHESIS** | [Analog DVR design](../sdr/analog-dvr-design.md) is a design only, with encoder bring-up explicitly pending. `codec_h264e_e3t.ko`, `codec_h265e_e3t.ko` and test binaries exist in the firmware catalog; device node/ioctl ABI, buffer format and dmabuf import are unknown. Live N3 SD-OS `/dev/codec-h264e` and `e3t_h264_testenc` evidence (§4.4) does not close the ioctl/zero-copy questions; zero-copy into `codec_h264e_e3t.ko` remains **HYPOTHESIS**. Stock live DVR uses OMX `vc8000e` from LCDC writeback, not this kernel module path. ION is the legacy Android 9 allocator; no DMA-BUF heaps evidence is present. |
 | Bionic `LD_PRELOAD` deadlock rules still apply | **LIVE/STATIC** | Confirmed in [mod-framework-and-bionic](mod-framework-and-bionic.md) §2: early preloaded hooks must be syscall-only, built with NDK r27c API 28/bionic; interposing mods must be in `LD_PRELOAD` and use the same path as `dlopen` to avoid duplicate instances. This is independent of SELinux mode. |
 
@@ -81,27 +83,28 @@ are present.
 
 | Path | Label recorded in repo | Enforcing baseline (scoped) |
 |---|---|---|
-| `/data/local/tmp` | `shell_data_file` | G3 `38460` CIL matrix: `su` and `dji_services` have no allow rules on `shell_data_file`; `adbd` has full RW ([sparrow2-g3-1600-variants-and-selinux](../sdr/sparrow2-g3-1600-variants-and-selinux.md) §3). N3 notes record `su` execution from `/data/local/tmp` as allowed; [`vendor_push.py`](../../tools/root/vendor_push.py) records that `dji_services` cannot read `shell_data_file`. Label is `shell_data_file`, not `system_data_file`. |
-| `/data/local/odji` | `system_data_file` (`system_data_file_28_0`) | `su`: full RW + `map execute execute_no_trans`; `dji_services`: RW + `map` but **no execute/execmod**; live `dji_services` `CANNOT LINK EXECUTABLE ... Permission denied` from `/data` ([mod-framework-and-bionic](mod-framework-and-bionic.md) §2, live 2026-12-02). |
+| `/data/local/tmp` | `shell_data_file` (G3 CIL); **N3 live 2026-12-22: `system_data_file`** | G3 `38460` CIL matrix: `su` and `dji_services` have no allow rules on `shell_data_file`; `adbd` has full RW ([sparrow2-g3-1600-variants-and-selinux](../sdr/sparrow2-g3-1600-variants-and-selinux.md) §3). N3 notes record `su` execution from `/data/local/tmp` as allowed. Phase 3 live `ls -laZ` on stock N3 `0900` shows `/data/local/tmp`, its `/data/local/tmp/odji` test dir and files created there via adb/`su` carrying `u:object_r:system_data_file:s0` (not `shell_data_file`); under Enforcing `dji_services` could not `module_load`/execute a `system_data_file` there (Phase 2.2), while under runtime Permissive `dji_services` loaded `LD_PRELOAD` `.so`s from there ([audit](../root-and-security/n3-runtime-permissive-live-audit.md#3-controlled-safetyinjection-tests-stock-permissive-unless-noted)). |
+| `/data/local/odji` | `system_data_file` (`system_data_file_28_0`) | `su`: full RW + `map execute execute_no_trans`; `dji_services`: RW + `map` but **no execute/execmod**; live `dji_services` `CANNOT LINK EXECUTABLE ... Permission denied` from `/data` under Enforcing ([mod-framework-and-bionic](mod-framework-and-bionic.md) §2, live 2026-12-02). Phase 3 tested `/data/local/tmp/odji` (observed `system_data_file`); `/data/local/odji` itself was not re-created on stock in this session. |
 | `/vendor/*.so` | `vendor_file` | `dji_services` has execute/read/map; `su` can read but cannot write `vendor_file`; flat `/vendor` files are the proven Enforcing mod surface ([selinux-and-injection](../root-and-security/selinux-and-injection.md) §1-§2). |
-| tmpfs | Not documented for the N3 units | Existing `mount` options and SELinux label must be checked on device; do not assume exec or read access. |
+| tmpfs | `/tmp`: tmpfs `rw,seclabel,relatime,size=32768k` (no `noexec`) | Live N3 Phase 3: files created by `dji_services` under `/tmp` are `u:object_r:dji_services_tmpfs:s0`; `su` cannot create files under `/tmp` under Enforcing; under runtime Permissive `dji_services` loaded `LD_PRELOAD` `.so`s from `/tmp` and executed them (AVC `execute ... dji_services_tmpfs permissive=1`); no `/vendor` write. |
 
-**Corrections to existing notes:** [selinux-and-injection](../root-and-security/selinux-and-injection.md)
-§1 labels `/data/local/tmp/*` as `(system_data_file)`. That is the wrong label; the
-table's allow/deny conclusion for `dji_services` still holds because it has no
-`shell_data_file` rules and no execute on data/tmpfs. [mod-framework-and-bionic](mod-framework-and-bionic.md)
-§2 similarly calls `/data/` `system_data_file`; `/data/local/odji` is
-`system_data_file`, while `/data/local/tmp` is `shell_data_file`. The G3 CIL matrix
-and N3 observations are build-scoped; check `ls -Z` on the N3 unit before generalizing.
+**Corrections to existing notes:** Label claims are build/context-scoped. G3
+`38460` CIL rules name `shell_data_file` for `/data/local/tmp`, but on stock N3
+`0900` (Phase 3 live `ls -laZ`) `/data/local/tmp` and adb/`su`-created files there
+are `u:object_r:system_data_file:s0`; files created by `dji_services` under
+`/tmp` are `dji_services_tmpfs`. Under Enforcing both are denied for
+`dji_services` execution/module-load; under runtime Permissive both load
+`LD_PRELOAD` in `dji_services`. Check `ls -Z` on the actual unit/build before
+generalizing ([audit](../root-and-security/n3-runtime-permissive-live-audit.md#3-controlled-safetyinjection-tests-stock-permissive-unless-noted)).
 
 ### 2.2 Injection mechanisms and remaining gates
 
 | Mechanism | What permissive removes | What remains to verify / risk | Status |
 |---|---|---|---|
-| `LD_PRELOAD` / `dlopen` of mods from `/data/local/tmp/odji` or tmpfs | SELinux `shell_data_file`/`system_data_file`/`tmpfs` read, execute, map denials | File mode/ownership and parent traversal; mount `noexec`; `dji_services` UID/capabilities; bionic linker namespace; seccomp; bionic deadlock rule; same-path dedup. `LD_PRELOAD` is resolved before `main`, so a non-UI dynamic binary is not enough to prove `dji_glasses` accepts the path. | **HYPOTHESIS**; switch **LIVE** |
-| Replacing Enforcing `/vendor` staging and reflective `elf_loader` | SELinux execute/map block that motivated `/vendor` and `process:execmem` | Historical `elf_loader.c`/`.h` source is absent from this checkout, so the offline qemu 16/17 result cannot be reproduced from this tree. Keep `/vendor/*.so` as the proven fallback under Enforcing. Current mod counts: 26 directories, 22 manifest entries, 9 Makefile MODS (not 17/17). `resource-redirect`, `display-hook`, `sounds`, `background`, `input-guard`, `clip-poll`, `duml-probe` require direct `LD_PRELOAD` for symbol interposition; the installer now uses each mod's `mod.json` `preload` flag (covering `resource-redirect` and `duml-probe`). | **STATIC** / **HYPOTHESIS** |
-| `mount --bind` over a file (`buzzer.json`, `media_storage_conf.json`) | SELinux `mounton`/file relabel denials (blocked under Enforcing 2026-12-03) | `CAP_SYS_ADMIN` in the caller's user/mount namespace; target visible in the target process's mount namespace; `/system` is dm-verity read-only (a bind does not write the underlying filesystem, but target lookup still applies); mount flags; processes may have cached/opened configs. Diagnostic `mount-test` is not in the Makefile MODS and has no result. Prefer existing interposition mods for UI beeps/read-only resources; `resource-redirect` only redirects read opens (`open`/`fopen`/`access`/`stat`) and never write opens. | **HYPOTHESIS** |
-| `ptrace` into `dji_glasses`/`dji_sys` | SELinux ptrace denial; Enforcing restricted `ptrace` on `dji_services` to `crash_dump` | Linux ptrace: same UID and dumpable target or `CAP_SYS_PTRACE`; target `PR_SET_DUMPABLE`; seccomp. `CONFIG_SECURITY_YAMA` is absent in the embedded configs, so there is no Yama LSM/`ptrace_scope` (**STATIC**). `dji_glasses`/`dji_sys` are UID 0 per [ap-entry-surfaces](../root-and-security/ap-entry-surfaces.md); their dumpable/capability state is unmeasured. Attaching pauses the target: risk to UI health, loader crash guard, watchdogs and USB gadget. `dji_sys` is the duss fork server; stopping it is documented to tear down USB gadget (`2ca3:0020`) requiring a power cycle (2026-12-06), although a later record notes an init restart restored traffic, so treat any pause as high risk and keep a power-cycle recovery path. `odji_patch_bl` is word-checked but not live-tested. | **HYPOTHESIS** |
+| `LD_PRELOAD` / `dlopen` of mods from `/data/local/tmp/odji` or tmpfs | SELinux `system_data_file`/`dji_services_tmpfs` read, execute, map denials | File mode/ownership and parent traversal; mount `noexec`; `dji_services` UID/capabilities; bionic linker namespace; seccomp; bionic deadlock rule; same-path dedup. `LD_PRELOAD` is resolved before `main`, so a non-UI dynamic binary is not enough to prove `dji_glasses` accepts the path. | **LIVE** for `dji_services` direct load/interpose from both paths (tiny constructor + `resource-redirect`/`RTLD_NEXT`, 2026-12-22); **HYPOTHESIS** for full UI `dji_glasses` relaunch |
+| Replacing Enforcing `/vendor` staging and reflective `elf_loader` | SELinux execute/map block that motivated `/vendor` and `process:execmem` | Historical `elf_loader.c`/`.h` source is absent from this checkout, so the offline qemu 16/17 result cannot be reproduced from this tree. Keep `/vendor/*.so` as the proven fallback under Enforcing. Current mod counts: 26 directories, 22 manifest entries, 9 Makefile MODS (not 17/17). `resource-redirect`, `display-hook`, `sounds`, `background`, `input-guard`, `clip-poll`, `duml-probe` require direct `LD_PRELOAD` for symbol interposition; the installer now uses each mod's `mod.json` `preload` flag (covering `resource-redirect` and `duml-probe`). | **STATIC** / **HYPOTHESIS**; Phase 3 live-validated `resource-redirect` from `/data/local/tmp/odji` and tmpfs under Permissive (`dji_services` test binary), full mod suite/UI not tested |
+| `mount --bind` over a file (`buzzer.json`, `media_storage_conf.json`) | SELinux `mounton`/file relabel denials (blocked under Enforcing 2026-12-03) | `CAP_SYS_ADMIN` in the caller's user/mount namespace; target visible in the target process's mount namespace; `/system` is dm-verity read-only (a bind does not write the underlying filesystem, but target lookup still applies); mount flags; processes may have cached/opened configs. Diagnostic `mount-test` is not in the Makefile MODS and has no result. Prefer existing interposition mods for UI beeps/read-only resources; `resource-redirect` only redirects read opens (`open`/`fopen`/`access`/`stat`) and never write opens. | **DISPROVEN** on stock N3 even under Permissive: toybox `mount --bind` and direct `mount(2)` returned `EINVAL` for su and dji_services on ext4 and tmpfs, while `mount -t tmpfs` succeeded (Phase 3, 2026-12-22) |
+| `ptrace` into `dji_glasses`/`dji_sys` | SELinux ptrace denial; Enforcing restricted `ptrace` on `dji_services` to `crash_dump` | Linux ptrace: same UID and dumpable target or `CAP_SYS_PTRACE`; target `PR_SET_DUMPABLE`; seccomp. `CONFIG_SECURITY_YAMA` is absent in the embedded configs, so there is no Yama LSM/`ptrace_scope` (**STATIC**). `dji_glasses`/`dji_sys` are UID 0 per [ap-entry-surfaces](../root-and-security/ap-entry-surfaces.md); Phase 3 live measured `CapEff=CapPrm=CapBnd=0000003fffffffff`, no seccomp and shared namespaces. Attaching pauses the target: risk to UI health, loader crash guard, watchdogs and USB gadget. `dji_sys` is the duss fork server; stopping it is documented to tear down USB gadget (`2ca3:0020`) requiring a power cycle (2026-12-06), although a later record notes an init restart restored traffic, so treat any pause as high risk and keep a power-cycle recovery path. `odji_patch_bl` is word-checked but not live-tested. | **LIVE** read-only `PTRACE_ATTACH`/`PEEKDATA`/`DETACH` of `dji_glasses` as `su` under Permissive (2026-12-22); **HYPOTHESIS** for `dji_sys`/code patch |
 | Resident kernel module (any path) | SELinux `module_load` label gate while permissive; **LIVE** one-shot `n3_selinux_mod.c` and a resident GPL v2 no-op from a `system_file`-labelled ext4 image under stock Enforcing (2026-12-22) | `CAP_SYS_MODULE` in the loading domain; `module_load`/SELinux; exact vermagic/ABI; `kheaders.ko` ships headers/config but no `Module.symvers`/`.config`; embedded configs have no `MODULE_SIG`/`MODULE_SIG_FORCE`/`MODVERSIONS`, so signing is not enforced by config. Under stock Enforcing, `dji_services` loaded/unloaded the GPL v2 no-op from the labelled ext4 image (`/proc/modules` `Live`, clean `rmmod`), while `insmod` from `/tmp` (`dji_services_tmpfs`) and `/data/local/odji` (`system_data_file`) failed with `avc: denied { module_load }` (`permissive=0`). N3 `0900` `__ksymtab`/`__ksymtab_gpl` marks `register_kprobe`, `usb_register_driver`, `usb_alloc_coherent`, `usb_alloc_streams`, `usb_submit_urb` and `pwm_request` GPL-only, and `__ioremap`, `memremap`, `__put_cred`, `input_register_handler` and 18 `dji_display_*` symbols non-GPL (`put_cred` is `static inline`; only `__put_cred` is exported; `kallsyms_lookup_name` is unexported, kprobe-based resolution **HYPOTHESIS**). `CONFIG_KPROBES=1`/`CONFIG_DEBUG_FS=1`; `CONFIG_KPROBE_EVENTS`/`FTRACE`/`TRACEPOINTS`/`TRACING`/`USB_MON` absent (no tracefs/usbmon). No functional resident driver/display/input/PWM/codec module exists; functional ABI/GPL-symbol/kprobe paths remain untested. | **LIVE** carrier/no-op load; **STATIC/HYPOTHESIS** for functional drivers |
 | `gps.default.so` carrier and `sys_perf` | Not a permissive-mode mechanism by itself | `gps.default.so` is loaded in `dji_sys` via `libduml_hal.so` (static artifact; external patched cold boots; OpenDJI has not booted a patched copy). `sys_perf` filename hooks are the working N3 `0900` cold-boot root. Enabling permissive after reboot still requires a boot-time root/exec path; a `/vendor` carrier may be unnecessary for loading mods if direct `/data` preload is validated, but no live test proves replacement. | **STATIC/EXTERNAL** / **HYPOTHESIS** |
 
@@ -180,13 +183,16 @@ From [n3-dvr-media-storage](../firmware/n3-dvr-media-storage.md) and
 
 ### 4.2 What a RAM `media_storage_conf.json` bind can and cannot do
 
-**Assessment: HYPOTHESIS / not sufficient by static evidence.**
+**Assessment: DISPROVEN for `mount --bind` in stock Permissive; still not sufficient by static evidence for config bind alone.**
 
-- If `CAP_SYS_ADMIN` is present and `dji_media_server` sees the mount in its mount
-  namespace (both unverified under permissive), a bind over
-  `/system/etc/media_storage_conf.json` could change the config as read by a newly
-  started/initialised recorder process.
-- It cannot change the hardcoded `/mnt/media_rw/emulated` literals in
+- Phase 3 live audit (2026-12-22): `mount --bind` failed with `EINVAL` even under
+  runtime Permissive, from both `su` and `dji_services`, on `/data/local/tmp` and
+  a fresh tmpfs ([audit](../root-and-security/n3-runtime-permissive-live-audit.md#3-controlled-safetyinjection-tests-stock-permissive-unless-noted));
+  the mount namespace is shared, `CAP_SYS_ADMIN` is present in `CapEff`, and
+  `mount -t tmpfs` itself works, but bind mounts are evidently rejected by this
+  kernel/context. A bind over `/system/etc/media_storage_conf.json` could therefore
+  not be installed.
+- It could not change the hardcoded `/mnt/media_rw/emulated` literals in
   `libOmxLastDurRemux.so` and the playback/clip-poll scan. Changing only the config
   would therefore leave the final clip path on `/mnt/media_rw/emulated`, or break
   registration if the EMMC-typed entry is removed/retyped.
@@ -195,11 +201,13 @@ From [n3-dvr-media-storage](../firmware/n3-dvr-media-storage.md) and
   `/mnt/media_rw/sdcard0` → `/mnt/media_rw/emulated`, and patches entry 1's
   `vold_client_id` to `DUSS_STORAGE_EMMC0` ([n3-dvr-media-storage](../firmware/n3-dvr-media-storage.md)
   "SD-card OS mapping").
-- To redirect safely without replacing the OS, a test would need to verify mount
-  namespace visibility, use path redirection/interposition for the hardcoded
-  emulated path (or bind `/mnt/media_rw/emulated` itself to the SD volume), and
-  measure `mmcblk0p24` versus `mmcblk1p3` sector counters across a real
-  BackgroundRecord start/stop. None of this is verified.
+- To redirect safely without replacing the OS, a test would need path
+  redirection/interposition for the hardcoded emulated path (write opens are not
+  redirected by `resource-redirect`) and `mmcblk0p24` versus `mmcblk1p3` counter
+  measurement across a real BackgroundRecord start/stop. Phase 3 captured the
+  idle baseline (`mmcblk0p24/stat` 2 write I/Os / 16 sectors; `mmcblk1p3/stat` and
+  existing `0.mov..9.mov` present) but did not trigger a new BackgroundRecord
+  recording (eMMC wear; no harness); live start/landing remains unverified.
 
 ### 4.3 `buzzer.json` bind
 
@@ -207,11 +215,16 @@ From [n3-dvr-media-storage](../firmware/n3-dvr-media-storage.md) and
   a bind mount is RAM-only and does not write `/system`, but still needs
   `CAP_SYS_ADMIN`, a visible mount namespace and target lookup. Under Enforcing,
   `mount --bind` was recorded blocked (2026-12-03).
+- Phase 3 (2026-12-22) tested harmless bind mounts as `su` and `dji_services`
+  under stock runtime Permissive: toybox and direct `mount(2)` returned `EINVAL`
+  for ext4 and tmpfs sources/targets; no bind mount was created, so
+  `/system/etc/audio/buzzer.json` was not touched
+  ([audit](../root-and-security/n3-runtime-permissive-live-audit.md#3-controlled-safetyinjection-tests-stock-permissive-unless-noted)).
 - [`mount_test.c`](../../mods/mods/mount-test/mount_test.c) is a diagnostic that
   mounts `/vendor/buzzer-silent.json` over `/system/etc/audio/buzzer.json` from the
   `dji_sys` domain and logs the result. It has no `mod.json`, is not in the Makefile
   MODS, and [mods/manifest.toml](../../mods/manifest.toml) marks it non-installable;
-  no live result is recorded.
+  no live result is recorded (and the bind path is disproven here).
 - The existing `sounds`/`buzzer-mute` LD_PRELOAD interposition is live-confirmed
   for UI beeps and is the lower-risk option; a kernel PWM module would be a
   separate system-wide path (not yet verified).
@@ -276,7 +289,7 @@ have effective `CAP_SYS_ADMIN`/`CAP_SYS_PTRACE`.
 
 ### 5.2 Gated live tests
 
-1. **`dji_services` read/map from `/data` and tmpfs (HYPOTHESIS):** From a
+1. **`dji_services` read/map from `/data` and tmpfs (Phase 3 LIVE for non-UI):** From a
    `dji_services` shell under permissive, read a file from `/data/local/tmp/odji`
    and run a short-lived dynamic binary with
    `LD_PRELOAD=/data/local/tmp/odji/libodji_loader.so` (or a tiny test `.so`),
@@ -286,14 +299,25 @@ have effective `CAP_SYS_ADMIN`/`CAP_SYS_PTRACE`.
    preload list (include `mod_resource_redirect.so` explicitly), check `loader.log`,
    `frames`, DCS/UI behavior and USB; restore stock with
    `setprop dji.glasses_service 1`. Compare against the `/vendor` path fallback.
-2. **`mount --bind` / capabilities (HYPOTHESIS):** From the `dji_services` shell,
-   test `mount --bind` on two harmless files under `/data/local/tmp` (e.g. create a
-   scratch source and target), read the target, `umount`, and record `rc`/`errno`.
-   If that succeeds, test binding a silent JSON over `/system/etc/audio/buzzer.json`
-   while the UI is running, confirm beep behavior, and unmount immediately; inspect
-   `/proc/<pid>/mountinfo` for visibility in `dji_glasses`/`dji_sys`. Do not leave a
-   bind mount installed across reboot or use it for writes to `/system`.
-3. **`ptrace` access (HYPOTHESIS):** Check target `Dumpable`/`CapEff`/`Seccomp`
+   **Phase 3 result (2026-12-22):** non-UI tests passed from both
+   `/data/local/tmp/odji` (`system_data_file`) and `/tmp` (`dji_services_tmpfs`) as
+   `dji_services`: tiny constructor printed `ODJI_PRELOAD_OK`; NDK-built
+   `resource-redirect` loaded via `LD_PRELOAD` into `/system/bin/toybox cat` and
+   redirected reads with `dlsym(RTLD_NEXT)` (`OURS_OK`/`OURS_TMP_OK`, log entries).
+   UI `dji_glasses` relaunch with the preload list was not performed.
+2. **`mount --bind` / capabilities (Phase 3 DISPROVEN on stock N3):** From the
+   `dji_services` shell, test `mount --bind` on two harmless files under
+   `/data/local/tmp` (e.g. create a scratch source and target), read the target,
+   `umount`, and record `rc`/`errno`. If that succeeds, test binding a silent JSON
+   over `/system/etc/audio/buzzer.json` while the UI is running, confirm beep
+   behavior, and unmount immediately; inspect `/proc/<pid>/mountinfo` for visibility
+   in `dji_glasses`/`dji_sys`. Do not leave a bind mount installed across reboot or
+   use it for writes to `/system`. **Phase 3 result:** toybox and direct
+   `mount(2)` returned `EINVAL` (errno 22) for ext4 and tmpfs sources/targets from
+   both `su` and `dji_services` under Permissive; `mount -t tmpfs` succeeded and
+   was unmounted; no bind was created and buzzer/media configs were untouched.
+3. **`ptrace` access (Phase 3 LIVE read-only for `dji_glasses`):** Check target
+   `Dumpable`/`CapEff`/`Seccomp`
    (confirm `yama/ptrace_scope` is absent as configured), then perform a read-only
    `PTRACE_ATTACH`/`PTRACE_PEEKDATA`/`PTRACE_DETACH` probe from `dji_services` and
    from `su` against `dji_glasses` first (not `dji_sys`). The existing
@@ -301,13 +325,21 @@ have effective `CAP_SYS_ADMIN`/`CAP_SYS_PTRACE`.
    word-checked helper for `dji_sys` and is itself unverified live; do not send
    `patch` until attach/peek is proven and a recovery path is ready. Watch UI
    health, `loader.log`/crash guard and USB; do not pause `dji_sys` in a session
-   that cannot be power-cycled.
-4. **Storage/BackgroundRecord (HYPOTHESIS):** After the bind/mount test, snapshot
+   that cannot be power-cycled. **Phase 3 result:** as `su` under Permissive,
+   `PTRACE_ATTACH`/`waitpid`/`PEEKDATA`/`DETACH` succeeded on a scratch `sleep` and
+   `dji_glasses` pid 898; both stayed alive; `dji_sys` was not touched and no
+   patch/register write was attempted. `su` shell `PR_GET_DUMPABLE=1`, targets
+   `coredump_filter=0x23`, full caps/no seccomp, shared namespaces.
+4. **Storage/BackgroundRecord (Phase 3 baseline only; HYPOTHESIS remains):** After
+   the bind/mount test, snapshot
    `/sys/class/block/mmcblk0p24/stat` and `/sys/class/block/mmcblk1p3/stat`, and
    compare stock BackgroundRecord output with a bind-config trial. Verify actual
    recording start/stop, file landing path, playback, and whether changing the
    config alone redirects `LastDurRemux`; do not write `/system` or leave eMMC
-   wear unmeasured.
+   wear unmeasured. **Phase 3 result:** baseline counters/files captured
+   (`mmcblk0p24` 2 write I/Os / 16 sectors; `emulated/0.mov..9.mov`), but no new
+   BackgroundRecord recording was triggered because bind mounts are unavailable and
+   deliberate eMMC wear was avoided; live start/landing remains unverified.
 5. **Kernel-module path (HYPOTHESIS):** Only after user-space display/input/PWM/DVR
    validation and a build-matched module is prepared. Reuse the `system_file`-labelled
    image/dmslice delivery and `n3_selinux.py` restore discipline. Embedded configs have
@@ -349,9 +381,13 @@ have effective `CAP_SYS_ADMIN`/`CAP_SYS_PTRACE`.
   without GUI input, and `route_control` USB hangs are existing hazards; a permissive
   experiment does not remove them.
 - **Repository discrepancies (status after this reconciliation):**
-  1. **Resolved:** [selinux-and-injection](../root-and-security/selinux-and-injection.md) §1
-     and [mod-framework-and-bionic](mod-framework-and-bionic.md) §2 now distinguish
-     `/data/local/tmp` (`shell_data_file`) from `/data/local/odji` (`system_data_file`).
+  1. **Label note updated:** [selinux-and-injection](../root-and-security/selinux-and-injection.md) §1
+     and [mod-framework-and-bionic](mod-framework-and-bionic.md) §2 distinguish
+     `/data/local/tmp` (`shell_data_file` in G3 CIL) from `/data/local/odji`
+     (`system_data_file`); Phase 3 live `ls -laZ` on stock N3 `0900` observed
+     `/data/local/tmp` and adb/`su`-created files there as
+     `u:object_r:system_data_file:s0`, and `dji_services`-created `/tmp` files as
+     `u:object_r:dji_services_tmpfs:s0` ([audit](../root-and-security/n3-runtime-permissive-live-audit.md#3-controlled-safetyinjection-tests-stock-permissive-unless-noted)).
   2. **Resolved here:** [display-compositor-and-ui](display-compositor-and-ui.md) §2
      describes `input-guard` v0.2.0 as `LD_PRELOAD` GOT/PLT interposition and records
      the v0.1.0 inline trampoline failure on N3.

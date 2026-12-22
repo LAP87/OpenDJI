@@ -88,6 +88,22 @@
   Spare-microSD dedicated partition, `panic` carrier, vold/USB `attach_pc` and G3
   tests remain pending. See
   [n3_selinux hardening](findings/root-and-security/n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22).
+- **Phase 3 N3 runtime-permissive live surface/injection audit.** On stock N3
+  `0900`/29024 (2026-12-22), measured full capabilities (`0000003fffffffff`), no
+  seccomp/NoNewPrivs and shared namespaces for `su`, `dji_services`, `dji_glasses`,
+  `dji_sys`, `dji_media_server` and `dji_blackbox`; Enforcing vs Permissive
+  `dmesg`/`/proc/iomem`/`/proc/kallsyms`/`/proc/modules`/pstore/debugfs/sysctl
+  access (`kallsyms` remained 0 bytes, `/dev/mem` `EPERM`, `/dev/fmem` `EINVAL`);
+  live driver registration (`cdc_acm`/`cdc_ether`/`rndis_host`/`uvcvideo`,
+  `/dev/uinput`, `/sys/class/pwm/pwmchip0`); `su` `kexec -c -l/-u` load/unload;
+  a backed-up 512-byte `su` block write to `panic` and byte-exact restore;
+  read-only `ptrace` attach/peek/detach of `dji_glasses`; and real
+  `LD_PRELOAD` `resource-redirect` (`RTLD_NEXT`) from `/data/local/tmp/odji` and
+  tmpfs as `dji_services`. `mount --bind` returned `EINVAL` even under
+  Permissive (`DISPROVEN` on this kernel/context); BackgroundRecord live start,
+  UI preload relaunch, passive kprobe module and G3 remain pending. See
+  [N3 runtime-permissive live audit](findings/root-and-security/n3-runtime-permissive-live-audit.md)
+  and [22 December log](findings/log/2026-12-22.md).
 - **Sparrow2 DSP documentation.** The [CEVA-X reference](findings/dsp/README.md)
   separates the N3 image checks, G3 and G2 comparisons and external SDK results.
 - **Analog field timing and recovery.** AP8 shared memory publishes once
