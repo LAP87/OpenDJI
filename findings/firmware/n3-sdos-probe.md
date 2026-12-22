@@ -7,7 +7,7 @@
 | Device / firmware | N3 `e3t_zv300`, fw `01.00.0900`, build `29024`, kernel `5.4.123-rt59-g9f5c230d0af7-ab29024` |
 | Date | 2026-12-22 |
 | Method | Host-only real-header module build against stock N3 `0900` `kheaders.ko`; offline image/kallsyms/export/FDT checks; read-only ADB preflight on the connected stock unit (no `insmod`, no `kexec -e`, no `reboot`, no partition writes) |
-| Evidence | **REPLAY/STATIC** host build and baseline; **LIVE** read-only stock state, backup, and payload hash gates; **HYPOTHESIS** live module load, kprobe/ioremap runtime behavior, pstore persistence and first controlled `kexec -e` |
+| Evidence | **REPLAY/STATIC** host build and baseline; **LIVE** stock read-only safety gates, one-shot probe module load, passive `mmcblk0` write kprobe, ramoops/pstore binding and persistence across kexec, and controlled one-shot SD-OS `kexec -e` with stock rollback; raw VOP/LCDC quiesce writes and a fresh panic-record test remain **HYPOTHESIS** |
 | Tools | [`n3_probe_baseline.py`](../../tools/kernel/n3_probe_baseline.py), [`n3_ro_probe.c`](../../tools/kernel/n3_ro_probe.c), [`n3_probe_baseline.h`](../../tools/kernel/n3_probe_baseline.h), [`n3_probe_symvers.txt`](../../tools/kernel/n3_probe_symvers.txt), [`n3_sdos_preflight.py`](../../tools/kernel/n3_sdos_preflight.py), [`test_n3_ro_probe.py`](../../tools/kernel/test_n3_ro_probe.py), [`test_n3_sdos_preflight.py`](../../tools/kernel/test_n3_sdos_preflight.py) |
 
 ## Summary
@@ -32,6 +32,7 @@
   the real-kheaders module build produced a 14,256-byte ELF with the exact
   `ab29024` vermagic, `GPL v2` license, `struct module` `0x380`, `.altinstructions`
   and all 21 undefined symbols resolved against the N3 `0900` export table.
+  The passive `n3_blk_trace` module adds 7 more host tests (58 total).
 - Read-only live preflight (`--backup`, `--payload`, `--live`) reported
   **39 passed, 0 failed, 2 warnings**: stock Enforcing slot 2 with empty
   `init_rc`, `kexec_loaded=0`/`kexec_crash_loaded=1`/`kexec_load_disabled=0`,
@@ -40,6 +41,22 @@
   `bootrom_change_num=0`, `lk_log_num=0`, slots 1/2 baseline), all four SD
   partitions present and unmounted, the 26-target backup complete, and the
   local payload hashes/manifest/tuning-save witness verified.
+- Live follow-up (**LIVE**, stock N3 `0900`/29024): `n3_ro_probe.ko` loaded once
+  as `dji_services` under Enforcing from the `system_file`-labelled ext4
+  carrier, logged `kprobe=dji_save_tuning resolved=0xffffffc01082bc08 match=1`
+  and `sdhci_dji_ops_c8=0xffffffc01082bc08 state=ARMED_MATCH`, reported LCDC
+  active with all 8 clocks enabled (`pix_clk` 148.5 MHz), MCTF2 suspended with
+  its 5 clocks disabled, `dmac0_ch_en=0x0000000c`, `dmac1_ch_en=0x00000004` and
+  `ddr_trace_ctrl=0x00000006` (bit 2 active), and refused to stay loaded
+  (`Operation Canceled`, not in `/proc/modules`). The passive
+  `n3_blk_trace.ko` resident test captured 127 `mmcblk0` write/flush/discard
+  events with PID/comm/LBA in `/proc/n3_blk_trace` and unloaded cleanly.
+  Ramoops found an existing buffer and registered `console-ramoops-0`; the
+  controlled one-shot `kexec -e` booted the SD OS with eMMC absent
+  (`f9300000.dwmmc0` and `mmcblk1` absent, SD card only as `mmcblk0` on
+  `f9304000.dwsd0`), and returning to stock via `busybox reboot -f` came back
+  Enforcing slot 2 with `crash_counter=0`, slots baseline and `/vendor` `ro`
+  14 entries.
 
 ## Blocker #1 baseline and read-only module behavior
 
@@ -185,21 +202,167 @@ Warnings and open checks:
   Phase 3 backup (`b12ae898…`); no restore is planned, but `safe_restore.py
   verify --live` must be checked if a restore is ever needed.
 
-## Remaining Phase 4.1 live work
+## Live probe load (2026-12-22, stock N3 Enforcing)
 
-- Load `n3_ro_probe.ko` once as a short one-shot from a `system_file`-labelled
-  ext4 carrier (the PR #92/`n3_selinux.py` route; no `/vendor` writes) or from
-  the SD OS, capture `dmesg` lines, confirm `register_kprobe`/`unregister_kprobe`
-  and `probe_kernel_read` on `sdhci_dji_ops+0xC8`, confirm the DMA/ddr_trace
-  values and `SKIPPED_GATED` behavior, and verify no module remains loaded.
-- Verify `ramoops`/pstore binding and record persistence across a controlled
-  reboot; read the crash region from `dji_services` or the SD OS and keep the
-  crash slot untouched.
-- Build/test the passive block kprobe on `dwmmc0`/`mmc_blk_mq_issue_rq` (or the
-  chosen MMC request boundary) for PID/LBA eMMC write measurement; tracefs and
-  block tracepoints are absent (`CONFIG_KPROBES=1` only).
-- Run the first controlled `kexec -e` to SD OS with the preflight gates
-  recorded, `crash_counter`/`slot_switched` checked afterward, and the rollback
-  plan (stock unchanged; power cycle returns stock; card `DISABLED` marker;
-  never touch `system`/`boot0`/`boot1`/`env`/RPMB; `n3_selinux.py restore` if
-  the permissive carrier was used).
+Built host artifacts: `n3_ro_probe.ko` SHA-256
+`edd8917e64f3ef3f3410023e3cf23ce7d162285ccdbb95bccf1aeecf2447be14` (14,256 B);
+the 4 MiB ext4 carrier `n3_ro_probe.img` SHA-256
+`ae89fd846b548e3a83ccae74fac9a664f3b9f54204e21cb157fc663d97c6373e`
+(label `n3_selinux`, `/n3_ro_probe.ko` label
+`u:object_r:system_file:s0`). It was mapped read-only through the existing
+PR #92 dmslice route and `insmod` ran in `dji_services` under stock Enforcing
+(pre/post SELinux `Enforcing`; no `/vendor` residue; slice zeroed and dmslice
+removed afterwards; TCP 4444 closed).
+
+Captured `dmesg` (**LIVE**):
+
+```text
+n3_ro_probe: init target="N3 e3t_zv300 fw 01.00.0900 build 29024" baseline=5.4.123-rt59-g9f5c230d0af7-ab29024 ... read_only=1
+n3_ro_probe: baseline ramoops_probe=0xffffffc010334cf4 selinux_state=0xffffffc011780708 _text=0xffffffc010080000 _etext=0xffffffc010a30000
+n3_ro_probe: kprobe=dji_save_tuning resolved=0xffffffc01082bc08 expected=0xffffffc01082bc08 match=1
+n3_ro_probe: sdhci_dji_ops_c8=0xffffffc01082bc08 expected=0xffffffc01082bc08 state=ARMED_MATCH
+n3_ro_probe: device=lcdc phys=0xf3480000 pm_runtime_active=1 driver_bound=1 power_domains_dt=1
+n3_ro_probe: device=mctf2 phys=0xf3800000 pm_runtime_active=0 driver_bound=1 power_domains_dt=1
+n3_ro_probe: clock=lcdc/pix_clk enabled=1 rate=148500000
+n3_ro_probe: clock=lcdc/core_clk enabled=1 rate=350400000
+n3_ro_probe: clock=lcdc/cfg_clk enabled=1 rate=87600000
+n3_ro_probe: clock=lcdc/noc_clk enabled=1 rate=350400000
+n3_ro_probe: clock=lcdc/noc_axi_clk enabled=1 rate=350400000
+n3_ro_probe: clock=lcdc/noc_cfg_clk enabled=1 rate=87600000
+n3_ro_probe: clock=lcdc/vo2ddr_aclk enabled=1 rate=350400000
+n3_ro_probe: clock=lcdc/mem_clk enabled=1 rate=350400000
+n3_ro_probe: clock=mctf/mctf_noc_mctf_axi_clk enabled=0 rate=700800000
+n3_ro_probe: clock=mctf/mctf_noc_mctf_wrap_axi_clk enabled=0 rate=700800000
+n3_ro_probe: clock=mctf/mctf_noc_mctf_cfg_clk enabled=0 rate=350400000
+n3_ro_probe: clock=mctf/mctf_noc_mctf_wrap_cfg_clk enabled=0 rate=350400000
+n3_ro_probe: clock=mctf/mctf_top_hclk enabled=0 rate=350400000
+n3_ro_probe: mmio=dmac0_ch_en phys=0xf8110000 offset=0x18 value=0x0000000c mask=0x0000000c bits=0x0000000c
+n3_ro_probe: mmio=dmac1_ch_en phys=0xf8111000 offset=0x18 value=0x00000004 mask=0x00000004 bits=0x00000004
+n3_ro_probe: mmio=ddr_trace_ctrl phys=0xf5f0f000 offset=0x0 value=0x00000006 mask=0x00000004 bits=0x00000004
+n3_ro_probe: done read_only=1
+```
+
+`insmod` returned the expected `Operation Canceled`; `/proc/modules` showed no
+`n3_ro_probe`. The read-only module therefore closes blocker #1's live check
+for `sdhci_dji_ops+0xC8` and gives live blocker #4 display/DMA/MCTF clock state.
+`ddr_trace_ctrl` bit 2 is **active** on stock (`0x6`), so the quiesce path must
+stop `sys_perf_log` and re-check bit 2 (as `stock_transition.sh` requires); no
+quiesce writes were attempted.
+
+## Live passive block kprobe (2026-12-22, stock N3 Enforcing)
+
+[`n3_blk_trace.c`](../../tools/kernel/n3_blk_trace.c) is a resident GPL v2
+kprobe on the exported `blk_mq_start_request` entry; it filters `mmcblk0`
+whole-disk/partition requests, drops reads, and stores bounded write events
+(PID, comm, op, partition, sector, bytes, `cmd_flags`, jiffies) in a 256-entry
+ring printed by `/proc/n3_blk_trace`. It uses a raw spinlock in the probe
+handler (PREEMPT_RT safe, no sleeping lock), never modifies requests and never
+opens block devices. Host tests:
+[`test_n3_blk_trace.py`](../../tools/kernel/test_n3_blk_trace.py) (source
+policy, symvers policy, real N3 `0900` build/ELF, export-license check);
+symvers: [`n3_blk_trace_symvers.txt`](../../tools/kernel/n3_blk_trace_symvers.txt).
+
+Live run (**LIVE**): module 8,880 B SHA-256
+`4d3a7edf0d5ff3c6372c889b84843aa8097133bdf32335829f9cf5db98dc1f85`,
+carrier image `deecb8256103384f432eac32251cba615c8d57705197c665842f648786173924`,
+loaded as `dji_services` under Enforcing (`insmod_rc=0`,
+`n3_blk_trace 45056 0 - Live ... (O)`). A 64 KiB test file write plus `sync`
+on `/data/local/tmp` (userdata `mmcblk0p22`; `mmcblk0p21` is blackbox) produced
+127 ring events; e.g.:
+
+```text
+pid=10504 comm=kworker/0:2H op=1 part=21 sector=11303960 bytes=65536 cmd_flags=0x00000001 jiffies=4295316937
+pid=10504 comm=kworker/0:2H op=1 part=22 sector=13224584 bytes=32768 cmd_flags=0x00000801 jiffies=4295316958
+pid=10504 comm=kworker/0:2H op=1 part=22 sector=12681216 bytes=4096 cmd_flags=0x00000001 ...
+```
+
+`/sys/class/block/mmcblk0/stat` before/after showed writes completed
+`139,932 -> 140,036` (+104) and sectors written `9,741,536 -> 9,745,952`
+(+4,416 = 2,160 KiB) over the test window, including `sync` flush/background
+writes; the ring separates them by PID/comm/op/LBA. `rmmod_rc=0` unloaded the
+module (`n3_blk_trace_not_loaded`), `/proc/n3_blk_trace` disappeared, and the
+test file/carrier/slice/dmslice were cleaned. Event `op` values seen included
+1 (write), 2 (flush), 3 (discard); read requests were filtered out.
+
+## Ramoops/pstore binding and persistence (2026-12-22)
+
+Read-only `dji_services` capture (**LIVE**) on stock `0900`:
+
+- `dmesg`: `ramoops: found existing buffer, size 16476, start 16476`;
+  `found existing empty buffer`; `pstore: Registered ramoops as persistent
+  store backend`; `ramoops: using 0x100000@0x3b900000, ecc: 0`;
+  `pstore: Invalid compression size for deflate: 0`; at 3.219 s
+  `dji_crashdump.s move /sys/fs/pstore/console-ramoops-0 to
+  /blackbox/system/pstore/console-ramoops-0`. `/sys/fs/pstore` was empty after
+  the stock move. `/proc/iomem` shows `Crash kernel 01e00000-029fffff` (12 MiB);
+  the reserved-memory DT node `pstore@3b900000` exists; `CONFIG_PSTORE_PMSG` is
+  absent (`CONFIG_PSTORE_RAM`/`CONSOLE`/`DEFLATE_COMPRESS` present).
+- On the SD-OS boot after controlled `kexec -e`, `dmesg` logged
+  `ramoops: found existing buffer, size 83937, start 83937` and
+  `/sys/fs/pstore/console-ramoops-0` was present (83,937 B, mode `0440
+  system:log`), showing the ramoops buffer/record persisted across the kexec
+  transition without writing to pstore. A fresh panic-record survival test was
+  not forced to avoid incrementing `crash_counter`/risk of LK slot fallback.
+
+## Controlled one-shot kexec and stock rollback (2026-12-22)
+
+Preconditions: preflight passed 39/0/2; card `.n3-boot` was mounted read-only as
+`dji_services` (unmounted and mountpoint removed afterwards) and verified:
+`DISABLED` marker present (0 B); `payload.sha256` 5/5 OK with Image
+`499e8c61c4f39e73d4f3bad86fe5ef0fc029aee701cbaacf8066c0f69b951e62`, DTB
+`0fb1ce83…`, rootfs `c86db7a0…`, bootargs `bf4978c2…`, root_uuid
+`34fcf6db…`. The staged local payload `n3-card-update2` (Image `c84c71cb…`) is
+newer than the card's `.n3-boot` Image; the card's `checksums.sha256` also lists
+extra files (`sd-mount`, `n3_custom_os.so`, `odji_menu`, `runtime_selinux`) not
+present in `.n3-boot` (they live in N3ROOT's data tree), so only the
+`payload.sha256` core set was valid on the card. The boot used the existing
+working `499e8c61…` card Image; no card writes were made.
+
+Manual launcher `/dev/n3k/launch.sh` (SHA-256 `e1b6f794…`, staged from
+`/data/local/tmp` as `dji_services`) logged `verified root=/dev/block/mmcblk1p2
+payload=ok`, `stock clients stopped`, `kexec payload loaded`, `executing kexec
+-e`. ADB re-enumerated as `N3SDADB` with SD-OS boot_id
+`197433b2-6c81-4ff2-ad49-5f4bafeefe5c` (new), `ro.boot.init_rc=/sdsvc.x`,
+`ro.boot.selinux=permissive`, `getenforce=Permissive`; `/proc/cmdline` matched
+the card bootargs. eMMC was absent (`f9300000.dwmmc0` and `mmcblk1` missing;
+only `mmcblk0` on `f9304000.dwsd0` SD card with p1–p4), root/data/cache/
+blackbox/cali/factory_data were on `mmcblk0p2` (N3ROOT), `/vendor` on
+`mmcblk0p4` `ro`, media `mmcblk0p3` exFAT at `/mnt/media_rw/emulated` with
+`sdcard0` symlink; `kexec_loaded`/`kexec_crash_loaded` were 0/0. dmesg logged
+`N3_DJI_SD ... SWITCH_ROOT ... system=ro vendor=ro data=sd cache=sd blackbox=sd
+cali=sd factory_data=sd media=N3VIDEO emmc=absent`.
+
+Rollback: from SD OS, `/system/bin/reboot -f` printed toybox usage (no
+reboot); `/system/xbin/busybox reboot -f` disconnected ADB. The unit returned
+to stock with the card inserted but did not autoboot (`.n3-boot/DISABLED` and
+`/data/dji/n3sd_autoboot.off` guards held). ADB was off on stock; the DUML
+blackbox handler answered `--probe` (`e8`) and `foo;sh /data/dji/boot-adb.sh`
+brought root ADB back (one transport error as USB re-enumerated). Final stock
+state: `e3t_zv300` build `29024` slot 2 Enforcing, empty `init_rc`, boot_id
+`6a5a57bb-fe7f-42de-b375-0df2aa4560ef`, `kexec_loaded=0`/crash `1`, `unrd`
+`crash_counter=0`/`wipe_counter=0`/`bootrom_change_num=0`/`lk_log_num=0`,
+`slot_switched` absent, active slots 0/1, `/vendor` `ro` on `mmcblk0p16` with
+14 entries, no dmslice/staged image/test file/`/dev/n3k`, `sdcard0` not mounted;
+host route re-added, TCP 4444 refused; final preflight 39/0/2. The test log
+`/data/dji/n3sd_boot.log` was removed.
+
+## Remaining Phase 4.1/4.2 work
+
+- Raw LCDC/VOP register reads and any hardware-quiesce writes remain
+  **HYPOTHESIS**: the live probe measured clock-gate state, DMA/ddr_trace
+  registers and `ddr_trace_ctrl` bit 2 (`0x6`) without touching VOP registers;
+  a quiesce sequence must stop display/camera/radio clients (and `sys_perf_log`
+  for DDR trace bit 2), re-check the measured state, then be tested with
+  watchdog/rollback before use.
+- A fresh ramoops panic record survival test remains optional/risky (avoid
+  repeated abnormal boots and `crash_counter`/slot fallback); the existing
+  buffer was observed across stock and SD-OS boots and stock moves
+  `console-ramoops-0` to `/blackbox/system/pstore/`.
+- On-card `.n3-boot` payload/checksum drift: the card holds the working
+  `499e8c61…` Image with matching core `payload.sha256`, while the newer
+  `n3-card-update2` build (`c84c71cb…`) was only staged on the host; decide
+  whether to deploy the newer payload (card writes with backups) or keep
+  `499e8c61…` for Phase 4.2 display/input/DVR work.
+- Phase 4.2/4.3 remain: userspace display/input/PWM/DVR tests, read-only
+  `dji_display_*`/input-handler probes, codec/ION ABI, OTG/VBUS and built-in USB
+  driver tests.

@@ -8,12 +8,18 @@
   `dji_save_tuning` `0xffffffc01082bc08`), `n3_ro_probe.c` (one-shot GPL v2
   read-only real-header module: transient kprobe lookup + `probe_kernel_read`,
   runtime-PM-guarded DMAC/DDR-trace `ioremap` reads, LCDC/MCTF clock-gate
-  inspection via `__clk_is_enabled`; no MMIO writes, returns `-ECANCELED`), and
-  `n3_sdos_preflight.py` (backup/payload/card/read-only ADB stock gates). Host
-  build verified against N3 `0900` `kheaders.ko` (14,256 B, 21 exports resolved,
-  exact vermagic); live read-only preflight passed 39/0 with 2 warnings; 51
-  `tools/kernel` tests OK (1 optional skip). Live module load and first
-  controlled `kexec -e` remain pending. See
+  inspection via `__clk_is_enabled`; no MMIO writes, returns `-ECANCELED`),
+  `n3_blk_trace.c` (passive GPL v2 `blk_mq_start_request` kprobe ring/proc for
+  `mmcblk0` PID/LBA writes with a raw spinlock), and `n3_sdos_preflight.py`
+  (backup/payload/card/read-only ADB stock gates). Host build verified against
+  N3 `0900` `kheaders.ko` (14,256 B, 21 exports resolved, exact vermagic); live
+  probe loaded as `dji_services` Enforcing with `sdhci_dji_ops+0xC8`
+  `ARMED_MATCH`, LCDC/MCTF clock state and DMAC/DDR-trace reads; block kprobe
+  captured 127 `mmcblk0` write events; ramoops/pstore bound and an 83,937 B
+  record survived kexec; controlled one-shot SD-OS `kexec -e` booted with eMMC
+  absent and stock rollback returned Enforcing with `crash_counter=0` and
+  vendor `ro`; preflight 39/0/2; 58 `tools/kernel` tests OK (1 optional skip).
+  Raw VOP quiesce writes and fresh panic-record survival remain pending. See
   [N3 SD-OS probe](findings/firmware/n3-sdos-probe.md) and
   [bring-up gates](docs/guides/n3-sdos-bringup-gates.md).
 - **N3 runtime SELinux permissive.** `tools/root/n3_selinux.py` switches a fw `0900`

@@ -31,7 +31,11 @@ python3 tools/kernel/n3_sdos_preflight.py --card-root <mounted-N3ROOT-or-.n3-boo
 
 This verifies the `.n3-boot/DISABLED` autoboot guard, on-card `payload.sha256`
 and `androidboot.init_rc=/sdsvc.x` bootargs. Do not boot stock with the card
-mounted; unmount it first.
+mounted; unmount it first. On the bench card (2026-12-22) `.n3-boot` held the
+working `499e8c61…` Image with matching core `payload.sha256`; its
+`checksums.sha256` lists extra files that live in the N3ROOT data tree, so do
+not use that file as a `.n3-boot`-only manifest. The newer local
+`n3-card-update2` payload (`c84c71cb…`) was not yet deployed to the card.
 
 ## 2. What the live gate checks
 
@@ -74,7 +78,27 @@ when runtime-PM active (`SKIPPED_GATED` otherwise), and `ddr_trace` only when
 bound. It writes no MMIO, clock/power-domain or block state. Clean up the
 carrier and verify stock Enforcing/vendor state afterwards.
 
-## 4. Controlled `kexec -e` and rollback
+## 4. Passive block kprobe and pstore
+
+`tools/kernel/n3_blk_trace.c` (built with its `n3_blk_trace_symvers.txt` policy)
+hooks the exported `blk_mq_start_request`, filters `mmcblk0` writes, and
+exposes PID/comm/op/partition/sector/bytes events at `/proc/n3_blk_trace`. Load
+it as a short-lived labelled `dji_services` module, perform a known eMMC write
+with `sync`, read the proc ring, then `rmmod` it. It uses a raw spinlock so it
+is safe in the PREEMPT_RT kprobe context. Do not leave it resident.
+
+For pstore, read `dmesg | grep -iE 'ramoops|pstore'` and `/proc/iomem` (crash
+kernel `01e00000-029fffff`) as `dji_services`. Stock `dji_crashdump.sh` moves
+`/sys/fs/pstore/console-ramoops-0` to `/blackbox/system/pstore/` at boot; do
+not force a panic just to create a fresh record (it can increment
+`crash_counter` and risk LK slot fallback).
+
+## 5. Controlled `kexec -e` and rollback
+
+The controlled run described here was completed on the stock N3 `0900`/29024
+unit on 2026-12-22: SD OS booted with eMMC absent, and rollback returned stock
+with `crash_counter=0`, slots baseline, `/vendor` `ro` (14 entries), and TCP
+4444 refused. See [N3 SD-OS probe](../../findings/firmware/n3-sdos-probe.md#controlled-one-shot-kexec-and-stock-rollback-2026-12-22).
 
 Only after the gates above pass and the on-card payload hashes/marker are
 confirmed:
@@ -88,7 +112,12 @@ confirmed:
    active slot and `lk_log_num`/LK logs read-only. Repeated abnormal boots can
    increment `crash_counter` and trigger LK slot fallback; stop rather than
    looping `kexec`.
-4. Rollback: stock eMMC was not modified, so a power cycle returns stock with
-   the card's `.n3-boot/DISABLED` guard active. If the runtime-permissive carrier
-   was used, run `n3_selinux.py disable`/`restore` and verify `/vendor` `ro`
-   (14 entries), no dmslice/module and TCP 4444 closed.
+4. Rollback from SD OS: `/system/bin/reboot -f` is not supported by stock
+   toybox (`usage`); `/system/xbin/busybox reboot -f` rebooted to stock. Stock
+   came up with ADB off; use the DUML blackbox `19/31` RCE (`--probe`, then
+   `foo;sh /data/dji/boot-adb.sh`) to bring root ADB back, and re-add the host
+   RNDIS route `192.168.60.2/32` if needed.
+5. Rollback cleanup: stock eMMC is unmodified and the `.n3-boot/DISABLED` /
+   `/data/dji/n3sd_autoboot.off` guards keep the card from autobooting. If the
+   runtime-permissive carrier was used, run `n3_selinux.py disable`/`restore`
+   and verify `/vendor` `ro` (14 entries), no dmslice/module and TCP 4444 closed.

@@ -14,6 +14,7 @@ artifacts are absent.
 | [`g3_storage_check.py`](g3_storage_check.py) | Read-only ext4 geometry/bitmap and 124 MiB slice inspection for G3 vendor images | [`test_g3_storage_check.py`](test_g3_storage_check.py) (`mke2fs` for one fixture test) | [G3 storage/init offline](../../findings/firmware/g3-storage-init-offline.md) |
 | [`n3_probe_baseline.py`](n3_probe_baseline.py), [`n3_probe_baseline.h`](n3_probe_baseline.h), [`n3_probe_symvers.txt`](n3_probe_symvers.txt) | Verify the N3 `0900` image/kheaders/FDT baseline, prove `sdhci_dji_ops+0xC8 == dji_save_tuning`, emit the numeric header and Module.symvers-style export policy | [`test_n3_ro_probe.py`](test_n3_ro_probe.py) (`OPENDJI_SAFE_ROOT`, `OPENDJI_ARCHIVE_ARTIFACTS`) | [N3 SD-OS probe](../../findings/firmware/n3-sdos-probe.md) |
 | [`n3_ro_probe.c`](n3_ro_probe.c) | One-shot GPL v2 read-only N3 SD-OS diagnostic module: transient kprobe lookup + `probe_kernel_read` on `sdhci_dji_ops+0xC8`, fixed runtime-PM-guarded DMAC/DDR-trace MMIO reads, LCDC/MCTF clock-gate inspection; no MMIO writes and no resident module | [`test_n3_ro_probe.py`](test_n3_ro_probe.py): source policy, committed baseline, real N3 `0900` kheaders build/ELF | [N3 SD-OS probe](../../findings/firmware/n3-sdos-probe.md) |
+| [`n3_blk_trace.c`](n3_blk_trace.c), [`n3_blk_trace_symvers.txt`](n3_blk_trace_symvers.txt) | Passive GPL v2 `blk_mq_start_request` kprobe for PID/comm/op/LBA/bytes attribution of `mmcblk0` writes via a bounded ring and `/proc/n3_blk_trace`; raw spinlock (PREEMPT_RT safe), no request/block-device writes | [`test_n3_blk_trace.py`](test_n3_blk_trace.py): source policy, symvers, real N3 `0900` build/ELF and export-license checks | [N3 SD-OS probe](../../findings/firmware/n3-sdos-probe.md) |
 | [`n3_sdos_preflight.py`](n3_sdos_preflight.py) | Read-only preflight gates for N3 SD-OS `kexec`: backup verify/metadata, payload hashes/manifest/witness, optional card-root marker, optional read-only ADB stock state (`unrd`/slots/vendor/SD partitions) | [`test_n3_sdos_preflight.py`](test_n3_sdos_preflight.py) | [N3 SD-OS bring-up gates](../../docs/guides/n3-sdos-bringup-gates.md) |
 
 Run the offline test suite:
@@ -53,6 +54,17 @@ python3 tools/kernel/build_kernel_module.py \
 
 `n3_sdos_preflight.py` is the only helper here with an opt-in read-only ADB
 path (`--live`); it never writes the device, runs `kexec`/`reboot`, loads a
-module or mounts a card partition. The live load of `n3_ro_probe.ko` and the
-first controlled `kexec -e` are tracked in
+module or mounts a card partition. Live loads of `n3_ro_probe.ko` and
+`n3_blk_trace.ko`, the ramoops/pstore check and the controlled one-shot SD-OS
+`kexec -e`/stock rollback are recorded in
 [N3 SD-OS probe](../../findings/firmware/n3-sdos-probe.md).
+
+The passive block kprobe builds and resolves against its own N3 `0900` export
+policy:
+
+```sh
+python3 tools/kernel/build_kernel_module.py \
+  --kheaders <N3-0900-kheaders.ko> --source tools/kernel/n3_blk_trace.c \
+  --module-name n3_blk_trace --symvers tools/kernel/n3_blk_trace_symvers.txt \
+  --out <local>/n3_blk_trace.ko
+```
