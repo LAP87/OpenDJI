@@ -145,3 +145,14 @@ ext4 carrier (or an approved SD-OS test), read `/proc/n3_vsync_probe` /
 `input_device_id` table (a NULL `id_table` crashes `input_attach_handler`), must
 leave `.filter` NULL and must never call grab/inject/uinput. See
 [N3 display/VSync/input/PWM/codec ABI](../../findings/mods-and-ui/n3-display-vsync-input-dvr.md).
+
+## 7. Phase 4.3 USB-C OTG host bench
+
+Run `python3 tools/field/n3_usb_census.py --live` on stock N3 first and follow the
+[USB-C OTG host bench](n3-usb-host-bench.md) for the self-powered OP5 gadget setup,
+cable-swap window, built-in `cdc_acm`/`cdc_ether`/`rndis_host` verification and cleanup.
+Host role is verified live on N3 `0900`; exact VBUS voltage/current and active UVC
+capture remain pending. Never write `vbus_state`/`reset_state`/`cclogic_irq_state`;
+the auto host transition does not require sysfs writes, and manual restore is write
+`1` (not readback `3`). See
+[N3 USB host/OTG baseline](../../findings/digital-video/n3-usb-host-otg-baseline.md).

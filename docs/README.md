@@ -9,6 +9,7 @@ Start with the [model selector](../README.md) or go to [research by device](../f
 - [Controllers over USB](guides/rc-and-motion-usb.md) lists expected devices and observations.
 - [Windows field notes](guides/windows-field-notes.md) cover drivers and USB capture.
 - [N3 SD-OS bring-up gates](guides/n3-sdos-bringup-gates.md) lists the read-only preflight, probe-module and rollback gates before a controlled SD-OS `kexec` boot.
+- [N3 USB-C OTG host bench](guides/n3-usb-host-bench.md) covers the read-only USB census, OP5 gadget setup, cable-swap host window, built-in USB drivers and cleanup.
 
 ## Application development
 

@@ -110,6 +110,10 @@ The December 8 observations below are retained as a snapshot, with corrections:
   G3: `/sys/class/typec_usb_0/typec_usb/otg_state` = `3` while ADB is alive. Countermeasure
   shipped as `tools/keep_awake.sh` (`vibe/keep-awake`): captures the working state at
   start and restores it on change every 2 s — no bus publishing, no idle counter needed.
+  **N3 `0900` caveat (STATIC + LIVE 2026-12-22):** sysfs writes accept `0` idle, `1`
+  peripheral, `2` host but reads return state indices `1/3/9`; writing back the read
+  value `3` is rejected by `set_otg_state`, so `keep_awake.sh` is not a valid N3 `0900`
+  hold. See [N3 USB host/OTG baseline](../digital-video/n3-usb-host-otg-baseline.md).
   The `gui_user_status` publisher itself remains unidentified (not in `dji_sys`, `dji_glasses`
   or `libew_gls`; five platform variants ac103/ac202/ac203/ac205/hg212 register the same
   subscription). Also note: on-device `toybox grep -a` on binaries **under-reports** (it

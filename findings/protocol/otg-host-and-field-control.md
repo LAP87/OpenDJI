@@ -72,25 +72,45 @@ with `usb0bulk10` for I/Q. That is independent of the ADB composition and is wha
 ## 2a. Goggles-side USB role (not the Orange Pi 5)
 
 The `fc000000.usb`, TCPM and `vbus5v0_typec` findings in §1 belong to the Orange Pi 5.
-Repository evidence for the goggles' own USB-C port is narrower:
+Repository evidence for the goggles' own USB-C port:
 
+- **LIVE (N3 `0900`/29024, 2026-12-22, read-only census + two controlled OP5
+  gadget windows):** external USB-C is `usb@f9100000` (`dwc3`, `dr_mode=otg`,
+  `typecotg@f910c000 -> typec-dji-otg`), while internal host `f9000000.usb`
+  (`dr_mode=host`) holds the Sparrow2 `2-1` `2ca3:1020`. Baseline
+  `/sys/class/typec_usb_0/typec_usb/otg_state=3` (`otg_state_str=peripheral`,
+  `attach_state=as_ufp`) and UDC `f9100000.usb` `configured`/`g1`/`high-speed`.
+  With the About **OTG Mobile** setting OFF, connecting N3 USB-C to a self-powered
+  OP5 USB-C gadget (`1d6b:0104`, high-speed) automatically transitioned N3 to
+  `otg_state=9` (`host`, `attach_state=as_dfp`), brought up `xhci-hcd.0.auto` roots
+  `usb3`/`usb4`, and bound built-in `cdc_acm` (`ttyACM0`), `cdc_ether` and
+  `rndis_host` (net `usb0`); `uvcvideo` stayed registered/unbound. Reconnecting to
+  the PC returned `1` idle → `3` peripheral without a reboot (same boot_id). See
+  [N3 USB host/OTG baseline](../digital-video/n3-usb-host-otg-baseline.md).
+- **STATIC (N3 `0900`):** `otg_state` sysfs accepts writes `0=idle`, `1=peripheral`,
+  `2=host` but reads back state indices `1/3/9`; restore peripheral with `1`, never
+  with the read value `3`. `ac103_change_usb_debug_mode` does **not** put external
+  USB0 into host: it tries `typec_usb_1`=host first, aborts if that fails (only
+  `typec_usb_0` exists live), then writes USB0=peripheral and polls connect.
+  `/data/usb_debug` already exists on this stock unit and gates that charger-event
+  debug path, not an external-host switch. The decompiled MCU selector-1 host path
+  calls `sys_ac103_usb_control(2,0)` only after authentication
+  ([AP entry surfaces](../root-and-security/ap-entry-surfaces.md),
+  [N3 USB host/OTG baseline](../digital-video/n3-usb-host-otg-baseline.md)).
 - **LIVE (G3 `1400`, build 32055):** `/sys/class/typec_usb_0/typec_usb/otg_state`
-  exists and reads `3` while ADB is alive. `dji_sys` writes this node through
-  `sys_ac103_usb_control` on GUI idle; the same mechanism is decompiled for N3 and
-  G3 1400 ([N3 root and persistence](../root-and-security/n3-root-and-persistence.md)).
-- **STATIC (N3 `0900`/`1000`):** `dji_sys` contains `ac103_change_usb_debug_mode`, which
-  flips USB host/device role on charger events when `/data/usb_debug` exists; it does
-  not enable ADB ([AP entry surfaces](../root-and-security/ap-entry-surfaces.md)).
-  The goggles' SoC runs an internal xHCI host bus (`2-1`) for the Sparrow2 die
-  `2ca3:1020`; whether that controller is routed to the external USB-C port in host
-  mode is not established.
+  exists and reads `3` while ADB is alive; `dji_sys` writes this node through
+  `sys_ac103_usb_control` on GUI idle ([N3 root and persistence](../root-and-security/n3-root-and-persistence.md)).
+  `tools/keep_awake.sh` writes the read value back (`3`) and is not a valid hold on
+  N3 `0900`.
 - **EXTERNAL:** third-party G3 setups hung USB-C OTG dongles and lost ADB (historical
   note R2, [receiver choices](../sdr/third-party-sdr.md#earlier-receiver-choices)).
   A G3 1600 hardware report warns against USB controller debugfs register probes
   while clocks are gated ([G3 USB observations](g3-mb-route-map.md)).
-- **UNVERIFIED:** whether the goggles source 5 V on USB-C VBUS, the safe role-switch
-  control, and host-mode enumeration on N3. A self-powered device or hub and a USB
-  power meter are needed; see
+- **UNVERIFIED:** exact N3 USB-C VBUS voltage/current and current limit. The OP5
+  window showed a host session/standard-downstream-port detection and enumeration
+  with OP5 self-powered (`vbus5v0_typec` disabled, never sourcing); an inline USB meter
+  is still needed for voltage/current. Active UVC capture, RNDIS/ECM data throughput
+  and missing-chip drivers remain untested; see
   [USB host drivers and external modules](../digital-video/usb-host-driver-options.md).
 
 Do not apply the Orange Pi `mode` or `vbus5v0_typec` steps in §1 to the goggles.
