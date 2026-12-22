@@ -472,3 +472,35 @@ Two consequences for this document's table:
   rows collapse: at depth 8 the answer is 29.5 MB/s (stock pool), which is why
   the matrix has to be run again after a widen to see the new knee.
 
+## Kernel-driver follow-up under runtime permissive
+
+[Runtime permissive and host-driver scope](permissive-sdr-host.md) records what an E3T
+host kernel module can change after the N3 runtime SELinux permissive path.
+
+* **Not a throughput lever at the stock pool.** Depth-N usbfs already saturates the
+  stock CherryUSB pool: **LIVE** N3 `0900` build `29024` reaches 28.4–32.6 MiB/s at
+  depth ≥ 8 (§5 above), and G3 `1600` is flat ~24–29 MiB/s ([m7-usb-throughput.md](m7-usb-throughput.md) §12).
+  Replacing usbfs with a kernel driver does not change that device-side ceiling; the
+  measured throughput lever is the radio-side pool widening (`ODJI_USB_POOL_WIDEN=1`,
+  `CMD_USB_POOL` id 19), measured on G3 `1600` only and unavailable in the default
+  `can_widen=0` hook state. N3 pool widening remains **HYPOTHESIS**.
+* **Reap wait is bounded, not per-transfer busy polling.** **STATIC**
+  [`sdr/s2_usb3_ctl.c`](../../sdr/s2_usb3_ctl.c): `async_reap` polls
+  `USBDEVFS_REAPURBNDELAY` and sleeps 50 µs only when no completion is returned
+  (`EAGAIN`/`EINTR`), with a 5 s idle deadline reset on each completion. During an
+  active stream completions are reaped without that sleep.
+* **"Leaked URB locks" was an instrument artifact.** **DISPROVEN** as a general usbfs
+  defect: `sdr/m7usb/s2_usb_bench` breaks its reap loop without discarding outstanding
+  URBs and wedges the endpoint ([m7-usb-throughput.md](m7-usb-throughput.md) §12).
+  `s2_usb3_ctl`'s `async_cancel` calls `USBDEVFS_DISCARDURB` and reaps cancellations;
+  **LIVE** G3 runs completed 16 `bench-async`, 4 `streamraw` and 2 `demods8` runs
+  without a wedge.
+* **Remaining driver-only gains are narrow and unverified.** A resident host driver
+  could provide a coherent DMA ring + mmap to `s2_sdr_daemon`, cut per-URB ioctl/reap
+  overhead and decouple completion from A55 decode spikes, and could enable Bulk
+  Streams only if descriptors, the xHCI controller and host stack support them. All
+  are **HYPOTHESIS**; needed kernel symbols may be GPL-only, a resident module needs
+  matching vermagic and `CAP_SYS_MODULE`, and permissive is volatile until reboot.
+  Benchmark usbfs async against any driver first; see
+  [permissive-sdr-host.md](permissive-sdr-host.md) for the plan and caveats.
+

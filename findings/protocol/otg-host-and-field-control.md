@@ -69,6 +69,32 @@ After the volatile bring-up the Sparrow2 die appears as `2ca3:1020` (USB 3.0, 50
 with `usb0bulk10` for I/Q. That is independent of the ADB composition and is what
 `s2_sdr_daemon` talks to.
 
+## 2a. Goggles-side USB role (not the Orange Pi 5)
+
+The `fc000000.usb`, TCPM and `vbus5v0_typec` findings in §1 belong to the Orange Pi 5.
+Repository evidence for the goggles' own USB-C port is narrower:
+
+- **LIVE (G3 `1400`, build 32055):** `/sys/class/typec_usb_0/typec_usb/otg_state`
+  exists and reads `3` while ADB is alive. `dji_sys` writes this node through
+  `sys_ac103_usb_control` on GUI idle; the same mechanism is decompiled for N3 and
+  G3 1400 ([N3 root and persistence](../root-and-security/n3-root-and-persistence.md)).
+- **STATIC (N3 `0900`/`1000`):** `dji_sys` contains `ac103_change_usb_debug_mode`, which
+  flips USB host/device role on charger events when `/data/usb_debug` exists; it does
+  not enable ADB ([AP entry surfaces](../root-and-security/ap-entry-surfaces.md)).
+  The goggles' SoC runs an internal xHCI host bus (`2-1`) for the Sparrow2 die
+  `2ca3:1020`; whether that controller is routed to the external USB-C port in host
+  mode is not established.
+- **EXTERNAL:** third-party G3 setups hung USB-C OTG dongles and lost ADB (rejected
+  route R2, [receiver choices](../sdr/third-party-sdr.md#earlier-receiver-choices)).
+  A G3 1600 hardware report warns against USB controller debugfs register probes
+  while clocks are gated ([G3 USB observations](g3-mb-route-map.md)).
+- **UNVERIFIED:** whether the goggles source 5 V on USB-C VBUS, the safe role-switch
+  control, and host-mode enumeration on N3. A self-powered device or hub and a USB
+  power meter are needed; see
+  [USB host drivers and external modules](../digital-video/usb-host-driver-options.md).
+
+Do not apply the Orange Pi `mode` or `vbus5v0_typec` steps in §1 to the goggles.
+
 ## 3. What we have not measured yet
 
 - The goggles' IP address on the RNDIS link (DHCP server vs static), and whether anything

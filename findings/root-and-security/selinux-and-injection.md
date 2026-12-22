@@ -8,7 +8,7 @@ Covers the exact SELinux boundaries on N3 (`e3t_zv300`, Android 9 API 28, enforc
 
 | Capability | `u:r:su:s0` (ADB root) | `u:r:dji_services:s0` (`dji_blackbox`, `dji_sys`, `dji_glasses`, `sys_perf_monitor`) |
 |---|---|---|
-| Execute `/data/local/tmp/*` (`system_data_file`) | **Allowed** | **Denied** (no `execute`/`execmod` on any `*_data_file` or `tmpfs`) |
+| Execute `/data/local/tmp/*` (`shell_data_file`; N3 live allows `su`, G3 CIL has no `su` allow on `shell_data_file`) | **Allowed** (N3, scoped) | **Denied** (no `execute`/`execmod` on any `*_data_file` or `tmpfs`) |
 | `mmap` / `LD_PRELOAD` `.so` from `/data` | **Allowed** | **Denied** (`CANNOT LINK EXECUTABLE ... Permission denied`) |
 | `LD_PRELOAD` `.so` from `/vendor` (`vendor_file`) | **Allowed** (`rx`) | **Allowed** (`vendor_file: execute`) |
 | Create/overwrite flat `/vendor/*.so` files | **Denied** (`neverallow` on `vendor_file` write) | **Allowed** (cannot `mkdir /vendor/odji/` or write `/vendor/etc`) |
@@ -38,7 +38,7 @@ Because `su` owns `remount` and `dji_services` owns `vendor_file` writes, instal
 - **DCS (`dji_config_store`) path:**
   - `dji_config_store` subcmd `8` (`import_exist`, `0x50/0x10`) passes `tar -xf` with `./../../../` traversal in local toybox tests, and `/init.rc` shadows `djiconfigstore.rc` so `dcs_server` **does** run live (`cali_raw1` AGPS sync every 62 s). However, `/system/bin/dji_config_store` on N3/G3 is labeled `system_file` (lacks `_exec` / `file_contexts` entry) and `/data/export` remains empty.
 - **Domain-preserving injection blockers (2026-12-03):** `ptrace` on `dji_services` is restricted to `crash_dump`; `wrap.*` properties, `mount --bind`, and `SWARM` (`0x54`) are blocked or dead code on retail N3.
-- **Reflective ELF64 loader (`elf_loader.c`):** Proven offline on x86-64 + `qemu-aarch64` against N3's real `linker64` + `libc.so` for **16/17** mods (`PROT_READ` file mapping → anonymous `mprotect(RX)` via `process:execmem`, no file-backed `PROT_EXEC`). Only `resource-redirect` requires `LD_PRELOAD` for `dlsym(RTLD_NEXT)`. Live `dji_services` kernel `execmem` test remains pending.
+- **Reflective ELF64 loader (`elf_loader.c`):** Proven offline on x86-64 + `qemu-aarch64` against N3's real `linker64` + `libc.so` for **16/17** mods (`PROT_READ` file mapping → anonymous `mprotect(RX)` via `process:execmem`, no file-backed `PROT_EXEC`). Only `resource-redirect` requires `LD_PRELOAD` for `dlsym(RTLD_NEXT)`. Live `dji_services` kernel `execmem` test remains pending. The historical `elf_loader.c`/`.h` sources are not present in the current checkout; `mods/mods/memfd-probe/memfd_probe.c` still includes `../../loader/elf_loader.h`.
 
 ---
 
@@ -117,3 +117,62 @@ After a reboot the mode is Enforcing again. Run `enable` again (no new writes).
   values. The bootloader is encrypted, so it is not known whether a fallback boot to the
   inactive slot checks the vendor image. Run `restore` before a firmware update or
   factory reset.
+
+## 5. Runtime surface, limits and follow-ups
+
+See [Runtime SELinux permissive surface](runtime-permissive-surface.md) for the
+evidence review, module ABI/tooling, G3 applicability, storage options and
+validation plan. Key caveats:
+
+- **Scope of permissive:** runtime permissive disables kernel SELinux enforcement
+  only. It does not grant Linux capabilities, change DAC/ownership, seccomp or
+  other active LSMs, or bypass userspace checks. SELinux policy allows and
+  process capability sets are separate: `dji_domain` has the `sys_boot`,
+  `sys_module` and `syslog` capability allows that `su` lacks, and the load-only
+  `kexec` gate already passed from `dji_services` under Enforcing
+  ([n3-sd-card-os](../firmware/n3-sd-card-os.md#port-delta-and-blockers)).
+  Claims that `su:s0` gains `reboot`/`kexec`, `/dev/block` writes,
+  `dmesg`/`/proc/kallsyms`/`/proc/iomem` or ptrace are **HYPOTHESIS** pending a
+  live `CapEff`/policy/sysctl audit; the Enforcing block-device denial was a
+  SELinux denial, but permissive removes only that check. A saved N3 SD-OS
+  permissive evaluation (**REPLAY**, 2026-12-20, not the stock runtime toggle)
+  showed `dmesg`/`/proc/iomem` readable and a `su`-spawned process with full
+  effective capabilities, but `/proc/kallsyms` still read 0 bytes, `/dev/mem` RAM
+  reads still returned `EPERM` and no successful permissive reboot/kexec was recorded.
+- **Module ABI:** PR #92 uses exported symbols (`prepare_kernel_cred`,
+  `override_creds`, `revert_creds`, `filp_open`/`filp_close`/`kernel_write`) rather than a
+  hardcoded `selinux_state` address, but the module is freestanding with
+  hardcoded N3 `struct module` offsets, build-specific `vermagic`, a `license=MIT`
+  `.modinfo`, and returns `-ECANCELED` so it never stays resident. Future modules
+  still need a matching build ABI, `CAP_SYS_MODULE` and the `module_load` path;
+  GPL-only symbol exports cannot be assumed for a non-GPL module.
+- **`kheaders.ko`:** present in the archived N3 `0112`–`1000` and G3
+  `0029`–`1600` trees, with a build-specific vermagic (G3 `1600` uses commit
+  `g4d0cc6697013-ab38460`, not the `0900`/`1400` commit). Its embedded archive
+  provides that build's headers, `autoconf.h` and `utsrelease.h` (including
+  `include/linux/module.h`) but no `Module.symvers`; it is itself a loadable
+  module. The archived builds' embedded configs show no
+  `CONFIG_MODULE_SIG_FORCE`/`CONFIG_MODULE_SIG`/`CONFIG_MODVERSIONS`, but G3
+  module loading remains untested. See the new page for the per-build table.
+- **G3 applicability:** G3 `1400`/`1600` share the `5.4.123-rt59` line and the
+  platform `dji_domain` → `system_file_28_0` `module_load` allow, and `su` can
+  write `/blackbox` (`system_data_file`) at the CIL level; `sys_perf_monitor`
+  still contains the static tar sink. This makes a `su`→`sys_perf`→`dji_services`
+  pivot plausible, but it is untested live; `19/31` is closed on G3, the current
+  tool refuses G3/other builds, `su` lacks the G3 `/proc/mounts` and other proc
+  reads, and there is no live G3 permissive/module load. Whether permissive would
+  break the G3 LSM wall (hidden services, shm `0xDA000000`, `@/duss/mb/*`) is
+  **HYPOTHESIS** until SELinux is separated from namespace/DAC/other effects.
+- **Persistence and security:** the mode is volatile until reboot, but `dmslice`
+  in active `/vendor` and the 4 MiB image in the inactive vendor slot remain on
+  disk until `restore`; the current `restore` returns early if `dmslice` is
+  missing, and slot fallback/crash-counter behavior is unknown. Run `restore`
+  before OTA/factory reset; never write `/system`; PRAK/TBIE/efuse/RPMB and
+  TrustZone/OP-TEE boundaries are unchanged. The unauthenticated TCP 4444 root
+  shell is bound to all interfaces and can outlive a crashed host run.
+- **PR #92 review follow-ups (confirmed by static code review):** the module
+  credential reference leak, `dmslice` mount-check fail-open/path-string
+  comparison, buffer alignment and unvalidated numeric arguments, looser Python
+  slot detection and `ls`-substring install check, remote stderr not captured
+  over `nc -e`, and silent `remount,ro` failure are documented with proposed
+  fixes in [Runtime permissive surface](runtime-permissive-surface.md#7-pr-92-code-review-follow-ups-static-code-check).

@@ -18,7 +18,7 @@ Covers the N3/G3 graphics, input, Embedded Wizard (`libew_gls.so`), overlay/menu
 
 - **Surface compositing (`analog-menu` v0.3.0 & `sdr-view`):** Scans `/proc/self/maps` for exact `1920×1080×4` (`8,294,400` B) `dmabuf` regions (writing strictly within verified `1920×1080` dmabufs prevents memory corruption), backs up obscured pixels, blits UI/canvas pixels, and triggers `odji_display_hook_repush()` (`mod_display_hook.so` interposing `duss_hal_display_push_frame`).
 - **`mod_menu_inject.so`:** Injects a native **"ODJI"** row into `DuThemedControlsMainMenu` using `MxBindableAbstractMenu` slots (`55` Reload, `57` Dismiss, `60` Postreload; data source `11` Size, `12` At) via `libew_gls.so` GOT object-vtable offsets (`+0x6316bf0` main, `+0x6319460` more, fw `0900`). Writes `"analog"`/`"close"` to `/data/local/tmp/odji/menu.cmd`.
-- **`mod_input_guard.so`:** Because `EVIOCGRAB` is denied on N3, `input-guard` inline-hooks `EwBspKeyEventProcess` and `EwBspTouchEventProcess` in `libew_gls.so` with a 16-byte AArch64 branch (`ldr x16, #8; br x16; .quad handler`) + trampoline while `/data/local/tmp/odji/overlay-on` exists, muting stock UI navigation while `analog-menu` reads `/dev/input/event0` & `event3` directly.
+- **`mod_input_guard.so`:** Because `EVIOCGRAB` is denied on N3, current `input-guard` v0.2.0 (live-verified on N3 `0900`/`29024`) is plain `LD_PRELOAD` GOT/PLT interposition of `EwBspKeyEventProcess` and `EwBspTouchEventProcess` while `/data/local/tmp/odji/overlay-on` exists, muting stock UI navigation while `analog-menu` reads `/dev/input/event0` & `event3` directly. The earlier v0.1.0 inline trampoline failed on N3 (`mprotect trampoline failed`).
 - **`analog-menu` features (host-tested):** 3 blades (`GOGGLE`/`ANALOG`/`AIR`), pending edit preview (`BACK` reverts), 15 s mode-switch trial auto-revert, `armed=1` safety lockout, `11×8` channel grid with `scan_mask` highlights, and 6 hot-reloadable role-based themes (`dji-dark`, `kestrel`, `ember`, `ice`, `mono`, `violet`).
 - **`Status → Switch Aircraft` surface (static, N3 `fw 0900`):** Embedded Wizard auto-object `DuStatusMenu gUavSwitchDataSource` @ `0x640c730` (VMT `0x640c738`) with 16 exported slots: `onPopUpUavSwitchMenu` (`0x6418aa8`), `Button_activateAction` (`0x6418a98`), `Button__Init` (`0x6426c30`), `onCommit` (`0x6418b38`), `OnGetToSetUavType` (`0x6418b08`), `OnSetToSetUavType` (`0x6418b10`), `onHandleV1Switch` (`0x6418b00`), `onUpdateUav` (`0x6418ad8`), `onHandleFailure` (`0x6418ae8`), `onHandlePairFailure` (`0x6418af8`), `onPopMessageBox` (`0x6418b18`), `DismissCurrentMenu` (`0x6418ae0`), `DismissCurrentMenuWithFailure` (`0x6418af0`), `ConfigLUT` (`0x6418b40`), `ConfirmPairingF1Switching` (`0x640e3f8`), `HidePairingF1Dialog` (`0x640e3b0`). UI dispatch reads event source `+0x80` / id `+0x84`; id `8/0xd` triggers `ConfirmPairingF1Switching` + `HidePairingF1Dialog`. The same `MxBindableAbstractMenu` GOT-slot technique as `mod_menu_inject` applies; live verification pending.
 
@@ -28,3 +28,46 @@ Covers the N3/G3 graphics, input, Embedded Wizard (`libew_gls.so`), overlay/menu
 
 - **Digital PC → goggles video (1080p60 H.264/H.265, visually confirmed 2026-12-04):** Uses the hardware OpenMAX tunnel `OMX.dji.video_decoder.avc.vc8000d` (`port 1`) → `OMX.dji.iv_renderer.yuv.extra_blending` (`port 0`, sink URL `0x0100000D`, NV12 stride `2048`, 16 decoder-in + 7 sink-sub buffers allocated *before* `OMX_SetupTunnel`/Idle) over TCP `5572` (`[u32le len][Annex-B AU]`). Requires `ODJI_PC_DISPLAY_RELEASE=1` release-fork (closing inherited fds and releasing the stock display owner) because opening `extra_blending` inside the live UI process hits `OMX_ErrorTimeout` (`0x80001011`).
 - **Button beep mute (owner-confirmed 2026-12-04):** Button beeps come from the PWM buzzer (`buzzer_play(type, name, loop, vol)` / `buzzer_stop()` in `libapp_util.so`, driven by `/system/etc/audio/buzzer.json`), **not** `/system/etc/audio/*.wav`. Interposing or GOT-patching `buzzer_play` (return `1`) and `buzzer_stop` (return `0`) silences all buzzer sounds.
+
+---
+
+## 4. Kernel-Module Opportunities and Caveats
+
+See [Permissive-mode injection surface and kernel-module opportunities](permissive-mod-surface.md)
+for the validated claims, validation checklist and full opportunity matrix. All
+kernel-module proposals below are **HYPOTHESIS**, not implemented or verified.
+
+- **Display overlay plane:** Existing evidence covers the 2-surface CPU blit
+  (~442 MB/s of stores, 7–12 % of CPU3; [analog-intake-chroma-snr](../sdr/analog-intake-chroma-snr.md)
+  §10), the family plane table (`VIDEO0=4`, `GRAPH0=5`, `GRAPH1=6`), live G2
+  `VIDEO0` use, and the pending N3/G3 plane-6 `test_disp` validation. A user-space
+  plane path is the lower-risk first test; a kernel module owning a plane would
+  still have to respect the `dji_display` driver, compositor, panel timing and
+  stock OSD. The `libew_gls.so` vtable offsets belong to `menu-inject`, not to the
+  canvas overlay path.
+- **VSync/genlock:** The N3 kernel symbol `boe_rs035_platform_shutdown` identifies
+  a BOE panel driver candidate, but panel mode, VSync timing and glass-to-glass
+  latency are unmeasured. The external survey's 100 Hz genlock gate is G3-only and
+  excludes N3 60 Hz, so VSync-IRQ/genlock is not a demonstrated N3 "biggest latency
+  win" ([analog-ecosystem-and-borrowables](analog-ecosystem-and-borrowables.md) §3).
+- **Input:** `EVIOCGRAB` is denied on N3. Current `input-guard` v0.2.0 is
+  `LD_PRELOAD` GOT/PLT interposition, not the inline hook described in §2 above.
+  A kernel `input_handler` could observe buttons independent of an evdev grab for
+  an emergency combo, but module observation/injection is untested and must not
+  arm or transmit.
+- **PWM buzzer / DVR:** Existing UI mute interposes `buzzer_play`/`gs_buzzer_*`
+  over the stock PWM path; direct kernel PWM control lacks documented channel/pin
+  or exported API on main. On the not-yet-merged `extract_crypto_keys_goggles`
+  branch (2026-12-21 N3 SD-OS live telemetry), `f804c000.pwm0` maps `pwm-3`
+  (25 kHz, 50 %, inversed, enabled), `pwm-6` (50 kHz, 0 %, enabled) and
+  `pwm-2/4/7` as regulator-owned; `/sys/class/backlight/aw99703-bl` reads
+  `1453/2047`; idle IRQ deltas are `c2d` +64/s, `vop0_bld` +253/s and
+  `dsi_host0_dsi_irq` 0/s; display has no DRM/SurfaceFlinger and uses
+  `/dev/dji_display` + `/dev/dji_c2d`. The same branch records live N3 SD-OS
+  hardware H.264 encode (`e3t_h264_testenc` PAL `640×288`/NTSC `640×240`, 10/10
+  frames decoded clean; `/dev/codec-h264e` node, `lu_stride=768`) and
+  `dji_media_server` holding `/dev/codec-h264e`, `/dev/codec-r2t`, `/dev/codec-cdma`,
+  `/dev/ion`; raw ioctl ABI and zero-copy ION/dmabuf into `codec_h264e_e3t.ko`
+  remain unverified ([analog-dvr-design](../sdr/analog-dvr-design.md)). External
+  USB video and host-driver options are covered in the
+  [digital-video pages](../digital-video/README.md).

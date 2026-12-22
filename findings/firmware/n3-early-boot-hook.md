@@ -108,3 +108,7 @@ baseline is the verified 26-target raw backup from `tools/safe-restore` and the 
 - The hook was verified as a pre-free `.init` capture mechanism. Early SD-card mount,
   `kexec`, full SD-hosted OS integration and DVR/media storage on SD remain separate
   work items; see [N3 SD-card OS](n3-sd-card-os.md).
+- Runtime SELinux permissive (PR #92) is volatile stock-kernel RAM state that returns
+  to Enforcing on reboot and does not carry across `kexec`; it is not a cold-boot
+  carrier and does not replace this hook or the SD-OS boot gate. See the
+  [runtime-permissive implications](n3-sd-card-os.md#runtime-permissive-implications-and-validation-plan-2026-12-22).
