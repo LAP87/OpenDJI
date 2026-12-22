@@ -2,6 +2,11 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **N3 runtime SELinux permissive.** `tools/root/n3_selinux.py` switches a fw `0900`
+  N3 between enforcing and permissive. A kernel module loads from a labelled ext4
+  image in an all-zero slice of the inactive vendor slot, and `restore`
+  zeroes the slice and deletes dmslice. See
+  [runtime permissive](findings/root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module).
 - **Sparrow2 DSP documentation.** The [CEVA-X reference](findings/dsp/README.md)
   separates the N3 image checks, G3 and G2 comparisons and external SDK results.
 - **Analog field timing and recovery.** AP8 shared memory publishes once

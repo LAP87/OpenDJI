@@ -34,7 +34,7 @@ internal eMMC:
 
 | Item | N3 result | Bearing on second-sight |
 |---|---|---|
-| `/dev/mem` | Opens; System-RAM reads return `EPERM` (`devmem limit`) from `su:s0` and `dji_services` | G3 extraction/worker path cannot be reused; no permissive toggle on N3 |
+| `/dev/mem` | Opens; System-RAM reads return `EPERM` (`devmem limit`) from `su:s0` and `dji_services` | G3 extraction/worker path cannot be reused; no `/dev/mem` permissive toggle on N3 (a kernel module does it, see [runtime permissive](../root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module)) |
 | `/dev/fmem` | Read-only physical-memory device (`crw------- root root`, `u:object_r:device:s0`); readable from `su:s0` and live-read from a `dji_services` `LD_PRELOAD` service (2026-12-18); maps System RAM `00000000-3b9fffff` (954 MiB); writes return `EINVAL` | **Working read-only route** for the warm kernel and early capture helper |
 | `/proc/kcore` | Absent; `/proc/iomem`, `/proc/kallsyms`, `/proc/version` denied to `su:s0` (P3 read them in `dji_services`) | Use `/dev/fmem`; profile values are not needed at runtime |
 | Production kernel | Read via `/dev/fmem` at physical `0x80000`, `image_size=0x1c75000` = 29,839,360 B; banner `Linux version 5.4.123-rt59-g9f5c230d0af7-ab29024 ... #4 SMP PREEMPT_RT Wed Mar 25 12:27:08 CST 2026` | Same kernel lineage as G3 (`g9f5c230d0af7`, `5.4.123-rt59`), new build 29024 |
@@ -141,7 +141,9 @@ SELinux permissive requirement in `extract.py` is unnecessary for `/dev/fmem` re
    names and service properties also differ from G3 and need validation.
 5. **kexec on stock Enforcing.** Policy allows `dji_services` `sys_boot`;
    `su` lacks `sys_boot`, `CONFIG_KEXEC_FILE` is off, and the crash slot is already
-   occupied. G3's permissive flip (which N3 cannot do) must not be carried over
+   occupied. G3's `/dev/mem` permissive flip does not work on N3 (see
+   [runtime permissive](../root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module) for the N3 route)
+   and must not be carried over
    blindly. **Load-only gate passed 2026-12-18** from a `dji_services` shell under
    Enforcing: `kexec -c -l Image --dtb=retail-ram.dtb --initrd=rootfs.cpio.gz
    --append=<bootargs> --mem-min=0x5000000 --mem-max=0x1dffffff` returned 0 with four

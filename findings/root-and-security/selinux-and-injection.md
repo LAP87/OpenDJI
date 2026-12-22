@@ -39,3 +39,81 @@ Because `su` owns `remount` and `dji_services` owns `vendor_file` writes, instal
   - `dji_config_store` subcmd `8` (`import_exist`, `0x50/0x10`) passes `tar -xf` with `./../../../` traversal in local toybox tests, and `/init.rc` shadows `djiconfigstore.rc` so `dcs_server` **does** run live (`cali_raw1` AGPS sync every 62 s). However, `/system/bin/dji_config_store` on N3/G3 is labeled `system_file` (lacks `_exec` / `file_contexts` entry) and `/data/export` remains empty.
 - **Domain-preserving injection blockers (2026-12-03):** `ptrace` on `dji_services` is restricted to `crash_dump`; `wrap.*` properties, `mount --bind`, and `SWARM` (`0x54`) are blocked or dead code on retail N3.
 - **Reflective ELF64 loader (`elf_loader.c`):** Proven offline on x86-64 + `qemu-aarch64` against N3's real `linker64` + `libc.so` for **16/17** mods (`PROT_READ` file mapping → anonymous `mprotect(RX)` via `process:execmem`, no file-backed `PROT_EXEC`). Only `resource-redirect` requires `LD_PRELOAD` for `dlsym(RTLD_NEXT)`. Live `dji_services` kernel `execmem` test remains pending.
+
+---
+
+## 4. Runtime Permissive via a Labelled Module
+
+✅ Live on one N3 (`e3t_zv300`, fw `01.00.0900`, build `29024`), 2026-12-21. Tool:
+[`tools/root/n3_selinux.py`](../../tools/root/n3_selinux.py) `status|enable|disable|restore`.
+
+The N3 has no `/dev/mem` permissive toggle (System-RAM reads return `EPERM`, see
+[n3-sd-card-os](../firmware/n3-sd-card-os.md)). A kernel module is used instead.
+
+Prerequisites, starting from a stock unit. Run all commands from the repository root.
+
+1. Firmware `01.00.0900`. The `19/31` RCE is closed from `1000` on, see
+   [N3 root entry](n3-root-and-persistence.md).
+2. Host tools: `adb`, Python 3 with PyUSB and libusb, see the
+   [duml host requirements](../../tools/duml/README.md#host-requirements). (Tested on
+   macOS: adb 1.0.41, Python 3.15, PyUSB 1.3.1, libusb 1.0.30.)
+3. USB network: the goggles are `192.168.60.2` and the host side must be
+   `192.168.60.1`. The tool runs its privileged commands over this link. Check with
+   `ping 192.168.60.2`. On Linux, `rndis_route` in
+   [`n3_auto_root.sh`](../../tools/root/n3_auto_root.sh) shows the `ip` commands. On macOS the
+   address was set automatically.
+4. Root ADB for this boot. A stock unit has no `/data/dji/boot-adb.sh`, so set the props
+   directly:
+   `python3 tools/duml/exp_blackbox_rce.py --send --yes --cmd 'foo;setprop service.adb.root 1;setprop sys.usb.config none;sleep 1;setprop sys.usb.config rndis,mass_storage,bulk,acm,adb'`.
+   It ends with `bulk IN 0x85: [Errno 5]`. That is expected, USB re-enumerates. Then
+   `adb wait-for-device && adb shell id` shows `u:r:su:s0`. To re-root after each boot
+   automatically, see [rescue `rearm`](../../tools/rescue/README.md).
+5. Build into `tools/root/build/`: `tools/root/n3_selinux_build.sh --help`. It needs
+   LLVM `clang` and `llvm-readelf`, e2fsprogs (`mke2fs`, `debugfs`) and the
+   [Android NDK](https://developer.android.com/ndk/downloads) for
+   `aarch64-linux-android28-clang` (`CC_DEVICE`). (Tested on macOS: LLVM 23, e2fsprogs
+   1.47.4, NDK r30.) Reading the vermagic needs the root ADB from step 4.
+
+Run (`python3 tools/root/n3_selinux.py`):
+
+| Command | Expected output |
+|---|---|
+| `status` | `dji_services: Enforcing`. The `adb su` line reads `Enforcing (su read denied)`, because `su` may not read the mode while enforcing. |
+| `enable` | Asks once before the first writes (`--yes` skips it), then `SELinux: Permissive` |
+| `disable` | `SELinux: Enforcing` |
+| `restore` | `restored: vendor slice zeroed and verified, dmslice removed` |
+
+After a reboot the mode is Enforcing again. Run `enable` again (no new writes).
+
+- **Policy:** `dji_domain` may `module_load` files labelled `system_file`
+  (`plat_pub_versioned.cil:4207`). No writable path has that label. ext4 keeps the
+  label on disk, and the kernel trusts it at mount. So a host-built ext4 image with
+  `.ko` files labelled `u:object_r:system_file:s0` passes the check.
+- **Block device:** the kernel has no loop driver, and `dm-linear` over a mounted
+  partition fails `EBUSY`. The image goes into a 4 MiB slice at 124 MiB of the
+  **inactive** vendor slot. This is the end of ext4 block group 0, free and all-zero on
+  both slots (checked on raw images of `vendor` and `vendor_2`). `dji_domain` may open
+  the block device and the device-mapper ioctls, so a `dm-linear` device maps the slice
+  and is mounted read-only.
+- **Module:** init runs `prepare_kernel_cred(NULL)`, `override_creds`, writes `0` or
+  `1` to `/sys/fs/selinux/enforce`, then `revert_creds`. It returns `-ECANCELED`, so
+  nothing stays loaded (`insmod` prints `Operation canceled`). Seen in `kmsg`:
+  `enforcing=0 old_enforcing=1 ... res=1`, and `getenforce` returns Permissive in both
+  `su` and `dji_services`. The kernel 5.4 module ABI needs
+  `import_ns=VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver` for
+  `kernel_write`.
+- **Transport:** commands run as `dji_services` through a `busybox nc` shell started
+  with one blackbox `19/31` call. Running the RCE per command next to `adb` lost USB
+  frames.
+- **Safety and limits:** `enable` writes two things, and both stay until `restore`.
+  The dm-linear slice tool `n3_selinux_dmslice` (dmslice) goes into the active `/vendor` with the two-domain push
+  (section 2), and `/vendor` is remounted read-only. The image goes into the inactive
+  slot, only if the slice is all zero or already holds an image of this tool (ext4 label
+  `n3_selinux`). `restore` zeroes only such a slice, checks the zeros, and deletes
+  dmslice. Any other content is left alone. Permissive lasts until reboot. The tool never writes to `/system`. The
+  tool opens a root shell with no password on TCP port 4444 for its own commands and
+  stops it when the command ends. It is not bound to the USB link. The modules match this kernel build
+  only, and the tool refuses other `ro.product.device` or `dji.prop.external_version`
+  values. The bootloader is encrypted, so it is not known whether a fallback boot to the
+  inactive slot checks the vendor image. Run `restore` before a firmware update or
+  factory reset.
