@@ -1,7 +1,9 @@
 /*
  * mod_memfd_probe — syscall-only odji-mod for on-device verification of
  * T1b (memfd + dlopen / android_dlopen_ext), T4 (memfd SELinux label),
- * and T3(2) (userspace ELF64 loader via process:execmem on /data/dji payload).
+ * and T3(2) (userspace ELF64 loader via process:execmem on /data/dji payload,
+ * compiled only when ODJI_HAVE_ELF_LOADER is defined; loader/elf_loader.h is
+ * not present in this checkout).
  *
  * Original code (MIT). Zero stdio, pthread, dirent, or heap allocations
  * (bionic API 28 preload-safe; see mods/README.md).
@@ -26,14 +28,18 @@
 #endif
 
 #include "../../api.h"
+#ifdef ODJI_HAVE_ELF_LOADER
 #include "../../loader/elf_loader.h"
+#endif
 
 #define DEFAULT_PROBE_LOG    "/data/dji/odji_memfd_probe.log"
 #define DEFAULT_PAYLOAD_PATH "/data/dji/odji_payload.so"
 
 static int g_logfd = -1;
+#ifdef ODJI_HAVE_ELF_LOADER
 static odji_elf_image_t g_loaded_payload;
 static int g_payload_loaded = 0;
+#endif
 
 /* ── Raw-fd formatting helpers (zero stdio) ────────────────────────────── */
 
@@ -209,6 +215,7 @@ static void run_probes(void)
         syscall(SYS_close, mfd);
     }
 
+#ifdef ODJI_HAVE_ELF_LOADER
     /* T3(2): userspace ELF64 loader via PROT_READ file map + anon execmem */
     odji_elf_err_t rc = odji_elf_load_file(payp, &g_loaded_payload);
     log_kv("T3_elf_load_rc", odji_elf_strerror(rc));
@@ -232,6 +239,9 @@ static void run_probes(void)
             }
         }
     }
+#else
+    log_kv("T3_elf_load_rc", "unavailable (ODJI_HAVE_ELF_LOADER not set)");
+#endif
 
     log_kv("probe", "done");
     syscall(SYS_close, g_logfd);
@@ -246,10 +256,12 @@ static int probe_init(void)
 
 static void probe_exit(void)
 {
+#ifdef ODJI_HAVE_ELF_LOADER
     if (g_payload_loaded) {
         odji_elf_unload(&g_loaded_payload);
         g_payload_loaded = 0;
     }
+#endif
 }
 
 static const odji_mod_t g_probe_mod = {

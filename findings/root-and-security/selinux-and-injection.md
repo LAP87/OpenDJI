@@ -38,7 +38,7 @@ Because `su` owns `remount` and `dji_services` owns `vendor_file` writes, instal
 - **DCS (`dji_config_store`) path:**
   - `dji_config_store` subcmd `8` (`import_exist`, `0x50/0x10`) passes `tar -xf` with `./../../../` traversal in local toybox tests, and `/init.rc` shadows `djiconfigstore.rc` so `dcs_server` **does** run live (`cali_raw1` AGPS sync every 62 s). However, `/system/bin/dji_config_store` on N3/G3 is labeled `system_file` (lacks `_exec` / `file_contexts` entry) and `/data/export` remains empty.
 - **Domain-preserving injection blockers (2026-12-03):** `ptrace` on `dji_services` is restricted to `crash_dump`; `wrap.*` properties, `mount --bind`, and `SWARM` (`0x54`) are blocked or dead code on retail N3.
-- **Reflective ELF64 loader (`elf_loader.c`):** Proven offline on x86-64 + `qemu-aarch64` against N3's real `linker64` + `libc.so` for **16/17** mods (`PROT_READ` file mapping → anonymous `mprotect(RX)` via `process:execmem`, no file-backed `PROT_EXEC`). Only `resource-redirect` requires `LD_PRELOAD` for `dlsym(RTLD_NEXT)`. Live `dji_services` kernel `execmem` test remains pending. The historical `elf_loader.c`/`.h` sources are not present in the current checkout; `mods/mods/memfd-probe/memfd_probe.c` still includes `../../loader/elf_loader.h`.
+- **Reflective ELF64 loader (`elf_loader.c`):** Proven offline on x86-64 + `qemu-aarch64` against N3's real `linker64` + `libc.so` for **16/17** mods (`PROT_READ` file mapping → anonymous `mprotect(RX)` via `process:execmem`, no file-backed `PROT_EXEC`). Only `resource-redirect` requires `LD_PRELOAD` for `dlsym(RTLD_NEXT)`. Live `dji_services` kernel `execmem` test remains pending. The historical `elf_loader.c`/`.h` sources are not present in the current checkout; `mods/mods/memfd-probe/memfd_probe.c` now compiles the T3(2) ELF-loader probe only when `ODJI_HAVE_ELF_LOADER` is defined, so it builds without that header.
 
 ---
 
@@ -133,27 +133,57 @@ validation plan. Key caveats:
   ([n3-sd-card-os](../firmware/n3-sd-card-os.md#port-delta-and-blockers)).
   Claims that `su:s0` gains `reboot`/`kexec`, `/dev/block` writes,
   `dmesg`/`/proc/kallsyms`/`/proc/iomem` or ptrace are **HYPOTHESIS** pending a
-  live `CapEff`/policy/sysctl audit; the Enforcing block-device denial was a
-  SELinux denial, but permissive removes only that check. A saved N3 SD-OS
-  permissive evaluation (**REPLAY**, 2026-12-20, not the stock runtime toggle)
-  showed `dmesg`/`/proc/iomem` readable and a `su`-spawned process with full
-  effective capabilities, but `/proc/kallsyms` still read 0 bytes, `/dev/mem` RAM
-  reads still returned `EPERM` and no successful permissive reboot/kexec was recorded.
+  live `CapEff`/policy/sysctl audit; the Enforcing block-device write denial was
+  a SELinux denial, but permissive removes only that check.
+- **Raw block reads (PR #93/PR #92):** raw block **reads** are **LIVE** under PR
+  #92 permissive on N3 `0900`/29024 (2026-12-22). Under Enforcing, `su` raw block
+  reads were denied (`dd: Permission denied`); during a PR #92 permissive session,
+  the same root ADB shell read all 26 dump targets and produced a complete
+  ~7.3 GiB dump with matching host and device SHA-256 sums, recorded in the PR #93
+  [n3_dump.sh](../../tools/root/n3_dump.sh) description (merged 2026-12-22 before
+  PR #94). `n3_dump.sh` is read-only/dry-run by default and does not change
+  SELinux state. Caveat: the final script was validated with mock adb after device
+  disconnect before a final live rerun, while the capture method and dump were
+  live. Block **writes** remain **HYPOTHESIS**.
+- **Saved branch SD-OS evaluation:** a saved branch N3 SD-OS permissive evaluation
+  (**LIVE**, branch SD-OS permissive boot on N3 SD-OS with
+  `androidboot.selinux=permissive`, 2026-12-20, `research/zv300-decompilation-v2`,
+  not the stock PR #92 runtime toggle) showed `dmesg`/`/proc/iomem` readable and a
+  `su`-spawned process with full effective capabilities, but `/proc/kallsyms`
+  still read 0 bytes, `/dev/mem` RAM reads still returned `EPERM` and no
+  successful permissive reboot/kexec was recorded.
 - **Module ABI:** PR #92 uses exported symbols (`prepare_kernel_cred`,
   `override_creds`, `revert_creds`, `filp_open`/`filp_close`/`kernel_write`) rather than a
   hardcoded `selinux_state` address, but the module is freestanding with
   hardcoded N3 `struct module` offsets, build-specific `vermagic`, a `license=MIT`
-  `.modinfo`, and returns `-ECANCELED` so it never stays resident. Future modules
-  still need a matching build ABI, `CAP_SYS_MODULE` and the `module_load` path;
-  GPL-only symbol exports cannot be assumed for a non-GPL module.
+  `.modinfo`, and returns `-ECANCELED` so it never stays resident. Verified N3
+  `0900` export tables (**STATIC**): `__ksymtab` has 5,410 non-GPL exports and
+  `__ksymtab_gpl` has 4,707 GPL-only exports; `kallsyms_lookup_name` is present
+  at `0xffffffc010147c68` in kallsyms but not exported, while `CONFIG_KPROBES=1`
+  and GPL-only `register_kprobe` make kprobe-based symbol lookup feasible for a
+  GPL-compatible module (**HYPOTHESIS** until built/tested); ftrace, tracefs,
+  tracepoints and usbmon are not compiled in. `put_cred` is `static inline` in
+  `include/linux/cred.h`; only non-GPL `__put_cred` is exported. Do not declare
+  or call an extern `put_cred`; cleaning up the PR #92 credential leak means
+  reproducing the inline refcount semantics with the target `struct cred`/`usage`
+  layout (`CONFIG_DEBUG_CREDENTIALS` absent) or keeping the documented one-shot
+  leak. Future modules still need a matching build ABI, `CAP_SYS_MODULE` and the
+  `module_load` path; GPL-only symbol exports cannot be assumed for a non-GPL
+  module.
 - **`kheaders.ko`:** present in the archived N3 `0112`–`1000` and G3
   `0029`–`1600` trees, with a build-specific vermagic (G3 `1600` uses commit
   `g4d0cc6697013-ab38460`, not the `0900`/`1400` commit). Its embedded archive
   provides that build's headers, `autoconf.h` and `utsrelease.h` (including
   `include/linux/module.h`) but no `Module.symvers`; it is itself a loadable
   module. The archived builds' embedded configs show no
-  `CONFIG_MODULE_SIG_FORCE`/`CONFIG_MODULE_SIG`/`CONFIG_MODVERSIONS`, but G3
-  module loading remains untested. See the new page for the per-build table.
+  `CONFIG_MODULE_SIG_FORCE`/`CONFIG_MODULE_SIG`/`CONFIG_MODVERSIONS`; module
+  loading still requires `CAP_SYS_MODULE`, the SELinux `module_load`/path and
+  matching vermagic/ABI, and G3 module loading remains untested. The inspected
+  embedded configs also have `CONFIG_KPROBES=1` and `CONFIG_DEBUG_FS=1`, no
+  `CONFIG_SECURITY_YAMA`, and no `CONFIG_STRICT_DEVMEM`/`CONFIG_IO_STRICT_DEVMEM`
+  (N3 `0900` has `CONFIG_DJI_STRICT_MEM=1` and `CONFIG_DEVMEM_ADDR_LIMIT=1`;
+  G3 `1400`/`1600` have `CONFIG_DJI_STRICT_MEM=1` without
+  `CONFIG_DEVMEM_ADDR_LIMIT`). See the new page for the per-build table.
 - **G3 applicability:** G3 `1400`/`1600` share the `5.4.123-rt59` line and the
   platform `dji_domain` → `system_file_28_0` `module_load` allow, and `su` can
   write `/blackbox` (`system_data_file`) at the CIL level; `sys_perf_monitor`

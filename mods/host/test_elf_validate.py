@@ -126,6 +126,84 @@ class ValidationTests(unittest.TestCase):
                     validate_library(path)
 
 
+class PlanTests(unittest.TestCase):
+    def _plan(self, build_dir, only=None):
+        with patch.multiple(install_mods, DEV_ROOT="/vendor",
+                            DEV_STATE="/data/local/tmp/odji",
+                            LOADER_DST="/vendor/libodji_loader.so"):
+            return install_mods.plan(str(build_dir), only=only)
+
+    def test_plan_preloads_mod_json_flag_and_interposing_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = Path(directory)
+            for name in ("libodji_loader.so", "mod_resource_redirect.so",
+                         "mod_duml_probe.so", "mod_input_guard.so",
+                         "mod_clip_poll.so", "mod_display_hook.so",
+                         "mod_sounds.so", "mod_background.so",
+                         "mod_sdr_status.so"):
+                (build / name).write_bytes(b"")
+            with patch.object(install_mods, "INTERPOSING_MODS", set()):
+                _, preloads = self._plan(build)
+            self.assertEqual(preloads[0], "/vendor/libodji_loader.so")
+            for mod in ("resource-redirect", "duml-probe", "input-guard",
+                        "clip-poll"):
+                self.assertIn(f"/vendor/mod_{mod}.so", preloads)
+            for mod in ("display-hook", "sounds", "background", "sdr-status"):
+                self.assertNotIn(f"/vendor/mod_{mod}.so", preloads)
+            with patch.object(install_mods, "INTERPOSING_MODS",
+                              {"display-hook", "sounds", "background"}):
+                _, preloads = self._plan(build)
+            for mod in ("display-hook", "sounds", "background"):
+                self.assertIn(f"/vendor/mod_{mod}.so", preloads)
+
+    def test_plan_falls_back_to_interposing_set_without_mod_json(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory) / "repo"
+            (repo / "mods" / "mods" / "custom-hook").mkdir(parents=True)
+            build = Path(directory) / "build"
+            build.mkdir()
+            (build / "mod_custom_hook.so").write_bytes(b"")
+            with patch.object(install_mods, "REPO", str(repo)), \
+                    patch.object(install_mods, "INTERPOSING_MODS",
+                                 {"custom-hook"}):
+                items, preloads = self._plan(build)
+            self.assertEqual([dst for _, dst, _ in items],
+                             ["/vendor/mod_custom-hook.so"])
+            self.assertEqual(preloads, ["/vendor/mod_custom-hook.so"])
+
+    def test_plan_only_keeps_loader_and_filters_mods(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = Path(directory)
+            for name in ("libodji_loader.so", "mod_resource_redirect.so",
+                         "mod_duml_probe.so"):
+                (build / name).write_bytes(b"")
+            items, preloads = self._plan(build, only="resource-redirect")
+            self.assertEqual([dst for _, dst, _ in items], [
+                "/vendor/libodji_loader.so",
+                "/data/local/tmp/odji/mod_resource-redirect.json",
+                "/vendor/mod_resource-redirect.so",
+            ])
+            self.assertEqual(preloads, [
+                "/vendor/libodji_loader.so",
+                "/vendor/mod_resource-redirect.so",
+            ])
+
+    def test_main_accepts_only_dry_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = Path(directory)
+            (build / "libodji_loader.so").write_bytes(image())
+            (build / "mod_resource_redirect.so").write_bytes(image())
+            (build / "mod_duml_probe.so").write_bytes(image())
+            args = ["install_mods.py", "--build-dir", directory,
+                    "--only", "duml-probe"]
+            with patch("sys.argv", args), patch.object(install_mods, "adb") as device:
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(install_mods.main(), 0)
+                device.assert_not_called()
+            self.assertIn("/vendor/mod_duml-probe.so", out.getvalue())
+            self.assertNotIn("/vendor/mod_resource-redirect.so", out.getvalue())
+
+
 class InstallerTests(unittest.TestCase):
     def test_constructor_loader_does_not_need_mod_entry(self):
         with tempfile.TemporaryDirectory() as directory:

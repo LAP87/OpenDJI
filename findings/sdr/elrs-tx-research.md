@@ -75,7 +75,7 @@ worktree** — device-tree evidence is from the live G3 census (`findings/sdr/sp
 | Other host UARTs | `sprd-mtty` module present on G3 (g3-live-surface-scan §3) → more UARTs exist; count/nodes not documented | unknown | **Unverified** — likely yes, enumerate `/dev/ttyS*`, `/proc/device-tree/…/uart@…` |
 | Host I2C | G3: `i2c-8` / `i2c-1 @ 0x26` = Pixelworks Iris6 (`findings/root-and-security/g3-root-and-comparison.md` §1); N3 has no Iris6 | Iris6 display processor (G3) | Other `i2c-N` buses unverified — enumerate on device |
 | Host SPI | 1403 GFSK module sits on an SPI bus (SPI command counters in its fw; `dji_gfsk_agent`) | 1403 control module | Other SPI buses unverified |
-| Host USB-C | Dual-role controller: `/sys/class/typec_usb_0/typec_usb/otg_state` = `3` live on G3 (`findings/root-and-security/n3-root-and-persistence.md`); stock gadget `2ca3:0020`, rooted `acm,adb` (`findings/protocol/otg-host-and-field-control.md`); idle-suspend writes `otg_state` via `dji_sys` (`ac103_usb0_into_suspend`), held by `tools/keep_awake.sh` | USB gadget (DUML/ADB/mass-storage) in device mode | **Host mode works** — third-party setups hang dongles off USB-C OTG (`findings/sdr/rejected-external-routes.md` R2) — but switching role **drops ADB/gadget** (same R2 note). This is the only interface with positive host-mode evidence |
+| Host USB-C | Dual-role controller: `/sys/class/typec_usb_0/typec_usb/otg_state` = `3` live on G3 (`findings/root-and-security/n3-root-and-persistence.md`); stock gadget `2ca3:0020`, rooted `acm,adb` (`findings/protocol/otg-host-and-field-control.md`); idle-suspend writes `otg_state` via `dji_sys` (`ac103_usb0_into_suspend`), held by `tools/keep_awake.sh` | USB gadget (DUML/ADB/mass-storage) in device mode | **Host mode works** — third-party setups hang dongles off USB-C OTG (historical note R2 in `third-party-sdr.md#earlier-receiver-choices`: external Wi-Fi dongles temporarily set aside during internal Sparrow2 bring-up, open as an optional receive-only track) — but switching role **drops ADB/gadget** (same R2 note). This is the only interface with positive host-mode evidence |
 | Internal xHCI bus `2-1` | Sparrow2 die enumerates there as `2ca3:1020` (sparrow2-architecture.md §1) | the radio die | No (internal) |
 | `/dev/gps_dev` (N3) | `findings/LEXICON.md` §6 | GNSS (`dji_sys` `gnss_enable_loop`) | No |
 | Input events `event0..3` (+`wheel`) | `findings/LEXICON.md` §6 | `dji_glasses` UI (`gpio_keys/ext_touch/ext_key/omc_keys/wheel`) | No |
@@ -115,9 +115,11 @@ exposes a UART bridge.
   G3 (`n3-root-and-persistence.md`); `dji_sys` suspends the port by writing this sysfs
   node on ~5 min GUI idle (`ac103_usb0_into_suspend`), and `tools/keep_awake.sh` holds it.
 - **Host mode is positively evidenced**: third-party `goggles3-analog` setups hung USB
-  dongles off the goggles' USB-C OTG — the repo records this as the reason route R2 was
-  rejected ("hanging an external dongle off USB-C OTG **(which also drops ADB)**",
-  `rejected-external-routes.md`). So role-switching to host works on retail units.
+  dongles off the goggles' USB-C OTG — recorded in the historical R2 note ("hanging an
+  external dongle off USB-C OTG **(which also drops ADB)**",
+  `third-party-sdr.md#earlier-receiver-choices`: external Wi-Fi dongles temporarily set
+  aside during internal Sparrow2 bring-up, now open as an optional receive-only track). So
+  role-switching to host works on retail units.
 - **Conflict to design around:** the same controller runs the gadget composition
   (`2ca3:0020` stock RNDIS+mass-storage+DUML; `acm,adb` when rooted —
   `otg-host-and-field-control.md` §2). In host mode the goggles cannot simultaneously be
@@ -133,12 +135,16 @@ exposes a UART bridge.
 **2. Module detection / CDC-ACM availability.** The goggles kernel is
 `5.4.123-rt59-… PREEMPT_RT` on Android (g3-live-surface-scan §3), and **`dmesg`/`klogctl`
 are denied even to root `su` on G3** (g3-live-surface-scan §5), so detection must be
-driver-node-based, not log-based. Whether `cdc_acm` / `ftdi_sio` / `cp210x` / `ch341`
-are built in is **unverified** — check `ls /sys/bus/usb/drivers/` and, after plugging a
-CP2102/FT232/CH340 adapter, for `/dev/ttyACM*` / `/dev/ttyUSB*` and
-`/sys/bus/usb-serial/drivers/*`. **Driverless fallback that needs no kernel driver:**
-claim a vendor-specific bulk device via raw `usbfs` ioctls from a root process — the
-exact pattern this repo already uses (`sdr/die-usb/die_probe.c` does raw
+driver-node-based, not log-based. Embedded `autoconf.h` in `kheaders.ko` (N3 `0900`, G3
+`1400`/`1600`) shows `CONFIG_USB_ACM=1` (`cdc_acm` built in), `CONFIG_USB_SERIAL=1` and
+`CONFIG_USB_SERIAL_OPTION=1`; the chip drivers `CONFIG_USB_SERIAL_FTDI_SIO`,
+`CONFIG_USB_SERIAL_CP210X`, `CONFIG_USB_SERIAL_PL2303` and `CONFIG_USB_SERIAL_CH341` are
+absent and would need target-matched external modules (`../digital-video/usb-host-driver-options.md`).
+Runtime binding on the goggles is still **unverified** — check `ls /sys/bus/usb/drivers/`
+and, after plugging a CDC-ACM device or a CP2102/FT232/CH340 adapter, for `/dev/ttyACM*` /
+`/dev/ttyUSB*` and `/sys/bus/usb-serial/drivers/*`. **Driverless fallback that needs no
+kernel driver:** claim a vendor-specific bulk device via raw `usbfs` ioctls from a root
+process — the exact pattern this repo already uses (`sdr/die-usb/die_probe.c` does raw
 `USBDEVFS_*` ioctls on a dwc3 controller), so a tiny custom USB device (e.g. RP2040
 presenting vendor bulk endpoints carrying CRSF bytes) works without any serial driver.
 
@@ -215,9 +221,9 @@ no `/dev/iio:*` or DT sensor node appears in any finding. The "100 Hz IMU" is th
 | CP owns TDD/airtime; FEM/PA enables are `dji_sdrs_agent` GPIOs, unmapped; `pwr.bin` = EIRP limit tables only; per-unit cal in `cali` (`amt.bin`/`rf_nvram.bin`) | ⚠️ static | `tx-path.md` §3; `sparrow2-firmware-map.md` §6; `sparrow2-g3-live-surface-scan.md` §2 |
 | 1403 = separate 2.4 GHz GFSK module, AES-CCM, DTM, SPI command interface, driven by `dji_gfsk_agent` `0x0e03` | ⚠️ static (fw RE) + live DUML id | `radio-control-and-telemetry.md` §5; `decompilation-map.md` |
 | Which chip is the SPI master of the 1403 (E3T vs die AP) | ❌ unverified | — |
-| Goggles USB-C is dual-role; host mode works with external dongles but drops ADB | ✅ (node live on G3) / ⚠️ (dongle setups are third-party reports) | `n3-root-and-persistence.md`; `rejected-external-routes.md` R2 |
+| Goggles USB-C is dual-role; host mode works with external dongles but drops ADB | ✅ (node live on G3) / ⚠️ (dongle setups are third-party reports; historical R2 note temporarily set aside during internal Sparrow2 bring-up, open as an optional receive-only track) | `n3-root-and-persistence.md`; `third-party-sdr.md#earlier-receiver-choices` |
 | Goggles can source VBUS on USB-C | ❌ unverified | repo's VBUS analysis is the Orange Pi's (`otg-host-and-field-control.md` §1) |
-| CDC-ACM / ftdi_sio / cp210x / ch341 drivers in goggles kernel 5.4.123-rt59 | ❌ unverified (dmesg denied to root on G3) | `sparrow2-g3-live-surface-scan.md` §3, §5 |
+| CDC-ACM / ftdi_sio / cp210x / ch341 drivers in goggles kernel 5.4.123-rt59 | ⚠️ static: `cdc_acm` (`CONFIG_USB_ACM=1`), `usb_serial` core/`option` built-in; `ftdi_sio`/`cp210x`/`pl2303`/`ch341` absent from embedded configs; runtime binding unverified (dmesg denied to root on G3) | `../digital-video/usb-host-driver-options.md`; embedded `autoconf.h` in `kheaders.ko` (N3 `0900`, G3 `1400`/`1600`); `sparrow2-g3-live-surface-scan.md` §3, §5 |
 | Raw usbfs claim of vendor-bulk devices works from a root process | ✅ pattern proven on dwc3 (host side) | `sdr/die-usb/die_probe.c` |
 | Host SoC = UNISOC quad-A55; `sprd-mtty` present → spare UARTs likely; spare I2C/SPI buses exist | ⚠️ (module list live; bus inventory unverified) | `sparrow2-g3-live-surface-scan.md` §3 |
 | No `.dts`/`.dtb` in repo; full DT enumeration pending | ✅ (absence) | worktree grep |
@@ -226,9 +232,11 @@ no `/dev/iio:*` or DT sensor node appears in any finding. The "100 Hz IMU" is th
 
 ## Cheapest experiments to settle the open questions
 
-1. **CDC-ACM check (minutes, ~$3):** on the rooted goggles, `ls /sys/bus/usb/drivers/`;
-   plug a CP2102/FT232/CH340 USB-UART into USB-C (self-powered hub if VBUS is in doubt);
-   check for `/dev/ttyACM*`/`/dev/ttyUSB*`. Settles B.4 detection without any soldering.
+1. **USB serial binding check (minutes, ~$3):** on the rooted goggles, `ls /sys/bus/usb/drivers/`;
+   plug a CDC-ACM device into USB-C (self-powered hub if VBUS is in doubt) and check for
+   `/dev/ttyACM*` to verify built-in `cdc_acm` binds. CP2102/FT232/CH340 adapters use absent
+   chip drivers (`cp210x`/`ftdi_sio`/`ch341`), so `/dev/ttyUSB*` requires a target-matched
+   module or raw `usbfs`. Settles B.4 runtime binding without any soldering.
 2. **VBUS check (minutes, $5 breakout):** Type-C breakout, measure VBUS with the goggles in
    host mode; also read `/sys/class/typec/port0*/power_role` and
    `/sys/class/power_supply/*/type`. Settles whether the goggles source 5 V.
@@ -254,4 +262,4 @@ no `/dev/iio:*` or DT sensor node appears in any finding. The "100 Hz IMU" is th
 
 ## Sources (this worktree)
 
-`findings/sdr/sparrow2-architecture.md` · `sparrow2-firmware-map.md` · `sparrow2-g3-live-surface-scan.md` · `rxdfe-and-iq-streaming.md` · `tx-path.md` · `radio-control-and-telemetry.md` · `antenna-paths-and-combos.md` · `rejected-external-routes.md` · `findings/protocol/otg-host-and-field-control.md` · `findings/protocol/duml-and-duss.md` · `findings/protocol/duml-commands-reference.md` · `findings/root-and-security/g3-root-and-comparison.md` · `n3-root-and-persistence.md` · `findings/firmware/decompilation-map.md` · `findings/LEXICON.md` · `findings/FINDINGS_LOG.md` · `docs/reference/odji-sensor-api.md` · `sdr/s2_ap_hook.c` · `sdr/die-usb/die_probe.c` · `tools/keep_awake.sh` · `mods/mods/hdvt-channel/README.md`
+`findings/sdr/sparrow2-architecture.md` · `sparrow2-firmware-map.md` · `sparrow2-g3-live-surface-scan.md` · `rxdfe-and-iq-streaming.md` · `tx-path.md` · `radio-control-and-telemetry.md` · `antenna-paths-and-combos.md` · `third-party-sdr.md` · `findings/protocol/otg-host-and-field-control.md` · `findings/protocol/duml-and-duss.md` · `findings/protocol/duml-commands-reference.md` · `findings/root-and-security/g3-root-and-comparison.md` · `n3-root-and-persistence.md` · `findings/firmware/decompilation-map.md` · `findings/LEXICON.md` · `findings/FINDINGS_LOG.md` · `docs/reference/odji-sensor-api.md` · `sdr/s2_ap_hook.c` · `sdr/die-usb/die_probe.c` · `tools/keep_awake.sh` · `mods/mods/hdvt-channel/README.md`

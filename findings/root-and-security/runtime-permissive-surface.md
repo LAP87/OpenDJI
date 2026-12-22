@@ -9,9 +9,9 @@ safety limits and PR #92 review follow-ups. The tool and its live N3 scope are i
 |---|---|
 | Devices / builds | N3 `e3t_zv300`, fw `01.00.0900`, build `29024` (live tool target); N3 fw `01.00.1000`, build `32056`; G3 `e3t_zv902`, fw `01.00.1400`, build `32055` and fw `01.00.1600`, build `38460`; G3 `1500`/`35808` not verified |
 | Date | 2026-12-22 |
-| Method | Review of PR #92 (`971e737`) code and existing findings; static inspection of extracted firmware trees (`kheaders.ko` embedded headers/config, CIL policy, file contexts, init/build files); offline reading of saved logs from a separate N3 SD-OS permissive evaluation (2026-12-20). No new hardware runs. |
-| Source | Repository at `docs/selinux-permissive-followup`; extracted firmware and saved logs are local research artifacts, not committed here. |
-| Limitations | Live measurements are cited from the repository; saved SD-OS logs use a different boot configuration (`androidboot.selinux=permissive` in an SD-card OS) and are **REPLAY** evidence, not the PR #92 runtime toggle. G3 module loading and permissive operation are untested. |
+| Method | Review of PR #92 (`971e737`) code and existing findings; static inspection of extracted firmware trees (`kheaders.ko` embedded headers/config, CIL policy, file contexts, init/build files), N3 `0900` `production_kernel_Image.bin` symbol exports, and the PR #93 capture record; review of saved branch LIVE evidence from a separate N3 SD-OS permissive evaluation (2026-12-20, `research/zv300-decompilation-v2`). No new hardware runs. |
+| Source | OpenDJI repository (`fix/phase0-reconcile`, based on `origin/main` including PR #92/#93/#94); extracted firmware/symbol artifacts and saved logs are local research artifacts, not committed here. |
+| Limitations | Live measurements are cited from the repository. The saved N3 SD-OS evaluation uses a different boot configuration (`androidboot.selinux=permissive` in an SD-card OS) and is **LIVE** evidence scoped to that branch SD-OS permissive boot, not the PR #92 runtime toggle. G3 module loading and permissive operation are untested. |
 
 Evidence labels follow [Reading the evidence](../README.md#reading-the-evidence):
 **LIVE**, **REPLAY**, **STATIC**, **EXTERNAL**, **HYPOTHESIS**, **DISPROVEN**,
@@ -26,11 +26,11 @@ The mode lives in RAM and a reboot restores Enforcing. See
 
 | Layer | Effect of runtime permissive | Evidence |
 |---|---|---|
-| SELinux LSM hooks | SELinux denials no longer block; denials may still be logged (`permissive=1`) | **LIVE** N3 `0900` tool; **REPLAY** saved N3 SD-OS evaluation |
-| Linux capabilities | Unchanged. Kernel capability checks still require the bit in `CapEff`/`CapPrm`/`CapBnd`; SELinux policy `allow ... capability` is a separate gate that permissive stops enforcing | **STATIC** CIL (`plat_sepolicy.cil:5540,10722`; `plat_pub_versioned.cil:4090,7892`); **REPLAY** saved SD-OS `CapPrm=CapEff=CapBnd=0000003fffffffff`, `NoNewPrivs=0`, `Seccomp=0`, `kptr_restrict=0`, `dmesg_restrict=0` |
-| DAC / ownership / mount state | Unchanged. uid 0 operations still depend on effective capabilities and filesystem mode/mount flags; permissive does not make a read-only or noexec mount writable/executable | **STATIC** kernel semantics; saved **REPLAY** logs include SELinux-mediated denies on `/tmp` and `/data/local/tmp` that permissive lifts only at the SELinux layer; a non-SELinux `/data/local/tmp` permission denial also appears on the SD-OS boot |
-| seccomp and other LSMs | Unchanged. `CONFIG_SECCOMP_FILTER=1`; permissive only alters the SELinux LSM. Other active LSMs/hooks, if any, still apply | **STATIC** embedded `autoconf.h` (N3 `0900`/`1000`, G3 `1400`/`1600`); **REPLAY** SD-OS `securityfs/lsm` lists only `capability,selinux` active (bootargs name more but not active) |
-| Userspace checks | Unchanged. Components that make their own permission checks or rely on labels/vold/init state can still refuse; test each surface | **REPLAY** saved SD-OS permissive logs: `runcon` context change was still denied and `setprop sys.powerctl` failed even though kernel SELinux was permissive; vold/property/init paths must be tested individually |
+| SELinux LSM hooks | SELinux denials no longer block; denials may still be logged (`permissive=1`) | **LIVE** N3 `0900` tool; **LIVE** saved branch SD-OS permissive boot (not stock PR #92) |
+| Linux capabilities | Unchanged. Kernel capability checks still require the bit in `CapEff`/`CapPrm`/`CapBnd`; SELinux policy `allow ... capability` is a separate gate that permissive stops enforcing | **STATIC** CIL (`plat_sepolicy.cil:5540,10722`; `plat_pub_versioned.cil:4090,7892`); **LIVE** saved branch SD-OS (not stock PR #92) `CapPrm=CapEff=CapBnd=0000003fffffffff`, `NoNewPrivs=0`, `Seccomp=0`, `kptr_restrict=0`, `dmesg_restrict=0` |
+| DAC / ownership / mount state | Unchanged. uid 0 operations still depend on effective capabilities and filesystem mode/mount flags; permissive does not make a read-only or noexec mount writable/executable | **STATIC** kernel semantics; saved **LIVE** branch SD-OS logs (not stock PR #92) include SELinux-mediated denies on `/tmp` and `/data/local/tmp` that permissive lifts only at the SELinux layer; a non-SELinux `/data/local/tmp` permission denial also appears on the SD-OS boot |
+| seccomp and other LSMs | Unchanged. `CONFIG_SECCOMP_FILTER=1`; permissive only alters the SELinux LSM. Other active LSMs/hooks, if any, still apply | **STATIC** embedded `autoconf.h` (N3 `0900`/`1000`, G3 `1400`/`1600`; no `CONFIG_SECURITY_YAMA`); **LIVE** saved branch SD-OS (not stock PR #92) `securityfs/lsm` lists only `capability,selinux` active (bootargs name more but not active) |
+| Userspace checks | Unchanged. Components that make their own permission checks or rely on labels/vold/init state can still refuse; test each surface | **LIVE** saved branch SD-OS permissive logs (not stock PR #92): `runcon` context change was still denied and `setprop sys.powerctl` failed even though kernel SELinux was permissive; vold/property/init paths must be tested individually |
 
 On N3 the SELinux policy grants `dji_domain` the `sys_boot`, `sys_module`,
 `sys_rawio`, `sys_ptrace`, `sys_admin` and related capability allows, while
@@ -41,34 +41,102 @@ which shows the `dji_services` capability/policy path, not a `su` capability set
 Permissive can remove the SELinux half of a denial but cannot add a missing
 process capability, change DAC, or change namespace/LSM rules.
 
-**Saved SD-OS permissive evaluation (branch `research/zv300-decompilation-v2`,
-2026-12-20; **REPLAY**, not the PR #92 stock toggle).** The separate N3 SD-card OS
-was booted via the one-shot manual `kexec` flow with `androidboot.selinux=permissive`;
-`getenforce` returned `Permissive`, `/sys/fs/selinux/enforce` was `0`, shell context
-stayed `u:r:su:s0`, and `/proc/iomem`, `/proc/modules`, `dmesg`, debugfs and
-`/sys/fs/pstore` became readable. Debugfs exposed `kprobes/{list,enabled,blacklist}`,
-`dji_lcdc_debug`, `dma_buf`, `ion`, `ccree` host registers and `dynamic_debug`, but
-no `tracing` directory; mounting `tracefs` failed with `ENODEV`. `/sys/fs/pstore`
-held `console-ramoops-0` and `dmesg-ramoops-0` from an earlier panic.
+**Embedded config scope (N3 `0900`/`1000`, G3 `1400`/`1600`; **STATIC**).** The
+inspected embedded `autoconf.h` files have `CONFIG_SECURITY_SELINUX_DISABLE=1`,
+`CONFIG_SECURITY_WRITABLE_HOOKS=1`, `CONFIG_DEBUG_FS=1` and `CONFIG_KPROBES=1`,
+and lack `CONFIG_SECURITY_YAMA`, `CONFIG_RT_GROUP_SCHED` and
+`CONFIG_DEBUG_CREDENTIALS`. `CONFIG_STRICT_DEVMEM` and
+`CONFIG_IO_STRICT_DEVMEM` are absent; N3 `0900` has
+`CONFIG_DEVMEM_ADDR_LIMIT=1` and `CONFIG_DJI_STRICT_MEM=1`, while G3 `1400`/`1600`
+have `CONFIG_DJI_STRICT_MEM=1` without `CONFIG_DEVMEM_ADDR_LIMIT`. N3 `1000`
+`autoconf.h` was previously found identical to N3 `0900`. Full config and symbol
+findings are in §3.2.
+
+**Saved branch N3 SD-OS permissive evaluation (branch `research/zv300-decompilation-v2`,
+commit `bb63342`, 2026-12-20; **LIVE** physical measurement on N3 SD-OS with
+`androidboot.selinux=permissive`, not the stock PR #92 runtime toggle).** The
+separate N3 SD-card OS was booted via the one-shot manual `kexec` flow with
+`androidboot.selinux=permissive`; `getenforce` returned `Permissive`,
+`/sys/fs/selinux/enforce` was `0`, shell context stayed `u:r:su:s0`, and
+`/proc/iomem`, `/proc/modules`, `dmesg`, debugfs and `/sys/fs/pstore` became
+readable. Debugfs exposed `kprobes/{list,enabled,blacklist}`, `dji_lcdc_debug`,
+`dma_buf`, `ion`, `ccree` host registers and `dynamic_debug`, but no `tracing`
+directory; mounting `tracefs` failed with `ENODEV`. `/sys/fs/pstore` held
+`console-ramoops-0` and `dmesg-ramoops-0` from an earlier panic.
 `/proc/kallsyms` was still 0 bytes, `/dev/mem` System-RAM reads remained `EPERM`
-(`CONFIG_STRICT_DEVMEM`), `/dev/fmem` stayed read-only, and `/proc/kcore` was absent.
-`modules_disabled=0`; shipped `.ko` files are unsigned and loaded at boot, but a
-custom module was not tested. Userspace checks still denied `runcon` and
-`setprop sys.powerctl`. These observations refine the stock-runtime hypotheses
-below; they are not a substitute for testing the PR #92 runtime toggle on stock
-`0900`.
+(consistent with `CONFIG_DJI_STRICT_MEM=1` and, on N3 `0900`,
+`CONFIG_DEVMEM_ADDR_LIMIT=1`; `CONFIG_STRICT_DEVMEM` and
+`CONFIG_IO_STRICT_DEVMEM` are absent in the inspected configs), `/dev/fmem` stayed
+read-only, and `/proc/kcore` was absent. `modules_disabled=0`; shipped `.ko` files
+are unsigned and loaded at boot, but a custom module was not tested. Userspace
+checks still denied `runcon` and `setprop sys.powerctl`. These observations refine
+the stock-runtime hypotheses below; they are not a substitute for testing the
+PR #92 runtime toggle on stock `0900`.
 
 ## 2. Surface audit: verified versus hypotheses
 
 | Claim / surface | Status | Evidence and scope | Test that would settle it |
 |---|---|---|---|
-| `su:s0` gets `reboot`/`kexec` under permissive | **HYPOTHESIS** | `su` has no SELinux `sys_boot` allow; `dji_domain` does. The saved N3 SD-OS permissive evaluation (**REPLAY**, 2026-12-20) shows a `su`-spawned process with full effective capabilities (`CapEff=0x3fffffffff`), but its raw logs do not record a successful reboot/kexec in the permissive boot. In the PR #92 stock configuration, `su`'s effective capability set is unmeasured. | After `n3_selinux.py enable`, run `grep Cap /proc/self/status` as `su`; check `kexec_load_disabled`; on a bench unit with backup/rescue, test `kexec -c -l` then unload, and only then a controlled `kexec -e`/reboot. |
-| `su:s0` gets `/dev/block` writes | **HYPOTHESIS** | Under Enforcing, N3 `su` is denied `block_device:blk_file write` (`avc: denied { write } on mmcblk0p2`, `-13`; [safe-restore README](../../tools/safe-restore/README.md#write-transport-selinux-su-cannot-open-block-devices), [rescue-matrix](rescue-matrix.md#0-standing-safety-procedure-before-any-rw-experiment)). That is a SELinux denial, so permissive removes that specific hook failure, but DAC/mount/other checks and the `su` capability set are not established. The recovery workflow uses `dji_services` for writes; keep the safety gates. | After `enable`, verify `CapEff`/`CapPrm`; write only to a backed-up non-critical target (for example the `panic` partition after `safe_restore.py backup`, never active slots) and record return code and `dmesg`/AVC. |
-| `su:s0` gets `dmesg`, `/proc/kallsyms`, `/proc/iomem` | **HYPOTHESIS** (partially **DISPROVEN** in the saved SD-OS condition) | Under Enforcing, N3 `su` is denied `/proc/iomem`, `/proc/kallsyms`, `/proc/version`; G3 `su` is denied `dmesg`/`klogctl`, `/proc/iomem`, `/proc/kallsyms` and `getenforce` (**LIVE** [n3-sd-card-os](../firmware/n3-sd-card-os.md#what-the-n3-provides-live-build-29024), [sparrow2-g3-live-surface-scan](../sdr/sparrow2-g3-live-surface-scan.md#5-security-posture-production-unit-root-su-domain)). The saved N3 SD-OS permissive logs (**REPLAY**) show `dmesg`, `/proc/iomem` and `/proc/modules` readable and `kptr_restrict=0`, `dmesg_restrict=0`, but `/proc/kallsyms` remained 0 bytes; `/dev/mem` System-RAM reads still failed, `/dev/fmem` was read-only and `/proc/kcore` was absent. This is not the PR #92 stock runtime toggle. | After `enable`, read `/proc/sys/kernel/{kptr_restrict,dmesg_restrict}`, `dmesg`, `/proc/iomem`, `/proc/kallsyms`, `/proc/modules`; capture `wc -c` and `CapEff`; repeat in `dji_services` for comparison. Do not assume kallsyms is readable. |
-| `su:s0` gets `ptrace` (`gdbserver`/`strace`) | **HYPOTHESIS** | Under Enforcing, `dji_services` ptrace is restricted to `crash_dump` ([selinux-and-injection](selinux-and-injection.md#3-injection-paths--closedscoped-leads)); the self-helper notes `su` is denied ptrace on N3 ([n3-duss-event-self-helper](n3-duss-event-self-helper.md)). Permissive removes the SELinux check only; `CAP_SYS_PTRACE`, dumpability, Yama/other LSM, and `/proc` visibility still matter. | After `enable`, run `strace`/`gdbserver` on a scratch same-uid process and on `dji_sys`; inspect `CapEff`, `TracerPid`, `/proc/sys/kernel/yama/ptrace_scope` (if present), and LSM list. |
-| A loaded `.ko` can use `ioremap`/`memremap` and `kallsyms_lookup_name` to inspect `/dev/unrd`, OP-TEE/SCMI (`scmi_shmem@fffef200`) and hidden LSM hooks | **HYPOTHESIS** | No repository evidence of such a module or those reads. PR #92 proves one freestanding module can load on N3 `0900` through the labelled-ext4 image and resolve its six specific symbols (`prepare_kernel_cred`, `override_creds`, `revert_creds`, `filp_open`, `filp_close`, `kernel_write`); it does not establish `kallsyms_lookup_name` availability to an MIT-licensed module, other symbols, or access to encrypted driver internals. SCMI mailbox `scmi_shmem@fffef200` is recorded on G3 (**LIVE** [sparrow2-g3-live-surface-scan](../sdr/sparrow2-g3-live-surface-scan.md#3-host-soc-inventory-the-goggle-main-board-not-the-radio-die)); `/dev/unrd` and OP-TEE/TZASC remain as documented. Secure-world/EL3 boundaries are not changed by AP SELinux. | Verify symbol export type and `Module.symvers`/headers for the target build; build a GPL-compatible or otherwise valid test module with exact vermagic and struct layout; load it, confirm return values/dmesg, and compare `/dev/unrd`/SCMI/OP-TEE reads without touching secure devices. |
-| `/dev/mem` is a permissive shortcut | **DISPROVEN** | N3 `/dev/mem` System-RAM reads return `EPERM` even as root; `/dev/fmem` is read-only (`EINVAL` on write); `/proc/kcore` and `/dev/kmem` are absent ([n3-sd-card-os](../firmware/n3-sd-card-os.md), [sparrow2-maskrom-and-bootrom](../sdr/sparrow2-maskrom-and-bootrom.md#what-is-readable)). Saved N3 SD-OS permissive logs (**REPLAY**) show `/dev/mem` RAM still `EPERM`. | Read-only confirmation under PR #92 after `enable`; no new write primitive is expected. |
-| Privileged hardware limits are bypassed | **DISPROVEN** | Boot chain packages use `PRAK` RSA-3072/TBIE and an inner efuse-keyed layer; RPMB is write-once; `/system` is dm-verity `restart_on_corruption`; Secure world/TZASC/OP-TEE and radio-die BootROM/mask ROM are separate from AP SELinux. See [lk-boot-and-slot-fallback](lk-boot-and-slot-fallback.md), [crypto-and-containers](crypto-and-containers.md), [rescue-matrix](rescue-matrix.md). Saved SD-OS permissive logs (**REPLAY**) likewise report no key material and unchanged TA/TZASC behavior. | No AP software test is expected to change these boundaries. |
+| `su:s0` gets `reboot`/`kexec` under permissive | **HYPOTHESIS** | `su` has no SELinux `sys_boot` allow; `dji_domain` does. The saved branch N3 SD-OS permissive evaluation (**LIVE**, branch SD-OS permissive boot, 2026-12-20, not stock PR #92) shows a `su`-spawned process with full effective capabilities (`CapEff=0x3fffffffff`), but its raw logs do not record a successful reboot/kexec in the permissive boot. In the PR #92 stock configuration, `su`'s effective capability set is unmeasured. | After `n3_selinux.py enable`, run `grep Cap /proc/self/status` as `su`; check `kexec_load_disabled`; on a bench unit with backup/rescue, test `kexec -c -l` then unload, and only then a controlled `kexec -e`/reboot. |
+| `su:s0` gets `/dev/block` raw reads | **LIVE** (N3 `0900`/29024, PR #92 permissive; 2026-12-22) | Under Enforcing, `su` raw block reads are denied (`dd: Permission denied`). During a PR #92 permissive session, the same root ADB shell read all 26 dump targets and produced a complete ~7.3 GiB dump with matching host and device SHA-256 sums; this is recorded in the PR #93 [n3_dump.sh](../../tools/root/n3_dump.sh) description (merged 2026-12-22 before PR #94). `n3_dump.sh` is read-only/dry-run by default and does not change SELinux state. Caveat: the final script was validated with mock adb after device disconnect before a final live rerun, while the capture method and dump were live. Scope: N3 `0900`/29024 under stock PR #92 permissive; writes are separate. | Confirm on a fresh PR #92 permissive session if needed; keep writes gated and test separately. |
+| `su:s0` gets `/dev/block` writes | **HYPOTHESIS** | Under Enforcing, N3 `su` is denied `block_device:blk_file write` (`avc: denied { write } on mmcblk0p2`, `-13`; [safe-restore README](../../tools/safe-restore/README.md#write-transport-selinux-su-cannot-open-block-devices), [rescue-matrix](rescue-matrix.md#0-standing-safety-procedure-before-any-rw-experiment)). That is a SELinux denial, so permissive removes that specific hook failure for the write path; raw block reads are now **LIVE** under PR #92 permissive (see previous row), but writes, DAC/mount/other checks and the `su` capability set are not established. The recovery workflow uses `dji_services` for writes; keep the safety gates. | After `enable`, verify `CapEff`/`CapPrm`; write only to a backed-up non-critical target (for example the `panic` partition after `safe_restore.py backup`, never active slots) and record return code and `dmesg`/AVC. |
+| `su:s0` gets `dmesg`, `/proc/kallsyms`, `/proc/iomem` | **HYPOTHESIS** (partially **DISPROVEN** in the saved branch SD-OS permissive boot) | Under Enforcing, N3 `su` is denied `/proc/iomem`, `/proc/kallsyms`, `/proc/version`; G3 `su` is denied `dmesg`/`klogctl`, `/proc/iomem`, `/proc/kallsyms` and `getenforce` (**LIVE** [n3-sd-card-os](../firmware/n3-sd-card-os.md#what-the-n3-provides-live-build-29024), [sparrow2-g3-live-surface-scan](../sdr/sparrow2-g3-live-surface-scan.md#5-security-posture-production-unit-root-su-domain)). The saved branch N3 SD-OS permissive logs (**LIVE**, branch SD-OS permissive boot, not stock PR #92) show `dmesg`, `/proc/iomem` and `/proc/modules` readable and `kptr_restrict=0`, `dmesg_restrict=0`, but `/proc/kallsyms` remained 0 bytes; `/dev/mem` System-RAM reads still failed, `/dev/fmem` was read-only and `/proc/kcore` was absent. This is not the PR #92 stock runtime toggle. | After `enable`, read `/proc/sys/kernel/{kptr_restrict,dmesg_restrict}`, `dmesg`, `/proc/iomem`, `/proc/kallsyms`, `/proc/modules`; capture `wc -c` and `CapEff`; repeat in `dji_services` for comparison. Do not assume kallsyms is readable. |
+| `su:s0` gets `ptrace` (`gdbserver`/`strace`) | **HYPOTHESIS** | Under Enforcing, `dji_services` ptrace is restricted to `crash_dump` ([selinux-and-injection](selinux-and-injection.md#3-injection-paths--closedscoped-leads)); the self-helper notes `su` is denied ptrace on N3 ([n3-duss-event-self-helper](n3-duss-event-self-helper.md)). Permissive removes the SELinux check only; `CAP_SYS_PTRACE`, dumpability, `/proc` visibility and any other active LSM still matter. `CONFIG_SECURITY_YAMA` is absent from the inspected N3 `0900`/G3 `1400`/`1600` embedded configs; the saved branch SD-OS LSM list had only `capability,selinux` active. | After `enable`, run `strace`/`gdbserver` on a scratch same-uid process and on `dji_sys`; inspect `CapEff`, `TracerPid`, `/proc/sys/kernel/yama/ptrace_scope` (if present), and LSM list. |
+| A loaded `.ko` can use `ioremap`/`memremap` and `kallsyms_lookup_name` to inspect `/dev/unrd`, OP-TEE/SCMI (`scmi_shmem@fffef200`) and hidden LSM hooks | **HYPOTHESIS** | No repository evidence of such a module or those reads. PR #92 proves one freestanding module can load on N3 `0900` through the labelled-ext4 image and resolve its six specific symbols (`prepare_kernel_cred`, `override_creds`, `revert_creds`, `filp_open`, `filp_close`, `kernel_write`). Verified N3 `0900` `production_kernel_Image.bin` exports (**STATIC**): `__ksymtab` `0xffffffc010e2ecc8..0xffffffc010e4e7f8` (5,410 non-GPL exports) and `__ksymtab_gpl` `0xffffffc010e4e7f8..0xffffffc010e6a140` (4,707 GPL-only exports); non-GPL exports include `__ioremap`, `memremap`, `__put_cred`, `prepare_kernel_cred`, `override_creds`, `revert_creds`, `kernel_write`, `input_register_handler` and 18 `dji_display_*` symbols (`deinit`, `init`, `mode_duplicate`, `mode_equal`, `port_ctrl`, `set_crop`, `set_fcolor`, `set_frame_offset`, `set_input_src`, `set_peaking`, `set_proc_area`, `set_scale`, `set_timing`, `set_timing_gen`, `set_zebra`, `start`, `stop`, `wait_vsync`); GPL-only exports include `register_kprobe`, `usb_register_driver`, `usb_alloc_coherent`, `usb_alloc_streams`, `usb_submit_urb` and `pwm_request`. `kallsyms_lookup_name` exists in kallsyms at `0xffffffc010147c68` but is not exported; with `CONFIG_KPROBES=1` and GPL-exported `register_kprobe`, a GPL-compatible module can resolve arbitrary kallsyms symbols via a kprobe (**HYPOTHESIS** until built/tested). `put_cred` is `static inline` in `include/linux/cred.h`; only `__put_cred` is exported. SCMI mailbox `scmi_shmem@fffef200` is recorded on G3 (**LIVE** [sparrow2-g3-live-surface-scan](../sdr/sparrow2-g3-live-surface-scan.md#3-host-soc-inventory-the-goggle-main-board-not-the-radio-die)); `/dev/unrd` and OP-TEE/TZASC remain as documented. Secure-world/EL3 boundaries are not changed by AP SELinux. | Verify symbol export type and `Module.symvers`/headers for the target build; build a GPL-compatible or otherwise valid test module with exact vermagic and struct layout; load it, register a passive kprobe if testing symbol resolution, confirm return values/dmesg, and compare `/dev/unrd`/SCMI/OP-TEE reads without touching secure devices. |
+| `/dev/mem` is a permissive shortcut | **DISPROVEN** | N3 `/dev/mem` System-RAM reads return `EPERM` even as root; `/dev/fmem` is read-only (`EINVAL` on write); `/proc/kcore` and `/dev/kmem` are absent ([n3-sd-card-os](../firmware/n3-sd-card-os.md), [sparrow2-maskrom-and-bootrom](../sdr/sparrow2-maskrom-and-bootrom.md#what-is-readable)). The inspected embedded configs (N3 `0900`, G3 `1400`/`1600`) have no `CONFIG_STRICT_DEVMEM` or `CONFIG_IO_STRICT_DEVMEM`; N3 `0900` has `CONFIG_DEVMEM_ADDR_LIMIT=1` and `CONFIG_DJI_STRICT_MEM=1`, while G3 `1400`/`1600` have `CONFIG_DJI_STRICT_MEM=1` without `CONFIG_DEVMEM_ADDR_LIMIT` (N3 `1000` `autoconf.h` was previously found identical to `0900`). Saved branch N3 SD-OS permissive logs (**LIVE**, branch SD-OS permissive boot, not stock PR #92) show `/dev/mem` RAM still `EPERM`. | Read-only confirmation under PR #92 after `enable`; no new write primitive is expected. |
+| Privileged hardware limits are bypassed | **DISPROVEN** | Boot chain packages use `PRAK` RSA-3072/TBIE and an inner efuse-keyed layer; RPMB is write-once; `/system` is dm-verity `restart_on_corruption`; Secure world/TZASC/OP-TEE and radio-die BootROM/mask ROM are separate from AP SELinux. See [lk-boot-and-slot-fallback](lk-boot-and-slot-fallback.md), [crypto-and-containers](crypto-and-containers.md), [rescue-matrix](rescue-matrix.md). Saved branch SD-OS permissive logs (**LIVE**, branch SD-OS permissive boot, not stock PR #92) likewise report no key material and unchanged TA/TZASC behavior. | No AP software test is expected to change these boundaries. |
+
+**Embedded config evidence for the surfaces above** (inspected N3 `0900` and G3
+`1400`/`1600`; N3 `1000` `autoconf.h` was previously found identical to `0900`;
+**STATIC**):
+
+- Built-in (`=1`) on both families: `CONFIG_USB_VIDEO_CLASS`,
+  `CONFIG_USB_VIDEO_CLASS_INPUT_EVDEV`, `CONFIG_USB_USBNET`,
+  `CONFIG_USB_NET_CDCETHER`, `CONFIG_USB_NET_RNDIS_HOST`,
+  `CONFIG_USB_NET_CDC_EEM`, `CONFIG_USB_NET_CDC_NCM`,
+  `CONFIG_USB_NET_QMI_WWAN`, `CONFIG_USB_NET_CDC_SUBSET`, `CONFIG_USB_ACM`,
+  `CONFIG_USB_SERIAL`, `CONFIG_USB_SERIAL_OPTION`, `CONFIG_USB_HID`,
+  `CONFIG_INPUT_UINPUT`, `CONFIG_INPUT_EVDEV`, `CONFIG_PWM_SYSFS`,
+  `CONFIG_GPIO_SYSFS`, `CONFIG_USB_CONFIGFS`, `CONFIG_USB_CONFIGFS_F_UVC`,
+  `CONFIG_USB_CONFIGFS_F_UAC1`, `CONFIG_USB_CONFIGFS_F_FS`, `CONFIG_KPROBES`,
+  `CONFIG_DEBUG_FS`, `CONFIG_SECURITY_SELINUX_DISABLE` and
+  `CONFIG_SECURITY_WRITABLE_HOOKS`.
+- N3 `0900` additionally has `CONFIG_INPUT_EVBUG`, `CONFIG_RT_MON`,
+  `CONFIG_RT_THROTTLE_MON`, `CONFIG_OFFCPU_TRACE`, `CONFIG_LTCMON`,
+  `CONFIG_DJI_KEE_ISR_MONITOR`, `CONFIG_DJI_REG_TRACER`,
+  `CONFIG_DJI_POWER_MONITOR`, `CONFIG_DDR_TRACE`, `CONFIG_DJI_BPF`,
+  `CONFIG_DRM_DJI`, `CONFIG_DRM_DJI_VOP_V4` and `CONFIG_VIDEO_DJI_VTX`.
+  G3 `1400`/`1600` have `CONFIG_DJI_BPF` and `CONFIG_DRM_DJI` but not
+  `CONFIG_RT_MON`; the other N3-only options are not claimed for G3.
+- Absent: `CONFIG_KPROBE_EVENTS`, `CONFIG_FTRACE`, `CONFIG_FUNCTION_TRACER`,
+  `CONFIG_TRACEPOINTS`, `CONFIG_TRACING`, `CONFIG_USB_MON`,
+  `CONFIG_BLK_DEV_IO_TRACE`, `CONFIG_SECURITY_YAMA`, `CONFIG_RT_GROUP_SCHED`,
+  `CONFIG_DEBUG_CREDENTIALS`, `CONFIG_BLK_DEV_RAM`, `CONFIG_BLK_DEV_LOOP`,
+  `CONFIG_STRICT_DEVMEM` and `CONFIG_IO_STRICT_DEVMEM`. Tracefs, ftrace,
+  tracepoints and usbmon are therefore not compiled in; passive module kprobes
+  remain feasible with a GPL-compatible module via `register_kprobe` (§3.2).
+  `CONFIG_ZRAM` is present only on G3 `1400`/`1600` (absent on N3 `0900`/`1000`).
+- Specific USB serial/network drivers absent: `CONFIG_USB_SERIAL_FTDI_SIO`,
+  `CONFIG_USB_SERIAL_CP210X`, `CONFIG_USB_SERIAL_PL2303`,
+  `CONFIG_USB_SERIAL_CH341`, `CONFIG_USB_RTL8152`,
+  `CONFIG_USB_NET_AX88179_178A`, `CONFIG_USB_CATC`, `CONFIG_USB_KAWETH` and
+  `CONFIG_USB_PEGASUS`; out-of-tree `rtl88xxau` is also not present.
+- Built-in config is **STATIC** evidence only; runtime binding and loaded state
+  still need live confirmation (for example `lsmod`, `/sys/bus/usb/drivers`,
+  `/sys/class/video4linux`, `/sys/class/pwm`, `/dev/uinput`).
+- Module signing (`CONFIG_MODULE_SIG`, `CONFIG_MODULE_SIG_FORCE`,
+  `CONFIG_MODVERSIONS`) is absent, so signing is not enforced by this config;
+  `CAP_SYS_MODULE`, `module_load`/SELinux policy and matching vermagic/ABI are
+  still required. `kheaders.ko` exists as a module but does not ship
+  `Module.symvers` or `.config`.
+
+**Credential cleanup:** `put_cred()` is `static inline` in
+`include/linux/cred.h` and is not exported; only `__put_cred` is a non-GPL
+export. Do not declare or call an extern `put_cred`. For the PR #92 credential
+leak, either reproduce the inline refcount semantics using the target headers'
+`struct cred`/`usage` layout (`CONFIG_DEBUG_CREDENTIALS` absent), or keep the
+documented one-shot leak; calling `__put_cred` directly requires correct refcount
+handling.
 
 ## 3. Kernel-module ABI and tooling
 
@@ -83,7 +151,8 @@ Source: [n3_selinux_mod.c](../../tools/root/n3_selinux_mod.c), [n3_selinux_build
 | Credential/file calls | Calls `prepare_kernel_cred(0)`, `override_creds`, `filp_open("/sys/fs/selinux/enforce")`, `kernel_write`, `filp_close`, `revert_creds`; returns `-ECANCELED` from init so `insmod` prints `Operation canceled` and nothing stays resident | **STATIC** `n3_selinux_mod.c:32-37,49-63`; **LIVE** N3 `0900` [selinux-and-injection](selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module) |
 | `selinux_state` claim | The module does **not** patch a hardcoded `selinux_state` address; it writes the selinuxfs `enforce` file through kernel credentials. It still depends on exported symbols, exact vermagic, kernel ABI/config and the hardcoded N3 struct-module offsets. | **STATIC** `n3_selinux_mod.c:55-59`; correction to "exported symbols only" |
 | `.modinfo` | `license=MIT`, `name=n3_selinux_mod`, `depends=`, `import_ns=VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver`, `vermagic=...` | **STATIC** `n3_selinux_mod.c:93-99` |
-| License / future symbols | The six symbols used here resolved on N3 `0900` with `license=MIT` (**LIVE**). Future modules cannot assume other symbols are non-GPL; a non-GPL module cannot normally resolve `EXPORT_SYMBOL_GPL` symbols, and symbol exports/CRCs must be checked per build. `kheaders.ko` does not ship `Module.symvers`. | **STATIC**; future-symbol use **HYPOTHESIS** |
+| License / future symbols | The six symbols used here resolved on N3 `0900` with `license=MIT` (**LIVE**). Future modules cannot assume other symbols are non-GPL; a non-GPL module cannot normally resolve `EXPORT_SYMBOL_GPL` symbols, and symbol exports/CRCs must be checked per build. N3 `0900` export tables are verified in §3.2: 5,410 non-GPL and 4,707 GPL-only exports; `kallsyms_lookup_name` is not exported, while `register_kprobe`, USB and `pwm_request` examples are GPL-only. `kheaders.ko` does not ship `Module.symvers` or `.config`. | **STATIC**; future-symbol use **HYPOTHESIS** |
+| Credential cleanup | `put_cred()` is `static inline` in `include/linux/cred.h`, not an exported symbol; only `__put_cred` is exported (non-GPL). Do not declare or call an extern `put_cred`. Either reproduce the inline refcount semantics using the target `struct cred`/`usage` layout (`CONFIG_DEBUG_CREDENTIALS` absent), or keep the documented one-shot leak; calling `__put_cred` directly requires correct refcount handling. | **STATIC** target headers; cleanup change **HYPOTHESIS** |
 | Persistent/resident modules | PR #92 is a one-shot toggle only. It returns an error and calls no exit cleanup; a resident module needs init returning success, a keep/load path, and a controlled unload/cleanup path. | **STATIC** `n3_selinux_mod.c:49-65` |
 | Target scope | `n3_selinux.py` refuses any device other than `e3t_zv300` or version other than `01.00.09.00`; modules match one kernel build. | **STATIC** `n3_selinux.py:41-42,117-123` |
 
@@ -125,21 +194,66 @@ It does **not** contain `Module.symvers`, kernel source, or `.config`/`auto.conf
 - `CONFIG_MODULES=1`, `CONFIG_MODULE_UNLOAD=1`, `CONFIG_MODULE_FORCE_UNLOAD=1`,
   `CONFIG_KALLSYMS=1`, `CONFIG_KALLSYMS_ALL=1`, `CONFIG_KALLSYMS_BASE_RELATIVE=1`,
   `CONFIG_IKHEADERS_MODULE=1`, `CONFIG_DEVMEM=1`, `CONFIG_KEXEC=1`,
-  `CONFIG_SECCOMP_FILTER=1`.
+  `CONFIG_SECCOMP_FILTER=1`, `CONFIG_DEBUG_FS=1`, `CONFIG_KPROBES=1`,
+  `CONFIG_SECURITY_SELINUX_DISABLE=1`, `CONFIG_SECURITY_WRITABLE_HOOKS=1`.
+  The built-in USB/input/PWM/GPIO/configfs list is in §2. N3 `0900` additionally
+  has `CONFIG_INPUT_EVBUG`, `CONFIG_RT_MON`, `CONFIG_RT_THROTTLE_MON`,
+  `CONFIG_OFFCPU_TRACE`, `CONFIG_LTCMON`, `CONFIG_DJI_KEE_ISR_MONITOR`,
+  `CONFIG_DJI_REG_TRACER`, `CONFIG_DJI_POWER_MONITOR`, `CONFIG_DDR_TRACE`,
+  `CONFIG_DJI_BPF`, `CONFIG_DRM_DJI`, `CONFIG_DRM_DJI_VOP_V4` and
+  `CONFIG_VIDEO_DJI_VTX`; G3 `1400`/`1600` have `CONFIG_DJI_BPF` and
+  `CONFIG_DRM_DJI` but not `CONFIG_RT_MON` (the other N3-only options are not
+  claimed for G3).
 - `CONFIG_MODULE_SIG`, `CONFIG_MODULE_SIG_FORCE` and `CONFIG_MODVERSIONS` are
   not defined in these four builds' embedded configs. Module signing is therefore
-  not enforced by this config; live loadability still depends on the module-load
-  policy/capability path and is untested on G3.
-- `CONFIG_BLK_DEV_RAM`, `CONFIG_BLK_DEV_LOOP` and `CONFIG_ZRAM` are absent on N3
-  `0900`/`1000`; `CONFIG_ZRAM=1` appears only on G3 `1400`/`1600`. `CONFIG_BLK_DEV_DM=1`
-  and `CONFIG_DM_VERITY=1` are present on all four; dm-linear is part of DM core,
-  not a separate config symbol.
+  not enforced by this config; module loading still requires `CAP_SYS_MODULE`,
+  the SELinux `module_load`/path and matching vermagic/ABI, and is untested on G3.
+  `kheaders.ko` exists as a module but does not ship `Module.symvers` or
+  `.config`.
+- Absent on the inspected builds: `CONFIG_KPROBE_EVENTS`, `CONFIG_FTRACE`,
+  `CONFIG_FUNCTION_TRACER`, `CONFIG_TRACEPOINTS`, `CONFIG_TRACING`,
+  `CONFIG_USB_MON`, `CONFIG_BLK_DEV_IO_TRACE`, `CONFIG_SECURITY_YAMA`,
+  `CONFIG_RT_GROUP_SCHED`, `CONFIG_DEBUG_CREDENTIALS`, `CONFIG_BLK_DEV_RAM`,
+  `CONFIG_BLK_DEV_LOOP`, `CONFIG_STRICT_DEVMEM` and
+  `CONFIG_IO_STRICT_DEVMEM`. Tracefs/ftrace/tracepoints/usbmon are therefore not
+  compiled in. Specific USB serial/network drivers
+  (`CONFIG_USB_SERIAL_FTDI_SIO`, `CONFIG_USB_SERIAL_CP210X`,
+  `CONFIG_USB_SERIAL_PL2303`, `CONFIG_USB_SERIAL_CH341`,
+  `CONFIG_USB_RTL8152`, `CONFIG_USB_NET_AX88179_178A`, `CONFIG_USB_CATC`,
+  `CONFIG_USB_KAWETH`, `CONFIG_USB_PEGASUS`) and out-of-tree `rtl88xxau` are
+  absent. Built-in config is static evidence; runtime binding/loaded state needs
+  live confirmation (`lsmod`, `/sys/bus/usb/drivers`, `/sys/class/video4linux`,
+  `/sys/class/pwm`, `/dev/uinput`).
+- `CONFIG_ZRAM` is absent on N3 `0900`/`1000` and `CONFIG_ZRAM=1` appears only on
+  G3 `1400`/`1600`. `CONFIG_BLK_DEV_DM=1` and `CONFIG_DM_VERITY=1` are present on
+  all four; dm-linear is part of DM core, not a separate config symbol. N3 `0900`
+  has `CONFIG_DEVMEM_ADDR_LIMIT=1` and `CONFIG_DJI_STRICT_MEM=1`; G3 `1400`/`1600`
+  have `CONFIG_DJI_STRICT_MEM=1` without `CONFIG_DEVMEM_ADDR_LIMIT` (with
+  `CONFIG_STRICT_DEVMEM`/`CONFIG_IO_STRICT_DEVMEM` absent as above).
 - `include/linux/module.h` is byte-identical across the four inspected builds
   (SHA-256 `19c13f5f…`). `autoconf.h` is identical between N3 `0900` and `1000`
   (SHA-256 `67e1eb21…`) and between G3 `1400` and `1600` (`1f9b97ae…`); the two
   families differ in 18 lines, none in the listed module-layout fields. This
   makes shared `struct module` offsets plausible, but is not a substitute for a
   build/live ABI check (**HYPOTHESIS**).
+- N3 `0900` `production_kernel_Image.bin` export tables (**STATIC**):
+  `__ksymtab` range `0xffffffc010e2ecc8..0xffffffc010e4e7f8` has 5,410 non-GPL
+  exports; `__ksymtab_gpl` range `0xffffffc010e4e7f8..0xffffffc010e6a140` has
+  4,707 GPL-only exports. Verified non-GPL exports include `__ioremap`,
+  `memremap`, `__put_cred`, `prepare_kernel_cred`, `override_creds`,
+  `revert_creds`, `kernel_write`, `input_register_handler` and 18
+  `dji_display_*` symbols (`deinit`, `init`, `mode_duplicate`, `mode_equal`,
+  `port_ctrl`, `set_crop`, `set_fcolor`, `set_frame_offset`, `set_input_src`,
+  `set_peaking`, `set_proc_area`, `set_scale`, `set_timing`, `set_timing_gen`,
+  `set_zebra`, `start`, `stop`, `wait_vsync`). Verified GPL-only exports include
+  `register_kprobe`, `usb_register_driver`, `usb_alloc_coherent`,
+  `usb_alloc_streams`, `usb_submit_urb` and `pwm_request`. `kallsyms_lookup_name`
+  exists in kallsyms at `0xffffffc010147c68` but is not exported (no
+  `__ksymtab` entry). Because `CONFIG_KPROBES=1` and `register_kprobe` is
+  GPL-exported, a GPL-compatible module can resolve arbitrary kallsyms symbols
+  through `register_kprobe` (**HYPOTHESIS** until built/tested); ftrace, tracefs
+  and usbmon are not compiled in. `put_cred` is `static inline` in
+  `include/linux/cred.h`; only `__put_cred` is exported (non-GPL).
 
 Corrections to the "kheaders + kallsyms means no offset guessing" claim:
 
@@ -155,10 +269,13 @@ Corrections to the "kheaders + kallsyms means no offset guessing" claim:
   image has 85,855 decoded symbols in [n3-sd-card-os](../firmware/n3-sd-card-os.md);
   G3 `1400`/`1600` crash-kernel kallsyms are documented in
   [zv902-firmware-matrix](../firmware/zv902-firmware-matrix.md)), but `/proc/kallsyms`
-  is denied to `su` on N3/G3 and was still 0 bytes in the saved N3 SD-OS
-  permissive evaluation (**REPLAY**). Access to symbols through a module is not
-  established for arbitrary symbols; `kallsyms_lookup_name` must not be assumed
-  usable by an MIT-licensed module.
+  is denied to `su` on N3/G3 and was still 0 bytes in the saved branch N3 SD-OS
+  permissive evaluation (**LIVE**, branch SD-OS permissive boot, not stock PR #92).
+  Access to symbols through a module is not established for arbitrary symbols:
+  `kallsyms_lookup_name` is not exported, so a non-GPL module cannot resolve it
+  directly, while `CONFIG_KPROBES=1` plus GPL-only `register_kprobe` makes a
+  kprobe-based lookup feasible for a GPL-compatible module (**HYPOTHESIS**; not
+  yet built/tested).
 
 Required conditions for a successful module load (all four must be checked):
 1. `CAP_SYS_MODULE` in the loading process's effective set;
@@ -216,8 +333,13 @@ Offline CIL/config comparisons (**STATIC**) and repository live evidence:
 Offline checks completed:
 
 - G3 `1400` and `1600`: `kheaders.ko` present; embedded `autoconf.h` has no
-  `CONFIG_MODULE_SIG`/`FORCE`/`CONFIG_MODVERSIONS` and shows `CONFIG_BLK_DEV_DM=1`,
-  `CONFIG_DM_VERITY=1`, `CONFIG_ZRAM=1`, no loop/brd; `module.h` identical to N3.
+  `CONFIG_MODULE_SIG`/`FORCE`/`CONFIG_MODVERSIONS`, `CONFIG_STRICT_DEVMEM` or
+  `CONFIG_IO_STRICT_DEVMEM`; it has `CONFIG_DJI_STRICT_MEM=1`,
+  `CONFIG_BLK_DEV_DM=1`, `CONFIG_DM_VERITY=1`, `CONFIG_ZRAM=1`, `CONFIG_KPROBES=1`,
+  `CONFIG_DEBUG_FS=1`, `CONFIG_DJI_BPF=1` and `CONFIG_DRM_DJI=1`, no loop/brd,
+  no ftrace/tracepoints/tracing/usbmon/block-io-trace, no Yama and no
+  `CONFIG_RT_MON`; `module.h` identical to N3. G3 symbol-export tables have not
+  been verified like N3 `0900`.
 - G3 CIL: `plat_pub_versioned.cil:4207` allows `dji_domain system_file_28_0
   module_load`; `dji_services` is in `dji_domain` (`vendor_sepolicy.cil:2`).
   `su` is not in `dji_domain` and has no `module_load` rule. `su` can write
@@ -276,7 +398,10 @@ Open G3 checks (live unless marked offline):
 Direct mounting an ext4 image without `dm-linear` needs a live SELinux
 label/mount check; `dm-linear` over an already-mounted partition fails `EBUSY`
 ([selinux-and-injection](selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module)).
-The kernel has no loop driver on any inspected build.
+The inspected N3 `0900`/`1000` and G3 `1400`/`1600` embedded configs have no
+`CONFIG_BLK_DEV_LOOP` or `CONFIG_BLK_DEV_RAM`; `CONFIG_ZRAM=1` is present only on
+G3 `1400`/`1600`. Storage config checks are therefore offline-resolved for those
+builds; direct-mount, `panic` and G3 zram runtime behavior still need live tests.
 
 ## 6. Safety, persistence and security limits
 
@@ -286,7 +411,7 @@ The kernel has no loop driver on any inspected build.
 | Persistent artifacts | `dmslice` stays in active `/vendor/n3_selinux_dmslice` and the 4 MiB image stays in the inactive vendor slot at 124 MiB until `restore`. `disable` changes only the runtime mode. `restore` zeroes/removes only when it recognises its own slice; if `dmslice` is absent it returns early and leaves any image in place (`n3_selinux.py:350-368`). Run `restore` before OTA/factory reset and verify. |
 | Slot fallback / crash counter | Repeated abnormal resets increment LK `crash_counter`; past the encrypted-LK threshold LK may switch slots. If the active/inactive vendor roles swap before `restore`, the old slice/dmslice may be missed and LK's fallback treatment of the vendor image is unreadable. Keep a current `safe_restore` kit and check `unrd` counters; avoid unnecessary resets. |
 | Verified boot / boot chain | Never write `/system` (`dm-verity restart_on_corruption`), `mmcblk0rpmb` (write-once), or `boot0`/`boot1`/`env` outside `safe_restore` gates. AP bootloader/kernel packages are PRAK RSA-3072/TBIE and inner efuse-keyed; no AP BootROM recovery exists. |
-| Secure world | AP SELinux permissive does not alter EL3/TrustZone/OP-TEE, TZASC, CryptoCell, efuse/OTP or RPMB. `/dev/mem` System-RAM reads remain blocked (`devmem limit`), `/dev/fmem` is read-only, `/proc/kcore` is absent. The saved SD-OS permissive evaluation (**REPLAY**) found no key material and unchanged TA behavior. |
+| Secure world | AP SELinux permissive does not alter EL3/TrustZone/OP-TEE, TZASC, CryptoCell, efuse/OTP or RPMB. `/dev/mem` System-RAM reads remain blocked even under permissive, consistent with `CONFIG_DJI_STRICT_MEM=1` (and N3 `0900` `CONFIG_DEVMEM_ADDR_LIMIT=1`; `CONFIG_STRICT_DEVMEM`/`CONFIG_IO_STRICT_DEVMEM` absent); `/dev/fmem` is read-only, `/proc/kcore` is absent. The saved branch SD-OS permissive evaluation (**LIVE**, branch SD-OS permissive boot, not stock PR #92) found no key material and unchanged TA behavior. |
 | Root shell exposure | `n3_selinux.py` starts `busybox nc -ll -p 4444 -e /system/bin/sh &` in `dji_services`: an unauthenticated uid-0 shell bound to all interfaces, not just USB/RNDIS. It is stopped at command end, but a host crash/interruption can leave it running until reboot. Treat TCP 4444 as an open root listener; restrict/firewall it or stop it explicitly. |
 | Tool scope / cleanup | Tool accepts only N3 `0900`; modules and `dmslice` are build/hardware-specific. Leaving `dmslice` in `/vendor` leaves a modified active vendor partition; `restore` should be verified, and the listener and `/vendor` `rw` state should be checked after any failed run. |
 
@@ -294,7 +419,7 @@ The kernel has no loop driver on any inspected build.
 
 | Item | Status | Evidence | Proposed follow-up |
 |---|---|---|---|
-| `n3_selinux_mod.c` leaks a `struct cred` reference per switch | **Confirmed** (`STATIC`) | `prepare_kernel_cred(0)` returns a referenced cred; `override_creds`/`revert_creds` release the override reference, but no `put_cred(kc)` is called (`n3_selinux_mod.c:49-63`). Small one-shot leak per enable/disable. | Declare and call `put_cred(kc)` after `revert_creds`; check `kernel_write`/`filp_close` results; keep the error-return pattern. |
+| `n3_selinux_mod.c` leaks a `struct cred` reference per switch | **Confirmed** (`STATIC`) | `prepare_kernel_cred(0)` returns a referenced cred; `override_creds`/`revert_creds` release the override reference, but no cleanup is called (`n3_selinux_mod.c:49-63`). Small one-shot leak per enable/disable. `put_cred()` is `static inline` in `include/linux/cred.h` and is not exported; only non-GPL `__put_cred` is exported. | Do not declare or call an extern `put_cred`. Either reproduce the inline refcount semantics using the target `struct cred`/`usage` layout (`CONFIG_DEBUG_CREDENTIALS` absent), or keep the documented one-shot leak; calling `__put_cred` directly requires correct refcount handling. Also check `kernel_write`/`filp_close` results and keep the error-return pattern. |
 | `n3_selinux_dmslice.c` fails open if `/proc/mounts` cannot be opened | **Confirmed** (`STATIC`) | `mounted()` returns `0` on `fopen` failure (`n3_selinux_dmslice.c:48-51`), so the mounted-device guard is skipped. | Fail closed (return error) if the mount table cannot be read; use `/proc/self/mountinfo`/`stat` major:minor or `st_rdev` comparison instead of path strings. |
 | `dmslice` compares `/proc/mounts` source strings instead of `st_rdev` | **Confirmed** (`STATIC`) | `strcmp(src, dev)` (`n3_selinux_dmslice.c:52-57`) misses symlink/canonical aliases and escaped paths. | Resolve device numbers via `stat` and compare `st_rdev` with mountinfo major:minor; still reject a mounted device. |
 | `dmslice` buffer alignment | **Confirmed potential issue** (`STATIC`) | `static char buf[BUFSZ]` (`n3_selinux_dmslice.c:26-27`) is cast to `struct dm_ioctl *` and `struct dm_target_spec *`; C only guarantees char alignment. | Align to `_Alignof(struct dm_ioctl)` (or use an aligned union) and assert offsets/alignment. |
@@ -305,40 +430,55 @@ The kernel has no loop driver on any inspected build.
 | Warning if `remount,ro /vendor` fails | **Confirmed** (`STATIC`) | `mount_vendor_ro()` ignores `vp.shell` return/check (`n3_selinux.py:170-172`); cleanup swallows exceptions (`:383-391`). `vendor_push.py:262-263` warns in its own path, but the SELinux tool does not. | Check return and mount options; print a clear warning if `/vendor` is not `ro`, and avoid reporting success with `/vendor` left `rw`. |
 | Unauthenticated TCP 4444 root shell / `dmslice` in active `/vendor` | **Confirmed security/cleanup considerations** | `services_shell_start` binds all interfaces, uid 0, no auth (`n3_selinux.py:61-82`); `dmslice` is installed into active `/vendor` and persists until `restore` (`:50,185-188`). `restore` early-returns if `dmslice` is absent, leaving the image (`:350-368`). | Bind/restrict the helper to the USB network or use authenticated/short-lived execution; stop and verify the listener; make `restore` also clean its slice if the marker/dmslice is present/missing as appropriate; verify `/vendor` ro afterwards. |
 
-No code or tests are changed by this documentation follow-up.
+The PR #92 implementation itself is unchanged by this review. Separate tooling consistency fixes in this branch update `install_mods.py`, `memfd_probe.c` and `tools/README.md`.
 
 ## 8. Prioritized validation plan
 
-1. **STATIC (offline, no device):** For N3 `1000` and G3 `1400`/`1600`, extract
-   `kheaders.ko` headers/config, build a one-shot test module with exact
-   vermagic/struct offsets, record symbol/export checks and raw vendor slot free
-   space (especially G3 124 MiB slice). Obtain G3 `1500`/`35808` artifacts for its
-   vermagic/policy.
+1. **STATIC (offline; config/signing/storage checks resolved):** for N3
+   `0900`/`1000` and G3 `1400`/`1600`, embedded `autoconf.h`/`module.h`/vermagic
+   checks are complete: module signing/MODVERSIONS absent, brd/loop absent,
+   zram only G3 `1400`/`1600`, strict devmem absent with `DJI_STRICT_MEM=1`
+   (plus N3 `0900` `DEVMEM_ADDR_LIMIT=1`), no ftrace/tracepoints/tracing/usbmon,
+   and N3 `0900` export tables are recorded in §2/§3.2. Remaining offline: check
+   raw vendor slot free space (especially G3 124 MiB slice), verify G3
+   `1400`/`1600` symbol exports, build a one-shot test module and, if needed, a
+   GPL-compatible passive kprobe test module with exact vermagic/struct offsets.
+   Obtain G3 `1500`/`35808` artifacts for its vermagic/policy.
 2. **LIVE N3 `0900` (owned/bench, backup + `safe_restore` + rescue armed):**
    reproduce PR #92 `enable`; audit `CapEff`/`CapPrm`/`CapBnd` for `su` and
    `dji_services`; test `dmesg`/`/proc/iomem`/`/proc/kallsyms`/sysctls; test
-   ptrace on a scratch process; test one backed-up non-critical block write;
-   test reboot/kexec only with recovery prepared. Capture AVC and `restore`.
+   ptrace on a scratch process; raw block reads are already **LIVE** under PR #92
+   permissive (PR #93), so test one backed-up non-critical block **write**; load
+   a GPL-compatible passive kprobe test module to validate symbol resolution
+   (**HYPOTHESIS** until built/tested); test reboot/kexec only with recovery
+   prepared. Capture AVC and `restore`.
 3. **LIVE N3 `1000` (and later `1100`/`1300`):** after choosing a
    `dji_services` transport (sys_perf payload or `0x54/0x30`), build the
    `ab32056` module and test load on a sacrificial unit; keep `1100`/`1300` as
-   separate `UFIE` profiles.
+   separate `UFIE` profiles. Offline config matches `0900`, but no `1000` module
+   load or export-table check has been done.
 4. **LIVE G3 `1400`/`1600` (read-only first, then sacrificial):** capability
    audit; harmless `su` write + `sys_perf_monitor` execution test in
    `dji_services`; if the pivot works, test a G3-vermagic one-shot module under
-   Enforcing and then the LSM-wall comparison (`ps`, shm `0xDA000000`,
-   `@/duss/mb/*`, reboot/block/dmesg/ptrace) under permissive.
-5. **Storage checks:** validate a dedicated SD Linux-FS ext4 partition direct
-   mount under the target domain (spare card, backup, no eMMC write); validate
-   the `panic` option only after a `safe_restore` backup and with kpanic
-   awareness; test G3 zram only as a separate read-only/initialization experiment.
-   Never touch `/system`, RPMB, or `boot0`/`boot1`/`env`.
+   Enforcing, then a GPL-compatible kprobe module if symbol lookup is needed, and
+   then the LSM-wall comparison (`ps`, shm `0xDA000000`, `@/duss/mb/*`,
+   reboot/block/dmesg/ptrace) under permissive. G3 module loading and permissive
+   operation remain untested.
+5. **Storage checks (config resolved offline; runtime live tests remain):**
+   validate a dedicated SD Linux-FS ext4 partition direct mount under the target
+   domain (spare card, backup, no eMMC write); validate the `panic` option only
+   after a `safe_restore` backup and with kpanic awareness; test G3 zram only as a
+   separate read-only/initialization experiment. Never touch `/system`, RPMB, or
+   `boot0`/`boot1`/`env`.
 6. **Review follow-ups:** add targeted host tests for the `dmslice` mount/parse
-   failures and Python checks; keep the module credential cleanup and security
-   cleanup changes in a separate code branch with review.
+   failures and Python checks; keep the module credential cleanup (inline-equivalent
+   refcount or documented leak; no extern `put_cred`) and security cleanup changes
+   in a separate code branch with review.
 
 **Branch evidence to absorb separately:** `research/zv300-decompilation-v2` holds
-the 2026-12-20 N3 SD-OS permissive evaluation (including the raw logs cited above);
-`extract_crypto_keys_goggles` holds 2026-12-21/22 live N3 SD-OS display/backlight,
-PWM, media-storage and hardware-H.264-encode telemetry. Neither branch is on
-`main`; link them from the owning finding pages when they are merged.
+the 2026-12-20 N3 SD-OS permissive evaluation (scoped **LIVE** evidence from the
+branch SD-OS permissive boot, not the stock PR #92 toggle, including the raw logs
+cited above); `extract_crypto_keys_goggles` holds 2026-12-21/22 live N3 SD-OS
+display/backlight, PWM, media-storage and hardware-H.264-encode telemetry.
+Neither branch is on `main`; link them from the owning finding pages when they are
+merged.

@@ -7,15 +7,21 @@
   image in an all-zero slice of the inactive vendor slot, and `restore`
   zeroes the slice and deletes dmslice. See
   [runtime permissive](findings/root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module).
-- **Runtime-permissive surface validation.** Cross-track review of PR #92 covers
-  capability/DAC/userspace limits, module ABI and `kheaders.ko`, N3 `1000`/G3
-  applicability, storage alternatives, SD-card OS/bootchain, mods/display/input/DVR,
-  SDR/USB/RT and external USB-video driver options, with confirmed code-review
-  follow-ups and validation plans. See
+- **Runtime-permissive surface validation and Phase 0 reconciliation.** Cross-track
+  review of PR #92 covers capability/DAC/userspace limits, module ABI and
+  `kheaders.ko` embedded configs/exports, N3 `1000`/G3 applicability, storage
+  alternatives, SD-card OS/bootchain, mods/display/input/DVR, SDR/USB/RT and
+  external USB-video driver options (including built-in UVC/USB-net/serial drivers
+  and absent chip drivers), with confirmed code-review follow-ups and validation
+  plans. External R1–R4 scoping is clarified as a temporary bring-up guardrail
+  (R5 remains out of scope). Tooling fixes: `install_mods.py` follows `mod.json`
+  `preload` flags and supports `--only`; `memfd_probe.c` guards the missing ELF
+  loader header; `tools/README.md` lists `n3_selinux.py` and `n3_dump.sh`. See
   [runtime permissive surface](findings/root-and-security/runtime-permissive-surface.md),
   [permissive-mod surface](findings/mods-and-ui/permissive-mod-surface.md),
-  [permissive SDR host](findings/sdr/permissive-sdr-host.md) and
-  [USB host driver options](findings/digital-video/usb-host-driver-options.md).
+  [permissive SDR host](findings/sdr/permissive-sdr-host.md),
+  [USB host driver options](findings/digital-video/usb-host-driver-options.md) and
+  [22 December log](findings/log/2026-12-22.md).
 - **Sparrow2 DSP documentation.** The [CEVA-X reference](findings/dsp/README.md)
   separates the N3 image checks, G3 and G2 comparisons and external SDK results.
 - **Analog field timing and recovery.** AP8 shared memory publishes once
