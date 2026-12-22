@@ -2,6 +2,23 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **N3 USB-C OTG host and built-in USB drivers (Phase 4.3).** Added read-only
+  `tools/field/n3_usb_census.py` (OTG/UDC/driver/binding/USB/regulator/DT census;
+  9 host tests; no sysfs writes/modules) and documented N3's external USB0
+  (`f9100000.usb` OTG) vs internal USB1 host (`f9000000.usb`), `otg_state` action
+  vs read-index semantics, and the corrected `ac103_change_usb_debug_mode` path.
+  Live read-only census plus two controlled cable-swap host windows with a
+  self-powered OP5 USB-C ConfigFS gadget (ACM+ECM then ACM+RNDIS) verified automatic
+  N3 `otg_state` `3 -> 9 host`/`as_dfp`, `xhci-hcd.0.auto` roots `usb3`/`usb4`,
+  `3-1` `1d6b:0104` high-speed, built-in `cdc_acm` (`ttyACM0`), `cdc_ether` (ECM)
+  and `rndis_host` (RNDIS) bindings/net `usb0`, and clean return to `3 peripheral`
+  without reboot. OP5 `extcon0 SDP=1`/UDC configured with `vbus5v0_typec=disabled`
+  showed host session/role; exact VBUS voltage/current, active UVC capture, RNDIS/ECM/
+  ACM data paths and missing-chip drivers remain pending. Cleaned N3 watcher/log and
+  OP5 gadget; restored the OP5 host DTB and reboot (verified); N3 stayed stock Enforcing
+  boot_id `1f995947…`, vendor `ro`, `crash_counter=0`, TCP 4444 refused. See
+  [N3 USB host/OTG baseline](findings/digital-video/n3-usb-host-otg-baseline.md) and
+  [USB host bench](docs/guides/n3-usb-host-bench.md).
 - **N3 display/VSync, input/PWM and codec ABI (Phase 4.2).** Added passive GPL v2
   `tools/kernel/n3_vsync_probe.c` (kprobes on exported VOP vsync/te_in/config
   IRQ handlers; live 60.0001 Hz VSYNC, 16.66664 ms mean, 15.5101 ms VSYNC→CFG

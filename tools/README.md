@@ -49,7 +49,8 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 - `tools/rescue/assets/boot-adb.sh`, `assets/usb_adb.sh` — v2 persistence scripts (restored from the archived `artifacts/permaroot/` after the repo cleanup).
 
 ### `tools/field/`
-- [`tools/field/README.md`](field/README.md) — field controller.
+- [`tools/field/README.md`](field/README.md) — field controller and N3 USB census.
+- `tools/field/n3_usb_census.py` — read-only N3 USB/OTG/role/driver census over root ADB (`--live`, `--selftest`, JSON output); tests in `tools/field/tests/test_n3_usb_census.py`; see [N3 USB host/OTG baseline](../findings/digital-video/n3-usb-host-otg-baseline.md).
 
 ### `tools/opendji-web/`
 - [`tools/opendji-web/README.md`](opendji-web/README.md) — field client (WebUSB + in-page ADB).

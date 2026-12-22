@@ -28,6 +28,21 @@ gate-scan, antenna cycle, live status) and a JSON API:
 
 Environment: `ADB` (default `adb`), `ODJI_ROUTE`, `ODJI_ANT`, `ODJI_TARGET`.
 
+## Read-only N3 USB/OTG census
+
+`n3_usb_census.py` collects N3 USB role (`otg_state`), UDC, platform controllers,
+driver registrations/bindings, USB devices, video4linux nodes, regulators and
+markers without writing sysfs, loading modules or changing USB composition/role:
+
+```sh
+python3 tools/field/n3_usb_census.py --selftest
+python3 tools/field/n3_usb_census.py --live --pretty --out /tmp/n3-usb.json
+```
+
+Offline tests: `python3 -m unittest discover -s tools/field/tests -p 'test_n3_usb_census.py' -v`.
+See [N3 USB host/OTG baseline](../../findings/digital-video/n3-usb-host-otg-baseline.md)
+and the [N3 USB-C OTG host bench](../../docs/guides/n3-usb-host-bench.md).
+
 ## Install on the goggles' host
 
 Copy the repository's `sdr/`, `tools/root/adb_enable.py`, `mods/host/`, `mods/manifest.toml`,
