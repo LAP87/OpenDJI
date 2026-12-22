@@ -245,7 +245,7 @@ That makes (B) a live hypothesis, not a strawman. And it fits the fact that
 `sdr/s2_ap_hook.c:1133`), so we have **no measurement of this pipe with a
 fast source**. That is a real gap in the evidence base, and §7 closes it.
 
-**(e) The endpoint descriptor advertises 512-byte packets — `0x376cc`**
+**(e) The endpoint descriptor advertises 512-byte packets — `0x376cc` (static firmware synthesis; live N3 2026-12-22 runtime descriptor reports 1024 — see below)**
 
 The composite descriptor is synthesised at runtime (there are no static
 endpoint descriptors in the image). The two bulk endpoints get:
@@ -447,6 +447,10 @@ lsusb -v -d 2ca3:1020 2>/dev/null | grep -B2 -A8 "bInterfaceNumber *0x0a"
 ```
 
 If `wMaxPacketSize` is `0x0200` on a `5000M` link, §2.2(e) is confirmed
+(live N3 2026-12-22 runtime descriptor reports `0x0400` = 1024 on all 22 endpoints
+with SS companions `bMaxBurst=0`, `bmAttributes=0` → MaxStreams=0; the static 512
+synthesis path is therefore superseded by the live descriptor and the
+static/runtime discrepancy remains unresolved)
 statically and item 4 in §4 becomes a concrete edit.
 
 ### Step 1 — chunk sweep (decides A vs B). **Run this first.**

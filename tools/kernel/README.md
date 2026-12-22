@@ -70,3 +70,18 @@ python3 tools/kernel/build_kernel_module.py \
   --module-name n3_blk_trace --symvers tools/kernel/n3_blk_trace_symvers.txt \
   --out <local>/n3_blk_trace.ko
 ```
+
+The passive Phase 5 USB/SPI/GPIO/VSync observer uses its own N3 `0900` export
+policy (GPL v2, 9 required probes + 5 best-effort module-local SPI probes, no
+target calls or hardware writes):
+
+```sh
+python3 tools/kernel/build_kernel_module.py \
+  --kheaders <N3-0900-kheaders.ko> --source tools/kernel/n3_usb_spi_trace.c \
+  --module-name n3_usb_spi_trace --symvers tools/kernel/n3_usb_spi_trace_symvers.txt \
+  --out <local>/n3_usb_spi_trace.ko
+python3 -m unittest tools/kernel/test_n3_usb_spi_trace.py -v
+```
+
+Live load/read/unload results are recorded in the
+[N3 SDR baseline](../../findings/sdr/n3-sdr-baseline.md).

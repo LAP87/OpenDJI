@@ -39,9 +39,13 @@ python3 tools/field/n3_usb_census.py --selftest
 python3 tools/field/n3_usb_census.py --live --pretty --out /tmp/n3-usb.json
 ```
 
-Offline tests: `python3 -m unittest discover -s tools/field/tests -p 'test_n3_usb_census.py' -v`.
+Offline tests: `python3 -m unittest discover -s tools/field/tests -p 'test_*.py' -v`.
 See [N3 USB host/OTG baseline](../../findings/digital-video/n3-usb-host-otg-baseline.md)
 and the [N3 USB-C OTG host bench](../../docs/guides/n3-usb-host-bench.md).
+
+`usb_descriptor_parse.py` parses raw USB config/SuperSpeed endpoint companion
+descriptors (used for the live N3 `2ca3:1020` fixture; `--hex-file` or `--file`).
+See [N3 SDR baseline](../../findings/sdr/n3-sdr-baseline.md).
 
 ## Install on the goggles' host
 

@@ -342,7 +342,7 @@ queue is not the missing 1.8 ms.
    idle deadline, so a stalled device fails the run instead of hanging forever, but
    a device that stops mid-stream can still wedge the endpoint until a fresh
    bring-up. Budget two bring-ups per session.
-5. **Max packet is 512, not 1024.** The device advertises 512-byte bulk packets on
+5. **Max packet (LIVE runtime descriptor is 1024).** The static firmware synthesis path advertises 512-byte bulk packets on
    a 5 Gbps link (`m7-usb-throughput.md` §2.2(e)). That is a separate ~2× lever and
    may cap the per-node rate; it is not changed here. If 32 KiB depth 128 lands
    well below 94, check the descriptor before blaming the pool.

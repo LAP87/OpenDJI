@@ -156,3 +156,24 @@ capture remain pending. Never write `vbus_state`/`reset_state`/`cclogic_irq_stat
 the auto host transition does not require sysfs writes, and manual restore is write
 `1` (not readback `3`). See
 [N3 USB host/OTG baseline](../../findings/digital-video/n3-usb-host-otg-baseline.md).
+
+## 8. Passive Phase 5 USB/SPI/GPIO/VSync trace
+
+Build the GPL v2 passive observer with its own export policy:
+
+```sh
+python3 tools/kernel/build_kernel_module.py --kheaders <N3-0900-kheaders.ko> \
+  --source tools/kernel/n3_usb_spi_trace.c --module-name n3_usb_spi_trace \
+  --symvers tools/kernel/n3_usb_spi_trace_symvers.txt --out <local>/n3_usb_spi_trace.ko
+python3 -m unittest tools/kernel/test_n3_usb_spi_trace.py -v
+```
+
+Load it briefly as `dji_services` from a `system_file`-labelled ext4 carrier (same
+carrier/restore path as Phase 4.2, or an approved SD-OS test), read
+`/proc/n3_usb_spi_trace` (read-only; `0444`) twice for deltas, cross-check
+`/sys/bus/usb/devices/2-1/urbnum`, then `rmmod` immediately. The module only
+timestamps and reads scalar fields; it never calls USB/SPI/GPIO/display target
+functions, never writes GPIO 0/96/99, never stops `dji_sdrs_agent` and never touches
+RF/TX. Keep `ODJI_TX_ENABLE` unset and do not run pool-widen unless an explicit
+volatile-hook bench is approved. See
+[N3 SDR baseline](../../findings/sdr/n3-sdr-baseline.md).

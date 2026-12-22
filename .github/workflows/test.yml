@@ -59,7 +59,7 @@ jobs:
           python3 tools/gate_stats.py --selftest
           python3 sdr/quiet_window_probe.py --selftest
           python3 tools/field/n3_usb_census.py --selftest
-          python3 -m unittest discover -s tools/field/tests -p 'test_n3_usb_census.py' -v
+          python3 -m unittest discover -s tools/field/tests -p 'test_*.py' -v
       - name: pigeon and g2-video0 tests
         run: |
           python3 tools/pigeon/pigeon_unpack.py selftest
