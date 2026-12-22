@@ -26,8 +26,10 @@ class SdrSourceContractTests(unittest.TestCase):
         self.assertIn("s2_sdr_daemon: usb_async enabled chunk=", source)
         self.assertIn("usb_async=1\\n", source)
         self.assertIn("usb_async_reset()", source)
+        self.assertIn("usb_async_poisoned()", source)
         self.assertIn("ua_poisoned", adapter)
         self.assertIn("usb_async_reset", adapter)
+        self.assertIn("usb_async_poisoned", adapter)
         # usbfs URB ioctls/cookies live in the adapter, never in the daemon directly.
         for token in ("USBDEVFS_SUBMITURB", "USBDEVFS_REAPURBNDELAY", "usb_bulk_stream"):
             self.assertNotIn(token, source)

@@ -66,11 +66,11 @@ clients so new fields can be added without a version bump.
 | `usb_async` | 1 | present only when daemon `--usb-async` is enabled |
 | `usb_chunk` | int | async chunk bytes (default 8192, range 1024..65536) |
 | `usb_depth` | int | async URBs in flight (default 8, range 1..32) |
-| `usb_calls` | int | async bulk-IN stream calls (including failed/poison-rejected attempts) |
-| `usb_bytes` | int | bytes consumed by async streams |
+| `usb_calls` | u64 | async bulk-IN stream calls (including failed/poison-rejected attempts) |
+| `usb_bytes` | u64 | bytes consumed by async streams |
 | `usb_high_water` | int | deepest observed async URB pipeline |
 | `usb_fallbacks` | int | streams that used the synchronous fallback |
-| `usb_fallback_bytes` | int | bytes read through synchronous fallback |
+| `usb_fallback_bytes` | u64 | bytes read through synchronous fallback |
 | `usb_errors` | int | async stream errors |
 
 `usb_*` keys are emitted only when the daemon is explicitly launched with

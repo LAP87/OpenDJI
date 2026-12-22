@@ -39,7 +39,8 @@ struct usb_async_stats {
  *
  * Contract: ioctl() and bulk() must return the raw Linux syscall result, i.e.
  * a negative errno on failure (-EAGAIN/-EINTR are retried by the reaper), not
- * the libc convention of -1 with errno set.  sleep_us() may not return early.
+ * the libc convention of -1 with errno set.  sleep_us() should block for
+ * about `us` microseconds; the reaper rechecks its monotonic deadline.
  */
 struct usb_async_io {
     long (*ioctl)(int fd, unsigned long req, void *arg);
@@ -69,6 +70,9 @@ int usb_async_stream(int fd, const struct usb_async_config *cfg, ub_u32 total,
                      ub_u32 timeout_ms, const struct usb_async_io *io,
                      int (*sink)(void *ctx, const ub_u8 *data, ub_u32 len),
                      void *sink_ctx, struct usb_async_stats *stats);
+
+/* True while an incomplete cancel has left kernel-owned URBs in the pool. */
+int usb_async_poisoned(void);
 
 /*
  * Clear the poisoned state after the caller has closed the usbfs fd (which

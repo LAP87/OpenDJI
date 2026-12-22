@@ -236,6 +236,11 @@ int usb_async_cmd_supported(ub_u32 cmd, ub_u32 len)
     }
 }
 
+int usb_async_poisoned(void)
+{
+    return ua_poisoned;
+}
+
 void usb_async_reset(void)
 {
     ua_poisoned = 0;

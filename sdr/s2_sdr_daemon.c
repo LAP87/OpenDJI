@@ -15,7 +15,7 @@
  *
  * Build:
  *   clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -O2 -Wall -Wextra \
- *     -fno-stack-protector -nostdlib -nostdinc -fno-builtin -static \
+ *     -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static \
  *     -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 \
  *     -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c \
  *     rx_diversity.c usb_bulk.c usb_async.c
@@ -420,6 +420,9 @@ static void close_sparrow2_bulk10(int fd)
 static s64 bulk_xfer(int fd, u32 ep, void *buf, u32 len, u32 timeout_ms)
 {
     struct usbdevfs_bulktransfer bt = { ep, len, timeout_ms, 0, buf };
+    /* An incomplete async cancel may leave kernel-owned URBs on this fd;
+     * block every synchronous transfer until the fd is closed/reset. */
+    if (usb_async_poisoned()) return -1;
     return sys_ioctl(fd, USBDEVFS_BULK, &bt);
 }
 

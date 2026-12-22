@@ -364,6 +364,7 @@ static void test_reap_timeout_cancel_poison(void)
     f.timeout_mode = 0;
     submits_before = f.submit_calls;
     bulk_before = f.bulk_calls;
+    CHECK(usb_async_poisoned() == 1, "poison flag visible to daemon");
     CHECK(usb_async_stream(4, &c, 4096, 1000u, &g_io, sink_cb, &s, &st2) == -16,
           "poisoned adapter rejects stream");
     CHECK(f.submit_calls == submits_before && f.bulk_calls == bulk_before,
@@ -371,6 +372,7 @@ static void test_reap_timeout_cancel_poison(void)
     CHECK(st2.errors == 1u && st2.last_error == -16, "poisoned stats");
     /* After the caller closes the fd and resets, the pool is reusable. */
     usb_async_reset();
+    CHECK(usb_async_poisoned() == 0, "poison cleared by reset");
     reset_fake(&f);
     f.total = 4096;
     memset(&s, 0, sizeof(s));

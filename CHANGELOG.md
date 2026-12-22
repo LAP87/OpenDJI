@@ -9,7 +9,8 @@
   AP8 unchanged). Enabled mode routes large bulk-IN payloads (commands 5/12/13/15,
   len≥16384) through depth-N submit/reap/cancel with idle timeout, exact payload
   sink and sync fallback; errors reject partial payloads, and an incomplete
-  cancel poisons the static pool until fd close + `usb_async_reset()`. `analog.status` adds
+  cancel poisons the static pool and blocks sync bulk I/O on that fd until
+  close + `usb_async_reset()`. `analog.status` adds
   `usb_async`, `usb_chunk`, `usb_depth`, `usb_calls`, `usb_bytes`,
   `usb_high_water`, `usb_fallbacks`, `usb_fallback_bytes` (64-bit), `usb_errors` only when
   enabled (9 flow-index records). Launcher validates `ODJI_USB_ASYNC*` before builds/deploy.
