@@ -359,13 +359,49 @@ the 2-byte payloads with `pigeon_dmi_cmd 1 3f <payload>` after stopping
   ~1 s: peak samples approximately `3–5`, `30–60`, `210–370`, `940–1010`,
   `4095` (strong-state snapshots mean magnitude ~850 and ~4215 at the same
   carrier offset and FM modulation; the strongest is clipped). The CP→X164
-  ring (channel 20) is static during the cycle except periodic type 96/type 85
-  traffic, so the five-state sweep is generated inside X164 after its initial
-  SEARCH configuration, not by per-state CP messages.
+  ring (channel 20) is static during the cycle, so the five-state sweep is
+  generated inside X164 after its initial SEARCH configuration, not by
+  per-state CP messages. The captured type-85 records in the ring dump were
+  historical DMI forwardings, not a per-state timer (see below).
 - Sending raw DMI `set=1,id=0x3f` works only while `dji_hdvt_gnd` is stopped
   and the local command device is free. Earlier tests with payloads `0000`,
   `0002`, `0001` all had payload byte 0 = `00` and therefore only exercised
   mode 0.
+
+### Ring20 type-85 records originate in a DMI forward, not a CP sweep timer (STATIC)
+
+The `r20.bin` dump contains 18 identical 44-byte entries with type `0x55` at
+`ring+8` and a 28-byte payload whose first byte is `09` and whose byte 4 is 0.
+They are not CP-generated per-state traffic:
+
+- CP DMI dispatcher `0x101a0978` maps command id `0x4b` (secondary table entry
+  `0x101a0b10` → `0x101a11d0`/`0x101a11d4`) to `0x101dec38`, which allocates a
+  52-byte type-85 message and copies 28 bytes from the DMI command payload
+  (`buf+1`) into the message.
+- The only other producer of that message layout is `0x101df040`; it fills a
+  28-byte struct with non-zero fields (`2/2/1`, `3000`, `1280`, `720`, `10`),
+  so it does not match the captured all-zero payload except byte 0.
+- In `dji_hdvt_gnd`, `0xdc52`/`0xdc5c` sends set 3, id `0x4b`, length 28 from
+  the event handler around `0xdb6c`. Its payload puts
+  `(u16)0x25a08(0x57)` at bytes 0–1 and a mode byte (0 or 2) at byte 4.
+  `0x25a08(0x57)` returned 9 on the captured unit, matching the ring payload.
+  Thus the type-85 entries were hdvt-driven forwards; with `dji_hdvt_gnd`
+  stopped during the SEARCH_REQ tests no new ring20 entries appeared, and the
+  `0x4b` path is not the source of the five-state gain cycle.
+
+### CP staged X164 image addresses are not live X164 memory (STATIC)
+
+The CP hook's `g_x164_nf_spans` addresses (`0x128E292C`, `0x128ECAB8`,
+`0x128ECBE4`, `0x128ECC3C`, `0x128ECC46`, `0x128ECDC4`, `0x128EF7C8`) are CP
+virtual addresses inside the staged packed X164 image chunk loaded at
+`0x12804000` (cp.img chunk `X164`, size `0xF31E0`). Subtracting the chunk base
+maps them to `cp_X164.bin` file offsets `0xDE92C`, `0xE8AB8`, `0xE8BE4`,
+`0xE8C3C`, `0xE8C46`, `0xE8DC4`, `0xEB7C8`, i.e. X164 record addresses
+`0x1163EEEC` and `0x116D72F8..0x116D7604`/`0x116D9FA8`. Those CP writes
+modify the staged image blob, not the running X164 external memory at
+`0x116...`; this explains why the live 5804 vs 5826 MHz `CMD_SET_NF` test
+showed no change without proving private-TCM caching. Live X164 memory changes
+need a type-26 debug write or an image reload.
 
 ### X164 image record map and dispatch table (STATIC)
 
@@ -401,33 +437,47 @@ trailing zero padding block. Parsing it gives:
 
 - **CP debug write → X164 type 26:** CP handler `0x1019efb8` for
   `set=3,id=0x07` writes CP memory only when `processor_source == 0`; for any
-  nonzero source it calls `0x1019c4c0`, which allocates a 12-byte type-26
-  payload (`u32 addr, u32 value, u16 source, u16 data_type`) and sends it to
-  X164. Type 26 has a dispatch-table handler, so an X164 memory-write path is
-  plausible; this has not been live-tested and must be tried on a safe scratch
-  address first.
-- **Watch/select path:** `set=3,id=0x40` (`SELECT_UAV_REQ`) handler
-  `0x102152a0` copies 23 payload bytes into the RA context, takes payload bytes
-  0–3 as a 32-bit frequency descriptor and payload byte 5 as the watch-mode
-  flag (`0x101d6e10`). `0x102149d8` sends a type-96 message with action 3 when
-  that flag is 1 (action 1 otherwise) and stores the descriptor in the type-96
-  payload. Calling this path with the current descriptor, or forcing the flag
-  from the hook, is the first live test for a non-scanning watch mode that may
-  hold gain instead of cycling.
+  nonzero source it calls `0x1019c4c0`, which allocates a 36-byte type-26
+  message whose payload at object `+24..+35` is
+  `u32 addr, u32 value, u16 source, u16 data_type`
+  (`1019c4c0` reads `addr` at `buf+1`, `value` at `buf+5`, `source` at
+  `buf+9`, `data_type` at `buf+10`). Type 26 has dispatch-table handler
+  `0x114201bc`, so an X164 memory-write path is plausible; it has not been
+  live-tested and must be tried on a safe scratch address first. CP has no
+  matching X164 data-read request: debug read `0x1019eed0` only acts when
+  `processor_source == 0`, and the remaining CP→X164 senders are requests/acks
+  rather than a memory-read API. Readback must therefore be behavioral (RX
+  stream/peak or X164 log) rather than a direct X164 read.
+- **Watch/select path (STATIC verified):** `set=3,id=0x40`
+  (`SELECT_UAV_REQ`) handler `0x102152a0` copies 23 payload bytes into
+  `ctx+0xaa`, takes payload bytes 0–3 as a 32-bit frequency descriptor
+  (`0x10211320` is an identity stub), takes payload byte 5 as the watch-mode
+  flag (`0x101d6e10` writes `ctx+0x22016`), and calls
+  `0x102149d8(ctx, freq, 1)`. In `0x102149d8`, when the watch flag is 1 it
+  builds a 24-byte type-96 payload with action byte `payload[10] = 3`, stores
+  `ctx+0x2c = freq`, and calls `0x10211458(ctx, 5)`. It returns early without
+  sending if the current descriptor differs from the supplied one, CP state
+  (`ctx+0xe8`) is not 7, or when `0x10211468(ctx)`/timer checks hit the special
+  watch hold paths (`==5` or `==3` with `<600` timer). Calling this path with
+  the current descriptor, or forcing the flag from the hook, is the first live
+  test for a non-scanning watch mode that may hold gain instead of cycling.
 - **v24 hook (prepared, untested):** `/tmp/opencode/hook_v24.bin` (2944 B,
   stripped from 4092 B to fit the 4 KiB hook area) keeps PEEK32, BURST/STREAM,
   STREAM_7M68, PEEK_FAST, SAMPLE_PEAK (now invalidates each sampled cache line
   before reading), SNAP and POKE32, and adds `CMD_CALL` (14), `CMD_WATCH` (15,
-  sets watch flag and calls `0x102149d8` on the current frequency) and
-  `CMD_DBG_WRITE` (16, builds and sends type 26). Built into
-  `pigeon_analog_v24_tools`; `fastprobe_v24` exposes `wa`, `ca` and `g`
-  commands. Not run on hardware because the G2 host USB disappeared during
-  bringup.
-- **Next live checks:** (1) read `0x116D5FF0` / `0x11604E40` through the CP
-  hook to see whether X164 external data memory is mapped in CP VA; if yes,
-  diff it between SEARCH states to find the gain-state variable. (2) Try
-  `CMD_WATCH` and `SEARCH_REQ` payload `0300` from a stopped X164, sampling
-  peaks and snapshots. (3) Try `CMD_DBG_WRITE` with `processor_source` values
-  1–? on a stopped-buffer location or known X164 external-data scratch word
-  and read it back through CP hook. (4) If a held continuous state is found,
-  run the daemon + `pigeon_iq_tx` end to end and record the stable canvas.
+  sets watch flag and calls `0x102149d8` on the current frequency), and
+  `CMD_DBG_WRITE` (16, builds the 12-byte buffer at `buf+1..buf+10` and calls
+  `0x1019c4c0` for type 26). Built into `pigeon_analog_v24_tools`;
+  `fastprobe_v24` exposes `wa`, `ca` and `g` commands. Not run on hardware
+  because the G2 host USB disappeared during bringup.
+- **Next live checks:** (1) read `0x128E292C` (staged X164 image) and
+  `0x116D5FF0` / `0x11604E40` through the CP hook to confirm which ranges are
+  mapped in CP VA; the former is the staged blob, the latter would indicate
+  direct shared-memory access to live X164 external data. (2) Try `CMD_WATCH`
+  and `SEARCH_REQ` payload `0300` from a stopped X164, sampling peaks and
+  snapshots; if watch returns without sending due to the early-return checks,
+  retry after the CP state timer changes or call `0x102152a0` with the current
+  descriptor. (3) Try `CMD_DBG_WRITE` with `processor_source` values 1–? on a
+  stopped-buffer location or known X164 external-data scratch word and verify
+  behaviorally (RX state/log). (4) If a held continuous state is found, run the
+  daemon + `pigeon_iq_tx` end to end and record the stable canvas.
