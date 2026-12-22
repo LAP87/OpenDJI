@@ -17,8 +17,11 @@ misses are primarily a CPU-budget/throughput deficit, not only scheduler
 jitter. `SCHED_FIFO` and xHCI IRQ affinity can target the tail latency
 (**HYPOTHESIS**, not measured here), but cannot close the ~85 ms budget
 deficit or lift the `ap8`/DFE source ceilings. The host kernel is already
-`5.4.123-rt59` (`PREEMPT_RT`); the N3 `sched_rt_runtime_us` /
-`sched_rt_period_us`, cgroup RT limits, `CAP_SYS_NICE` availability and
+`5.4.123-rt59` (`PREEMPT_RT`). Embedded configs (N3 `0900`, G3 `1400`/`1600`)
+have `CONFIG_RT_GROUP_SCHED` absent, so per-cgroup RT limit files do not exist,
+but the global `sched_rt_runtime_us` and `sched_rt_period_us` sysctls still
+exist and must be measured. `CONFIG_SECURITY_YAMA` is also absent (no Yama LSM
+or `ptrace_scope`). The N3 sysctl values, `CAP_SYS_NICE` availability and
 thermal/DVFS state are not recorded in the repository and must be measured
 before relying on an RT reader. Keep any RT consumer bounded. Details and
 host-driver caveats are in

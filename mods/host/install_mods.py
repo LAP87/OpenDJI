@@ -18,8 +18,10 @@ SAFETY:
 
 Injection mechanics (see findings/mods-and-ui/mod-framework-and-bionic.md):
   - LD_PRELOAD list = libodji_loader.so + every mod whose mod.json has
-    "preload": true (currently resource-redirect — an interposing mod must
-    be preloaded itself or it cannot re-bind libc calls).
+    "preload": true (resource-redirect, duml-probe, input-guard, clip-poll),
+    plus the known interposing mods in INTERPOSING_MODS as a fallback for
+    descriptors without the flag (display-hook, sounds, background). An
+    interposing mod must be preloaded itself or it cannot re-bind libc calls.
   - Preload paths are the SAME flat paths the loader discovers mods at
     (/vendor/mod_<name>.so): glibc/bionic dedupe dlopen by path, so a
     different preload path would map the .so twice with two private states.
@@ -33,8 +35,10 @@ Usage:
   python3 mods/host/install_mods.py                    # dry run
   python3 mods/host/install_mods.py --yes --i-own-this-device
   python3 mods/host/install_mods.py --yes --i-own-this-device --no-restart
+  python3 mods/host/install_mods.py --only duml-probe --no-restart --yes --i-own-this-device
 """
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -53,10 +57,12 @@ DEV_ROOT = "/vendor"
 DEV_STATE = "/data/local/tmp/odji"
 LOADER_DST = "/vendor/libodji_loader.so"
 MODS_DIR = "/vendor"          # flat mod directory; ODJI_MODS_DIR points here
-# Mods that interpose a host symbol (open/openat, buzzer_*, push_frame) must
-# be in LD_PRELOAD, not merely dlopen()ed by the loader.
+# Mods that interpose a host symbol (open/openat, buzzer_*, push_frame,
+# media_recorder_get_param) must be in LD_PRELOAD, not merely dlopen()ed by the
+# loader. plan() also reads "preload": true from mod.json; this set is the
+# fallback for interposing mods whose descriptor omits the flag (or is absent).
 INTERPOSING_MODS = {"display-hook", "sounds", "background", "input-guard",
-                    "clip-poll"}
+                    "clip-poll", "resource-redirect", "duml-probe"}
 VENDOR_PUSH = os.path.join(REPO, "tools", "root", "vendor_push.py")
 
 
@@ -89,7 +95,7 @@ def adb(*args, serial=None, transport=None, check=True):
     return r
 
 
-def plan(build_dir):
+def plan(build_dir, only=None):
     """(local src, device dst, note) items for the push + the LD_PRELOAD list.
 
     Mod binaries come from build_dir (mod_<id>.so, dashes -> underscores in
@@ -97,7 +103,11 @@ def plan(build_dir):
     files land FLAT in /vendor root (dji_services cannot mkdir subdirs). The
     LD_PRELOAD entries use the exact device paths — the loader scans
     ODJI_MODS_DIR=/vendor for *.so and skips its own libodji_loader.so, and
-    the dynamic linker dedupes dlopen by path (two paths = two instances)."""
+    the dynamic linker dedupes dlopen by path (two paths = two instances).
+    A mod is preloaded when its mod.json has "preload": true or it is in
+    INTERPOSING_MODS (fallback for descriptors without the flag). With
+    `only`, the loader and that single mod are planned; existing device files
+    are untouched."""
     items, preloads = [], []
     loader = os.path.join(build_dir, "libodji_loader.so")
     if os.path.exists(loader):
@@ -105,18 +115,25 @@ def plan(build_dir):
         preloads.append(LOADER_DST)
     mods_src = os.path.join(REPO, "mods", "mods")
     for mod in sorted(os.listdir(mods_src)):
+        if only is not None and mod != only:
+            continue
         d = os.path.join(mods_src, mod)
         if not os.path.isdir(d):
             continue
         desc = os.path.join(d, "mod.json")
+        preload = mod in INTERPOSING_MODS
         if os.path.exists(desc):
+            with open(desc, encoding="utf-8") as fh:
+                meta = json.load(fh)
+            if meta.get("preload") is True:
+                preload = True
             # mod.json is metadata only; it lives in state, not /vendor.
             items.append((desc, f"{DEV_STATE}/mod_{mod}.json", mod))
         so = os.path.join(build_dir, "mod_%s.so" % mod.replace("-", "_"))
         if os.path.exists(so):
             dst = f"{DEV_ROOT}/mod_{mod}.so"
             items.append((so, dst, mod))
-            if mod in INTERPOSING_MODS:
+            if preload:
                 preloads.append(dst)
     return items, preloads
 
@@ -172,6 +189,9 @@ def main():
     ap.add_argument("--build-dir", default=BUILD)
     ap.add_argument("--probe", action="store_true",
                     help="read-only device recon (implies dry run)")
+    ap.add_argument("--only", default=None, metavar="ID",
+                    help="push only the loader and this mod id (additive; "
+                         "existing device files are left in place)")
     ap.add_argument("--yes", action="store_true",
                     help="actually push (still needs --i-own-this-device)")
     ap.add_argument("--i-own-this-device", action="store_true",
@@ -197,7 +217,17 @@ def main():
         return 0
 
     print(WARN)
-    items, preloads = plan(args.build_dir)
+    if args.only is not None:
+        mod_dir = os.path.join(REPO, "mods", "mods", args.only)
+        if not os.path.isdir(mod_dir):
+            raise SystemExit(f"unknown mod id: {args.only}")
+    items, preloads = plan(args.build_dir, only=args.only)
+    if args.only is not None and not any(
+            src.endswith(".so") and note == args.only
+            for src, _, note in items):
+        so_name = "mod_%s.so" % args.only.replace("-", "_")
+        raise SystemExit(f"no build artifact {so_name} in {args.build_dir} — "
+                         "run `make` (or `make docker`) in mods/ first")
     if not items:
         raise SystemExit(f"no build artifacts in {args.build_dir} — "
                          "run `make` (or `make docker`) in mods/ first")

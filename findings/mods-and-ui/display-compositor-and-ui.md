@@ -35,39 +35,81 @@ Covers the N3/G3 graphics, input, Embedded Wizard (`libew_gls.so`), overlay/menu
 
 See [Permissive-mode injection surface and kernel-module opportunities](permissive-mod-surface.md)
 for the validated claims, validation checklist and full opportunity matrix. All
-kernel-module proposals below are **HYPOTHESIS**, not implemented or verified.
+kernel-module proposals below are **HYPOTHESIS**, not implemented or verified;
+N3 panel cadence and timing remain unmeasured.
+
+**Verified kernel config and exports (STATIC):** Embedded `autoconf.h` from
+`kheaders.ko` (N3 `0900`, G3 `1400`/`1600`) has `CONFIG_KPROBES=1` and
+`CONFIG_DEBUG_FS=1`, but `CONFIG_KPROBE_EVENTS`, `CONFIG_FTRACE`,
+`CONFIG_TRACEPOINTS`, `CONFIG_TRACING` and `CONFIG_USB_MON` are absent, so
+tracefs, tracepoints and usbmon are not compiled. `CONFIG_SECURITY_YAMA`,
+`CONFIG_RT_GROUP_SCHED` and `CONFIG_DEBUG_CREDENTIALS` are absent (no Yama
+LSM/`ptrace_scope`; global `sched_rt_runtime_us`/`sched_rt_period_us` sysctls
+still exist). N3 `0900` builds `CONFIG_INPUT_UINPUT=1`, `CONFIG_INPUT_EVDEV=1`,
+`CONFIG_PWM_SYSFS=1`, `CONFIG_GPIO_SYSFS=1`, `CONFIG_DRM_DJI=1` and
+`CONFIG_DRM_DJI_VOP_V4=1`; G3 `1400`/`1600` have `CONFIG_DJI_BPF=1` and
+`CONFIG_DRM_DJI=1` but not `CONFIG_RT_MON`. The N3 `0900` production kernel
+`__ksymtab`/`__ksymtab_gpl` exports `register_kprobe`, `usb_register_driver`,
+`usb_alloc_coherent`, `usb_alloc_streams`, `usb_submit_urb` and `pwm_request`
+GPL-only, and `__ioremap`, `memremap`, `input_register_handler` and 18
+`dji_display_*` symbols non-GPL (init/deinit plus 16 functions, including
+`dji_display_wait_vsync`, `dji_display_set_timing`,
+`dji_display_set_timing_gen`, `dji_display_set_scale`,
+`dji_display_set_crop`, `dji_display_set_input_src` and
+`dji_display_set_frame_offset`). `kallsyms_lookup_name` is unexported
+(kprobe-based dynamic resolution is **HYPOTHESIS**); `put_cred` is `static
+inline` and only `__put_cred` is exported.
 
 - **Display overlay plane:** Existing evidence covers the 2-surface CPU blit
   (~442 MB/s of stores, 7–12 % of CPU3; [analog-intake-chroma-snr](../sdr/analog-intake-chroma-snr.md)
   §10), the family plane table (`VIDEO0=4`, `GRAPH0=5`, `GRAPH1=6`), live G2
   `VIDEO0` use, and the pending N3/G3 plane-6 `test_disp` validation. A user-space
-  plane path is the lower-risk first test; a kernel module owning a plane would
-  still have to respect the `dji_display` driver, compositor, panel timing and
-  stock OSD. The `libew_gls.so` vtable offsets belong to `menu-inject`, not to the
-  canvas overlay path.
+  plane path is the lower-risk first test; the exported non-GPL `dji_display_*`
+  API candidates (`set_input_src`, `set_frame_offset`, `set_scale`, `set_crop`,
+  `set_timing`, `set_timing_gen`, `wait_vsync`, etc.) are available to a module,
+  but no module is required for the user-space plane path and N3 plane-6/format
+  use remains hardware-gated. A kernel module owning a plane would still have to
+  respect the `dji_display` driver, compositor, panel timing and stock OSD. The
+  `libew_gls.so` vtable offsets belong to `menu-inject`, not to the canvas
+  overlay path.
 - **VSync/genlock:** The N3 kernel symbol `boe_rs035_platform_shutdown` identifies
   a BOE panel driver candidate, but panel mode, VSync timing and glass-to-glass
-  latency are unmeasured. The external survey's 100 Hz genlock gate is G3-only and
-  excludes N3 60 Hz, so VSync-IRQ/genlock is not a demonstrated N3 "biggest latency
-  win" ([analog-ecosystem-and-borrowables](analog-ecosystem-and-borrowables.md) §3).
+  latency are unmeasured. The exported non-GPL `dji_display_wait_vsync`,
+  `dji_display_set_timing_gen`, `dji_display_set_timing`,
+  `dji_display_set_scale`, `dji_display_set_crop`, `dji_display_set_input_src`
+  and `dji_display_set_frame_offset` symbols are concrete API candidates for a
+  kernel module; using them for N3 panel timing/genlock and N3 panel cadence
+  remain **HYPOTHESIS** and unmeasured. The external survey's 100 Hz genlock gate
+  is G3-only and excludes N3 60 Hz, so VSync-IRQ/genlock is not a demonstrated N3
+  "biggest latency win" ([analog-ecosystem-and-borrowables](analog-ecosystem-and-borrowables.md)
+  §3). Tracefs/VOP tracepoints are not compiled; measure with optical/high-speed
+  capture or existing counters first.
 - **Input:** `EVIOCGRAB` is denied on N3. Current `input-guard` v0.2.0 is
-  `LD_PRELOAD` GOT/PLT interposition, not the inline hook described in §2 above.
-  A kernel `input_handler` could observe buttons independent of an evdev grab for
-  an emergency combo, but module observation/injection is untested and must not
-  arm or transmit.
+  `LD_PRELOAD` GOT/PLT interposition; the v0.1.0 inline trampoline failed on N3
+  (§2 above). `CONFIG_INPUT_UINPUT=1` and `CONFIG_INPUT_EVDEV=1` are built-in,
+  `input_register_handler` is exported non-GPL, and `CONFIG_KPROBES=1` is present
+  (with GPL-only `register_kprobe`). Userspace `uinput` could synthesize events
+  without a module if `/dev/uinput` is accessible (untested), while a kernel
+  `input_handler` could observe buttons independent of an evdev grab for an
+  emergency combo; module observation/injection is untested and must not arm or
+  transmit.
 - **PWM buzzer / DVR:** Existing UI mute interposes `buzzer_play`/`gs_buzzer_*`
-  over the stock PWM path; direct kernel PWM control lacks documented channel/pin
-  or exported API on main. On the not-yet-merged `extract_crypto_keys_goggles`
-  branch (2026-12-21 N3 SD-OS live telemetry), `f804c000.pwm0` maps `pwm-3`
-  (25 kHz, 50 %, inversed, enabled), `pwm-6` (50 kHz, 0 %, enabled) and
-  `pwm-2/4/7` as regulator-owned; `/sys/class/backlight/aw99703-bl` reads
-  `1453/2047`; idle IRQ deltas are `c2d` +64/s, `vop0_bld` +253/s and
-  `dsi_host0_dsi_irq` 0/s; display has no DRM/SurfaceFlinger and uses
-  `/dev/dji_display` + `/dev/dji_c2d`. The same branch records live N3 SD-OS
-  hardware H.264 encode (`e3t_h264_testenc` PAL `640×288`/NTSC `640×240`, 10/10
-  frames decoded clean; `/dev/codec-h264e` node, `lu_stride=768`) and
-  `dji_media_server` holding `/dev/codec-h264e`, `/dev/codec-r2t`, `/dev/codec-cdma`,
-  `/dev/ion`; raw ioctl ABI and zero-copy ION/dmabuf into `codec_h264e_e3t.ko`
-  remain unverified ([analog-dvr-design](../sdr/analog-dvr-design.md)). External
-  USB video and host-driver options are covered in the
-  [digital-video pages](../digital-video/README.md).
+  over the stock PWM path. `CONFIG_PWM_SYSFS=1` and `CONFIG_GPIO_SYSFS=1` are
+  built-in on N3 `0900`; `pwm_request` is exported GPL-only and `leds-pwm.ko` is
+  in the firmware image, but direct kernel PWM control lacks a documented
+  channel/pin/DT consumer mapping and would require a GPL-compatible module. On
+  the not-yet-merged `extract_crypto_keys_goggles` branch (2026-12-21 N3 SD-OS
+  live telemetry), `f804c000.pwm0` maps `pwm-3` (25 kHz, 50 %, inversed, enabled),
+  `pwm-6` (50 kHz, 0 %, enabled) and `pwm-2/4/7` as regulator-owned;
+  `/sys/class/backlight/aw99703-bl` reads `1453/2047`; idle IRQ deltas are `c2d`
+  +64/s, `vop0_bld` +253/s and `dsi_host0_dsi_irq` 0/s; display has no
+  DRM/SurfaceFlinger and uses `/dev/dji_display` + `/dev/dji_c2d`. The same
+  branch records live N3 SD-OS hardware H.264 encode (`e3t_h264_testenc` PAL
+  `640×288`/NTSC `640×240`, 10/10 frames decoded clean; `/dev/codec-h264e` node,
+  `lu_stride=768`) and `dji_media_server` holding `/dev/codec-h264e`,
+  `/dev/codec-r2t`, `/dev/codec-cdma`, `/dev/ion`; the codec device nodes are
+  branch-live (unmerged), while raw ioctl ABI and zero-copy ION/dmabuf into
+  `codec_h264e_e3t.ko` remain unverified (**HYPOTHESIS**;
+  [analog-dvr-design](../sdr/analog-dvr-design.md)). Test the codec ioctls in
+  user space before any kernel bridge. External USB video and host-driver
+  options are covered in the [digital-video pages](../digital-video/README.md).
