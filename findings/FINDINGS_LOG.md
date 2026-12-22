@@ -4,6 +4,14 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-22
+
+| Finding | Status | Source |
+|---|---|---|
+| **Live N3 VTX RF bench, route profile, `ant-survey` & daemon `omc-v1` temp (`0900`/`29024`, receive-only, zero beeps):** volatile `s2_ap_bringup.py --allow-size-mismatch` (`za530_lite` `ap.img=330,848 B`, pre-patch `0x00028781` matched) + `ODJI_PROFILE=1` `s2_sdr_daemon` detected live **`F 4 5800 MHz`** (`rms=505.64`, `-49 dBm`, noise floor `-89..-92 dBm`). Daemon reported `temp_valid=1` / `temp_c=60..61` matching `omc-v1` sysfs (`62000..59666` m°C). Over ~8.15 s windows: `host16` delivered `2.70 fps` (`in_mbps=13.5`, `loop_ms=144..145`, `34.3%` of 1 core, `free_wraps=0`), `host8` stalled (`+1` frame, `free_wraps +18`, `D` state), and `ap8` switched mid-window (`loop_ms=1133`, `in_mbps=1.4`, `ap8_published=0`). Live `ant-survey`: `0x0004` (`ANT2`) rms `139`, `0x0008` (`ANT3`) rms `4331` (~31×), `0x000c` pair `4570/4506` (`corr_permille=663`, `sign=+1`). Restored stock `2ca3:1020` cleanly. | ✅ live (N3 SD-OS `0900`/29024) | [Cadence](sdr/n3-analog-cadence.md#live-vtx-route-profiling-2026-12-22-sd-os-090029024), [Antennas](sdr/antenna-paths-and-combos.md#9-live-n3-5800-mhz-vtx-survey-2026-12-22-sd-os-090029024), [Telemetry](sdr/radio-control-and-telemetry.md#temperature-and-battery-provenance) |
+
+---
+
 ## 2026-12-21
 
 | Finding | Status | Source |

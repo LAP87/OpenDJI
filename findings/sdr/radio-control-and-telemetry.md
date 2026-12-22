@@ -42,6 +42,7 @@ Backlight `/sys/class/backlight/aw99703-bl` reads `cur=1453`, `act=1453`,
   - Read 2 (+2 s): `66000`, `64666`, `64666`, `64333`, `63750` m°C (integer median `64 °C`).
 - Earlier read of `voltage0..voltage11`: `504, 393, 806, 488, 485, 1740, 1297, 1288, 1038, 216, 193, 212` mV (rail mapping unverified).
 - Updated [`sdr/soc_temp.h`](../../sdr/soc_temp.h) (`odji_parse_omc_start`, `odji_median_soc_temp_c`) and [`sdr/s2_sdr_daemon.c`](../../sdr/s2_sdr_daemon.c) to read the median of `omc-v1/temp0..temp4` when `start > 0` (suppressing output if `start == 0`), falling back to `thermal_zone0/temp` only if `omc-v1` is absent, and never emitting hardcoded `42`. Verified on host (`sdr/test_soc_temp.c`) and freestanding AArch64 `clang -fsyntax-only`.
+- **Live daemon verification (2026-12-22, N3 SD-OS `0900`/`29024`):** built with `ODJI_PROFILE=1` and run alongside Sparrow2 `s2_ap_hook.bin` on live `5800 MHz` VTX. With `omc-v1/temp0..temp4` reading `62000, 60667, 60667, 60667, 59666` m°C (median `60 °C`), `analog.status` reported **`temp_valid=1`**, **`temp_c=60..61`** throughout the scan, route comparison, antenna survey, and digital restore — zero `42 °C` fallbacks.
 
 The [external settings implementation](https://github.com/tinkerglass-org/tinkerglass/blob/15b351fdea266b165b106f8e7b87a1a9f24db115/docs/architecture.md)
 reads the median of active SoC monitor channels in millidegrees and

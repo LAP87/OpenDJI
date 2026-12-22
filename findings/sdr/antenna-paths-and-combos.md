@@ -413,3 +413,23 @@ It checks every mode name, raw-mask parsing, G3/N3 mask resolution, pair
 enumeration, every single and every pair x role round-trip, lane low/high
 extraction, DIV selection, COMBINE sign alignment and the shared pair
 statistics used by the survey.
+
+---
+
+## 9. Live N3 `5800 MHz` VTX survey (2026-12-22, SD-OS `0900`/`29024`)
+
+Receive-only `ant-survey` executed on `F 4 5800 MHz` (`host16`, live VTX,
+`za530_lite` active chains `RXDFE2`/`RXDFE3` only; `temp_valid=1`, `temp_c=60`):
+
+```text
+# ODJI antenna survey freq=5800 target=n3
+mask,kind,rms0,rms1,corr_permille,sign
+0x0004,single,139,0,0,0
+0x0008,single,4331,0,0,0
+0x000c,pair,4570,4506,663,1
+```
+
+`ANT3` (`0x0008`) was **31× stronger in RMS (~+30 dB)** than `ANT2` (`0x0004`)
+on the live carrier, while the `0x000c` pair delivered balanced RMS (`4570` /
+`4506`) with strong positive correlation (`corr_permille=663`, `sign=+1`).
+`signal_db` read `-50 dBm` after the survey.
