@@ -79,12 +79,23 @@ The table links to modules with individual guides.
 | [`wms-bitrate`](mods/wms-bitrate/README.md) | Air-link port/bitrate control (WMS) |
 | [`wms-probe`](mods/wms-probe/README.md) | Read-only dump of the WMS software link table |
 
-### Module directories without individual guides
+### Diagnostic and probe mods
 
-These entries describe repository coverage. Their inclusion does not establish
-device compatibility or test status.
+These modules support observation, redirection, host-paired markers, and SELinux
+diagnostics. See each guide for preload constraints and current verification
+status.
 
-[`duml-probe`](mods/duml-probe/) · [`duss-probe`](mods/duss-probe/) · [`ftp-creds-watch`](mods/ftp-creds-watch/) · [`memfd-probe`](mods/memfd-probe/) · [`mount-test`](mods/mount-test/) · [`resource-redirect`](mods/resource-redirect/) · [`sdr-status`](mods/sdr-status/) · [`usb-adb-toggle`](mods/usb-adb-toggle/) · [`vendor-test`](mods/vendor-test/)
+| Mod | What it does | Status |
+|---|---|---|
+| [`duml-probe`](mods/duml-probe/README.md) | Syscall-only read-only DUML v1 frame counter and transport observer (`LD_PRELOAD`) | `STATIC` |
+| [`duss-probe`](mods/duss-probe/README.md) | Inline/PLT hook capturing WMS `0x510003` link-state DUSS events | `HOST` (`test_host.sh` pass) |
+| [`ftp-creds-watch`](mods/ftp-creds-watch/README.md) | Device-side marker paired with host-side `mods/host/ftp_creds_watch.py` | `STATIC` |
+| [`memfd-probe`](mods/memfd-probe/README.md) | Syscall-only probe for `memfd_create` labels, `dlopen` on memfd, and ELF64 loading | `STATIC` |
+| [`mount-test`](mods/mount-test/README.md) | Diagnostic `MS_BIND` mount test (`buzzer-silent.json` over stock `buzzer.json`) | `STATIC` |
+| [`resource-redirect`](mods/resource-redirect/README.md) | Read-only libc path redirector (`LD_PRELOAD`; pairs with `silence_audio.py`) | `STATIC / HOST` |
+| [`sdr-status`](mods/sdr-status/README.md) | Logs host-written `sdr-snapshot.json` from `mods/host/sdr_status.py` | `STATIC` |
+| [`usb-adb-toggle`](mods/usb-adb-toggle/README.md) | Device-side marker paired with confirm-gated `mods/host/usb_adb_toggle.py` | `STATIC` |
+| [`vendor-test`](mods/vendor-test/README.md) | Diagnostic probe for `/vendor/odji` write permissions under `dji_sys` | `STATIC` |
 
 ### Host tools
 

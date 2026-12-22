@@ -251,8 +251,7 @@ The external Tinkerglass reader uses a `SCHED_FIFO` priority-10 thread, but that
 `CONFIG_DEBUG_FS=1`, but `CONFIG_KPROBE_EVENTS`, `CONFIG_FTRACE`,
 `CONFIG_FUNCTION_TRACER`, `CONFIG_TRACEPOINTS`, `CONFIG_TRACING`, `CONFIG_USB_MON`
 and `CONFIG_BLK_DEV_IO_TRACE` are absent, so tracefs, tracepoints and usbmon are not
-compiled. In the saved branch N3 SD-OS permissive evaluation (**LIVE**, branch SD-OS
-permissive boot, not stock PR #92;
+compiled. In the N3 SD-OS permissive evaluation (**LIVE**, 2026-12-20, not stock PR #92;
 [runtime permissive surface](../root-and-security/runtime-permissive-surface.md)),
 debugfs shows `kprobes/{list,enabled,blacklist}`, `dji_lcdc_debug`, `dma_buf`, `ion`,
 `ccree` and `dynamic_debug` with no `tracing` directory, and mounting tracefs returns
@@ -312,16 +311,16 @@ interfaces, no stopping services):
 | `SCHED_FIFO` + xHCI IRQ affinity reduces 107.60 ms tail / misses | **HYPOTHESIS** | N3 REPLAY A/B with `chrt`/affinity/IRQ affinity and measured global `sched_rt_runtime_us`/`sched_rt_period_us` (per-cgroup RT files absent; `CONFIG_RT_GROUP_SCHED` absent); expect tail change at best, not closing 916 ms vs 1,001 ms; then separate live run. |
 | N3 `0900` has the ~507 ms cycle and an N3-equivalent radio-side hold | **HYPOTHESIS** / not verified | Separate N3 `0900` `gate-scan`/200 Hz cycle measurement; map N3 L1C2/radio layout before any hold; do not write unsupported layouts (current hold returns layout error on N3 `0900`). |
 | `spi-slave-nrf52810-rx.ko` or 1403 SPI traffic correlates with 507 ms | **HYPOTHESIS** | Confirm module loaded/purpose; tracefs/usbmon/tracepoints are not compiled, so use a GPL-compatible kprobe module (`register_kprobe` GPL-only; kallsyms resolution **HYPOTHESIS**) for passive trace and timestamp correlation with cycle edges; no GPIO/RF writes. |
-| `usbmon`/tracefs/tracepoints on N3 | **Not compiled (STATIC)** | `CONFIG_USB_MON`, `CONFIG_FTRACE`, `CONFIG_TRACEPOINTS`, `CONFIG_KPROBE_EVENTS` and `CONFIG_TRACING` are absent; debugfs exists with `kprobes/{list,enabled,blacklist}` (saved branch SD-OS permissive **LIVE**, not stock PR #92) and no `tracing`; tracefs mount returns `ENODEV`. No live trace attempted. |
+| `usbmon`/tracefs/tracepoints on N3 | **Not compiled (STATIC)** | `CONFIG_USB_MON`, `CONFIG_FTRACE`, `CONFIG_TRACEPOINTS`, `CONFIG_KPROBE_EVENTS` and `CONFIG_TRACING` are absent; debugfs exists with `kprobes/{list,enabled,blacklist}` (N3 SD-OS permissive **LIVE**, 2026-12-20, not stock PR #92) and no `tracing`; tracefs mount returns `ENODEV`. No live trace attempted. |
 | GPL kprobe module resolves arbitrary kallsyms symbols | **HYPOTHESIS** (config/export verified) | `CONFIG_KPROBES=1` and GPL-only `register_kprobe` are present; `kallsyms_lookup_name` is unexported. Build a GPL-compatible module with exact vermagic and test kprobe-based symbol resolution, debugfs kprobes access and passive entry/exit timing without disturbing the radio agent. |
 | N3 panel cadence / unique fields | **HYPOTHESIS** / unqualified | Common-clock timestamps for capture, decode, submit and presentation; optical counter/high-speed camera or VOP trace; report unique fields, gaps, repeats and misses. |
-| `ap8` ceiling on N3 vs G3 | G3 **LIVE** 4.3–4.4 MB/s; N3 not live-measured in repo | Separate N3 `ap8` route throughput test (existing open item in [n3-bench](n3-bench.md)); expect M7-bound. **Branch evidence (unmerged):** `extract_crypto_keys_goggles` records a 2026-12-22 N3 SD-OS live VTX run where `host16` delivered 2.70 fps (`in_mbps=13.5`, `loop_ms=144–145`, 34.3 % of one core, `free_wraps=0`), `host8` stalled, and `ap8` switched mid-window (`loop_ms=1133`, `in_mbps=1.4`, `ap8_published=0`); `ant-survey` gave `ANT3` ≈31× `ANT2` and `omc-v1` reported 60–61 °C. This is not a clean `ap8` ceiling measurement. |
+| `ap8` ceiling on N3 vs G3 | G3 **LIVE** 4.3–4.4 MB/s; N3 not live-measured in repo | Separate N3 `ap8` route throughput test (existing open item in [n3-bench](n3-bench.md)); expect M7-bound. **LIVE N3 SD-OS (2026-12-22):** a receive-only N3 SD-OS VTX run had `host16` deliver 2.70 fps (`in_mbps=13.5`, `loop_ms=144–145`, 34.3 % of one core, `free_wraps=0`), `host8` stalled, and `ap8` switched mid-window (`loop_ms=1133`, `in_mbps=1.4`, `ap8_published=0`); `ant-survey` gave `ANT3` ≈31× `ANT2` and `omc-v1` reported 60–61 °C ([n3-analog-cadence](n3-analog-cadence.md#live-vtx-route-profiling-2026-12-22-sd-os-090029024), [antenna-paths-and-combos](antenna-paths-and-combos.md#9-live-n3-5800-mhz-vtx-survey-2026-12-22-sd-os-090029024)). This is not a clean `ap8` ceiling measurement. |
 
-**Cross-branch note (2026-12-22).** The not-yet-merged `extract_crypto_keys_goggles`
-branch also records live N3 SD-OS display/backlight/PWM and hardware-H.264 telemetry
-(see [permissive-mod-surface](../mods-and-ui/permissive-mod-surface.md)). It does
-not change the USB host-driver or M7-ceiling analysis above; absorb the branch docs
-when they merge.
+**Related live N3 SD-OS telemetry (2026-12-22).** Live display/backlight/PWM and
+hardware-H.264 telemetry is recorded in
+[permissive-mod-surface](../mods-and-ui/permissive-mod-surface.md) and
+[display & compositor](../mods-and-ui/display-compositor-and-ui.md#4-live-n3-display-backlight--interrupt-profile-2026-12-21-sd-os-090029024). It does
+not change the USB host-driver or M7-ceiling analysis above.
 
 ## 7. Receive-only and safety limits
 

@@ -151,3 +151,32 @@ Queries used "goggles n3", "goggles-n3", "ZV300" DJI, "sparrow2" DJI,
 Screened README text and followed selected documents and source. Includes
 false positives and older projects. Push dates do not date individual findings.
 Unindexed work, code-only changes and off-GitHub releases may be missing.
+
+## Live VTX route profiling (2026-12-22, SD-OS `0900`/`29024`)
+
+Headless, receive-only run on the booted N3 SD-card OS (`e3t_zv300`, fw
+`01.00.0900` / build `29024`, zero beeps, `dji_glasses` untouched). Volatile
+`s2_ap_bringup.py --allow-size-mismatch` staged `s2_ap_hook.bin` (9,149 B;
+`za530_lite` `ap.img=330,848 B`, pre-patch word `0x00028781` matched at `0x890`,
+Band 4 expanded to `5470.5–5969.5 MHz`) and `s2_sdr_daemon` built with
+`ODJI_PROFILE=1` (`284,632 B`).
+
+- **47-channel scan (`search common`):** peak carrier **`F 4` `5800 MHz`**
+  (`0x0a36`, `rms=505.64`, `est_dbm=-49`, `hit=1`); adjacent spillover on
+  `F 5` `5820 MHz` (`rms=238.16`, `-56 dBm`), `R 5` `5806 MHz` (`-65 dBm`),
+  `A 2` `5845 MHz` (`-65 dBm`); noise floor `-89..-92 dBm`.
+- **Route comparison (~8.15 s windows on `F 4 5800 MHz`, `bw=4`,
+  `window=1,966,080`, `ant_mask=0x0008`):**
+
+| Route | Δframes / window | Effective fps | `signal_db` | `hsync` / `snr_db` | `loop_ms` | `in_mbps` | `cpu_busy` (`usb`/`demod`/`canvas`) | `/proc` CPU% (1 core) | Notes |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---|
+| `host16` | `17 -> 39` (+22) | `~2.70` | `-49` | `53..68` / `2..3` | `144..145` | `13.5` | `78%` (`70`/`8`/`0`) | `34.3%` (`utime +100`, `stime +180` ticks / `8.157 s`) | Sustained streaming; `free_wraps=0`, `rejected_vsync=0`, `cvbs=0` |
+| `host8` | `41 -> 42` (+1) | `~0.12` | `-65 -> -91` | `0..20` / `0` | `145` | `13.5` | `78%` (stale) | `4.5%` (`utime +29`, `stime +8` ticks / `8.156 s`) | Stalled in `D` state; `free_wraps` rose `5 -> 23` (+18) |
+| `ap8` | `42 -> 47` (+5) | *transition* | `-91 -> -71` | `0` / `2` | `1133` | `1.4` | `94%` (`88`/`6`/`2`) | `12.3%` (`utime +69`, `stime +31` ticks / `8.145 s`) | Route switch completed inside window; `ap8_commands=0`, `ap8_published=0` |
+
+- `set-mode digital` and `odji_analog_start.sh --stop` cleanly restored stock
+  `2ca3:1020` (`speed=5000M`) and `dji_sdrs_agent` with zero persistent writes.
+- Note: `EXPECTED_AP_SIZES["e3t_zv300"]` in `sdr/s2_ap_bringup.py` expects
+  `298,688 B`, whereas `za530_lite` on this unit carries `330,848 B`
+  (`ap_bllk.bin` `330,212 B` + container header/sig); the RAM pre-patch guard
+  (`0x00028781`) still matched verbatim.

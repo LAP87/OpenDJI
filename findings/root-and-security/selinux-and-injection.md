@@ -145,9 +145,9 @@ validation plan. Key caveats:
   SELinux state. Caveat: the final script was validated with mock adb after device
   disconnect before a final live rerun, while the capture method and dump were
   live. Block **writes** remain **HYPOTHESIS**.
-- **Saved branch SD-OS evaluation:** a saved branch N3 SD-OS permissive evaluation
-  (**LIVE**, branch SD-OS permissive boot on N3 SD-OS with
-  `androidboot.selinux=permissive`, 2026-12-20, `research/zv300-decompilation-v2`,
+- **N3 SD-OS evaluation:** the N3 SD-OS permissive evaluation
+  (**LIVE**, SD-OS permissive boot with `androidboot.selinux=permissive`,
+  2026-12-20, [N3 SD-OS permissive evaluation](../firmware/n3-sd-os-selinux-permissive.md),
   not the stock PR #92 runtime toggle) showed `dmesg`/`/proc/iomem` readable and a
   `su`-spawned process with full effective capabilities, but `/proc/kallsyms`
   still read 0 bytes, `/dev/mem` RAM reads still returned `EPERM` and no

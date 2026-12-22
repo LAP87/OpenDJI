@@ -156,3 +156,25 @@ to host storage before repartitioning.
   deltas before and after kexec; N3 kernel/FDT/initramfs port.
 - Custom DVR: path configuration, finalization, stop/start, power loss and host
   playback.
+
+## Live SD-OS media storage verification (2026-12-21, build `29024`)
+
+Read-only check on the booted N3 SD-card OS (`e3t_zv300`, fw `01.00.0900` /
+build `29024`, zero recording triggers, zero beeps; stock eMMC
+`BackgroundRecord` verification remains separate):
+
+- `/system/etc/media_storage_conf.json` SHA-256 `aa2823ad…3468b41` differs from
+  stock `4c43620b…`: entry 1 (`STORAGE_MGR_DEV_INDEX_INTERNAL`,
+  `/mnt/media_rw/sdcard0`) sets `"vold_client_id": "DUSS_STORAGE_EMMC0"` and
+  `"check_speed": false`, and `/mnt/media_rw/sdcard0` symlinks to
+  `/mnt/media_rw/emulated` (both backed by exFAT `mmcblk0p3`, `51G`).
+- `/data/media_storage_usr_setting_conf.json` selects
+  `"current_dev": "STORAGE_MGR_DEV_INDEX_INTERNAL"`; `/data/media_file2_setting.json`
+  tracks `dcf` (`dir_no=100`, `file_no=1080`).
+- `/mnt/media_rw/emulated/DCIM/` holds `100MEDIA/DJI_0001.MOV` (372,173 B),
+  `DJI_0002.MOV` (6,371,352 B), `DJI_0003.MOV` (2,859,338 B), and
+  `AnalG3N/AnalG3N_0001.avi` (13,003,688 B). No rolling `0.mov`/`1.mov`
+  `BackgroundRecord` clips and no `MISC/IDX/` directory were present.
+- `dji_media_server` holds `/dev/dji_c2d` (×4), `/dev/dji_display`, `/dev/ion`
+  (×3), `/dev/mem` (×2), `/dev/codec-h264e`, `/dev/codec-r2t`,
+  `/dev/codec-cdma`, `/dev/binder`, and active `/dmabuf:` allocations.

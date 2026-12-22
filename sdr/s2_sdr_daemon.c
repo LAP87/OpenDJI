@@ -6,7 +6,7 @@
  * to the ODJI UI ecosystem:
  *   - /data/local/tmp/odji/menu.cmd       (native "ODJI" sidebar entry via mod_menu_inject)
  *   - /data/local/tmp/odji/analog.cmd     (mode/channel/scan/antenna/gain/capture from analog-menu)
- *   - /data/local/tmp/odji/analog.status  (atomic status: signal_db, scan_mask[88b], temp_c, frames, die)
+ *   - /data/local/tmp/odji/analog.status  (atomic status: signal_db, scan_mask[88b], temp_valid, temp_c, frames, die)
  *   - /data/local/tmp/odji/scan-results.txt (per-channel live RF RSSI/peak table)
  *   - /data/local/tmp/odji/sdr-canvas.bin (640x360 ARGB live RF spectrum + waterfall + scanner + FM scope)
  *
@@ -36,6 +36,7 @@ typedef unsigned long      size_t;
 #include "iq_wrap.h"
 #include "rx_diversity.h"
 #include "video_state.h"
+#include "soc_temp.h"
 
 /* ---- Linux aarch64 syscall numbers ---- */
 #define SYS_unlinkat      35
@@ -462,15 +463,43 @@ static int s2_cmd(int fd, u32 cmd, u32 a0, u32 a1, u32 a2, u32 a3,
 #endif
 
 /* ---- Read E3T CPU/SoC temperature in Celsius ---- */
-static s32 read_soc_temp_c(void)
+static int read_soc_temp_c(s32 *out_c)
 {
+    static const char *const omc_temps[5] = {
+        "/sys/bus/platform/drivers/omc-v1/f8046000.omc/temp0",
+        "/sys/bus/platform/drivers/omc-v1/f8046000.omc/temp1",
+        "/sys/bus/platform/drivers/omc-v1/f8046000.omc/temp2",
+        "/sys/bus/platform/drivers/omc-v1/f8046000.omc/temp3",
+        "/sys/bus/platform/drivers/omc-v1/f8046000.omc/temp4",
+    };
     char tmp[32];
-    if (read_sys_str("/sys/class/thermal/thermal_zone0/temp", tmp, sizeof(tmp)) == 0) {
-        s32 v = parse_dec(tmp);
-        if (v > 1000) v /= 1000;
-        if (v >= 0 && v <= 125) return v;
+    if (read_sys_str("/sys/bus/platform/drivers/omc-v1/f8046000.omc/start",
+                     tmp, sizeof(tmp)) == 0) {
+        int running = 0;
+        if (!odji_parse_omc_start(tmp, &running) || !running)
+            return 0;
+        int ch[5], n = 0, med = 0;
+        for (int i = 0; i < 5; i++) {
+            int v = 0;
+            if (read_sys_str(omc_temps[i], tmp, sizeof(tmp)) == 0 &&
+                odji_parse_soc_temp_c(tmp, &v)) {
+                ch[n++] = v;
+            }
+        }
+        if (odji_median_soc_temp_c(ch, n, &med)) {
+            *out_c = (s32)med;
+            return 1;
+        }
+        return 0;
     }
-    return 42;
+    if (read_sys_str("/sys/class/thermal/thermal_zone0/temp", tmp, sizeof(tmp)) == 0) {
+        int v = 0;
+        if (odji_parse_soc_temp_c(tmp, &v)) {
+            *out_c = (s32)v;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* ---- Atomic file writer ---- */
@@ -1117,11 +1146,18 @@ static u32 g_search_hold = 0u, g_gain_db = 0u, g_slow_dc = 0u;
 static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_s)
 {
     char buf[3072], *p = buf;
-    s32 tc = read_soc_temp_c();
+    s32 tc = 0;
+    int tc_ok = read_soc_temp_c(&tc);
     p = buf_str(p, "link=");      p = buf_u64(p, (u64)(link ? 1 : 0)); p = buf_str(p, "\n");
     p = buf_str(p, "armed=0\n");
     p = buf_str(p, "signal_db="); p = buf_s64(p, signal_db);           p = buf_str(p, "\n");
-    p = buf_str(p, "temp_c=");    p = buf_s64(p, tc);                  p = buf_str(p, "\n");
+    if (tc_ok) {
+        p = buf_str(p, "temp_valid=1\n");
+        p = buf_str(p, "temp_c="); p = buf_s64(p, tc);                 p = buf_str(p, "\n");
+    } else {
+        p = buf_str(p, "temp_valid=0\n");
+        p = buf_str(p, "temp_c=unknown\n");
+    }
     p = buf_str(p, "frames=");    p = buf_u64(p, frames);              p = buf_str(p, "\n");
     p = buf_str(p, "uptime_s=");  p = buf_u64(p, uptime_s);            p = buf_str(p, "\n");
     p = buf_str(p, "die=Sparrow2-USB3-5G\n");

@@ -58,6 +58,7 @@ static void preview(int argc, char **argv)
     st.link = 1;
     st.signal_db = -58;
     st.temp_c = 41;
+    st.temp_valid = 1;
     st.frames = 12345;
     st.uptime_s = 3600;
     snprintf(st.die, sizeof st.die, "1020");
@@ -227,8 +228,26 @@ int main(int argc, char **argv)
                     "frames=999\nuptime_s=12\ndie=1020\n"
                     "air_model=P1 AIR\nair_sw=01.00\ndev=x\n", &st);
     CHECK(st.link == 1 && st.armed == 0 && st.signal_db == -61, "status link");
-    CHECK(st.temp_c == 42 && st.frames == 999 && st.uptime_s == 12, "status num");
+    CHECK(st.temp_valid == 1 && st.temp_c == 42 && st.frames == 999 && st.uptime_s == 12,
+          "status num");
     CHECK(!strcmp(st.die, "1020") && !strcmp(st.air_model, "P1 AIR"), "status str");
+    /* explicit invalid temperature clears validity while preserving interlock state */
+    st.armed = 1;
+    st.link = 1;
+    am_status_parse("temp_valid=0\ntemp_c=unknown\n", &st);
+    CHECK(st.armed == 1 && st.link == 1 && st.temp_valid == 0,
+          "invalid temp clears validity");
+    {
+        char tbuf[16];
+        am_fmt_temp(&st, tbuf, sizeof tbuf);
+        CHECK(!strcmp(tbuf, "--"), "invalid temp formats as --");
+        am_status_parse("temp_valid=1\ntemp_c=51\n", &st);
+        CHECK(st.temp_valid == 1 && st.temp_c == 51, "valid temp updates");
+        am_fmt_temp(&st, tbuf, sizeof tbuf);
+        CHECK(!strcmp(tbuf, "51 C"), "valid temp formats with unit");
+        am_status_parse("temp_c=unknown\n", &st);
+        CHECK(st.temp_valid == 0, "bare unknown temp clears validity");
+    }
     /* partial / mid-write status keeps the last good interlock state */
     st.armed = 1;
     st.link = 1;

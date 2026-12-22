@@ -112,7 +112,12 @@ read-only with root ADB; the package is not part of the public archive table abo
 - **Live SD-card OS test (2026-12-20, build 38460):** after backing up the 10 existing SD-card
   MOV clips to host storage, the external SD card was formatted and provisioned with the
   second-sight 38460 bundle; the G3 booted the SD OS (`G3SDADB`, root ADB, G3ROOT/G3VENDOR/
-  G3VIDEO mounts, internal eMMC disabled, stock services running).
+  G3VIDEO mounts, internal eMMC disabled, stock services running). Deeper read-only validation
+  in [SD OS 1600 live validation](zv902-1600-sdos-live.md) confirms VOP/compositor/Iris6
+  output, camera/DSP/OP-TEE readiness and DVR configuration; live frame capture, Real View
+  (VST) entry/exit, an actual DVR clip and reboot persistence remain blocked after a
+  concurrent-session exit left the unit on an unresponsive stock USB composite (`G3SDADB`
+  absent, cold power cycle required).
 - **1400 baseline:** live inventory, root method, RXDFE captures and analog receive cycle are in
   [`../sdr/sparrow2-g3-live-surface-scan.md`](../sdr/sparrow2-g3-live-surface-scan.md),
   [`../sdr/rxdfe-and-iq-streaming.md`](../sdr/rxdfe-and-iq-streaming.md) and
