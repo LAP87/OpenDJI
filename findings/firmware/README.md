@@ -9,7 +9,7 @@
 | Goggles | Start here | Related evidence |
 |---|---|---|
 | G2 | [ZV900 matrix](zv900-firmware-matrix.md) | [Media and playback](../mods-and-ui/g2-media.md) |
-| G3 | [ZV902 matrix](zv902-firmware-matrix.md) | [Build requirements](g3-build-support-requirements.md) · [Build variants](../sdr/sparrow2-g3-1600-variants-and-selinux.md) · [Live surface scan](../sdr/sparrow2-g3-live-surface-scan.md) |
+| G3 | [ZV902 matrix](zv902-firmware-matrix.md) | [Build requirements](g3-build-support-requirements.md) · [Build variants](../sdr/sparrow2-g3-1600-variants-and-selinux.md) · [Live surface scan](../sdr/sparrow2-g3-live-surface-scan.md) · [SD OS 1600 live validation](zv902-1600-sdos-live.md) |
 | N3 | [ZV300 matrix](zv300-firmware-matrix.md) | [Coverage roadmap](n3-coverage-roadmap.md) · [Storage and recording](n3-on-device-storage.md) · [Media and DVR storage](n3-dvr-media-storage.md) · [SD-card OS assessment](n3-sd-card-os.md) · [Early boot hook and .init capture](n3-early-boot-hook.md) · [Decompilation closeout](zv300-decompilation-closeout.md) · [Recovery evidence](../root-and-security/n3-recovery-evidence.md) |
 
 ## Catalog and analysis notes
@@ -21,6 +21,7 @@
 | [`firmware/zv300-firmware-matrix.md`](zv300-firmware-matrix.md) | ZV300 `0112`–`1300` SHA-256 catalog (`antirollback=0`), 12-dimension security audit (`otacerts` testkey, `/xbin/su`), `0900→1000` diff, downgrade routes | ✅ |
 | [`firmware/zv902-firmware-matrix.md`](zv902-firmware-matrix.md) | ZV902 (Goggles 3) public firmware catalog `0029`–`1400` (8 packages, sizes/SHA-256, 8-release ELF decompilation counts), live `01.00.16.00` build `38460` tree delta, Sparrow2 radio variant evolution (`universal`/`wa030`/`wa530` + `L1C3`), build-support/SDR links; packages kept off-repo | ✅ downloaded/verified + ✅ live 1600 |
 | [`firmware/g3-build-support-requirements.md`](g3-build-support-requirements.md) | G3 build-profile requirements per release: stable vs per-build file hashes, init/module lists and kernel/init boundary; measured read-only on `32055`/`1400` and applied to the 38460 profile | ⚠️ live-readonly + static |
+| [`firmware/zv902-1600-sdos-live.md`](zv902-1600-sdos-live.md) | G3 SD OS 1600 deep live validation: root ADB/SELinux/mounts and eMMC absence, VOP/compositor/IRIS panel frames, camera/DSP/OP-TEE readiness, DVR/G3VIDEO configuration; Real View VST mechanism mapped; live frame/VST/DVR/reboot tests blocked by concurrent-session fallback to unresponsive stock USB; `custom_os_hook` must use a separate provisioned card | ✅/⚠️ LIVE + BLOCKED |
 | [`firmware/decompilation-map.md`](decompilation-map.md) | ZV300 `0900` system inventory and subsystem map; corrected coverage counts (`587` canonical / `603` unique ELF; `381,558` rows, 11 baseline failures) and closeout pointer | ✅ STATIC |
 | [`firmware/zv300-decompilation-closeout.md`](zv300-decompilation-closeout.md) | N3 `01.00.0900` decompilation coverage closeout: `zv300-0900-plus` tag **647 programs / 506,559 rows / 506,558 non-empty 64-hex hashes / 1 non-code `.rodata` false positive**; all code-bearing artifacts indexed/classified or external-blocked | ✅ STATIC / LIVE |
 | [`firmware/zv300-decompilation-gaps.md`](zv300-decompilation-gaps.md) | Initial N3 decompilation coverage audit and gap inventory; closeout status supersedes section 0 | ⚠️ STATIC (historical audit) |
