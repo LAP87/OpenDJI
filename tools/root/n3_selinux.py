@@ -20,8 +20,23 @@ Safety. enable asks once before its first writes. It copies dmslice, a small too
 the active /vendor (remounted read-only right after) and writes the image into a
 fixed 4 MiB slice of the inactive vendor slot. The slice must be all zero or hold an
 image of this tool (ext4 label n3_selinux). restore zeroes it only in that case, checks
-the zeros, and deletes dmslice. Any other content is left alone.
-/system is never touched.
+the zeros, and deletes dmslice. When dmslice is already absent, restore still inspects
+the inactive vendor slot, zeroes its own image if present, cleans the staged image and
+reports that dmslice was not installed. Foreign slice contents are left alone and fail.
+disable checks the slice SHA-256 against the host-built n3_selinux.img in addition to
+the ext4 label. /system is never touched.
+
+Root shell exposure. Commands run through a dji_services shell started as
+`busybox nc -ll -p 4444 -e /system/bin/sh`. The N3 fw 0900 busybox (v1.26.2) nc does
+not support `-s <bind-address>`; its help is:
+  Usage: nc [-iN] [-wN] [-l] [-p PORT] [-f FILE|IPADDR PORT] [-e PROG]
+The listener therefore cannot be bound to the USB address (SHELL_HOST) and is an
+unauthenticated uid 0 shell on all interfaces at TCP 4444 while the tool runs. Cleanup
+kills the listener and the handling shell, but an abrupt host crash or interrupted run
+can leave it running until reboot. Treat TCP 4444 as an open root listener and stop it
+explicitly. Remote command stderr is merged into stdout inside the shell with
+`exec 2>&1`. mount_vendor_ro checks the remount result and warns on stderr if /vendor
+fails to remount or still reports rw.
 
 Needs root adb and the USB network link. Build the artifacts first with
 n3_selinux_build.sh. Prerequisites and research are in
@@ -34,6 +49,7 @@ import hashlib
 import os
 import re
 import socket
+import sys
 import time
 
 import vendor_push as vp
@@ -63,7 +79,10 @@ def services_shell_start(serial=None) -> None:
 
     Later commands go over TCP (only the dmslice push still uses the RCE). Opening the
     DUML channel for each command competes with adb for USB and loses frames, and the
-    RCE reply has no output."""
+    RCE reply has no output.
+
+    The device's busybox nc (v1.26.2) has no -s bind-address option, so this root
+    listener is exposed on all interfaces; see the module docstring."""
     start = f"(busybox nc -ll -p {SHELL_PORT} -e /system/bin/sh &)"
     last = ""
     for _ in range(3):
@@ -83,10 +102,12 @@ def services_shell_start(serial=None) -> None:
 
 
 def services_shell_run(cmd: str, idle: float = 15.0) -> str:
-    """Run one shell command as dji_services and return its output."""
+    """Run one shell command as dji_services and return stdout and stderr."""
     s = socket.create_connection((SHELL_HOST, SHELL_PORT), timeout=5)
     try:
-        s.sendall(cmd.encode() + b"\n")
+        # nc -e connects only the shell's stdin/stdout to the socket. Merge stderr
+        # into stdout first so remote errors come back in the returned text.
+        s.sendall(f"exec 2>&1\n{cmd}\n".encode())
         # Closing our side tells the shell there is no more input, so it exits
         # after the command and the read below ends.
         s.shutdown(socket.SHUT_WR)
@@ -107,10 +128,16 @@ def services_shell_run(cmd: str, idle: float = 15.0) -> str:
 
 def services_shell_stop(serial=None) -> None:
     """Stop the dji_services shell so no root listener outlives the run."""
-    kill = f"pkill -f 'nc -ll -p {SHELL_PORT}'"
+    # -9 so the listener cannot ignore the signal; exit ends the handling shell.
+    kill = f"pkill -9 -f 'nc -ll -p {SHELL_PORT}'; exit"
     try:
-        services_shell_run(kill, idle=3)
+        out = services_shell_run(kill, idle=3)
     except OSError:
+        vp.rce_cmd(kill, serial=serial, timeout=10)
+        return
+    low = out.lower()
+    if "not found" in low or "denied" in low:
+        # pkill missing or blocked over TCP: also try the blackbox RCE path.
         vp.rce_cmd(kill, serial=serial, timeout=10)
 
 
@@ -141,21 +168,121 @@ def su_mode(serial=None) -> str:
     return out or "unknown"
 
 
-def vendor_slot_inactive(serial=None) -> str:
-    """Block device of the vendor slot that is not mounted at /vendor."""
-    def target(name):
-        # toybox readlink -f fails under /dev, but the links are already absolute.
-        return vp.shell("readlink", f"/dev/block/by-name/{name}", serial=serial, check=False).stdout.strip()
-    active = ""
-    for line in vp.shell("cat", "/proc/mounts", serial=serial, check=False).stdout.splitlines():
+def _shell_output(result):
+    """Return (returncode, stdout, stderr) from a vp.shell result, failing closed."""
+    if result is None:
+        return 1, "", ""
+    rc = getattr(result, "returncode", 0)
+    if not isinstance(rc, int):
+        rc = 1
+    out = getattr(result, "stdout", "")
+    err = getattr(result, "stderr", "")
+    return rc, out if isinstance(out, str) else "", err if isinstance(err, str) else ""
+
+
+_MOUNT_ON_RE = re.compile(r"^(\S+) on (\S+) type (\S+) \((.*)\)$")
+
+
+def _parse_mount_lines(text: str):
+    """Parse /proc/mounts or `mount` output into (source, target, fstype, options)."""
+    entries = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        m = _MOUNT_ON_RE.match(line)
+        if m:
+            entries.append((m.group(1), m.group(2), m.group(3), m.group(4)))
+            continue
         parts = line.split()
-        if len(parts) >= 2 and parts[1] == "/vendor":
-            active = parts[0]
-    slots = [p for p in (target("vendor"), target("vendor_2")) if p]
-    inactive = [p for p in slots if p != active]
-    if active and len(inactive) == 1:
-        return inactive[0]
-    raise SystemExit(f"cannot find the inactive vendor slot (active={active!r}, slots={slots})")
+        if len(parts) < 2:
+            raise SystemExit(f"cannot parse mount info line: {raw!r}")
+        fstype = parts[2] if len(parts) >= 3 else ""
+        options = parts[3] if len(parts) >= 4 else ""
+        entries.append((parts[0], parts[1], fstype, options))
+    return entries
+
+
+def _read_proc_mounts(serial=None):
+    """Read and parse /proc/mounts; fail closed on denial, error or empty output."""
+    try:
+        r = vp.shell("cat", "/proc/mounts", serial=serial, check=False)
+    except Exception as exc:  # noqa: BLE001
+        raise SystemExit(f"cannot read /proc/mounts: {exc}") from exc
+    rc, out, err = _shell_output(r)
+    if rc != 0 or err.strip():
+        detail = err.strip() or out.strip() or f"exit code {rc}"
+        raise SystemExit(f"cannot read /proc/mounts: {detail}")
+    entries = _parse_mount_lines(out)
+    if not entries:
+        raise SystemExit("cannot read /proc/mounts: empty mount table")
+    return entries
+
+
+def _read_mount_info(serial=None):
+    """Read mount info from /proc/mounts, falling back to `mount` output."""
+    try:
+        return _read_proc_mounts(serial)
+    except SystemExit as proc_exc:
+        proc_err = str(proc_exc)
+    try:
+        r = vp.shell("mount", serial=serial, check=False)
+    except Exception as exc:  # noqa: BLE001
+        raise SystemExit(f"{proc_err}; cannot run mount: {exc}") from exc
+    rc, out, err = _shell_output(r)
+    if rc != 0 or err.strip():
+        detail = err.strip() or out.strip() or f"exit code {rc}"
+        raise SystemExit(f"{proc_err}; cannot run mount: {detail}")
+    entries = _parse_mount_lines(out)
+    if not entries:
+        raise SystemExit(f"{proc_err}; mount returned no mounts")
+    return entries
+
+
+def _slot_target(name: str, serial=None) -> str:
+    """Resolve one /dev/block/by-name slot link to an absolute target path."""
+    link = f"/dev/block/by-name/{name}"
+    try:
+        r = vp.shell("readlink", link, serial=serial, check=False)
+    except Exception as exc:  # noqa: BLE001
+        raise SystemExit(f"cannot resolve {link}: {exc}") from exc
+    rc, out, err = _shell_output(r)
+    out = out.strip()
+    err = err.strip()
+    if rc != 0 or err or not out:
+        detail = err or out or f"exit code {rc}"
+        raise SystemExit(f"cannot resolve {link}: {detail}")
+    if "\n" in out or not out.startswith("/") or any(c.isspace() for c in out):
+        raise SystemExit(f"cannot resolve {link}: invalid target {out!r}")
+    return out
+
+
+def vendor_slot_inactive(serial=None) -> str:
+    """Block device of the vendor slot that is not mounted at /vendor.
+
+    Fail closed: both slot links must resolve to distinct absolute targets,
+    /proc/mounts must be readable, there must be exactly one /vendor mount,
+    and its source must exactly match one of those two targets. Ambiguous,
+    duplicate, missing, bind-alias or non-canonical sources are rejected.
+    """
+    entries = _read_proc_mounts(serial)
+    vendor = _slot_target("vendor", serial)
+    vendor_2 = _slot_target("vendor_2", serial)
+    if vendor == vendor_2:
+        raise SystemExit(f"vendor and vendor_2 resolve to the same device: {vendor!r}")
+    mounts = [e for e in entries if e[1] == "/vendor"]
+    if not mounts:
+        raise SystemExit("no /vendor mount in /proc/mounts")
+    if len(mounts) > 1:
+        sources = ", ".join(repr(m[0]) for m in mounts)
+        raise SystemExit(f"ambiguous /vendor mounts in /proc/mounts: {sources}")
+    active = mounts[0][0]
+    if active == vendor:
+        return vendor_2
+    if active == vendor_2:
+        return vendor
+    raise SystemExit(f"/vendor mount source {active!r} does not exactly match "
+                     f"vendor={vendor!r} or vendor_2={vendor_2!r}")
 
 
 def partition_bytes(dev: str, serial=None) -> int:
@@ -168,8 +295,38 @@ def partition_bytes(dev: str, serial=None) -> int:
 
 
 def mount_vendor_ro(serial=None) -> None:
-    """Remount the active /vendor read-only, its normal state."""
-    vp.shell("mount", "-o", "remount,ro", "/vendor", serial=serial, check=False)
+    """Remount the active /vendor read-only, its normal state.
+
+    Check the remount exit status and verify the resulting mount options when
+    readable. Warn on stderr instead of silently claiming success if the
+    remount fails or /vendor remains writable.
+    """
+    try:
+        r = vp.shell("mount", "-o", "remount,ro", "/vendor", serial=serial, check=False)
+        rc, out, err = _shell_output(r)
+        if rc != 0 or err.strip():
+            detail = err.strip() or out.strip() or f"exit code {rc}"
+            print(f"WARNING: remounting /vendor read-only failed: {detail}", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001
+        print(f"WARNING: remounting /vendor read-only failed: {exc}", file=sys.stderr)
+    try:
+        entries = _read_mount_info(serial)
+    except (Exception, SystemExit) as exc:
+        print(f"WARNING: cannot verify /vendor is read-only: {exc}", file=sys.stderr)
+        return
+    mounts = [e for e in entries if e[1] == "/vendor"]
+    if len(mounts) != 1:
+        print(f"WARNING: cannot verify /vendor is read-only: expected one /vendor mount, "
+              f"found {len(mounts)}", file=sys.stderr)
+        return
+    options = [o.strip() for o in mounts[0][3].split(",") if o.strip()]
+    if "ro" in options and "rw" not in options:
+        return
+    if "rw" in options:
+        print(f"WARNING: /vendor is still mounted read-write: {mounts[0][3]!r}", file=sys.stderr)
+    else:
+        print(f"WARNING: cannot verify /vendor is read-only: options {mounts[0][3]!r}",
+              file=sys.stderr)
 
 
 def mount_vendor_rw(serial=None) -> None:
@@ -178,8 +335,14 @@ def mount_vendor_rw(serial=None) -> None:
 
 
 def dmslice_is_installed(serial=None) -> bool:
-    """Whether dmslice is present in /vendor."""
-    return "n3_selinux_dmslice" in vp.shell("ls", DMSLICE, serial=serial, check=False).stdout
+    """Whether dmslice exists as an executable regular file in /vendor."""
+    try:
+        r = vp.shell("test", "-f", DMSLICE, "-a", "-x", DMSLICE,
+                     serial=serial, check=False)
+    except Exception:  # noqa: BLE001
+        return False
+    rc, out, err = _shell_output(r)
+    return rc == 0 and not out.strip() and not err.strip()
 
 
 def dmslice_install(build: str, serial=None) -> None:
@@ -335,12 +498,21 @@ def cmd_enable(a) -> None:
 
 
 def cmd_disable(a) -> None:
-    """Load the enforcing module from the image already in the slice."""
+    """Load the enforcing module from the host-verified image in the slice."""
     vs = vendor_slice_locate(a.serial)
     if not dmslice_is_installed(a.serial):
         raise SystemExit("dmslice not installed, run enable first")
-    if vendor_slice_read(vs)[1] != IMAGE_LABEL:
+    img = image_path(a.build)
+    try:
+        expected_sha = file_sha256(img)
+    except OSError as exc:
+        raise SystemExit(f"cannot read {img}: {exc}") from exc
+    have, label = vendor_slice_read(vs)
+    if label != IMAGE_LABEL:
         raise SystemExit("image not found in the vendor slice, run enable first")
+    if have != expected_sha:
+        raise SystemExit(f"vendor slice image does not match host-built {img}, "
+                         "run enable to rewrite it")
     mode = module_load(vs, "n3_selinux_enforcing.ko")
     print("SELinux:", mode)
     if mode != "Enforcing":
@@ -348,10 +520,13 @@ def cmd_disable(a) -> None:
 
 
 def cmd_restore(a) -> None:
-    """Zero the slice if it holds our image, check it, and delete dmslice from /vendor."""
-    if not dmslice_is_installed(a.serial):
-        print("nothing to restore: dmslice is not installed")
-        return
+    """Zero the slice if it holds our image, check it, and delete dmslice from /vendor.
+
+    Always inspect the inactive vendor slot, even when dmslice is absent, so our
+    persistent image and staged copy are cleaned up after a partial run. Foreign
+    slice data is never written and fails closed.
+    """
+    had_dmslice = dmslice_is_installed(a.serial)
     vs = vendor_slice_locate(a.serial)
     have, label = vendor_slice_read(vs)
     if label == IMAGE_LABEL:
@@ -360,12 +535,16 @@ def cmd_restore(a) -> None:
             raise SystemExit("vendor slice did not read back as zeros")
     elif have != zeros_sha256(vs["size"]):
         raise SystemExit("vendor slice holds unknown data, not touching it")
-    mount_vendor_rw(a.serial)
-    services_shell_run(f"rm -f {DMSLICE}")
-    vp.shell("rm", "-f", IMAGE_STAGE, serial=a.serial, check=False)
-    if dmslice_is_installed(a.serial):
-        raise SystemExit(f"could not delete {DMSLICE}")
-    print("restored: vendor slice zeroed and verified, dmslice removed")
+    if had_dmslice:
+        mount_vendor_rw(a.serial)
+        services_shell_run(f"rm -f {DMSLICE}")
+        vp.shell("rm", "-f", IMAGE_STAGE, serial=a.serial, check=False)
+        if dmslice_is_installed(a.serial):
+            raise SystemExit(f"could not delete {DMSLICE}")
+        print("restored: vendor slice zeroed and verified, dmslice removed")
+    else:
+        vp.shell("rm", "-f", IMAGE_STAGE, serial=a.serial, check=False)
+        print("restored: vendor slice zeroed and verified, dmslice is not installed")
 
 
 def main() -> None:

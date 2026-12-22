@@ -55,8 +55,9 @@ echo "[1/3] n3_selinux_dmslice"
 "$CC_DEVICE" -O2 -static -s -o "$OUT/n3_selinux_dmslice" "$HERE/n3_selinux_dmslice.c"
 
 echo "[2/3] modules (vermagic: $VERMAGIC)"
-# Freestanding object files: no kernel headers, no libc, x18 left to the kernel.
-modflags="-c -O2 -ffreestanding -fno-builtin -fno-pic -mgeneral-regs-only -ffixed-x18 \
+# Freestanding object files: no kernel headers, no libc, x18 left to the kernel,
+# and no outline-atomic helper calls.
+modflags="-c -O2 -ffreestanding -fno-builtin -fno-pic -mno-outline-atomics -mgeneral-regs-only -ffixed-x18 \
 	-fno-stack-protector -fno-common -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-addrsig"
 "$CC" --target=aarch64-linux-gnu $modflags -DENFORCE_VAL='"0"' -DVERMAGIC="\"$VERMAGIC\"" \
 	-o "$OUT/n3_selinux_permissive.ko" "$HERE/n3_selinux_mod.c"

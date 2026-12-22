@@ -51,6 +51,19 @@
   [module build chain](findings/root-and-security/kernel-module-build-chain.md),
   [DJI kernel subsystems](findings/root-and-security/dji-kernel-subsystems.md)
   and [G3 storage/init](findings/firmware/g3-storage-init-offline.md).
+- **Phase 2.1 `n3_selinux` hardening.** `n3_selinux_mod.c` now releases the
+  `prepare_kernel_cred()` reference via an inline usage decrement + `__put_cred`
+  only on zero (verified against target `cred.h`/layout on all four builds) and
+  checks `kernel_write`/`filp_close` errors; `n3_selinux_dmslice.c` uses
+  fail-closed `/proc/self/mountinfo` `st_rdev` matching, `_Alignas`, strict
+  sector parsing with `BLKGETSIZE64` bounds and bounded target parameters;
+  `n3_selinux.py` has strict slot/install checks, remote stderr capture,
+  remount warnings, host image-SHA verification in `disable`, and `restore`
+  without dmslice. Tests (`test_n3_selinux*.py`, including 175 C checks and
+  module ELF/mock-kernel tests) are wired into CI. TCP 4444 remains documented
+  as an all-interface root listener while running because stock busybox `nc`
+  lacks `-s`. See
+  [n3_selinux hardening](findings/root-and-security/n3-selinux-hardening.md).
 - **Sparrow2 DSP documentation.** The [CEVA-X reference](findings/dsp/README.md)
   separates the N3 image checks, G3 and G2 comparisons and external SDK results.
 - **Analog field timing and recovery.** AP8 shared memory publishes once

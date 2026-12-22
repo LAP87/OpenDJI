@@ -112,9 +112,12 @@ After a reboot the mode is Enforcing again. Run `enable` again (no new writes).
   `n3_selinux`). `restore` zeroes only such a slice, checks the zeros, and deletes
   dmslice. Any other content is left alone. Permissive lasts until reboot. The tool never writes to `/system`. The
   tool opens a root shell with no password on TCP port 4444 for its own commands and
-  stops it when the command ends. It is not bound to the USB link. The modules match this kernel build
-  only, and the tool refuses other `ro.product.device` or `dji.prop.external_version`
-  values. The bootloader is encrypted, so it is not known whether a fallback boot to the
+  stops it when the command ends. It is not bound to the USB link because the N3
+  `0900` busybox `nc` lacks `-s`; Phase 2.1 documents this residual exposure and
+  hardens cleanup ([hardening](n3-selinux-hardening.md)). `restore` inspects the
+  slice even when dmslice is absent, and `disable` checks the host-built image
+  SHA-256. The modules match this kernel build only, and the tool refuses other
+  `ro.product.device` or `dji.prop.external_version` values. The bootloader is encrypted, so it is not known whether a fallback boot to the
   inactive slot checks the vendor image. Run `restore` before a firmware update or
   factory reset.
 
@@ -164,12 +167,13 @@ validation plan. Key caveats:
   GPL-compatible module (**HYPOTHESIS** until built/tested); ftrace, tracefs,
   tracepoints and usbmon are not compiled in. `put_cred` is `static inline` in
   `include/linux/cred.h`; only non-GPL `__put_cred` is exported. Do not declare
-  or call an extern `put_cred`; cleaning up the PR #92 credential leak means
-  reproducing the inline refcount semantics with the target `struct cred`/`usage`
-  layout (`CONFIG_DEBUG_CREDENTIALS` absent) or keeping the documented one-shot
-  leak. Future modules still need a matching build ABI, `CAP_SYS_MODULE` and the
-  `module_load` path; GPL-only symbol exports cannot be assumed for a non-GPL
-  module. G3 `1600` production exports (5,418/4,707) and G3 `1400`/`1600`
+  or call an extern `put_cred`; Phase 2.1 now reproduces the inline refcount
+  semantics against the verified four-build `struct cred`/`usage` layout
+  (`CONFIG_DEBUG_CREDENTIALS`/RANDSTRUCT absent) and calls `__put_cred` only on
+  zero, with checked `kernel_write`/`filp_close` errors
+  ([hardening](n3-selinux-hardening.md)). Future modules still need a matching
+  build ABI, `CAP_SYS_MODULE` and the `module_load` path; GPL-only symbol exports
+  cannot be assumed for a non-GPL module. G3 `1600` production exports (5,418/4,707) and G3 `1400`/`1600`
   `Image_k2` exports (identical PREL32 2,372/2,309) are now verified
   ([kernel export matrix](kernel-export-matrix.md)).
 - **SELinux disable and writable hooks:** `CONFIG_SECURITY_SELINUX_DISABLE=1`
@@ -210,9 +214,11 @@ validation plan. Key caveats:
   before OTA/factory reset; never write `/system`; PRAK/TBIE/efuse/RPMB and
   TrustZone/OP-TEE boundaries are unchanged. The unauthenticated TCP 4444 root
   shell is bound to all interfaces and can outlive a crashed host run.
-- **PR #92 review follow-ups (confirmed by static code review):** the module
-  credential reference leak, `dmslice` mount-check fail-open/path-string
-  comparison, buffer alignment and unvalidated numeric arguments, looser Python
-  slot detection and `ls`-substring install check, remote stderr not captured
-  over `nc -e`, and silent `remount,ro` failure are documented with proposed
-  fixes in [Runtime permissive surface](runtime-permissive-surface.md#7-pr-92-code-review-follow-ups-static-code-check).
+- **PR #92 review follow-ups:** the module credential reference leak,
+  `dmslice` mount-check fail-open/path-string comparison, buffer alignment and
+  unvalidated numeric arguments, looser Python slot detection and `ls`-substring
+  install check, remote stderr not captured over `nc -e`, and silent
+  `remount,ro` failure were confirmed in static review and are addressed in
+  Phase 2.1 ([n3_selinux hardening](n3-selinux-hardening.md)); TCP 4444 remains
+  an all-interface root listener because busybox `nc` lacks `-s`. Live hardware
+  validation remains in Phase 2.2.

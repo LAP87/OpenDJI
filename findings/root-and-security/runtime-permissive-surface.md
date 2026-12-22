@@ -153,16 +153,18 @@ Source: [n3_selinux_mod.c](../../tools/root/n3_selinux_mod.c), [n3_selinux_build
 | `selinux_state` claim | The module does **not** patch a hardcoded `selinux_state` address; it writes the selinuxfs `enforce` file through kernel credentials. It still depends on exported symbols, exact vermagic, kernel ABI/config and the hardcoded N3 struct-module offsets. | **STATIC** `n3_selinux_mod.c:55-59`; correction to "exported symbols only" |
 | `.modinfo` | `license=MIT`, `name=n3_selinux_mod`, `depends=`, `import_ns=VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver`, `vermagic=...` | **STATIC** `n3_selinux_mod.c:93-99` |
 | License / future symbols | The six symbols used here resolved on N3 `0900` with `license=MIT` (**LIVE**). Future modules cannot assume other symbols are non-GPL; a non-GPL module cannot normally resolve `EXPORT_SYMBOL_GPL` symbols, and symbol exports/CRCs must be checked per build. N3 `0900` export tables are verified in §3.2: 5,410 non-GPL and 4,707 GPL-only exports; `kallsyms_lookup_name` is not exported, while `register_kprobe`, USB and `pwm_request` examples are GPL-only. `kheaders.ko` does not ship `Module.symvers` or `.config`. | **STATIC**; future-symbol use **HYPOTHESIS** |
-| Credential cleanup | `put_cred()` is `static inline` in `include/linux/cred.h`, not an exported symbol; only `__put_cred` is exported (non-GPL). Do not declare or call an extern `put_cred`. Either reproduce the inline refcount semantics using the target `struct cred`/`usage` layout (`CONFIG_DEBUG_CREDENTIALS` absent), or keep the documented one-shot leak; calling `__put_cred` directly requires correct refcount handling. | **STATIC** target headers; cleanup change **HYPOTHESIS** |
+| Credential cleanup | Phase 2.1 replaces the leak with inline usage decrement on verified offset 0 + `__put_cred()` only when usage reaches zero; `put_cred()` is `static inline`, only `__put_cred` is exported (non-GPL), and `__put_cred` is called only after correct refcount handling. `kernel_write`/`filp_close` errors are checked; success still returns `-ECANCELED`. | **STATIC/REPLAY** target headers + mock-kernel tests; live load pending [hardening](n3-selinux-hardening.md) |
 | Persistent/resident modules | PR #92 is a one-shot toggle only. It returns an error and calls no exit cleanup; a resident module needs init returning success, a keep/load path, and a controlled unload/cleanup path. | **STATIC** `n3_selinux_mod.c:49-65` |
 | Target scope | `n3_selinux.py` refuses any device other than `e3t_zv300` or version other than `01.00.09.00`; modules match one kernel build. | **STATIC** `n3_selinux.py:41-42,117-123` |
 
 `n3_selinux_build.sh` packages both `.ko` files in a 4 MiB ext4 image labelled
 `n3_selinux`, with each `.ko` carrying on-disk `security.selinux =
 u:object_r:system_file:s0` so `dji_domain` may load it (`module_load` allow,
-`plat_pub_versioned.cil:4207`). The test suite covers host geometry, slice
-decisions, hashes and ext4 label round-trip; it does not execute a module or
-touch hardware (`tools/root/tests/test_n3_selinux.py`).
+`plat_pub_versioned.cil:4207`). Phase 2.1 hardening and its host/module tests
+are recorded in [n3_selinux hardening](n3-selinux-hardening.md); the tests cover
+host geometry, slice decisions, hashes, ext4 label round-trip, dmslice C
+helpers, module ELF/behavior and target cred-header layouts; no device module is
+executed by the host suite (`tools/root/tests/test_n3_selinux*.py`).
 
 ### 3.2 `kheaders.ko` and full kallsyms
 
@@ -432,11 +434,11 @@ builds; G3 `1400` vendor images have a free all-zero 124 MiB slice while G3 `160
 | Item | Limit / action |
 |---|---|
 | SELinux mode volatility | Mode lives in RAM; reboot returns Enforcing. The module returns `-ECANCELED` and is not resident. Re-run `n3_selinux.py enable` after each boot (no new writes if artifacts remain). |
-| Persistent artifacts | `dmslice` stays in active `/vendor/n3_selinux_dmslice` and the 4 MiB image stays in the inactive vendor slot at 124 MiB until `restore`. `disable` changes only the runtime mode. `restore` zeroes/removes only when it recognises its own slice; if `dmslice` is absent it returns early and leaves any image in place (`n3_selinux.py:350-368`). Run `restore` before OTA/factory reset and verify. |
+| Persistent artifacts | `dmslice` stays in active `/vendor/n3_selinux_dmslice` and the 4 MiB image stays in the inactive vendor slot at 124 MiB until `restore`. `disable` changes only the runtime mode and verifies the slice SHA-256 against the host-built image. `restore` always inspects the inactive slice (even if `dmslice` is absent), zeroes/verifies only its own labelled image, refuses foreign data, and removes `dmslice` only if installed ([hardening](n3-selinux-hardening.md)). Run `restore` before OTA/factory reset and verify. |
 | Slot fallback / crash counter | Repeated abnormal resets increment LK `crash_counter`; past the encrypted-LK threshold LK may switch slots. If the active/inactive vendor roles swap before `restore`, the old slice/dmslice may be missed and LK's fallback treatment of the vendor image is unreadable. Keep a current `safe_restore` kit and check `unrd` counters; avoid unnecessary resets. |
 | Verified boot / boot chain | Never write `/system` (`dm-verity restart_on_corruption`), `mmcblk0rpmb` (write-once), or `boot0`/`boot1`/`env` outside `safe_restore` gates. AP bootloader/kernel packages are PRAK RSA-3072/TBIE and inner efuse-keyed; no AP BootROM recovery exists. |
 | Secure world | AP SELinux permissive does not alter EL3/TrustZone/OP-TEE, TZASC, CryptoCell, efuse/OTP or RPMB. `/dev/mem` System-RAM reads remain blocked even under permissive, consistent with `CONFIG_DJI_STRICT_MEM=1` (and N3 `0900` `CONFIG_DEVMEM_ADDR_LIMIT=1`; `CONFIG_STRICT_DEVMEM`/`CONFIG_IO_STRICT_DEVMEM` absent); `/dev/fmem` is read-only, `/proc/kcore` is absent. The N3 SD-OS permissive evaluation (**LIVE**, 2026-12-20, not stock PR #92; [N3 SD-OS permissive evaluation](../firmware/n3-sd-os-selinux-permissive.md)) found no key material and unchanged TA behavior. |
-| Root shell exposure | `n3_selinux.py` starts `busybox nc -ll -p 4444 -e /system/bin/sh &` in `dji_services`: an unauthenticated uid-0 shell bound to all interfaces, not just USB/RNDIS. It is stopped at command end, but a host crash/interruption can leave it running until reboot. Treat TCP 4444 as an open root listener; restrict/firewall it or stop it explicitly. |
+| Root shell exposure | `n3_selinux.py` starts `busybox nc -ll -p 4444 -e /system/bin/sh &` in `dji_services`: an unauthenticated uid-0 shell bound to all interfaces, not just USB/RNDIS. The N3 `0900` busybox v1.26.2 `nc` has no `-s <bind-address>` option; Phase 2.1 documents this residual exposure and hardens stop (`pkill -9 -f 'nc -ll -p 4444'; exit` + RCE fallback) ([hardening](n3-selinux-hardening.md)). A host crash/interruption can still leave it running until reboot; treat TCP 4444 as an open root listener and stop it explicitly. |
 | Tool scope / cleanup | Tool accepts only N3 `0900`; modules and `dmslice` are build/hardware-specific. Leaving `dmslice` in `/vendor` leaves a modified active vendor partition; `restore` should be verified, and the listener and `/vendor` `rw` state should be checked after any failed run. |
 
 ## 7. PR #92 code review follow-ups (static code check)
@@ -454,7 +456,7 @@ builds; G3 `1400` vendor images have a free all-zero 124 MiB slice while G3 `160
 | Warning if `remount,ro /vendor` fails | **Confirmed** (`STATIC`) | `mount_vendor_ro()` ignores `vp.shell` return/check (`n3_selinux.py:170-172`); cleanup swallows exceptions (`:383-391`). `vendor_push.py:262-263` warns in its own path, but the SELinux tool does not. | Check return and mount options; print a clear warning if `/vendor` is not `ro`, and avoid reporting success with `/vendor` left `rw`. |
 | Unauthenticated TCP 4444 root shell / `dmslice` in active `/vendor` | **Confirmed security/cleanup considerations** | `services_shell_start` binds all interfaces, uid 0, no auth (`n3_selinux.py:61-82`); `dmslice` is installed into active `/vendor` and persists until `restore` (`:50,185-188`). `restore` early-returns if `dmslice` is absent, leaving the image (`:350-368`). | Bind/restrict the helper to the USB network or use authenticated/short-lived execution; stop and verify the listener; make `restore` also clean its slice if the marker/dmslice is present/missing as appropriate; verify `/vendor` ro afterwards. |
 
-The PR #92 implementation itself is unchanged by this review. Separate tooling consistency fixes in this branch update `install_mods.py`, `memfd_probe.c` and `tools/README.md`.
+The PR #92 implementation itself is unchanged by this review. Phase 2.1 applies the hardening fixes for the code items above (module cred cleanup/write checks, dmslice fail-closed mountinfo/alignment/range checks, Python strict slot/install checks, remote stderr, remount warnings, disable SHA check, restore without dmslice, CI test wiring); TCP 4444 bind restriction remains limited by the stock busybox `nc` (no `-s`) and is documented. See [n3_selinux Phase 2.1 hardening](n3-selinux-hardening.md). Separate tooling consistency fixes in earlier Phase 0 updated `install_mods.py`, `memfd_probe.c` and `tools/README.md`.
 
 ## 8. Prioritized validation plan
 
@@ -498,10 +500,11 @@ The PR #92 implementation itself is unchanged by this review. Separate tooling c
    after a `safe_restore` backup and with kpanic awareness; test G3 zram only as a
    separate read-only/initialization experiment. Never touch `/system`, RPMB, or
    `boot0`/`boot1`/`env`.
-6. **Review follow-ups:** add targeted host tests for the `dmslice` mount/parse
-   failures and Python checks; keep the module credential cleanup (inline-equivalent
-   refcount or documented leak; no extern `put_cred`) and security cleanup changes
-   in a separate code branch with review.
+6. **Review follow-ups (Phase 2.1):** host/C/Python tests, inline-equivalent
+   credential cleanup (`__put_cred` only on zero refcount; no extern `put_cred`),
+   checked `kernel_write`/`filp_close`, hardened dmslice and stricter Python
+   checks are implemented in [n3_selinux hardening](n3-selinux-hardening.md); live
+   module/dmslice validation remains in Phase 2.2.
 
 **Absorbed N3 SD-OS evidence:** [N3 SD-OS permissive evaluation](../firmware/n3-sd-os-selinux-permissive.md)
 (2026-12-20; scoped **LIVE** evidence from the SD-OS permissive boot, not the stock

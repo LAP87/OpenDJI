@@ -1,8 +1,11 @@
 """Host-side tests for n3_selinux. No device or cross toolchain needed. The label
 test is skipped when e2fsprogs is not installed."""
+import contextlib
 import hashlib
+import io
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -15,6 +18,47 @@ sys.path.insert(0, os.path.dirname(HERE))
 import n3_selinux as n3  # noqa: E402
 
 LABEL = "u:object_r:system_file:s0"
+
+
+def shell_result(stdout="", stderr="", returncode=0):
+    return types.SimpleNamespace(stdout=stdout, stderr=stderr, returncode=returncode)
+
+
+def maybe_raise(value):
+    if isinstance(value, BaseException):
+        raise value
+    return value
+
+
+class FakeSocket:
+    """Minimal socket double for the TCP dji_services shell."""
+
+    def __init__(self, steps=()):
+        self.steps = list(steps)
+        self.sent = []
+        self.shutdowns = []
+        self.timeouts = []
+        self.closed = False
+
+    def sendall(self, data):
+        self.sent.append(data)
+
+    def shutdown(self, how):
+        self.shutdowns.append(how)
+
+    def settimeout(self, timeout):
+        self.timeouts.append(timeout)
+
+    def recv(self, bufsize):
+        if not self.steps:
+            return b""
+        step = self.steps.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+    def close(self):
+        self.closed = True
 
 
 class Geometry(unittest.TestCase):
@@ -99,6 +143,487 @@ class SliceDecisions(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     n3.cmd_enable(self.args)
         self.assertEqual(self.writes, [])
+
+    def test_enable_writes_empty_slice_and_loads_permissive(self):
+        image = b"A" * n3.VENDOR_SLICE_BYTES
+        with tempfile.TemporaryDirectory() as d:
+            img = os.path.join(d, "n3_selinux.img")
+            with open(img, "wb") as f:
+                f.write(image)
+            image_sha = n3.file_sha256(img)
+            self.read_as(n3.zeros_sha256(n3.VENDOR_SLICE_BYTES), "")
+            self.args.build = d
+            with mock.patch.object(n3, "vendor_slice_sha256", lambda vs: image_sha), \
+                    mock.patch.object(n3, "module_load", return_value="Permissive") as load, \
+                    mock.patch.object(n3.vp, "adb") as adb, \
+                    mock.patch.object(n3.vp, "shell") as sh, \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                n3.cmd_enable(self.args)
+        self.assertEqual(self.writes, [n3.IMAGE_STAGE])
+        adb.assert_called_once_with("push", img, n3.IMAGE_STAGE, serial=None, timeout=120)
+        sh.assert_called_once_with("rm", "-f", n3.IMAGE_STAGE, serial=None, check=False)
+        load.assert_called_once_with(self.vs, "n3_selinux_permissive.ko")
+        self.assertIn("SELinux: Permissive", out.getvalue())
+
+    def test_enable_already_permissive_does_not_write(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "n3_selinux.img"), "wb") as f:
+                f.write(b"\0" * n3.VENDOR_SLICE_BYTES)
+            self.args.build = d
+            with mock.patch.object(n3, "services_mode", return_value="Permissive"), \
+                    mock.patch.object(n3, "dmslice_install") as install, \
+                    mock.patch.object(n3, "module_load") as load, \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                n3.cmd_enable(self.args)
+        self.assertIn("already Permissive", out.getvalue())
+        install.assert_not_called()
+        load.assert_not_called()
+        self.assertEqual(self.writes, [])
+
+    def test_restore_absent_dmslice_still_zeroes_our_slice(self):
+        self.read_as("a" * 64, n3.IMAGE_LABEL)
+        with mock.patch.object(n3, "vendor_slice_locate", return_value=self.vs) as locate, \
+                mock.patch.object(n3, "dmslice_is_installed", return_value=False), \
+                mock.patch.object(n3, "mount_vendor_rw") as rw, \
+                mock.patch.object(n3.vp, "shell") as sh, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            n3.cmd_restore(self.args)
+        self.assertEqual(self.writes, ["/dev/zero"])
+        locate.assert_called_once_with(None)
+        rw.assert_not_called()
+        sh.assert_called_once_with("rm", "-f", n3.IMAGE_STAGE, serial=None, check=False)
+        self.assertIn("dmslice is not installed", out.getvalue())
+
+    def test_restore_absent_dmslice_refuses_foreign_data(self):
+        self.read_as("f" * 64, "")
+        with mock.patch.object(n3, "dmslice_is_installed", return_value=False), \
+                mock.patch.object(n3, "mount_vendor_rw") as rw, \
+                mock.patch.object(n3.vp, "shell") as sh:
+            with self.assertRaises(SystemExit):
+                n3.cmd_restore(self.args)
+        self.assertEqual(self.writes, [])
+        rw.assert_not_called()
+        sh.assert_not_called()
+
+    def test_restore_absent_dmslice_skips_write_on_empty_slice(self):
+        self.read_as(n3.zeros_sha256(n3.VENDOR_SLICE_BYTES), "")
+        with mock.patch.object(n3, "dmslice_is_installed", return_value=False), \
+                mock.patch.object(n3, "mount_vendor_rw") as rw, \
+                mock.patch.object(n3.vp, "shell") as sh, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            n3.cmd_restore(self.args)
+        self.assertEqual(self.writes, [])
+        rw.assert_not_called()
+        sh.assert_called_once_with("rm", "-f", n3.IMAGE_STAGE, serial=None, check=False)
+        self.assertIn("dmslice is not installed", out.getvalue())
+
+    def test_restore_fails_if_dmslice_cannot_be_deleted(self):
+        self.read_as("a" * 64, n3.IMAGE_LABEL)
+        with mock.patch.object(n3, "dmslice_is_installed", side_effect=[True, True]), \
+                mock.patch.object(n3.vp, "shell"):
+            with self.assertRaises(SystemExit) as cm:
+                n3.cmd_restore(self.args)
+        self.assertIn("could not delete", str(cm.exception))
+        self.assertEqual(self.writes, ["/dev/zero"])
+
+
+class VendorSlot(unittest.TestCase):
+    V = "/dev/block/mmcblk0p16"
+    V2 = "/dev/block/mmcblk0p17"
+
+    def _call(self, mount_result, vendor_result, vendor2_result):
+        def fake(*args, serial=None, check=True, timeout=60):
+            if args == ("cat", "/proc/mounts"):
+                return maybe_raise(mount_result)
+            if args == ("readlink", "/dev/block/by-name/vendor"):
+                return maybe_raise(vendor_result)
+            if args == ("readlink", "/dev/block/by-name/vendor_2"):
+                return maybe_raise(vendor2_result)
+            raise AssertionError(f"unexpected vp.shell call: {args!r}")
+        with mock.patch.object(n3.vp, "shell", side_effect=fake):
+            return n3.vendor_slot_inactive(serial="SER")
+
+    @staticmethod
+    def _mounts(*lines):
+        return shell_result(stdout="\n".join(lines) + "\n")
+
+    def test_active_vendor_returns_vendor_2(self):
+        mount = self._mounts(f"{self.V} /vendor ext4 ro,seclabel 0 0",
+                             "/dev/block/mmcblk0p1 /data ext4 rw 0 0")
+        self.assertEqual(
+            self._call(mount, shell_result(self.V + "\n"), shell_result(self.V2 + "\n")),
+            self.V2)
+
+    def test_active_vendor_2_returns_vendor(self):
+        mount = self._mounts(f"{self.V2} /vendor ext4 ro,seclabel 0 0")
+        self.assertEqual(
+            self._call(mount, shell_result(self.V + "\n"), shell_result(self.V2 + "\n")),
+            self.V)
+
+    def test_denied_proc_mounts_fails_closed(self):
+        mount = shell_result(returncode=1,
+                             stderr="cat: /proc/mounts: Permission denied\n")
+        with self.assertRaises(SystemExit) as cm:
+            self._call(mount, shell_result(self.V + "\n"), shell_result(self.V2 + "\n"))
+        self.assertIn("cannot read /proc/mounts", str(cm.exception))
+        self.assertIn("Permission denied", str(cm.exception))
+
+    def test_proc_mounts_stderr_with_zero_rc_fails_closed(self):
+        mount = shell_result(stdout=f"{self.V} /vendor ext4 ro 0 0\n",
+                             stderr="denied\n", returncode=0)
+        with self.assertRaises(SystemExit) as cm:
+            self._call(mount, shell_result(self.V + "\n"), shell_result(self.V2 + "\n"))
+        self.assertIn("cannot read /proc/mounts", str(cm.exception))
+
+    def test_empty_proc_mounts_fails_closed(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._call(shell_result(stdout="\n"), shell_result(self.V + "\n"),
+                       shell_result(self.V2 + "\n"))
+        self.assertIn("empty mount table", str(cm.exception))
+
+    def test_shell_exception_reading_mounts_fails_closed(self):
+        with self.assertRaises(SystemExit) as cm:
+            self._call(OSError("adb gone"), shell_result(self.V + "\n"),
+                       shell_result(self.V2 + "\n"))
+        self.assertIn("cannot read /proc/mounts", str(cm.exception))
+        self.assertIn("adb gone", str(cm.exception))
+
+    def test_duplicate_slot_targets_rejected(self):
+        mount = self._mounts(f"{self.V} /vendor ext4 ro 0 0")
+        with self.assertRaises(SystemExit) as cm:
+            self._call(mount, shell_result(self.V + "\n"), shell_result(self.V + "\n"))
+        self.assertIn("same device", str(cm.exception))
+
+    def test_missing_slot_targets_rejected(self):
+        mount = self._mounts(f"{self.V} /vendor ext4 ro 0 0")
+        cases = [
+            (shell_result(returncode=1, stderr="readlink: No such file or directory\n"),
+             shell_result(self.V2 + "\n"), "by-name/vendor:"),
+            (shell_result(self.V + "\n"),
+             shell_result(returncode=1, stderr="readlink: No such file or directory\n"),
+             "by-name/vendor_2:"),
+            (shell_result(self.V + "\n"), shell_result(stdout="\n"), "vendor_2"),
+            (shell_result(self.V + "\n"),
+             shell_result(stderr="readlink: Permission denied\n"), "Permission denied"),
+        ]
+        for vendor, vendor2, expected in cases:
+            with self.subTest(expected=expected):
+                with self.assertRaises(SystemExit) as cm:
+                    self._call(mount, vendor, vendor2)
+                self.assertIn("cannot resolve", str(cm.exception))
+                self.assertIn(expected, str(cm.exception))
+
+    def test_relative_or_spaced_slot_target_rejected(self):
+        mount = self._mounts(f"{self.V} /vendor ext4 ro 0 0")
+        for bad in ("dev/block/mmcblk0p16\n", "/dev/block/mmcblk0 p16\n"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(SystemExit) as cm:
+                    self._call(mount, shell_result(self.V + "\n"),
+                               shell_result(bad))
+                self.assertIn("invalid target", str(cm.exception))
+
+    def test_missing_vendor_mount_rejected(self):
+        mount = self._mounts("/dev/block/mmcblk0p1 /data ext4 rw 0 0")
+        with self.assertRaises(SystemExit) as cm:
+            self._call(mount, shell_result(self.V + "\n"), shell_result(self.V2 + "\n"))
+        self.assertIn("no /vendor mount", str(cm.exception))
+
+    def test_duplicate_vendor_mounts_rejected_as_ambiguous(self):
+        mount = self._mounts(f"{self.V} /vendor ext4 ro 0 0",
+                             f"{self.V2} /vendor ext4 ro 0 0")
+        with self.assertRaises(SystemExit) as cm:
+            self._call(mount, shell_result(self.V + "\n"), shell_result(self.V2 + "\n"))
+        self.assertIn("ambiguous /vendor mounts", str(cm.exception))
+
+    def test_alias_or_unknown_vendor_source_rejected(self):
+        for source in ("/dev/block/by-name/vendor", "/dev/block/mmcblk0p99"):
+            with self.subTest(source=source):
+                mount = self._mounts(f"{source} /vendor ext4 ro 0 0")
+                with self.assertRaises(SystemExit) as cm:
+                    self._call(mount, shell_result(self.V + "\n"),
+                               shell_result(self.V2 + "\n"))
+                self.assertIn("does not exactly match", str(cm.exception))
+
+
+class DmslicePresence(unittest.TestCase):
+    def test_executable_regular_file_is_installed(self):
+        with mock.patch.object(n3.vp, "shell",
+                               return_value=shell_result()) as sh:
+            self.assertTrue(n3.dmslice_is_installed(serial="SER"))
+        sh.assert_called_once_with("test", "-f", n3.DMSLICE, "-a", "-x", n3.DMSLICE,
+                                   serial="SER", check=False)
+
+    def test_nonzero_returncode_is_absent(self):
+        with mock.patch.object(n3.vp, "shell",
+                               return_value=shell_result(returncode=1)):
+            self.assertFalse(n3.dmslice_is_installed())
+
+    def test_denied_error_output_is_absent(self):
+        cases = [
+            shell_result(returncode=1, stderr="Permission denied\n"),
+            shell_result(returncode=0, stderr="test: Permission denied\n"),
+            shell_result(returncode=0, stdout="Permission denied\n"),
+            None,
+        ]
+        for result in cases:
+            with self.subTest(result=result):
+                with mock.patch.object(n3.vp, "shell", return_value=result):
+                    self.assertFalse(n3.dmslice_is_installed())
+
+    def test_shell_exception_is_absent(self):
+        with mock.patch.object(n3.vp, "shell", side_effect=OSError("adb gone")):
+            self.assertFalse(n3.dmslice_is_installed())
+
+    def test_substring_output_is_not_enough(self):
+        result = shell_result(stdout="n3_selinux_dmslice\n", returncode=1)
+        with mock.patch.object(n3.vp, "shell", return_value=result) as sh:
+            self.assertFalse(n3.dmslice_is_installed())
+        self.assertEqual(sh.call_args.args[0], "test")
+        self.assertNotEqual(sh.call_args.args[0], "ls")
+
+
+class RemoteShell(unittest.TestCase):
+    def test_run_merges_stderr_via_exec_redirect(self):
+        sock = FakeSocket(steps=[b"uid=0(root)\n", b"error: denied\n"])
+        with mock.patch.object(n3.socket, "create_connection",
+                               return_value=sock) as cc:
+            out = n3.services_shell_run("getenforce", idle=2.5)
+        self.assertEqual(out, "uid=0(root)\nerror: denied\n")
+        self.assertEqual(sock.sent, [b"exec 2>&1\ngetenforce\n"])
+        self.assertEqual(sock.shutdowns, [socket.SHUT_WR])
+        self.assertEqual(sock.timeouts, [2.5])
+        self.assertTrue(sock.closed)
+        cc.assert_called_once_with((n3.SHELL_HOST, n3.SHELL_PORT), timeout=5)
+
+    def test_run_timeout_returns_partial_output_and_closes(self):
+        sock = FakeSocket(steps=[b"partial", socket.timeout("idle timeout")])
+        with mock.patch.object(n3.socket, "create_connection", return_value=sock):
+            out = n3.services_shell_run("cat /proc/mounts")
+        self.assertEqual(out, "partial")
+        self.assertTrue(sock.closed)
+
+    def test_run_closes_socket_on_recv_error(self):
+        sock = FakeSocket(steps=[OSError("connection reset")])
+        with mock.patch.object(n3.socket, "create_connection", return_value=sock):
+            with self.assertRaises(OSError):
+                n3.services_shell_run("id")
+        self.assertTrue(sock.closed)
+
+    def test_stop_kills_listener_and_exits_handling_shell(self):
+        with mock.patch.object(n3, "services_shell_run", return_value="") as run, \
+                mock.patch.object(n3.vp, "rce_cmd") as rce:
+            n3.services_shell_stop(serial="SER")
+        self.assertEqual(run.call_count, 1)
+        cmd = run.call_args.args[0]
+        self.assertIn("pkill -9 -f 'nc -ll -p 4444'", cmd)
+        self.assertTrue(cmd.rstrip().endswith("; exit"))
+        self.assertEqual(run.call_args.kwargs, {"idle": 3})
+        rce.assert_not_called()
+
+    def test_stop_falls_back_to_rce_on_tcp_failure(self):
+        with mock.patch.object(n3, "services_shell_run",
+                               side_effect=ConnectionRefusedError("closed")) as run, \
+                mock.patch.object(n3.vp, "rce_cmd") as rce:
+            n3.services_shell_stop(serial="SER")
+        self.assertEqual(run.call_count, 1)
+        cmd = run.call_args.args[0]
+        rce.assert_called_once_with(cmd, serial="SER", timeout=10)
+        self.assertIn("pkill -9 -f", cmd)
+
+    def test_stop_falls_back_to_rce_when_pkill_missing(self):
+        with mock.patch.object(n3, "services_shell_run",
+                               return_value="sh: pkill: not found\n") as run, \
+                mock.patch.object(n3.vp, "rce_cmd") as rce:
+            n3.services_shell_stop(serial="SER")
+        cmd = run.call_args.args[0]
+        rce.assert_called_once_with(cmd, serial="SER", timeout=10)
+
+    def test_start_uses_busybox_nc_without_unsupported_bind_option(self):
+        with mock.patch.object(n3.vp, "rce_cmd") as rce, \
+                mock.patch.object(n3, "services_shell_run",
+                                  return_value="uid=0(root) gid=0\n") as run:
+            n3.services_shell_start(serial="SER")
+        start_cmd = rce.call_args.args[0]
+        self.assertIn("busybox nc -ll -p 4444 -e /system/bin/sh", start_cmd)
+        self.assertNotIn(" -s ", start_cmd)
+        self.assertEqual(rce.call_args.kwargs, {"serial": "SER", "timeout": 10})
+        self.assertEqual(run.call_args.args[0], "id")
+        self.assertEqual(run.call_args.kwargs, {"idle": 1.5})
+
+    def test_start_retries_then_fails_cleanly(self):
+        with mock.patch.object(n3.vp, "rce_cmd",
+                               side_effect=RuntimeError("rce down")) as rce, \
+                mock.patch.object(n3, "services_shell_run",
+                                  side_effect=OSError("refused")) as run, \
+                mock.patch.object(n3.time, "sleep") as sleep:
+            with self.assertRaises(SystemExit) as cm:
+                n3.services_shell_start()
+        self.assertEqual(rce.call_count, 3)
+        self.assertEqual(run.call_count, 30)
+        self.assertEqual(sleep.call_count, 30)
+        self.assertIn("no dji_services shell", str(cm.exception))
+
+
+class MountVendorRO(unittest.TestCase):
+    def _call(self, remount_result, cat_result=None, mount_result=None):
+        calls = []
+
+        def fake(*args, serial=None, check=True, timeout=60):
+            calls.append(args)
+            if args == ("mount", "-o", "remount,ro", "/vendor"):
+                return maybe_raise(remount_result)
+            if args == ("cat", "/proc/mounts"):
+                if cat_result is None:
+                    return shell_result(returncode=1,
+                                        stderr="cat: /proc/mounts: Permission denied\n")
+                return maybe_raise(cat_result)
+            if args == ("mount",):
+                if mount_result is None:
+                    return shell_result(returncode=1, stderr="mount: denied\n")
+                return maybe_raise(mount_result)
+            raise AssertionError(f"unexpected vp.shell call: {args!r}")
+
+        err = io.StringIO()
+        with mock.patch.object(n3.vp, "shell", side_effect=fake), \
+                contextlib.redirect_stderr(err):
+            n3.mount_vendor_ro(serial="SER")
+        return err.getvalue(), calls
+
+    def test_read_only_remount_is_silent(self):
+        mount = shell_result(
+            stdout="/dev/block/mmcblk0p16 /vendor ext4 ro,seclabel,relatime 0 0\n")
+        err, calls = self._call(shell_result(), cat_result=mount)
+        self.assertEqual(err, "")
+        self.assertIn(("mount", "-o", "remount,ro", "/vendor"), calls)
+        self.assertIn(("cat", "/proc/mounts"), calls)
+
+    def test_rw_options_warn_even_with_zero_remount_rc(self):
+        mount = shell_result(
+            stdout="/dev/block/mmcblk0p16 /vendor ext4 rw,seclabel 0 0\n")
+        err, _ = self._call(shell_result(), cat_result=mount)
+        self.assertIn("still mounted read-write", err)
+        self.assertIn("rw,seclabel", err)
+
+    def test_remount_failure_warns(self):
+        mount = shell_result(
+            stdout="/dev/block/mmcblk0p16 /vendor ext4 ro,seclabel 0 0\n")
+        remount = shell_result(returncode=1,
+                               stderr="mount: /vendor: Permission denied\n")
+        err, _ = self._call(remount, cat_result=mount)
+        self.assertIn("remounting /vendor read-only failed", err)
+        self.assertIn("Permission denied", err)
+
+    def test_mount_command_fallback_read_only_is_silent(self):
+        mount = shell_result(
+            stdout="/dev/block/mmcblk0p16 on /vendor type ext4 (ro,seclabel,relatime)\n")
+        err, calls = self._call(shell_result(), cat_result=None, mount_result=mount)
+        self.assertEqual(err, "")
+        self.assertIn(("mount",), calls)
+
+    def test_mount_command_fallback_rw_warns(self):
+        mount = shell_result(
+            stdout="/dev/block/mmcblk0p16 on /vendor type ext4 (rw,seclabel)\n")
+        err, _ = self._call(shell_result(), cat_result=None, mount_result=mount)
+        self.assertIn("still mounted read-write", err)
+
+    def test_unreadable_mount_info_warns(self):
+        err, _ = self._call(shell_result())
+        self.assertIn("cannot verify /vendor is read-only", err)
+        self.assertIn("/proc/mounts", err)
+
+    def test_shell_errors_warn_without_crashing(self):
+        err, _ = self._call(OSError("adb gone"), cat_result=OSError("cat failed"),
+                            mount_result=OSError("mount failed"))
+        self.assertIn("remounting /vendor read-only failed", err)
+        self.assertIn("adb gone", err)
+        self.assertIn("cannot verify /vendor is read-only", err)
+
+
+class Disable(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.img = os.path.join(self.tmp.name, "n3_selinux.img")
+        with open(self.img, "wb") as f:
+            f.write(b"host-built-image" * 32)
+        self.sha = n3.file_sha256(self.img)
+        self.args = types.SimpleNamespace(serial="SER", build=self.tmp.name, yes=True)
+        self.vs = n3.vendor_slice_geometry(n3.VENDOR_SLICE_BYTES)
+        self.vs["slot"] = "/dev/block/slot"
+        self.mocks = {}
+        for name, value in {
+            "vendor_slice_locate": mock.Mock(return_value=self.vs),
+            "dmslice_is_installed": mock.Mock(return_value=True),
+            "vendor_slice_read": mock.Mock(return_value=(self.sha, n3.IMAGE_LABEL)),
+            "module_load": mock.Mock(return_value="Enforcing"),
+        }.items():
+            patcher = mock.patch.object(n3, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+            self.mocks[name] = value
+
+    def test_matching_label_and_sha_loads_enforcing_module(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            n3.cmd_disable(self.args)
+        self.mocks["module_load"].assert_called_once_with(
+            self.vs, "n3_selinux_enforcing.ko")
+        self.assertIn("SELinux: Enforcing", out.getvalue())
+
+    def test_sha_mismatch_fails_before_load(self):
+        self.mocks["vendor_slice_read"].return_value = ("0" * 64, n3.IMAGE_LABEL)
+        with self.assertRaises(SystemExit) as cm:
+            n3.cmd_disable(self.args)
+        self.assertIn("does not match host-built", str(cm.exception))
+        self.assertIn(self.img, str(cm.exception))
+        self.mocks["module_load"].assert_not_called()
+
+    def test_label_mismatch_fails_before_load(self):
+        self.mocks["vendor_slice_read"].return_value = (self.sha, "")
+        with self.assertRaises(SystemExit) as cm:
+            n3.cmd_disable(self.args)
+        self.assertIn("image not found in the vendor slice", str(cm.exception))
+        self.mocks["module_load"].assert_not_called()
+
+    def test_missing_host_image_fails_clearly(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.args.build = d
+            with self.assertRaises(SystemExit) as cm:
+                n3.cmd_disable(self.args)
+        self.assertIn("missing", str(cm.exception))
+        self.assertIn("n3_selinux_build.sh", str(cm.exception))
+        self.mocks["module_load"].assert_not_called()
+
+    def test_dmslice_missing_fails_before_load(self):
+        self.mocks["dmslice_is_installed"].return_value = False
+        with self.assertRaises(SystemExit) as cm:
+            n3.cmd_disable(self.args)
+        self.assertIn("dmslice not installed, run enable first", str(cm.exception))
+        self.mocks["module_load"].assert_not_called()
+
+    def test_mode_not_enforcing_fails(self):
+        self.mocks["module_load"].return_value = "Permissive"
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as cm:
+                n3.cmd_disable(self.args)
+        self.assertIn("switch to enforcing did not take", str(cm.exception))
+
+
+class MainCleanup(unittest.TestCase):
+    def test_cleanup_steps_run_even_if_one_fails(self):
+        with mock.patch.object(sys, "argv", ["n3_selinux.py", "status"]), \
+                mock.patch.object(n3, "check_target") as check, \
+                mock.patch.object(n3, "services_shell_start"), \
+                mock.patch.object(n3, "cmd_status", side_effect=RuntimeError("boom")), \
+                mock.patch.object(n3, "vendor_slice_unmap",
+                                  side_effect=RuntimeError("unmap failed")) as unmap, \
+                mock.patch.object(n3, "mount_vendor_ro") as mount_ro, \
+                mock.patch.object(n3, "services_shell_stop") as stop:
+            with self.assertRaises(RuntimeError):
+                n3.main()
+        check.assert_called_once_with(None)
+        unmap.assert_called_once_with()
+        mount_ro.assert_called_once_with(None)
+        stop.assert_called_once_with(None)
 
 
 class Hashing(unittest.TestCase):
