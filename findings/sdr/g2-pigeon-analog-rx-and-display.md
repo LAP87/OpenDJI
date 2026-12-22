@@ -481,3 +481,126 @@ trailing zero padding block. Parsing it gives:
   stopped-buffer location or known X164 external-data scratch word and verify
   behaviorally (RX state/log). (4) If a held continuous state is found, run the
   daemon + `pigeon_iq_tx` end to end and record the stable canvas.
+## 2026-12-22 follow-up: runtime X164 code injection, verified ISA forms and CPM checks
+
+**Device:** Goggles 2 (`ZV900`, `e3t_zv900`), Pigeon `2ca3:5002`, build
+`10.00.81.84`, volatile LK mode-0 boot with the v24 tooling. **Methods:** LIVE
+on the unit at the bench; STATIC where noted. The host G2 USB detached during
+the final DMA test, so the remaining live checks are pending reconnection.
+
+### Runtime type-26 injection into the X164 external cave (LIVE)
+
+- **CP watch trigger sends type 96 action 3:** `0x10211458(ctx, n)` only stores
+  `n` into `ctx+0xdb` when `n < 6`; calling it with `2` clears the hold value
+  before `CMD_WATCH` (`wa`, hook command 15) sets the watch flag and calls
+  `0x102149d8`. With the watch flag set, `0x102149d8` builds a 96-byte type-96
+  message with action byte 3 and sends it. Live, this trigger repeatedly
+  restarted the X164 five-state SEARCH sweep after `SEARCH_REQ` mode 2 froze it
+  (`fastprobe sample` peaks changed across the ~1 s sweep cycle; state queries
+  showed `0x101d6328()=1`, watch flag `0x101d6e5c()=1`, `ctx+0xdb=5`).
+- **Cave execution works:** type-26 debug writes (`fastprobe g <addr> <word> 1 0`)
+  fill the zero-filled external-data cave at `0x116db000` with memory-order
+  32-bit words assembled by `cevax.assemble(..., layout="line")`, and patching
+  the type-96 dispatch entry `0x116d7ee4` to `0x116db000` redirects the type-96
+  message to the cave. A cave payload that ends with a branch to the original
+  wrapper `0x11420932` restarts the sweep and leaves Pigeon alive; this was
+  repeated on fresh boots and across sequential triggers. The original handler
+  stub at `0x11420932` calls `0x1142398a` and tail-branches to the shared
+  epilogue `0x11420A7A`.
+- **Return rule (LIVE):** injected code must finish by branching to the normal
+  type-96 wrapper `0x11420932`. Ending the cave in `SQ.ret` (`0x3C1F`) reset
+  Pigeon, and jumping directly to the shared epilogue `0x11420A7A` stopped the
+  sweep but left subsequent injected type-96 triggers ineffective until a
+  fresh bringup (even after re-patching the dispatch entry and rewriting the
+  cave, and even when `A.S.copy a9,a0` / `SC.mov r4,r0` were run first). The
+  wrapper's call to `0x1142398a` therefore likely updates message/queue state
+  required for later injected triggers (HYPOTHESIS); until that is understood,
+  always tail-branch to `0x11420932`.
+- **Cave safe extent is about `0x80` bytes (LIVE):** 16-byte branch-only stubs
+  written and executed at `0x116db010`, `0x20`, `0x40`, `0x50`, `0x60`, `0x70`
+  all restarted the sweep and kept Pigeon alive; a 64-byte conditional payload
+  at `0x116db040..0x116db07f` also worked on a fresh boot. In contrast, stubs
+  or payloads at `0x116db080` and above failed to restart the sweep and were
+  followed by Pigeon reset/crash in repeated tests (`0x80`, `0x100`, `0x200`,
+  `0x280`, `0x300`, `0x400`, `0x480`; one `0x380` result is not trusted because
+  it may not have exercised the cave). The packed image is zero from
+  `0x116db000` through `0x116db6ff` (record `0x116da700..0x116db700`), so the
+  upper bytes are probably used by X164 runtime BSS/stack (HYPOTHESIS). Keep
+  injected payloads at `0x116db000` within `0x80` bytes (8 sixteen-byte lines).
+- **In-place cave rewrites can execute stale code (LIVE):** writing a
+  restart payload at `0x116db000`, running it, then overwriting the same address
+  with a stop payload and triggering again produced a restart on one boot,
+  consistent with cached external-code lines; other boots fetched the new
+  code. Eviction was not characterised. Use a fresh bringup (or a verified
+  cache-bypassing procedure) before relying on a rewrite at an already-executed
+  cave address.
+- **Trigger recipe:**
+  ```sh
+  /tmp/fastprobe g 116db000 <word> 1 0      # repeat for every 32-bit memory-order word
+  /tmp/fastprobe g 116d7ee4 116db000 1 0   # type-96 dispatch entry -> cave
+  setprop ctl.stop dji_hdvt_gnd; sleep 0.2
+  /tmp/pigeon_dmi_cmd 1 3f 0200 >/dev/null 2>&1
+  /tmp/fastprobe ca 10211458 110e9964 2; /tmp/fastprobe wa
+  ```
+  `ca 10211458 ... 2` resets a previous watch hold (`ctx+0xdb`); if it is not
+  cleared, later `wa` calls can take the hold paths in `0x102149d8` and send
+  another DMI/type instead of a fresh type-96 action-3 message.
+
+### X1643 instruction forms verified live (LIVE)
+
+All forms below were executed from the cave and checked with a conditional
+branch to `0x11420932` (sweep restart) versus `0x11420A7A` (stopped). The
+predicate was checked with a fresh bringup for each case unless noted.
+
+| Form | Encoding (execution order) | Live evidence |
+|---|---|---|
+| `SC.mov #imm,rN`, imm 0..31 | 1 cell `0x0A00 \| (imm<<3) \| N` | `#0,#1,#2,#3,#4` to r0/r1/r2 verified; e.g. `0x0A08` = `#1,r0`, `0x0A09` = `#1,r1`, `0x0A0A` = `#1,r2` |
+| `SC.mov #imm12,rN` | 2 cells `[0x97B4 \| ((imm>>11)&1), ((imm&0x7FF)<<5) \| N]` | `[97B4,0401]` = `#0x20,r1` verified by CPM `0x20` write/readback; `#0x180,#0xF80,#0x5C,#0x1C,#0x24` forms execute in the cave |
+| `SC.shifts{lg} rN,#imm,rN` in place | 1 cell `0x0D00 \| ((imm&0x1F)<<3) \| N` | left 1 (`0x0D08`) → 1<<1 = 2 and right 1 (`0x0DF8`) → 1>>1 = 0 both verified; left 8 (`0x0D40`) used in constants |
+| `SC.adds rD,rS,rD` | 1 cell `0x0800 \| (D<<3) \| S` | `0x0801` (r0 += r1) gave 5 from 2+3 and was compared true; `0x0802`/`0x0813` used in executed code |
+| `SC.mov rX,rY` / `rX,gM` / `gM,rX` | 1 cell `0x0E00 \| (D<<4) \| S` with g/r selectors | `r1→r0` (`0E01`), `r0→r1` (`0E10`), `r2→r0` (`0E02`), `r0→r2` (`0E20`), `r4→r0` (`0E04`), `r0→g1` (`0E90`), `g1→r0` (`0E09`) round-trips verified |
+| `SC.cmps{eq\|neq} rN,#imm,prg0` | 1 cell `cond \| 0x10 \| N \| (imm<<7)` (eq `0x00`, neq `0x20`; 4-bit signed imm) | eq/neq 0 for r0/r1, eq 1 (`0x0090`), eq 3 (`0x0190`), eq 5 (`0x0290`) verified true; false cases verified with r0=0 vs #1 and r0=0 vs #0 |
+| `SQ.brr{t} label,?prg0` / `SQ.br{t} addr,?prg0` | short 2-cell / absolute 4-cell; predicate low 5 bits (`prg0=0x14`, always `0x1F`) | conditional short and conditional absolute branches verified (true path restarted sweep, false path stopped); unconditional branches to `0x11420932`/`0x11420A7A` verified |
+| `SC.out{dw,cpm} g1,(r1)` | 2 cells `[0x97B9,0xA029]` | CPM `0x20`/`0x1C` write/readback verified |
+| `SC.in{dw,cpm} (r1),g1` | 2 cells `[0x97B8,0xA121]` | CPM `0x20`/`0x1C` write/readback verified |
+
+- **No NOP scheduling was needed for the tested forms (LIVE):** back-to-back
+  one/two-cell instructions in the same 16-byte line worked with zero NOPs for
+  mov→cmp, register overwrite, shift→cmp, two movs→adds→cmp, and CPM
+  out→in→move. Payloads can be packed 8 cells per line; multi-cell instructions
+  are placed at the end of the line by the line layout. `LS0.st`/`LS0.ld`
+  encodings (`0x5405`, `0x5009`) were used in executed payloads but their
+  internal-memory effect was not independently read back.
+
+### CPM and data-DMA checks (LIVE / HYPOTHESIS)
+
+- **CPM `0x20` and `0x1C` are writable and readable (LIVE):** writing value 3
+  with `SC.out{dw,cpm} g1,(r1)` and reading it back with
+  `SC.in{dw,cpm} (r1),g1` compared true for both `0x20` and `0x1C` (with four
+  NOPs around the CPM ops, and for `0x20` also with zero NOPs). The program-DMA
+  source register `0x08` did not return the written value in the same test;
+  its readback semantics are unresolved.
+- **Type-26 writes to AP shared memory are verified (LIVE):** writing
+  `0x11223344` to `0x0F801F00` via `fastprobe g` and reading it with
+  `/tmp/pdump` on Pigeon AP returned `44 33 22 11` exactly, so that shared
+  address is reachable by the type-26 handler.
+- **Data-DMA attempt did not update shared memory (LIVE negative under tested
+  assumptions):** using the N3-SDK-derived data-DMA map — CPM `0x1C` =
+  external `0x0F801F00`, CPM `0x20` = internal `0x18000`, a store of
+  `0x12345678` to internal `0x18000`, then CPM `0x24` = control `0x5C000004`
+  (internal→external per N3) and separately `0x1C000004` (opposite direction) —
+  the 0x70-byte cave payload executed and tail-branched to `0x11420932`
+  (sweep restarted, Pigeon alive), but the `0x0F801F00` word remained
+  `0x11223344`. The cause is still open: possible `0x24` control/status
+  encoding, external-address translation for AP DDR on the X164 bus, internal
+  address/store validity, or a missing enable/register. CPM `0x24` itself was
+  not independently read back. A direct `SC.out{dw,cpm} r0,(r1)`
+  (`[0x97B9,0xA020]`) form was not verified; the working tests used the g1
+  operand form above.
+- **Next live checks:** (1) confirm `LS0.st`/`LS0.ld` at a known internal RAM
+  address by storing a small value, loading it back and comparing; (2) verify
+  `SC.out r0,(r1)` by reading back with `SC.in (r1),g1`; (3) test `0x24`
+  readback and probe alternative data-DMA control bits or external bus
+  addresses for AP DDR `0x0F801F00`; (4) once readback/write works, dump the
+  X164 internal/external data across the five SEARCH gain states, identify and
+  pin the AGC state, then run `pigeon_iq_tx` + `pigeon_sdr_daemon` for ≥60 s.

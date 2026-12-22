@@ -76,6 +76,23 @@ Frequency, standard and received strength were not measured.
   streaming. Details in the
   [G2 Pigeon bench findings](../../findings/sdr/g2-pigeon-analog-rx-and-display.md#2026-12-21-follow-up-clipped-sync-reconstruction-gives-a-live-240-row-picture).
 
+- **2026-12-22 runtime X164 code injection (LIVE):** the type-26 debug
+  primitive can write X164 external memory, including the zero-filled external
+  data cave at `0x116db000`. Writing short shellcode there and redirecting the
+  type-96 dispatch entry `0x116d7ee4` to `0x116db000` runs it when a watch/type-96
+  action-3 trigger is sent (`fastprobe ca 10211458 110e9964 2; fastprobe wa`,
+  after stopping `dji_hdvt_gnd` and sending `SEARCH_REQ` mode 2). End injected
+  code with a branch to the original wrapper `0x11420932`; `SQ.ret` and jumping
+  directly to the epilogue `0x11420A7A` break later injected triggers. Only
+  about the first `0x80` bytes of the cave (`0x116db000..0x116db07f`) are safe;
+  `0x116db080` and above caused failed triggers and Pigeon resets. Rewriting an
+  already-executed cave address can execute stale cached code, so prefer a
+  fresh bringup. Tested X1643 instruction forms and encodings (mov/shift/adds/
+  cmp/branches/CPM `SC.in`/`SC.out`) are listed in the
+  [G2 Pigeon bench findings](../../findings/sdr/g2-pigeon-analog-rx-and-display.md#2026-12-22-follow-up-runtime-x164-code-injection-verified-isa-forms-and-cpm-checks);
+  CPM `0x20`/`0x1C` read/write back correctly, while the N3-style data-DMA
+  mapping to shared memory has not yet produced an observable write.
+
 Still open: runtime CEVA `X164` frequency-change path without LK reload, a
 stable gain/AGC mode without CP resets, live verification of CP
 `0xFEEDFACE` frames on `/dev/dmi_msg_remote_cmd`, and the stock
