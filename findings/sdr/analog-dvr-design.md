@@ -156,8 +156,9 @@ short/duplicate field rejection, SAR and retune-gap checks all passing).
      `10/10` frames; `ffmpeg` decode clean).
    - Default `e3t_h264_testenc` options are all-intra (`IntraPeriod=1`),
      `CABAC=0`, `RateControlEnable=0`. Multi-instance hardware encoding works
-     without stopping `dji_media_server`; raw ioctl ABI for a freestanding
-     caller remains to be captured.
+     without stopping `dji_media_server`; the raw ioctl ABI is mapped
+     statically in [N3 display/VSync, input/PWM and codec ABI](../mods-and-ui/n3-display-vsync-input-dvr.md#5-devcodec-h264e-ioctl-abi-iondmabuf-and-dvr-userspace-plan)
+     and still needs a live ioctl-logger capture for a freestanding caller.
 2. **Storage (`LIVE` on N3 `0900`/`29024` SD-OS, 2026-12-21):**
    - `/data/local/tmp` (`mmcblk0p2` ext4): `4.3 GiB` free / `7.8 GiB` total; `32 MiB` sequential write + `sync` in `1535 ms` (**~21.9 MB/s** sustained; buffered `dd` alone `0.240 s`).
    - `/mnt/media_rw/emulated` (`mmcblk0p3` exFAT, `sdcard0` symlink): `51 GiB` free / `51 GiB` total; `32 MiB` sequential write + `sync` in `1564 ms` (**~21.5 MB/s** sustained; buffered `dd` alone `0.215 s`).
@@ -175,7 +176,8 @@ short/duplicate field rejection, SAR and retune-gap checks all passing).
 ## 8. Open questions
 
 - `/data` free size and sustained write throughput: **measured on SD-OS** (`4.3 GiB` / `~21.9 MB/s` ext4; `51 GiB` / `~21.5 MB/s` exFAT media volume); re-measure under active demod + USB load.
-- Codec device node + ioctl ABI from a `-nostdlib` process (bench step 1).
+- Codec device node + ioctl ABI from a `-nostdlib` process (bench step 1;
+  static map in [N3 display/VSync, input/PWM and codec ABI](../mods-and-ui/n3-display-vsync-input-dvr.md#5-devcodec-h264e-ioctl-abi-iondmabuf-and-dvr-userspace-plan)).
 - Default display DAR for the SAR (bench step 3).
 - Whether the hardware encoder tolerates the demod's variable field cadence
   during transients (drop policy in the tap is the mitigation).

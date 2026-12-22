@@ -1,0 +1,16 @@
+# N3 0900 export policy for n3_vsync_probe.c (resolved against the image exports).
+0x00000000	__stack_chk_fail	vmlinux	EXPORT_SYMBOL
+0x00000000	__stack_chk_guard	vmlinux	EXPORT_SYMBOL
+0x00000000	_raw_spin_lock_irqsave	vmlinux	EXPORT_SYMBOL
+0x00000000	_raw_spin_unlock_irqrestore	vmlinux	EXPORT_SYMBOL
+0x00000000	ktime_get_mono_fast_ns	vmlinux	EXPORT_SYMBOL_GPL
+0x00000000	printk	vmlinux	EXPORT_SYMBOL
+0x00000000	proc_create	vmlinux	EXPORT_SYMBOL
+0x00000000	proc_remove	vmlinux	EXPORT_SYMBOL
+0x00000000	register_kprobe	vmlinux	EXPORT_SYMBOL_GPL
+0x00000000	seq_lseek	vmlinux	EXPORT_SYMBOL
+0x00000000	seq_printf	vmlinux	EXPORT_SYMBOL
+0x00000000	seq_read	vmlinux	EXPORT_SYMBOL
+0x00000000	single_open	vmlinux	EXPORT_SYMBOL
+0x00000000	single_release	vmlinux	EXPORT_SYMBOL
+0x00000000	unregister_kprobe	vmlinux	EXPORT_SYMBOL_GPL

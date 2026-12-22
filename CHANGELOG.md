@@ -2,6 +2,19 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **N3 display/VSync, input/PWM and codec ABI (Phase 4.2).** Added passive GPL v2
+  `tools/kernel/n3_vsync_probe.c` (kprobes on exported VOP vsync/te_in/config
+  IRQ handlers; live 60.0001 Hz VSYNC, 16.66664 ms mean, 15.5101 ms VSYNC→CFG
+  offset; `te_in` no events) and `n3_input_probe.c` (passive `input_handler` for
+  `gpio_keys`/`omc_keys` EV_KEY, no filter/grab/inject; live connected=2 and
+  clean detach after fixing a NULL-`id_table` crash that produced a 61,906 B
+  pstore panic record and stock rollback). Documented the stock read-only
+  `/proc/display`/IRQ/PWM/input/codec baseline, non-passive `test_disp` risks,
+  `/dev/codec-h264e` ioctl table and legacy ION/GET_PA ABI; active userspace
+  display/codec tests remain pending. Tests: 13 new host tests (6 VSync + 7
+  input), 71 `tools/kernel` tests with artifacts OK (1 optional skip). See
+  [N3 display/VSync/input/DVR](findings/mods-and-ui/n3-display-vsync-input-dvr.md)
+  and [bring-up gates](docs/guides/n3-sdos-bringup-gates.md).
 - **N3 SD-OS Phase 4.1 read-only probe and preflight.** Added
   `tools/kernel/n3_probe_baseline.py`/`n3_probe_baseline.h`/`n3_probe_symvers.txt`
   (N3 `0900` image/kheaders/FDT baseline; proves `sdhci_dji_ops+0xC8` is

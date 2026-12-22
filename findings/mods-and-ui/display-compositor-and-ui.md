@@ -69,7 +69,10 @@ SD-card OS, zero UI actions, zero beeps):
 See [Permissive-mode injection surface and kernel-module opportunities](permissive-mod-surface.md)
 for the validated claims, validation checklist and full opportunity matrix. All
 kernel-module proposals below are **HYPOTHESIS**, not implemented or verified;
-N3 panel cadence and timing remain unmeasured.
+the stock N3 panel IRQ cadence and `/proc/display` baseline are now measured
+read-only in [N3 display/VSync, input/PWM and codec ABI](n3-display-vsync-input-dvr.md)
+(60.000 Hz VSYNC, ~15.51 ms VSYNC→CFG offset), while true unique-field latency
+and active userspace plane pushes remain open.
 
 **Verified kernel config and exports (STATIC):** Embedded `autoconf.h` from
 `kheaders.ko` (N3 `0900`, G3 `1400`/`1600`) has `CONFIG_KPROBES=1` and
@@ -111,11 +114,14 @@ inline` and only `__put_cred` is exported.
   `dji_display_set_timing_gen`, `dji_display_set_timing`,
   `dji_display_set_scale`, `dji_display_set_crop`, `dji_display_set_input_src`
   and `dji_display_set_frame_offset` symbols are concrete API candidates for a
-  kernel module; using them for N3 panel timing/genlock and N3 panel cadence
-  remain **HYPOTHESIS** and unmeasured. Phase 1 mapped all 18 signatures and
-  found that `dji_display_wait_vsync` only enqueues/dequeues a wait entry with
-  no `schedule()` call in static disassembly
-  ([DJI kernel subsystems](../root-and-security/dji-kernel-subsystems.md)). The external survey's 100 Hz genlock gate
+  kernel module; using them for N3 panel timing/genlock remains unverified.
+  Phase 1 mapped all 18 signatures and found that `dji_display_wait_vsync` only
+  enqueues/dequeues a wait entry with no `schedule()` call in static disassembly
+  ([DJI kernel subsystems](../root-and-security/dji-kernel-subsystems.md)); a
+  passive kprobe on the VOP IRQ handlers measured **60.000 Hz** VSYNC with a
+  ~15.51 ms VSYNC→CFG offset in
+  [Phase 4.2](n3-display-vsync-input-dvr.md#2-passive-vsyncteconfig-kprobe-live).
+  The external survey's 100 Hz genlock gate
   is G3-only and excludes N3 60 Hz, so VSync-IRQ/genlock is not a demonstrated N3
   "biggest latency win" ([analog-ecosystem-and-borrowables](analog-ecosystem-and-borrowables.md)
   §3). Tracefs/VOP tracepoints are not compiled; measure with optical/high-speed

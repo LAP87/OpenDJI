@@ -34,6 +34,8 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 - `tools/kernel/g3_storage_check.py` — read-only ext4 geometry/bitmap and 124 MiB slice inspector; tests in `test_g3_storage_check.py`; see [G3 storage/init offline](../findings/firmware/g3-storage-init-offline.md).
 - `tools/kernel/n3_probe_baseline.py` + `n3_probe_baseline.h`/`n3_probe_symvers.txt`, `n3_ro_probe.c` — N3 `0900` read-only SD-OS diagnostic module baseline/build and source/ELF policy tests; see [N3 SD-OS probe](../findings/firmware/n3-sdos-probe.md).
 - `tools/kernel/n3_blk_trace.c` + `n3_blk_trace_symvers.txt` — passive `blk_mq_start_request` kprobe ring/proc for `mmcblk0` PID/LBA write attribution; tests in `test_n3_blk_trace.py`; see [N3 SD-OS probe](../findings/firmware/n3-sdos-probe.md).
+- `tools/kernel/n3_vsync_probe.c` + `n3_vsync_probe_symvers.txt` — passive VOP VSync/TE-in/config IRQ cadence kprobe ring/proc; tests in `test_n3_vsync_probe.py`; see [N3 display/VSync/input/DVR](../findings/mods-and-ui/n3-display-vsync-input-dvr.md).
+- `tools/kernel/n3_input_probe.c` + `n3_input_probe_symvers.txt` — passive `input_handler` observer for `gpio_keys`/`omc_keys` EV_KEY events (no grab/filter/inject); tests in `test_n3_input_probe.py`; see [N3 display/VSync/input/DVR](../findings/mods-and-ui/n3-display-vsync-input-dvr.md).
 - `tools/kernel/n3_sdos_preflight.py` — read-only backup/payload/card/live stock preflight gates before controlled SD-OS `kexec`; tests in `test_n3_sdos_preflight.py`; see [N3 SD-OS bring-up gates](../docs/guides/n3-sdos-bringup-gates.md).
 
 ### `tools/safe-restore/` — Partition Backup & BootROM Die Rescue

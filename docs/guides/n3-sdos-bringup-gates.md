@@ -121,3 +121,27 @@ confirmed:
    `/data/dji/n3sd_autoboot.off` guards keep the card from autobooting. If the
    runtime-permissive carrier was used, run `n3_selinux.py disable`/`restore`
    and verify `/vendor` `ro` (14 entries), no dmslice/module and TCP 4444 closed.
+
+## 6. Passive Phase 4.2 display/input probes
+
+Read `/proc/display/{status,feature,irq,plane,regcfg,timing}` and
+`/sys/class/pwm/pwmchip0/*` first; never write `/proc/display/testcmd`, never
+write `pwm2/4/7`, and avoid `test_disp` (it is non-passive, enables the DSI
+port and writes `/data/lastframe*.bin`). Build the passive modules with their
+symvers policies:
+
+```sh
+python3 tools/kernel/build_kernel_module.py --kheaders <N3-0900-kheaders.ko> \
+  --source tools/kernel/n3_vsync_probe.c --module-name n3_vsync_probe \
+  --symvers tools/kernel/n3_vsync_probe_symvers.txt --out <local>/n3_vsync_probe.ko
+python3 tools/kernel/build_kernel_module.py --kheaders <N3-0900-kheaders.ko> \
+  --source tools/kernel/n3_input_probe.c --module-name n3_input_probe \
+  --symvers tools/kernel/n3_input_probe_symvers.txt --out <local>/n3_input_probe.ko
+```
+
+Load them only as short-lived `dji_services` modules from a `system_file`-labelled
+ext4 carrier (or an approved SD-OS test), read `/proc/n3_vsync_probe` /
+`/proc/n3_input_probe`, and `rmmod` immediately. The input observer must keep its
+`input_device_id` table (a NULL `id_table` crashes `input_attach_handler`), must
+leave `.filter` NULL and must never call grab/inject/uinput. See
+[N3 display/VSync/input/PWM/codec ABI](../../findings/mods-and-ui/n3-display-vsync-input-dvr.md).
