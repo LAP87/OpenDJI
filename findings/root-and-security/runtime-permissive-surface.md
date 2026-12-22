@@ -506,6 +506,17 @@ The PR #92 implementation itself is unchanged by this review. Phase 2.1 applies 
    checks are implemented in [n3_selinux hardening](n3-selinux-hardening.md); live
    module/dmslice validation remains in Phase 2.2.
 
+**Phase 2.2 partial live smoke (2026-12-22):** on the N3 unit booted in the
+SD-card OS (permissive, custom vendor setup; reboot returned to the same SD OS),
+`opendji_probe.ko` loaded from tmpfs and unloaded cleanly (`rmmod`), the
+hardened one-shot permissive module loaded and returned `Operation Canceled`
+with SELinux still Permissive and no crash, and the Zig-built hardened `dmslice`
+refused a mounted partition, rejected invalid/out-of-range slices and mapped /
+removed a read-only 4 MiB slice of an unmounted SD partition cleanly. Stock
+Enforcing `dji_services` ext4-image loading, spare-microSD partition, `panic`
+carrier and vold/USB tests remain pending ([n3_selinux
+hardening](n3-selinux-hardening.md#6-phase-22-live-smoke-test-partial)).
+
 **Absorbed N3 SD-OS evidence:** [N3 SD-OS permissive evaluation](../firmware/n3-sd-os-selinux-permissive.md)
 (2026-12-20; scoped **LIVE** evidence from the SD-OS permissive boot, not the stock
 PR #92 toggle, including the raw logs cited above) and 2026-12-21/22 live N3 SD-OS
