@@ -22,6 +22,19 @@
   [permissive SDR host](findings/sdr/permissive-sdr-host.md),
   [USB host driver options](findings/digital-video/usb-host-driver-options.md) and
   [22 December log](findings/log/2026-12-22.md).
+- **Phase 0.3 live-evidence absorption.** Integrates the N3 `01.00.0900`
+  decompilation closeout (647 programs / 506,559 rows in
+  `zv300-0900-plus.csv.gz`), post-closeout deep dives, N3 SD-OS permissive
+  evaluation, live N3 SD-OS telemetry (display/backlight/PWM, `omc-v1`
+  temperature, media storage, hardware H.264 encode, VTX route/antenna survey),
+  freestanding DVR helpers/tests, temperature-validity propagation, 26-mod
+  documentation, the N3 coverage roadmap and G3 `1600` SD-OS live validation.
+  The flow index records 177 items including the new `temp_valid` status field.
+  See [decompilation closeout](findings/firmware/zv300-decompilation-closeout.md),
+  [N3 SD-OS permissive evaluation](findings/firmware/n3-sd-os-selinux-permissive.md),
+  [N3 coverage roadmap](findings/firmware/n3-coverage-roadmap.md),
+  [G3 1600 SD OS validation](findings/firmware/zv902-1600-sdos-live.md) and the
+  [22 December log](findings/log/2026-12-22.md).
 - **Sparrow2 DSP documentation.** The [CEVA-X reference](findings/dsp/README.md)
   separates the N3 image checks, G3 and G2 comparisons and external SDK results.
 - **Analog field timing and recovery.** AP8 shared memory publishes once

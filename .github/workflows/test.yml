@@ -32,6 +32,9 @@ jobs:
           /tmp/t_cvbs --n3-quad
           /tmp/t_cvbs --n3-sync
           /tmp/t_cvbs --timing
+          gcc -O2 -Wall -Wextra -I . test_soc_temp.c -o /tmp/t_soct && /tmp/t_soct
+          gcc -O2 -Wall test_dvr_helpers.c -o /tmp/t_dvr_helpers && /tmp/t_dvr_helpers
+          gcc -O3 -Wall -Wextra test_dvr_e2e.c fm_cvbs_demod.c -lm -o /tmp/t_dvr_e2e && /tmp/t_dvr_e2e
           bash ../mods/mods/sdr-view/test_host.sh
           gcc -O2 -Wall test_canvas_shm_race.c -o /tmp/t_canvas && /tmp/t_canvas
       - name: N3 AP8 publication and SIMD equivalence (offline AArch64)
