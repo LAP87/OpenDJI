@@ -20,9 +20,11 @@ Safety. enable asks once before its first writes. It copies dmslice, a small too
 the active /vendor (remounted read-only right after) and writes the image into a
 fixed 4 MiB slice of the inactive vendor slot. The slice must be all zero or hold an
 image of this tool (ext4 label n3_selinux). restore zeroes it only in that case, checks
-the zeros, and deletes dmslice. When dmslice is already absent, restore still inspects
-the inactive vendor slot, zeroes its own image if present, cleans the staged image and
-reports that dmslice was not installed. Foreign slice contents are left alone and fail.
+the zeros, and deletes dmslice. When dmslice is already absent, restore temporarily
+installs the host-built dmslice from --build to inspect the inactive vendor slot, zeroes
+its own image if present, removes the temporary helper again, cleans the staged image
+and reports that dmslice was not installed. Foreign slice contents are left alone and
+fail.
 disable checks the slice SHA-256 against the host-built n3_selinux.img in addition to
 the ext4 label. /system is never touched.
 
@@ -523,27 +525,39 @@ def cmd_restore(a) -> None:
     """Zero the slice if it holds our image, check it, and delete dmslice from /vendor.
 
     Always inspect the inactive vendor slot, even when dmslice is absent, so our
-    persistent image and staged copy are cleaned up after a partial run. Foreign
+    persistent image and staged copy are cleaned up after a partial run. Mapping the
+    slice needs dmslice, so when it is absent restore temporarily installs the
+    host-built helper from --build and removes it again before returning. Foreign
     slice data is never written and fails closed.
     """
     had_dmslice = dmslice_is_installed(a.serial)
-    vs = vendor_slice_locate(a.serial)
-    have, label = vendor_slice_read(vs)
-    if label == IMAGE_LABEL:
-        vendor_slice_write("/dev/zero", vs)
-        if vendor_slice_sha256(vs) != zeros_sha256(vs["size"]):
-            raise SystemExit("vendor slice did not read back as zeros")
-    elif have != zeros_sha256(vs["size"]):
-        raise SystemExit("vendor slice holds unknown data, not touching it")
-    if had_dmslice:
+    if not had_dmslice:
+        helper = os.path.join(a.build, "n3_selinux_dmslice")
+        if not os.path.isfile(helper):
+            raise SystemExit(
+                f"dmslice is not installed and {helper} is missing; "
+                "pass --build with built artifacts so restore can inspect the vendor slice")
+        dmslice_install(a.build, a.serial)
+    try:
+        vs = vendor_slice_locate(a.serial)
+        have, label = vendor_slice_read(vs)
+        if label == IMAGE_LABEL:
+            vendor_slice_write("/dev/zero", vs)
+            if vendor_slice_sha256(vs) != zeros_sha256(vs["size"]):
+                raise SystemExit("vendor slice did not read back as zeros")
+        elif have != zeros_sha256(vs["size"]):
+            raise SystemExit("vendor slice holds unknown data, not touching it")
+    finally:
+        # Remove dmslice whether it was pre-existing or installed temporarily, and
+        # always clean any staged host image. /vendor is remounted read-only by main.
         mount_vendor_rw(a.serial)
         services_shell_run(f"rm -f {DMSLICE}")
         vp.shell("rm", "-f", IMAGE_STAGE, serial=a.serial, check=False)
         if dmslice_is_installed(a.serial):
             raise SystemExit(f"could not delete {DMSLICE}")
+    if had_dmslice:
         print("restored: vendor slice zeroed and verified, dmslice removed")
     else:
-        vp.shell("rm", "-f", IMAGE_STAGE, serial=a.serial, check=False)
         print("restored: vendor slice zeroed and verified, dmslice is not installed")
 
 

@@ -20,16 +20,18 @@ on it. The PR #92 `.ko` and the host driver discussed here run on the **E3T** ho
 
 ### 1.1 Runtime permissive (PR #92)
 
-**LIVE** on one N3 (`e3t_zv300`, fw `01.00.0900`, build `29024`), 2026-12-21, tool
+**LIVE** on one N3 (`e3t_zv300`, fw `01.00.0900`, build `29024`), 2026-12-21 and
+the hardened stock-Enforcing validation 2026-12-22, tool
 [`tools/root/n3_selinux.py`](../../tools/root/n3_selinux.py), documented in
-[SELinux runtime permissive](../root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module).
+[SELinux runtime permissive](../root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module)
+and [n3_selinux hardening §6.2](../root-and-security/n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22).
 
 | Item | Observed or documented behaviour |
 |---|---|
 | Mechanism | A kernel module writes `0` or `1` to `/sys/fs/selinux/enforce`, then returns `-ECANCELED` so nothing stays loaded. |
 | Loading path | `dji_services` may load modules only from `system_file`-labelled files; the tool builds a 4 MiB ext4 image with that label in an all-zero slice of the inactive vendor slot, maps it read-only with `dm-linear` (the kernel has no loop driver), and loads the module from it. |
 | Module | `tools/root/n3_selinux_mod.c`; `license=MIT`, freestanding, no kernel headers, hard-coded `struct module` offsets for kernel `5.4.123-rt59` arm64, `import_ns=VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver` for `kernel_write`. |
-| Commands | `status`, `enable`, `disable`, `restore` work end to end on the tested unit; `restore` zeroes only a slice holding this tool's image and removes `dmslice` from active `/vendor`. `/system` is not written. |
+| Commands | `status`, `enable`, `disable`, `restore` work end to end on the tested unit; `restore` zeroes only a slice holding this tool's image and removes `dmslice` from active `/vendor` (when absent it temporarily installs the host helper from `--build` and removes it again). `/system` is not written. |
 | Persistence | Permissive state lives in RAM; after reboot the unit is Enforcing again. `enable` writes the image and `dmslice` to disk until `restore`. |
 | Prerequisites and limits | Target-locked to `e3t_zv300` / `01.00.09.00`; needs root ADB and USB networking; on fw `0900` the helper shell uses the `19/31` blackbox RCE over TCP port 4444 and stops it when done. Modules match this kernel build only. |
 
@@ -49,8 +51,12 @@ stated):
   SELinux denials are logged rather than enforced, so that label gate should no longer
   block a module from another accessible path. A file still needs to be readable by the
   loading domain, the process needs `CAP_SYS_MODULE` (a Linux capability, not granted by
-  permissive), and the kernel still checks vermagic. Loading from a non-ext4 path after
-  `enable` is **not verified**; the repo's proven workflow is the labelled ext4 image.
+  permissive), and the kernel still checks vermagic. **LIVE** on stock N3 Enforcing
+  (2026-12-22): a resident GPL v2 no-op loaded/unloaded from the `system_file`-labelled
+  ext4 image as `dji_services`, while the same file from `/tmp`
+  (`dji_services_tmpfs`) and `/data/local/odji` (`system_data_file`) was denied
+  `module_load` (`permissive=0`). Loading from a non-ext4 path after `enable` is
+  **not verified**; the repo's proven workflow is the labelled ext4 image.
 - **Vermagic and signature.** Embedded `autoconf.h` from `kheaders.ko` for N3 `0900`
   and G3 `1400`/`1600` has no `CONFIG_MODULE_SIG`, `CONFIG_MODULE_SIG_FORCE` or
   `CONFIG_MODVERSIONS` (**STATIC**), so module signature is not enforced by config.
@@ -121,7 +127,7 @@ stated):
 | `ap8` route ceiling | 4.27 MB/s uncached / 4.44 MB/s with write-back D-cache window (256 KiB complete); stock 2.8–3.0 MB/s; arithmetic-stubbed loop 4.3–4.9 MB/s; M7 demod ~5 MB/s ceiling; `demods8` is synchronous-only | **LIVE** G3 `1600`/`38460`, 2026-12-15; **LIVE** G3 `1600` arithmetic stub | [m7-usb-throughput](m7-usb-throughput.md) §12.3, [analog-intake](analog-intake-chroma-snr.md) §15–§18 | Ceiling is upstream of USB (M7 uncached ring read + serial demod). No USB depth, pool or host driver change lifts it. N3 `ap8` live re-test remains open ([n3-bench](n3-bench.md)). |
 | ~507 ms receive cycle | G3 `1400`: median 511/519 ms at two channels, ~0.33 strong duty, four chains lockstep 298/300. G3 `1600` `za530_pro`: rising edges 510/504 ms, strong windows 168–171 ms (35 %); `wm1695`: 493/528/543 ms, strong 176–186 ms (30 %). Static L1C2: 50 × 10.13 ms = 506.5 ms frame-counted branch (confidence 0.6–0.7). G3 `1600` `za530_pro` search-hold: 300/300 strong; POC 1.4 patch lengthened 343 → 514 ms with no visible gain | **LIVE** G3 `1400`/`1600`, `gate-scan` / 200 Hz trace, 2026-12-08..15; **STATIC** L1C2; **EXTERNAL** POC 1.4 | [analog-receive-cycle](analog-receive-cycle.md); [N3 cadence](n3-analog-cadence.md) notes N3 check is separate | Radio/L1C firmware behaviour. Host can only observe or align scheduling; N3 `0900` hold returns unsupported layout and cycle not measured locally. |
 | Mask ROM / CSI | Mask ROM unreachable in software on G3/N3; BootROM `2ca3:0040` download-only; `csi_dev@f3500000` disabled on live G3 `1400` device tree, no enabled parallel/MIPI path | **LIVE/STATIC** | [mask ROM](../sdr/sparrow2-maskrom-and-bootrom.md), [G3 live scan](sparrow2-g3-live-surface-scan.md) §3 | Outside host driver scope; no host-side bridge. N3 `csi_dev` state not recorded. |
-| Runtime permissive | `enable`/`disable`/`restore` live on N3 `0900`/`29024`; volatile; module unloads | **LIVE** | 2026-12-21; [SELinux doc](../root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module) | Unlocks SELinux policy for a resident module only while enabled; does not change hardware or kernel ABI checks. |
+| Runtime permissive | `status`/`enable`/`disable`/`restore` and hardened stock-Enforcing ext4 carrier validated; volatile; one-shot module unloads | **LIVE** | 2026-12-21/22; [SELinux doc](../root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module), [hardening §6.2](../root-and-security/n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22) | Unlocks SELinux policy for a resident module only while enabled; does not change hardware or kernel ABI checks; non-`system_file` module loads denied under Enforcing. |
 
 ## 3. Host kernel-driver hypothesis
 

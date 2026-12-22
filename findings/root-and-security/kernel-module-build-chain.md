@@ -6,8 +6,8 @@
 |---|---|
 | Device / firmware | N3 `ZV300` (`0900`, `1000`); G3 `ZV902` (`1400`, `1600`) |
 | Date | 2026-12-22 |
-| Method | Host-only offline extraction, compilation and ELF verification of the recorded `kheaders.ko` artifacts; no ADB, USB, network or device state |
-| Evidence | **REPLAY** host build from recorded firmware artifacts; **STATIC** header/ELF inspection; **HYPOTHESIS** live module load |
+| Method | Host-only offline extraction, compilation and ELF verification of the recorded `kheaders.ko` artifacts; live N3 `0900` no-op load/unload is cited from [n3_selinux hardening](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22) |
+| Evidence | **REPLAY/STATIC** host build from recorded firmware artifacts; **LIVE** N3 `0900` GPL v2 no-op load/unload from a `system_file`-labelled ext4 carrier (2026-12-22); G3 live load **HYPOTHESIS** |
 | Tools | Python 3.14.9 stdlib; clang 23.1.7 (`--target=aarch64-linux-gnu`); ld.lld 23.1.7; llvm-readelf and GNU readelf 2.47 |
 
 ## Summary
@@ -26,8 +26,12 @@
   as `NOBITS`/`WA`/size 1/alignment 1, and zero undefined symbols. No target
   kernel source tree, `Module.symvers` or device is required for the default
   no-op fixture.
-- Live loading, unloading, SELinux `module_load` policy, persistent modules and
-  non-trivial symbol/API use remain untested on hardware.
+- On N3 `0900`/29024 (2026-12-22) the built GPL v2 no-op loaded and unloaded
+  cleanly as `dji_services` under stock Enforcing from a `system_file`-labelled
+  ext4 image mapped via `dmslice` (`/proc/modules` `Live`, then clean `rmmod`);
+  loading the same file from tmpfs or `/data/local/odji` was denied
+  `module_load` with `permissive=0`. G3 live load and non-trivial symbol/API use
+  remain untested.
 
 ## Extracted headers and target facts
 
@@ -336,11 +340,17 @@ tests. Dependencies are Python 3 (stdlib), clang targeting
 `aarch64-linux-gnu`, `ld.lld`, and `llvm-readelf` or `readelf`; no kernel
 source tree, `Module.symvers`, objcopy, network or device is required.
 
-**Not yet verified (live/HYPOTHESIS):** loading or unloading any built `.ko`
-on N3 or G3; target kernel loader acceptance beyond static ELF/ABI checks;
-SELinux `module_load`/labelled-image transport for G3; `CAP_SYS_MODULE`;
-persistent module behavior; actual device APIs for custom modules; GPL-only
-symbol resolution on hardware; compatibility of clang-generated code with the
-target's GCC 4.9-built kernel for non-trivial code paths. The archive also
-lacks `Module.symvers`, `.config` and `scripts/`, and the escaping
-`include/perf_trace/perf_trace_kernel.h` symlink is intentionally skipped.
+**Live on N3 `0900` Enforcing (2026-12-22):** the built GPL v2 no-op module
+loaded from a `system_file`-labelled ext4 image as `dji_services` (`/sys/module/`
+and `/proc/modules` showed `Live`), then unloaded cleanly with `rmmod`; tmpfs
+and `system_data_file` copies were refused `module_load`. See
+[n3_selinux hardening §6.2](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22).
+
+**Not yet verified (live/HYPOTHESIS):** loading or unloading a built `.ko` on
+G3; SELinux `module_load`/labelled-image transport for G3; persistent
+functional modules; actual device APIs for custom modules; GPL-only symbol
+resolution on hardware; kprobe-based symbol lookup; compatibility of
+clang-generated code with the target's GCC 4.9-built kernel for non-trivial
+code paths. The archive also lacks `Module.symvers`, `.config` and `scripts/`,
+and the escaping `include/perf_trace/perf_trace_kernel.h` symlink is
+intentionally skipped.

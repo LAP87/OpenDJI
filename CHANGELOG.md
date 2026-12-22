@@ -5,7 +5,9 @@
 - **N3 runtime SELinux permissive.** `tools/root/n3_selinux.py` switches a fw `0900`
   N3 between enforcing and permissive. A kernel module loads from a labelled ext4
   image in an all-zero slice of the inactive vendor slot, and `restore`
-  zeroes the slice and deletes dmslice. See
+  zeroes the slice and deletes dmslice; when dmslice is already absent it
+  temporarily installs/removes the host-built helper from `--build` to inspect
+  the slice (Phase 2.2 live-validated on stock Enforcing). See
   [runtime permissive](findings/root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module).
 - **Runtime-permissive surface validation and Phase 0 reconciliation.** Cross-track
   review of PR #92 covers capability/DAC/userspace limits, module ABI and
@@ -64,17 +66,25 @@
   as an all-interface root listener while running because stock busybox `nc`
   lacks `-s`. See
   [n3_selinux hardening](findings/root-and-security/n3-selinux-hardening.md).
-- **Phase 2.2 N3 live smoke (partial).** On an N3 `0900`/29024 booted in the
-  SD-card OS (permissive), a GPL v2 no-op `.ko` built from `kheaders.ko` loaded
-  from tmpfs and unloaded cleanly with `rmmod`; the hardened one-shot permissive
-  module returned `Operation Canceled` as designed with SELinux still Permissive
-  and no crash; a Zig-built static `aarch64-linux-musl` dmslice refused a mounted
-  partition, rejected invalid/out-of-range slices and mapped/removed a read-only
-  4 MiB slice of an unmounted SD partition cleanly. Stock Enforcing
-  `dji_services` ext4-image loading, spare-microSD Linux-FS partition, `panic`
-  carrier and vold/USB tests remain pending because the unit is on the active
-  SD-OS setup with eMMC hidden and no spare card is attached. See
-  [n3_selinux hardening](findings/root-and-security/n3-selinux-hardening.md#6-phase-22-live-smoke-test-partial).
+- **Phase 2.2 N3 stock `0900` Enforcing live validation.** After backing up and
+  removing the persistent SD-OS autoboot carrier (`/vendor/n3sd*` plus the
+  `/cache/upgrade_test` saved-command trigger; two stock reboots confirmed no
+  re-arm), the hardened `n3_selinux.py` completed
+  `status`/`enable`/`disable`/`restore` as `dji_services` on stock N3
+  `0900`/29024 Enforcing. `dmslice` mapped/removed a 4 MiB inactive-vendor-slot
+  slice and refused mounted devices; the absent-dmslice `restore` path was found
+  broken live and fixed to temporarily install/remove the host helper from
+  `--build` (verified on clean state and simulated partial cleanup).
+  `vendor_push.rce_cmd()` now rejects >254-byte payloads and the push script was
+  shortened to 204 bytes. A resident GPL v2 no-op module loaded/unloaded cleanly
+  from the `system_file`-labelled ext4 carrier under Enforcing, while tmpfs and
+  `/data/local/odji` copies were denied `module_load` (`permissive=0`); final
+  state was Enforcing, `/vendor` `ro`, slice zeroed, dmslice absent, TCP 4444
+  closed, with taint `4097` until reboot. Earlier partial SD-OS permissive smoke
+  (tmpfs no-op, hardened one-shot, SD partition dmslice) remains in §6.1.
+  Spare-microSD dedicated partition, `panic` carrier, vold/USB `attach_pc` and G3
+  tests remain pending. See
+  [n3_selinux hardening](findings/root-and-security/n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22).
 - **Sparrow2 DSP documentation.** The [CEVA-X reference](findings/dsp/README.md)
   separates the N3 image checks, G3 and G2 comparisons and external SDK results.
 - **Analog field timing and recovery.** AP8 shared memory publishes once

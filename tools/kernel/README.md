@@ -30,5 +30,7 @@ python3 -m unittest tools/kernel/test_kernel_exports.py -v
 ```
 
 The module build-chain tests also need `clang`, `ld.lld` and `readelf` or
-`llvm-readelf`. Live module loading/unloading, SELinux `module_load` and
-device-side symbol resolution remain hardware tests and are not performed here.
+`llvm-readelf`. This directory remains host-only; the built GPL v2 no-op was
+separately live-loaded/unloaded on N3 `0900` Enforcing (2026-12-22, see
+[n3_selinux hardening](../../findings/root-and-security/n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22)),
+while G3 loading and device-side symbol resolution remain untested.

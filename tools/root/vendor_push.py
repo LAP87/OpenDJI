@@ -86,6 +86,8 @@ def rce_cmd(command, serial=None, timeout=60):
     from duml.transport import UsbTransport  # noqa: E402
 
     full = f"foo;{command}"
+    if len(full) > 254:
+        return 2, "", f"RCE command too long ({len(full)} bytes; max 254): {full[:60]}..."
     payload = bytes([0x01, 0x02, 0x00, len(full) & 0xFF]) + full.encode() + b"\x00"
     try:
         t = UsbTransport.find()
@@ -228,16 +230,15 @@ def push(local_path, remote_path, serial=None):
     #    We probe both.
     print("3/5 dji_services: write flat file to /vendor root (temp->sync->rename->chmod->md5->sync->ro)")
     tmp = f"/vendor/.{basename}.vendor_push_tmp"
-    # Blackbox RCE runs `busybox df | grep <string>` — we need cp/sync/mv/chmod/md5.
-    # busybox applets available: cp, mv, sync, chmod, md5sum, rm. Build one shell line.
+    # Blackbox RCE runs `busybox df | grep <string>` — we need cp/sync/mv/chmod.
+    # Keep the payload within the RCE 254-byte limit; md5 verification and stage
+    # cleanup happen over adb right below. Build one shell line.
     script = (
-        f"cp {stage} {tmp} && "
-        f"sync && "
-        f"mv {tmp} {remote_path} && "
-        f"chmod 755 {remote_path} && "
-        f"sync && "
-        f"md5sum {remote_path} && "
-        f"rm -f {stage}"
+        f"cp {stage} {tmp}&&"
+        f"sync&&"
+        f"mv {tmp} {remote_path}&&"
+        f"chmod 755 {remote_path}&&"
+        f"sync"
     )
     rc, out, err = rce_cmd(script, serial=serial, timeout=60)
     if rc != 0:

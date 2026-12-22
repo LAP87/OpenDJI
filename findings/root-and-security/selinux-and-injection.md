@@ -81,7 +81,7 @@ Run (`python3 tools/root/n3_selinux.py`):
 | `status` | `dji_services: Enforcing`. The `adb su` line reads `Enforcing (su read denied)`, because `su` may not read the mode while enforcing. |
 | `enable` | Asks once before the first writes (`--yes` skips it), then `SELinux: Permissive` |
 | `disable` | `SELinux: Enforcing` |
-| `restore` | `restored: vendor slice zeroed and verified, dmslice removed` |
+| `restore` | `restored: vendor slice zeroed and verified, dmslice removed` (or `dmslice is not installed` when already absent; temporarily installs/removes the host helper from `--build` to inspect the slice) |
 
 After a reboot the mode is Enforcing again. Run `enable` again (no new writes).
 
@@ -209,16 +209,42 @@ validation plan. Key caveats:
   **HYPOTHESIS** until SELinux is separated from namespace/DAC/other effects.
 - **Persistence and security:** the mode is volatile until reboot, but `dmslice`
   in active `/vendor` and the 4 MiB image in the inactive vendor slot remain on
-  disk until `restore`; the current `restore` returns early if `dmslice` is
-  missing, and slot fallback/crash-counter behavior is unknown. Run `restore`
-  before OTA/factory reset; never write `/system`; PRAK/TBIE/efuse/RPMB and
+  disk until `restore`; slot fallback/crash-counter behavior is unknown. Phase
+  2.1/2.2 hardening makes `restore` always inspect and zero only its own
+  labelled slice, clean the staged image and remove dmslice in a `finally`
+  cleanup; when dmslice is already absent it temporarily installs the
+  host-built helper from `--build` to inspect the slice, removes it again and
+  reports `dmslice is not installed`. That path was live-validated on stock N3
+  Enforcing, including simulated partial-cleanup recovery ([n3_selinux
+  hardening](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22)).
+  Run `restore` before OTA/factory reset; never write `/system`; PRAK/TBIE/efuse/RPMB and
   TrustZone/OP-TEE boundaries are unchanged. The unauthenticated TCP 4444 root
-  shell is bound to all interfaces and can outlive a crashed host run.
+  shell is bound to all interfaces and can outlive a crashed host run; live runs
+  verified the port closed after each command.
 - **PR #92 review follow-ups:** the module credential reference leak,
   `dmslice` mount-check fail-open/path-string comparison, buffer alignment and
   unvalidated numeric arguments, looser Python slot detection and `ls`-substring
   install check, remote stderr not captured over `nc -e`, and silent
   `remount,ro` failure were confirmed in static review and are addressed in
   Phase 2.1 ([n3_selinux hardening](n3-selinux-hardening.md)); TCP 4444 remains
-  an all-interface root listener because busybox `nc` lacks `-s`. Live hardware
-  validation remains in Phase 2.2.
+  an all-interface root listener because busybox `nc` lacks `-s`. Phase 2.2
+  live-validated the hardened flow on stock N3 `0900` Enforcing: full
+  `status`/`enable`/`disable`/`restore`, `dmslice` mountinfo/`BLKGETSIZE64` and
+  mounted-device refusal as `dji_services`, ext4-image `module_load`, a
+  resident GPL v2 no-op load/unload, and negative non-`system_file` loads
+  (`permissive=0` AVCs). Spare-microSD, `panic`, vold/USB and G3 module-loading
+  validation remain pending.
+
+**Phase 2.2 stock validation (LIVE, N3 `0900`/29024 Enforcing, 2026-12-22):**
+after removing the persistent SD-OS autoboot carrier, the full hardened flow
+ran from `dji_services`: `status` returned `dji_services: Enforcing`, `adb su:
+Enforcing (su read denied)`, `dmslice: absent`; `enable` installed dmslice and
+the 4 MiB image in the inactive `vendor_2`-pair slice (`mmcblk0p15`), loaded the
+permissive module and returned `SELinux: Permissive`; `disable` returned
+`SELinux: Enforcing`; `restore` zeroed/verified the slice, removed dmslice and
+left `/vendor` `ro` (the absent-dmslice path was found broken live and fixed to
+temporarily install/remove the host helper from `--build`). A resident GPL v2
+no-op module loaded/unloaded cleanly from the `system_file`-labelled ext4
+carrier under Enforcing, while the same module was denied `module_load` from
+tmpfs (`dji_services_tmpfs`) and `/data/local/odji` (`system_data_file`). See
+[n3_selinux hardening §6.2](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22).
