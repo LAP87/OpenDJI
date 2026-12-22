@@ -84,8 +84,8 @@ Repository evidence for the goggles' own USB-C port is narrower:
   The goggles' SoC runs an internal xHCI host bus (`2-1`) for the Sparrow2 die
   `2ca3:1020`; whether that controller is routed to the external USB-C port in host
   mode is not established.
-- **EXTERNAL:** third-party G3 setups hung USB-C OTG dongles and lost ADB (rejected
-  route R2, [receiver choices](../sdr/third-party-sdr.md#earlier-receiver-choices)).
+- **EXTERNAL:** third-party G3 setups hung USB-C OTG dongles and lost ADB (historical
+  note R2, [receiver choices](../sdr/third-party-sdr.md#earlier-receiver-choices)).
   A G3 1600 hardware report warns against USB controller debugfs register probes
   while clocks are gated ([G3 USB observations](g3-mb-route-map.md)).
 - **UNVERIFIED:** whether the goggles source 5 V on USB-C VBUS, the safe role-switch
