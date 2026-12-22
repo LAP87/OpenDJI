@@ -13,17 +13,7 @@
   only in your assigned checkout. Coordinate shared files and hardware
   access separately.
 
-## 1. Scope
-
-Work on owner-controlled hardware. Keep RF work receive-only. The mod manager
-must never flash firmware or write to boot images, partitions or `/system`.
-
-### 1.1 Module boundaries
-
-Respect the [mod manager's](mods/host/README-manager.md) write limits and kill
-switch. A probe of `/vendor/odji/` does not establish general write access.
-
-### 1.2 Evidence
+### 1. Evidence
 
 Record the device, firmware, date, method, source and limitations. Use the
 [evidence labels](findings/README.md#reading-the-evidence). Scope negative

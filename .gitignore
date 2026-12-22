@@ -8,6 +8,7 @@ __pycache__/
 *.log
 mods/build/
 mods/build_host/
+tools/root/build/
 sdr/s2_ap_hook.bin
 sdr/s2_ap_hook_*.bin
 sdr/s2_sdr_agent.bin

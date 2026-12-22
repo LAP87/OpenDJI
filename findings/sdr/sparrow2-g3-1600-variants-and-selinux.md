@@ -4,6 +4,7 @@
 **Companion docs:** [`sparrow2-g3-live-surface-scan.md`](sparrow2-g3-live-surface-scan.md) (`32055` / `01.00.14.00` baseline),
 [`rxdfe-and-iq-streaming.md`](rxdfe-and-iq-streaming.md) (RXDFE + Band 4 expansion),
 [`sparrow2-firmware-map.md`](sparrow2-firmware-map.md) (static census),
+[`../firmware/zv902-firmware-matrix.md`](../firmware/zv902-firmware-matrix.md) (G3 release matrix),
 [`selinux-and-injection.md`](../root-and-security/selinux-and-injection.md) (`su` / `dji_services` boundaries).
 
 ---

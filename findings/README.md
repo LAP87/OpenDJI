@@ -5,7 +5,7 @@
 | Device | Receiver | Start here |
 |---|---|---|
 | Goggles 2 · ZV900 | [Pigeon](sdr/pigeon-zv900-architecture.md) | [Analog bench](../docs/guides/g2-analog.md) |
-| Goggles 3 · ZV902 | [Sparrow2](sdr/sparrow2-architecture.md) | [Receive cycle](sdr/analog-receive-cycle.md) |
+| Goggles 3 · ZV902 | [Sparrow2](sdr/sparrow2-architecture.md) | [Firmware matrix](firmware/zv902-firmware-matrix.md) · [Receive cycle](sdr/analog-receive-cycle.md) |
 | Goggles N3 · ZV300 | [Sparrow2](sdr/sparrow2-architecture.md) | [Decoder and antenna trials](sdr/n3-bench.md) |
 
 ## Research by question

@@ -20,7 +20,7 @@ the model, firmware and test conditions in its source.
 | Model | Device | Radio | Start here |
 |---|---|---|---|
 | DJI Goggles 2 (G2) | `ZV900` | Pigeon | [Analog video](docs/guides/g2-analog.md) · [Media playback](findings/mods-and-ui/g2-media.md) · [Firmware matrix](findings/firmware/zv900-firmware-matrix.md) |
-| DJI Goggles 3 (G3) | `ZV902` | Sparrow2 | [Quick start](#quick-start) · [Build requirements](findings/firmware/g3-build-support-requirements.md) |
+| DJI Goggles 3 (G3) | `ZV902` | Sparrow2 | [Quick start](#quick-start) · [Firmware matrix](findings/firmware/zv902-firmware-matrix.md) · [Build requirements](findings/firmware/g3-build-support-requirements.md) |
 | DJI Goggles N3 | `ZV300` | Sparrow2 | [Quick start](#quick-start) · [Firmware matrix](findings/firmware/zv300-firmware-matrix.md) |
 
 > **Scope & Safety:** Strictly for **personally owned hardware**, **receive-only** RF operation (TXDFE register space is hard-blocked in software), and **interoperability/repair**. No DJI firmware binaries, proprietary tools, keys, or flight logs are included in this repository.

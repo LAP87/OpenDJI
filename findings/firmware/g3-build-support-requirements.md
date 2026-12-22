@@ -1,5 +1,7 @@
 # Goggles 3 build support: what a second OS target needs per build
 
+Build/release catalog: [ZV902 firmware matrix](zv902-firmware-matrix.md).
+
 Reference: [`earlynerd/second-sight`](https://github.com/earlynerd/second-sight)
 builds an SD-card operating system for the Goggles 3 and pins one retail build
 (`35808` / firmware `01.00.1500`). Extending it to another build means
