@@ -3,10 +3,46 @@
 ## Temperature and battery provenance
 
 Source review, 18 December 2026. [OpenDJI's daemon](../../sdr/s2_sdr_daemon.c)
-reads `thermal_zone0/temp` and substitutes 42 °C on read failure or an
-out-of-range result. The [menu](../../mods/mods/analog-menu/analog_menu.c)
-displays that number without a validity flag. A flat 42 °C trace is
-ambiguous and must be excluded from thermal qualification without raw data.
+formerly substituted 42 °C on `thermal_zone0/temp` read failure or an
+out-of-range result. Updated 21 December 2026 (**STATIC / HOST** verified):
+[`sdr/soc_temp.h`](../../sdr/soc_temp.h) strictly parses degrees or
+millidegrees (`sdr/test_soc_temp.c`), `s2_sdr_daemon.c` now emits
+`temp_valid=0` and `temp_c=unknown` instead of `42`, and
+[`analog_menu.c`](../../mods/mods/analog-menu/analog_menu.c) renders `--`
+when `temp_valid=0` while staying backward-compatible with legacy status
+files that supply numeric `temp_c` without `temp_valid`. Earlier flat 42 °C
+traces remain ambiguous and must be excluded from thermal qualification
+without raw data; on-device thermal and battery channel qualification per
+build remains open.
+
+**Live N3 SD-OS read-only observation (2026-12-21, `e3t_zv300`, fw `01.00.0900`
+/ build `29024`, kernel `5.4.123-rt59-g9f5c230d0af7-ab29024`, `Permissive`):**
+`/sys/class/thermal`, `/sys/class/power_supply`, and `/sys/class/hwmon` are all
+empty, and `/sys/devices/platform/*{thermal,temp,tsens,adc}*` are absent —
+confirming live why `thermal_zone0/temp` failed and triggered the legacy
+`42 °C` fallback. Under debugfs, `/sys/kernel/debug/ddr_temp_monitor/` exposes
+`ddr_temp` (LPDDR MR4 rank registers: `rank 0 MR4 : 0x8000008`, `rank 1 MR4 :
+0x2000002`, `max_temp : 0x2`), `ddr_temp_max` (`40`), and `temp0` (`40`). Keep
+DDR MR4 temperature strictly separate from SoC die and battery-pack sensors;
+stock `dji_charger` remains the likely owner of battery telemetry (unverified).
+Backlight `/sys/class/backlight/aw99703-bl` reads `cur=1453`, `act=1453`,
+`max=2047`; CPUfreq `scaling_cur_freq=1200000` (range `200000..1200000` kHz).
+
+**Milestone B2 — I2C, `dji_charger`, PWM & thermal follow-up (`LIVE`, 2026-12-21, same N3 SD-OS boot):**
+- `dji_charger` holds no `/dev/i2c-*`, `/dev/tty*`, or battery sysfs descriptors open (only sockets, `/dev/binder`, `eventpoll`/`eventfd`, and cpuset task files), indicating battery telemetry is exchanged via IPC/DUML rather than direct userspace sysfs.
+- `/sys/bus/i2c/devices/` enumerates only 4 client devices across Synopsys DesignWare adapters `i2c-{0,7,11,12,13,15}`: `0-003e` (`sgm3804`), `7-0010` (`mfi`), `11-0036` (`aw99703-bl`), and `12-0051` (`pcf85063a` RTC). No battery fuel-gauge or charger IC is exposed via Linux I2C sysfs.
+- Two `/sys/kernel/debug/ddr_temp_monitor/` reads separated by 3 s confirmed live LPDDR MR4 polling: `channel 0 rank 0 MR4` shifted `0x8000008 -> 0x2000002` while `rank 1` remained `0x2000002`, `max_temp=0x2`, `ddr_temp_max=40`, `temp0=40`.
+- `/sys/kernel/debug/cpumon` exposes `act`, `cpumon_ctrl`, `dsp_info`, `ktop_control`, and `ktop_enable`. No matching `bat`/`temp`/`therm`/`chg`/`fan`/`pwm`/`power` entries appeared in `getprop`.
+- `dmesg` shows `aw99703-bl` initialized to `818` during `vop0_dly_work_t` (`24.78 s`) and updated to `1453` by `lcd_bright_task` (`31.03 s`).
+
+**Milestone B5 — Live `omc-v1` SoC temperature monitor & daemon wiring (`LIVE` + `HOST`, 2026-12-21):**
+- `/sys/bus/platform/drivers/omc-v1/f8046000.omc/` exposes active SoC temperature and voltage telemetry on N3 `0900`/`29024` SD-OS: `start=2` (non-zero active; `0` = stopped), `time_interval=50` ms, `temp0..temp4` in millidegrees C, and `voltage0..voltage11` in mV.
+- Two read-only snapshots separated by 2 s confirmed live updates:
+  - Read 1: `66250`, `64666`, `64666`, `64666`, `63250` m°C (integer median `64 °C`).
+  - Read 2 (+2 s): `66000`, `64666`, `64666`, `64333`, `63750` m°C (integer median `64 °C`).
+- Earlier read of `voltage0..voltage11`: `504, 393, 806, 488, 485, 1740, 1297, 1288, 1038, 216, 193, 212` mV (rail mapping unverified).
+- Updated [`sdr/soc_temp.h`](../../sdr/soc_temp.h) (`odji_parse_omc_start`, `odji_median_soc_temp_c`) and [`sdr/s2_sdr_daemon.c`](../../sdr/s2_sdr_daemon.c) to read the median of `omc-v1/temp0..temp4` when `start > 0` (suppressing output if `start == 0`), falling back to `thermal_zone0/temp` only if `omc-v1` is absent, and never emitting hardcoded `42`. Verified on host (`sdr/test_soc_temp.c`) and freestanding AArch64 `clang -fsyntax-only`.
+- **Live daemon verification (2026-12-22, N3 SD-OS `0900`/`29024`):** built with `ODJI_PROFILE=1` and run alongside Sparrow2 `s2_ap_hook.bin` on live `5800 MHz` VTX. With `omc-v1/temp0..temp4` reading `62000, 60667, 60667, 60667, 59666` m°C (median `60 °C`), `analog.status` reported **`temp_valid=1`**, **`temp_c=60..61`** throughout the scan, route comparison, antenna survey, and digital restore — zero `42 °C` fallbacks.
 
 The [external settings implementation](https://github.com/tinkerglass-org/tinkerglass/blob/15b351fdea266b165b106f8e7b87a1a9f24db115/docs/architecture.md)
 reads the median of active SoC monitor channels in millidegrees and

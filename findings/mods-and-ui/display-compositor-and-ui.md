@@ -31,7 +31,40 @@ Covers the N3/G3 graphics, input, Embedded Wizard (`libew_gls.so`), overlay/menu
 
 ---
 
-## 4. Kernel-Module Opportunities and Caveats
+## 4. Live N3 Display, Backlight & Interrupt Profile (2026-12-21, SD-OS `0900`/`29024`)
+
+Read-only measurement on `e3t_zv300` (fw `01.00.0900` / build `29024`, booted on
+SD-card OS, zero UI actions, zero beeps):
+
+- **No Android DRM/SurfaceFlinger stack:** `/sys/class/drm/`,
+  `/sys/class/graphics/`, and `/sys/kernel/debug/dri/0` are absent; `dumpsys
+  SurfaceFlinger` and `dumpsys display` report service not found. Display runs
+  solely through `/dev/dji_display` (`10,122`) and `/dev/dji_c2d` (`10,121`).
+- **Debugfs nodes:** `/sys/kernel/debug/dji_lcdc_debug/lcdc/sv_tests/` and
+  `/sys/kernel/debug/dsi_host0/sv_tests/` contain self-test entries only (not
+  triggered during read-only probing).
+- **Live `/system/etc/gui/zv90x_gui_disp.json`:** confirmed `1920×1080`,
+  `DUSS_PIXFMT_ARGB8_I32`, `DUSS_DISP_PORT_DSI`, `DUSS_DISP_PLANE_GRAP0`,
+  `composer: "lcdc"`, `trigger_update: true`, `watchdog_enable: true`,
+  `glb_alpha: 255`.
+- **Backlight (`/sys/class/backlight/aw99703-bl`):** `brightness=1453`,
+  `actual_brightness=1453`, `max_brightness=2047`, `bl_power=0`, `type=raw`,
+  `scale=unknown`; I2C client `11-0036` (`aw99703-bl`) ramps `818 -> 1453` at
+  boot (`dmesg`: initialized during `vop0_dly_work_t`, updated by
+  `lcd_bright_task`; [telemetry](../sdr/radio-control-and-telemetry.md#temperature-and-battery-provenance)).
+- **PWM map (`f804c000.pwm0`):** `pwm-3` (25 kHz, 50 %, inversed, enabled),
+  `pwm-6` (50 kHz, 0 %, enabled), `pwm-2/4/7` regulator-owned
+  ([analog DVR design](../sdr/analog-dvr-design.md#7-bench-plan--needs-the-goggles)).
+- **Live interrupt deltas (1 s window, idle UI):**
+  - `f34c0000.c2d` (IRQ 66): `60325 -> 60389` (**+64/s**).
+  - `vop0_bld` (IRQ 218): `242260 -> 242513` (**+253/s**); `vop1_bld` (IRQ 219): `0`.
+  - `dsi_host0_dsi_irq` (IRQ 64): `0`.
+  - End-to-end glass-to-glass latency (live `sdr-view` / `pc-display`) remains to
+    be measured with an external video/optical source.
+
+---
+
+## 5. Kernel-Module Opportunities and Caveats
 
 See [Permissive-mode injection surface and kernel-module opportunities](permissive-mod-surface.md)
 for the validated claims, validation checklist and full opportunity matrix. All
@@ -97,19 +130,18 @@ inline` and only `__put_cred` is exported.
   over the stock PWM path. `CONFIG_PWM_SYSFS=1` and `CONFIG_GPIO_SYSFS=1` are
   built-in on N3 `0900`; `pwm_request` is exported GPL-only and `leds-pwm.ko` is
   in the firmware image, but direct kernel PWM control lacks a documented
-  channel/pin/DT consumer mapping and would require a GPL-compatible module. On
-  the not-yet-merged `extract_crypto_keys_goggles` branch (2026-12-21 N3 SD-OS
-  live telemetry), `f804c000.pwm0` maps `pwm-3` (25 kHz, 50 %, inversed, enabled),
-  `pwm-6` (50 kHz, 0 %, enabled) and `pwm-2/4/7` as regulator-owned;
+  channel/pin/DT consumer mapping and would require a GPL-compatible module. The
+  2026-12-21 N3 SD-OS live telemetry ([§4](#4-live-n3-display-backlight--interrupt-profile-2026-12-21-sd-os-090029024))
+  maps `f804c000.pwm0`: `pwm-3` (25 kHz, 50 %, inversed, enabled), `pwm-6`
+  (50 kHz, 0 %, enabled) and `pwm-2/4/7` as regulator-owned;
   `/sys/class/backlight/aw99703-bl` reads `1453/2047`; idle IRQ deltas are `c2d`
   +64/s, `vop0_bld` +253/s and `dsi_host0_dsi_irq` 0/s; display has no
-  DRM/SurfaceFlinger and uses `/dev/dji_display` + `/dev/dji_c2d`. The same
-  branch records live N3 SD-OS hardware H.264 encode (`e3t_h264_testenc` PAL
-  `640×288`/NTSC `640×240`, 10/10 frames decoded clean; `/dev/codec-h264e` node,
-  `lu_stride=768`) and `dji_media_server` holding `/dev/codec-h264e`,
-  `/dev/codec-r2t`, `/dev/codec-cdma`, `/dev/ion`; the codec device nodes are
-  branch-live (unmerged), while raw ioctl ABI and zero-copy ION/dmabuf into
-  `codec_h264e_e3t.ko` remain unverified (**HYPOTHESIS**;
+  DRM/SurfaceFlinger and uses `/dev/dji_display` + `/dev/dji_c2d`. Live N3 SD-OS
+  hardware H.264 encode (`e3t_h264_testenc` PAL `640×288`/NTSC `640×240`, 10/10
+  frames decoded clean; `/dev/codec-h264e` node, `lu_stride=768`) and
+  `dji_media_server` holding `/dev/codec-h264e`, `/dev/codec-r2t`,
+  `/dev/codec-cdma`, `/dev/ion` are recorded; raw ioctl ABI and zero-copy
+  ION/dmabuf into `codec_h264e_e3t.ko` remain unverified (**HYPOTHESIS**;
   [analog-dvr-design](../sdr/analog-dvr-design.md)). Test the codec ioctls in
   user space before any kernel bridge. External USB video and host-driver
   options are covered in the [digital-video pages](../digital-video/README.md).

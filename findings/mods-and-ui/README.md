@@ -8,7 +8,7 @@ lifecycle, use the framework report.
 | Document | Summary | Status |
 |---|---|---|
 | [`mods-and-ui/display-compositor-and-ui.md`](display-compositor-and-ui.md) | `libew_gls.so`, `dji_display` (51 `'D'` ioctls), `CompositorPriv`, `analog-menu` v0.3.0 + `sdr-view` + `input-guard`, `buzzer-mute`, 1080p60 OMX PC tunnel | ✅ / ⚠️ |
-| [`mods-and-ui/permissive-mod-surface.md`](permissive-mod-surface.md) | Runtime-permissive injection gates (LD_PRELOAD/ptrace/bind), BackgroundRecord storage redirect limits, kernel-module opportunities (display/VSync/overlay, input, PWM, DVR), unmerged branch live telemetry | ⚠️ static/offline + branch live |
+| [`mods-and-ui/permissive-mod-surface.md`](permissive-mod-surface.md) | Runtime-permissive injection gates (LD_PRELOAD/ptrace/bind), BackgroundRecord storage redirect limits, kernel-module opportunities (display/VSync/overlay, input, PWM, DVR), live N3 SD-OS telemetry | ⚠️ static/offline + live SD-OS |
 | [`mods-and-ui/mod-framework-and-bionic.md`](mod-framework-and-bionic.md) | `odji-mods` loader (`flock` crash guard, `0.02` load delta), bionic API 28 `LD_PRELOAD` deadlock rule, render health signal, `aw99703-bl` powersave | ✅ |
 
 ## Related reports

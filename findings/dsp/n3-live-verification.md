@@ -39,11 +39,18 @@ SHA-256 `b1b0892e62a2e37c89ad0a27ac0712d62c9768349c77e50bdd41ea90cf156eda`.
 Its 32-bit word sum is **`0xeb6d6606`**, matching the container's `plain_cksum` exactly.
 The size and checksum support a match. A 32-bit sum alone cannot establish byte identity.
 
-**Address note.** The live container `entry` and `BLLK` chunk address are both
-`0x73200000`. Earlier OpenDJI notes (`findings/sdr/sparrow2-firmware-map.md` §1/§3.6)
-listed `0x20730000` as the DSP load address; that value is not present in the live
-container metadata. Reconcile the two address spaces before relying on either as the
-core's program-memory load address.
+**Address note (`STATIC` reconciliation, 2026-12-21).** The live container
+`entry` (interpreted little-endian) and `BLLK` chunk address (`<Q` in
+[`tools/pigeon/pigeon_unpack.py`](../../tools/pigeon/pigeon_unpack.py)) are
+both `0x73200000` (raw little-endian bytes `00 00 20 73 00 00 00 00`),
+matching the Sparrow2 `HARQRAM0` staging window (`0x73200000`) and decoded DSP
+startup references (`0x733F4800`, `0x733403E2` in §4). Earlier OpenDJI notes
+listed `0x20730000`, which does not appear in live N3 `0900` container
+metadata; reading bytes `[2:6]` (`20 73 00 00`) of the raw 8-byte `entry`
+field as big-endian produces `0x20730000` (and `pigeon_unpack.py` exposes
+`entry` as raw bytes via `.hex()` while unpacking chunk addresses with `<Q`).
+Any DSP-side hardware bus-alias remapping remains unverified without live DSP
+execution.
 
 ## 3. N3 ↔ G3 built-image comparison
 
@@ -118,8 +125,10 @@ container and address map. That is offline evidence only; no G2 live test was do
 - `0x4500131F` (version register) was not read live; it is from the source's device run.
 - The live N3 image's `.cells` regions and data/code boundary are not classified yet; that
   is the next static step.
-- The G2 Pigeon X164/X450/X451 live test and the address reconciliation (`0x73200000` vs
-  `0x20730000`) remain open.
+- The G2 Pigeon X164/X450/X451 live test remains open. The `0x73200000` vs
+  `0x20730000` metadata discrepancy is reconciled statically above (§2); any
+  DSP-side hardware bus-alias remapping remains unverified without live DSP
+  execution.
 
 ## 6. Reproduce the offline checks
 

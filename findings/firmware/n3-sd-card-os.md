@@ -6,19 +6,22 @@ comparison with [`earlynerd/second-sight`](https://github.com/earlynerd/second-s
 the same day's live early-hook and pre-free `.init` capture test, with stock
 restoration, is in [N3 early boot hook](n3-early-boot-hook.md). Later that day the
 host-built N3 bundle, load-only `kexec` gate and SD-card deployment were exercised.
-
-**Cross-branch update (2026-12-22):** the mainline record above is the 2026-12-18
-status. Two not-yet-merged branches carry subsequent live N3 SD-OS evidence:
-`research/zv300-decompilation-v2` (2026-12-20) records one-shot manual `kexec`
-boots of the N3 SD OS with enforcing and permissive bootargs (`androidboot.selinux=permissive`;
-shell context `u:r:su:s0`; only `mmcblk0` visible, eMMC absent; scratch logs under
-`~/.opendji-safe/zv300/permissive_eval_20261220/`) — the permissive boot is
-**LIVE** evidence scoped to that branch SD-OS permissive boot, not the stock PR #92
-runtime toggle — and `extract_crypto_keys_goggles` (2026-12-21/22) records read-only
-N3 SD-OS telemetry (display/backlight IRQs, PWM map, hardware H.264 encode bench,
-media storage and DVR handles). Those branch results have not been merged into
-main and do not replace the mainline restore/rollback, eMMC-write-delta or
-cold-boot carrier gates below; see the [2026-12-22 addendum](#runtime-permissive-implications-and-validation-plan-2026-12-22).
+Subsequent one-shot manual `kexec` boots of the N3 SD OS (enforcing and
+`androidboot.selinux=permissive`) were run on 2026-12-20; the permissive AP-side
+evaluation (shell context `u:r:su:s0`; only `mmcblk0` visible, eMMC absent; AP
+debugfs/proc access, unchanged secure-world blockers) is in
+[N3 SD-OS permissive evaluation](n3-sd-os-selinux-permissive.md). Read-only
+2026-12-21/22 runs confirmed the SD-OS mount layout and telemetry: only `mmcblk0`
+(`f9304000.dwsd0`, **no eMMC `dwmmc0`**) in `/sys/block/`, `mmcblk0p2` (`7.8G`)
+backing `/` (`ro`) and `/data`/`/cache`/`/blackbox`/`/cali`/`/factory_data` (`rw`),
+`mmcblk0p3` (`51G`, exFAT) mounted at `/mnt/media_rw/emulated` with `sdcard0`
+symlinked to it, and `mmcblk0p4` at `/vendor` (`rw`); `androidboot.init_rc=/sdsvc.x`
+and `initcall_blacklist=kpanic_init,dji_minidump_init`; `dji_glasses` and stock
+services running. Display/backlight IRQs, PWM map, `omc-v1` temperature, media
+config/handles and hardware H.264 encode results are cited in the topic pages.
+These live runs do not replace the restore/rollback, repeatable cold-boot,
+eMMC-write-delta or unattended carrier gates below; see the
+[2026-12-22 addendum](#runtime-permissive-implications-and-validation-plan-2026-12-22).
 
 ## What second-sight does on G3
 
@@ -52,15 +55,15 @@ internal eMMC:
 | Production kernel | Read via `/dev/fmem` at physical `0x80000`, `image_size=0x1c75000` = 29,839,360 B; banner `Linux version 5.4.123-rt59-g9f5c230d0af7-ab29024 ... #4 SMP PREEMPT_RT Wed Mar 25 12:27:08 CST 2026` | Same kernel lineage as G3 (`g9f5c230d0af7`, `5.4.123-rt59`), new build 29024 |
 | Kernel kallsyms | Base `0xffffffc010080000`, table at image offset `0xB40A00`, 85,855 symbols; decoded System.map SHA-256 `adfbb5e1dc8c14811e173497d509df00925da861b902110762d5c82dca747fbe`; `_text` offset `0`, `_sinittext` `0xE30000`, `_einittext` `0xE66A40` (`_sinittext` length `0x36A40`) | N3 profile constants can be derived; `/proc/iomem` shows code `0x80000-0xEAFFFF`, reserved init gap `0xEB0000-0xF3FFFF` (0x90000), data `0xF40000-0x1CF4FFF` |
 | `.init` in warm dump | The warm dump is not a pre-free capture; the init pages are freed after `start_dji_system.sh` runs `cat /proc/deferred_initcalls` | Resolved live: the early `ro.boot.init_rc` hook captured 589,824 B at physical `0xEB0000..0xF3FFFF` at 0.748 s, about 1.09 s before `free_initmem()` (1.843 s); see [N3 early boot hook](n3-early-boot-hook.md) |
-| Early init hook | `/vendor/default.prop` is loaded before `LoadBootScripts()`; non-empty `ro.boot.init_rc` makes init parse only that rc. A flat `/vendor` rc importing the stock list and a `dji_services_exec` carrier ran at 0.637 s | Live-verified flat alternative to the G3 pad + `gps.default.so` proxy for capture; early SD-mount use is not yet live-tested |
+| Early init hook | `/vendor/default.prop` is loaded before `LoadBootScripts()`; non-empty `ro.boot.init_rc` makes init parse only that rc. A flat `/vendor` rc importing the stock list and a `dji_services_exec` carrier ran at 0.637 s | Live-verified flat alternative to the G3 pad + `gps.default.so` proxy for capture; live SD-OS boots used `androidboot.init_rc=/sdsvc.x` via one-shot manual `kexec`; an unattended early-hook autoboot carrier remains to be installed/tested |
 | FDT `/sys/firmware/fdt` | 165,929 B, raw SHA-256 `e5418dd2be3f920213d1381a81cb84f2ce8ec035913dbbecb5e495607bc9560a`; normalized SHA-256 `8137703042079e0bb8c2a0ca9f960a8ebe724eaa4fda33f152c837d18b1156c4`; 1,151 nodes | Storage, `/chosen`, memory, pstore/ramoops, VISUB/MCTF IDs and clock gates all satisfy `build_sd_dtb` checks; only node count (G3 pins 1,220) and profile hash differ |
-| SELinux policy | `dji_domain` has SELinux `capability sys_boot`; `su` lacks that policy permission. `dji_services`, `start_dji_system` and `su` can read/write `device`/`kmem_device` char files. Process capability bitmaps (`CapEff`/`CapPrm`/`CapBnd`) are not recorded for either context in the mainline 2026-12-18 record; a saved branch SD-OS permissive boot (**LIVE**, branch SD-OS permissive boot, not stock PR #92) recorded a `su`-spawned process with `CapEff=0x3fffffffff` | `kexec_load` from `dji_services` is allowed by policy and passed the load-only gate under Enforcing; `-e` has not been executed. `su` cannot reboot/kexec under Enforcing; runtime SELinux permissive relaxes the policy denial only, and stock PR #92 capability sets for `su` remain unaudited (the branch SD-OS permissive boot did not record a successful reboot/kexec). No permissive toggle is needed for the syscall path from `dji_services` |
-| `kexec` | `/system/bin/kexec` present; `/sys/kernel/kexec_loaded=0`, `/sys/kernel/kexec_crash_loaded=1`, `kexec_load_disabled=0` | Crash kernel (`Image_k2`, loaded by stock `dji_crashdump.sh` via `kexec -p`) occupies the crash slot; load-only normal `kexec` gate passed 2026-12-18 from `dji_services` under Enforcing (load rc 0, `kexec_loaded` 1, unload rc 0, `kexec_loaded` 0, crash slot stayed 1); `-e` not run yet |
+| SELinux policy | `dji_domain` has SELinux `capability sys_boot`; `su` lacks that policy permission. `dji_services`, `start_dji_system` and `su` can read/write `device`/`kmem_device` char files. Process capability bitmaps (`CapEff`/`CapPrm`/`CapBnd`) are not recorded for either context in the mainline 2026-12-18 record; the 2026-12-20 N3 SD-OS permissive boot (**LIVE**, not stock PR #92) recorded a `su`-spawned process with `CapEff=0x3fffffffff` | `kexec_load` from `dji_services` is allowed by policy and passed the load-only gate under Enforcing; one-shot manual `kexec -e` SD-OS boots succeeded on 2026-12-20 (enforcing and permissive). `su` cannot reboot/kexec under Enforcing; runtime SELinux permissive relaxes the policy denial only, and stock PR #92 capability sets for `su` remain unaudited (the permissive SD-OS boot did not record a successful `su` reboot/kexec). No permissive toggle is needed for the syscall path from `dji_services` |
+| `kexec` | `/system/bin/kexec` present; `/sys/kernel/kexec_loaded=0`, `/sys/kernel/kexec_crash_loaded=1`, `kexec_load_disabled=0` | Crash kernel (`Image_k2`, loaded by stock `dji_crashdump.sh` via `kexec -p`) occupies the crash slot; load-only normal `kexec` gate passed 2026-12-18 from `dji_services` under Enforcing (load rc 0, `kexec_loaded` 1, unload rc 0, `kexec_loaded` 0, crash slot stayed 1); live one-shot manual `-e` SD-OS boots followed on 2026-12-20/21 |
 | Stock files | `/init` `1b34d3d4…`, `/init.rc` `7d5271d5…`, `/init.devtmpfs.rc`/`/init.environ.rc`/`/logo` match G3 hashes; `/vendor/build.prop` `0a3d7e1a…`, `fstab.e3t` `8b16b7fa…`, `product_config.sh` `ec8321c6…`, `dji.json` `8f284849…`, `media_storage_conf.json` matches G3 `4c43620b…`, `spi-slave-nrf52810-rx.ko` `00bfc2e6…`; `/system/etc/init` has 29 files (G3 19) | Need a new `BuildProfile` and N3 `initramfs.py` service/property/module lists; G3 `/vendor/firmware/iris` set is absent on N3 |
 | `/vendor` | Stock vendor UUID `57f8f4bc-abf4-655f-bf67-946fc0f9f25b` (same as G3); only flat files in `/vendor` root can be created; `su` can remount, `dji_services` writes; no `mkdir` in `/vendor` | G3 layout (`/vendor/lib64/gps.default.stock.so`, `/vendor/g3_sd_boot/`, `/vendor/lib64/g3_initcap/`) is not allowed; adapt to flat `/vendor/*` plus backup under `/data` |
 | SD storage | Removable card on `f9304000.dwsd0` (`mmcblk1`, 59.5 GiB present, one partition); eMMC on `f9300000.dwmmc0` | FDT already has the storage nodes second-sight expects |
 
-## N3 SD layout and boot flow (host-built and deployed; mainline 2026-12-18 status)
+## N3 SD layout and boot flow (host-built, deployed and booted)
 
 **Card layout for v1** (destroys existing card content; back up videos first):
 
@@ -96,8 +99,10 @@ A separate `N3DATA` ext4 partition is possible later but requires extending the
 is free; the load window `0x5000000..0x1dffffff` fits the 29,839,360 B Image plus
 initrd and DTB. Run it from `dji_services` under Enforcing; do not touch the crash
 slot. The load-only gate was accepted in this window with the crash slot loaded; the
-actual `-e` handoff remains untested (see the 2026-12-22 addendum below for the
-load-only-versus-entry distinction and pre-`-e` checks).
+load-only gate was followed by live one-shot manual `kexec -e` SD-OS boots on
+2026-12-20 (enforcing and permissive) and 2026-12-21 (read-only telemetry); the
+unattended cold-boot carrier, restore/rollback and repeatable stress gates remain
+open (see the 2026-12-22 addendum below).
 
 **Residual eMMC writes:** stock first-stage init mounts the eMMC partitions at
 0.437–0.513 s before any second-stage hook, so ext4 metadata/journal activity before
@@ -174,17 +179,17 @@ SELinux permissive requirement in `extract.py` is unnecessary for `/dev/fmem` re
    copy on `/data/local/tmp` that was removed; the test left no loaded kernel.
    Runtime-permissive is not required for this `dji_services` path. Whether it would
    let `su` run `kexec` is not established for the stock PR #92 runtime toggle
-   because stock capability bitmaps have not been audited; a saved branch SD-OS
-   permissive boot (**LIVE**, branch SD-OS permissive boot, not stock PR #92)
-   recorded full effective capabilities for a `su`-spawned process but no successful
-   reboot/kexec (see addendum).
+   because stock capability bitmaps have not been audited; the 2026-12-20 N3 SD-OS
+   permissive boot (**LIVE**, not stock PR #92) recorded full effective capabilities
+   for a `su`-spawned process but no successful reboot/kexec from `su` (see addendum).
 6. **SD OS initramfs.** The N3 host port generates an N3 `sdsvc.x` from the 29 stock
    init files, N3 service/property sets, 26 selected modules of the 54 stock modules
    (no G3 `camecg_drv`/`dji_wl`), N3 root aliases, USB product/typing, comment-only
    `init.mount.rc`, and Enforcing staging. A 29/29 host validation pass covers
    bootstrap hashes, symlinks, SELinux labels/capabilities, `N3ROOT`/`N3VENDOR`
-   UUID/label and `e2fsck`. The real N3 initramfs/rootfs boot remains to be validated
-   on hardware.
+   UUID/label and `e2fsck`. A live N3 SD-OS boot was observed read-only on
+   2026-12-21 (and permissive/enforcing one-shot boots on 2026-12-20); repeatable
+   cold-boot stress, restore/rollback and unattended carrier validation remain open.
 
 ## Bench status and next checks
 
@@ -210,20 +215,40 @@ Completed live 2026-12-18:
   occupies the start of its 8 GiB partition, with trailing space unused. `N3VIDEO`
   stayed mounted and its write counters were unchanged.
 
+Completed live 2026-12-20/21/22 (one-shot manual `kexec` boots and read-only SD-OS runs):
+
+- Enforcing and `androidboot.selinux=permissive` N3 SD-OS boots (2026-12-20);
+  permissive AP-side evaluation and unchanged secure-world blockers in
+  [N3 SD-OS permissive evaluation](n3-sd-os-selinux-permissive.md).
+- Read-only SD-OS boot and mount layout (2026-12-21): `mmcblk0` only (eMMC absent),
+  `N3ROOT` root/data/cache, `N3VIDEO` as `emulated`/`sdcard0`, `N3VENDOR` at
+  `/vendor`; stock services running.
+- Read-only telemetry: display/backlight/PWM/sysfs IRQ profile
+  ([display & compositor](../mods-and-ui/display-compositor-and-ui.md#4-live-n3-display-backlight--interrupt-profile-2026-12-21-sd-os-090029024)),
+  `omc-v1` temperature (`63–66 °C` live, `temp_valid=1`), media config and
+  `dji_media_server` handles ([N3 DVR media storage](n3-dvr-media-storage.md#live-sd-os-media-storage-verification-2026-12-21-build-29024)),
+  storage throughput (~21.5–21.9 MB/s) and hardware H.264 encode
+  ([analog DVR design](../sdr/analog-dvr-design.md#7-bench-plan--needs-the-goggles)),
+  and receive-only live VTX route/antenna survey
+  ([cadence](../sdr/n3-analog-cadence.md#live-vtx-route-profiling-2026-12-22-sd-os-090029024),
+  [antennas](../sdr/antenna-paths-and-combos.md#9-live-n3-5800-mhz-vtx-survey-2026-12-22-sd-os-090029024)).
+
 Remaining:
 
-1. First SD-OS boot via a safe carrier/`upgrade_test` lane (`kexec -e` has not been
-   run). Verify display/panel without iris, touch/buttons, audio, camera/video,
-   GNSS/Wi-Fi/BT, USB/ADB, SELinux Enforcing, vold/DVR on `N3VIDEO`, eMMC absence and
-   shutdown/reboot.
+1. Repeatable cold-boot stress testing via a safe carrier/`upgrade_test` lane and a
+   clean restore/rollback record; first one-shot SD-OS boots succeeded, but unattended
+   cold-boot autostart is not yet installed or validated. Verify display/panel without
+   iris, touch/buttons, audio, camera/video, GNSS/Wi-Fi/BT, USB/ADB, SELinux Enforcing,
+   vold/DVR on `N3VIDEO`, and shutdown/reboot across cycles.
 2. Diff the N3 `stock_transition.sh` hardware reads against `/dev/fmem`/sysfs before
    porting the handoff to the early boot hook; validate the N3 display/camera/audio/
-   USB/ADB and vold behaviour on the booted SD OS.
+   USB/ADB and vold behaviour on repeat boots.
 3. Measure pre-`kexec` and post-switch-root eMMC write-sector deltas; the stock
-   first-stage mounts remain a known residual.
-4. Install early-hook autoboot only after manual first boot and restore/rollback,
-   kill/cancel and card-absent tests pass. DVR/media storage paths are in
-   [N3 media and DVR storage](n3-dvr-media-storage.md).
+   first-stage mounts remain a known residual (eMMC absence during SD-OS operation was
+   observed 2026-12-21).
+4. Install early-hook autoboot only after restore/rollback, kill/cancel and card-absent
+   tests pass. DVR/media storage paths are in
+   [N3 DVR media storage](n3-dvr-media-storage.md).
 
 ## Runtime-permissive implications and validation plan (2026-12-22)
 
@@ -232,16 +257,23 @@ live unit for the runtime-permissive result and 2026-12-18 kexec/SD deployment);
 G3 `zv902` build `38460` is comparison only. **Method:** reconciliation of the
 PR #92 live runtime-permissive result (2026-12-21), the PR #93 live N3 raw-block
 read record (2026-12-22), the 2026-12-18 live N3 load-only kexec gate and SD-card
-deployment, static N3 profile/FDT analysis, embedded config/symbol inspection, and
-recovery tooling; no new hardware measurement. **Sources:** this page, [N3 early boot hook](n3-early-boot-hook.md), [SELinux and injection](../root-and-security/selinux-and-injection.md), [LK boot and slot fallback](../root-and-security/lk-boot-and-slot-fallback.md), [rescue matrix](../root-and-security/rescue-matrix.md), [ZV902 matrix](zv902-firmware-matrix.md), [n3_selinux.py](../../tools/root/n3_selinux.py), [n3_dump.sh](../../tools/root/n3_dump.sh), [n3_rescue.py](../../tools/rescue/n3_rescue.py) and [safe-restore README](../../tools/safe-restore/README.md). **Limitations:** runtime-permissive is
-live-verified only on stock N3 fw 0900; the mainline 2026-12-18 record has not run
-the first N3 SD-OS boot (`kexec -e` untested). Unmerged branch evidence (2026-12-20
-`research/zv300-decompilation-v2`, 2026-12-21/22 `extract_crypto_keys_goggles`)
-records one-shot manual N3 SD-OS boots and read-only telemetry; the permissive boot
-is **LIVE** evidence scoped to that branch SD-OS permissive boot, not the stock
-PR #92 runtime toggle, and both branches are not yet mainline-validated. Items
-marked **HYPOTHESIS** below still need the listed device test or branch-to-mainline
-absorption. Capability, module and storage mechanics are in
+deployment, the 2026-12-20/21/22 one-shot manual N3 SD-OS boots and read-only
+telemetry, static N3 profile/FDT analysis, embedded config/symbol inspection, and
+recovery tooling; no new hardware measurement in this pass. **Sources:** this page,
+[N3 early boot hook](n3-early-boot-hook.md),
+[N3 SD-OS permissive evaluation](n3-sd-os-selinux-permissive.md),
+[SELinux and injection](../root-and-security/selinux-and-injection.md),
+[LK boot and slot fallback](../root-and-security/lk-boot-and-slot-fallback.md),
+[rescue matrix](../root-and-security/rescue-matrix.md), [ZV902 matrix](zv902-firmware-matrix.md),
+[n3_selinux.py](../../tools/root/n3_selinux.py), [n3_dump.sh](../../tools/root/n3_dump.sh),
+[n3_rescue.py](../../tools/rescue/n3_rescue.py) and
+[safe-restore README](../../tools/safe-restore/README.md). **Limitations:**
+runtime-permissive is live-verified on stock N3 fw 0900 and in the 2026-12-20
+permissive SD-OS boot (scoped to that SD-OS boot, not the stock PR #92 runtime
+toggle); N3 SD-OS one-shot manual boots and read-only telemetry are **LIVE**, while
+repeatable cold-boot carrier, restore/rollback and eMMC-write-delta gates remain
+open. Items marked **HYPOTHESIS** below still need the listed device test.
+Capability, module and storage mechanics are in
 [runtime permissive surface](../root-and-security/runtime-permissive-surface.md)
 and [SELinux and injection](../root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module);
 this section stays scoped to the SD-OS/bootchain track.
@@ -279,10 +311,10 @@ N3 `0900`.
 | Property | Evidence | Bearing on SD-OS / bootchain |
 |---|---|---|
 | Implementation | **LIVE** (2026-12-21, one N3 fw 0900/build 29024): `tools/root/n3_selinux.py` places a 4 MiB ext4 image labelled `u:object_r:system_file:s0` in a verified all-zero 4 MiB slice at 124 MiB of the inactive vendor slot, maps it read-only with `dm-linear`, and loads a module that writes `/sys/fs/selinux/enforce`; both modules return `-ECANCELED` so none stays loaded. `enable` also places `n3_selinux_dmslice` in active `/vendor`; active dmslice and inactive vendor slice persist until `restore`. The tool requires root ADB, USB network link, exact device/version/kernel match, and opens an unauthenticated root shell on TCP 4444 only for its commands | Volatile and vendor-modifying until `restore`; run `restore` before firmware update, factory reset or risky kexec tests. It is not a cold-boot carrier |
-| Persistence | **LIVE**/**STATIC**: mode is RAM state; reboot returns Enforcing (`n3_selinux.py`, `selinux-and-injection.md` §4). A `kexec` into the SD OS enters that kernel/initramfs with its own bootargs/policy; stock runtime-permissive state does not carry across | Unattended cold boot still needs a boot-persistent carrier: flow A early `ro.boot.init_rc` hook (edits flat `/vendor/default.prop` and rc; capture live-verified only), flow B GPS carrier, or flow C `upgrade_test`. The SD OS is staged Enforcing, so bootstrap helpers must still satisfy Enforcing labels/capabilities unless SD bootargs explicitly set permissive (not validated on N3) |
-| Policy versus capabilities | **STATIC**: `dji_domain` has SELinux `capability sys_boot`; `su` lacks that policy permission. Stock PR #92 `CapEff`/`CapPrm`/`CapBnd` are unmeasured; a saved branch SD-OS permissive boot (**LIVE**, branch SD-OS permissive boot, not stock PR #92) showed a `su`-spawned process with `CapEff=0x3fffffffff`. Permissive relaxes SELinux LSM allow denials; it does not grant Linux capabilities, lift the `/dev/mem` System-RAM `EPERM` (consistent with `CONFIG_DJI_STRICT_MEM=1`/`CONFIG_DEVMEM_ADDR_LIMIT=1`), or change dm-verity or secure-world/bootloader state | `dji_services` `kexec_load` and raw block writes already work under Enforcing; raw block **reads** from `su` are **LIVE** under PR #92 permissive (N3 `0900`, PR #93 26-target ~7.3 GiB dump with matching host/device SHA-256; Enforcing denied reads); `su` `kexec`/`reboot` and direct block **writes** under permissive are **not established** without a capability audit and load/unload (not `-e`) test |
+| Persistence | **LIVE**/**STATIC**: mode is RAM state; reboot returns Enforcing (`n3_selinux.py`, `selinux-and-injection.md` §4). A `kexec` into the SD OS enters that kernel/initramfs with its own bootargs/policy; stock runtime-permissive state does not carry across | Unattended cold boot still needs a boot-persistent carrier: flow A early `ro.boot.init_rc` hook (edits flat `/vendor/default.prop` and rc; capture live-verified only), flow B GPS carrier, or flow C `upgrade_test`. The SD OS is staged Enforcing, so bootstrap helpers must still satisfy Enforcing labels/capabilities unless SD bootargs explicitly set permissive; a permissive SD-OS boot was validated on 2026-12-20, while the default staged payload remains Enforcing |
+| Policy versus capabilities | **STATIC**: `dji_domain` has SELinux `capability sys_boot`; `su` lacks that policy permission. Stock PR #92 `CapEff`/`CapPrm`/`CapBnd` are unmeasured; the 2026-12-20 N3 SD-OS permissive boot (**LIVE**, not stock PR #92) showed a `su`-spawned process with `CapEff=0x3fffffffff`. Permissive relaxes SELinux LSM allow denials; it does not grant Linux capabilities, lift the `/dev/mem` System-RAM `EPERM` (consistent with `CONFIG_DJI_STRICT_MEM=1`/`CONFIG_DEVMEM_ADDR_LIMIT=1`), or change dm-verity or secure-world/bootloader state | `dji_services` `kexec_load` and raw block writes already work under Enforcing; raw block **reads** from `su` are **LIVE** under PR #92 permissive (N3 `0900`, PR #93 26-target ~7.3 GiB dump with matching host/device SHA-256; Enforcing denied reads); `su` `kexec`/`reboot` and direct block **writes** under permissive are **not established** without a capability audit (later one-shot manual SD-OS boots are recorded separately) |
 | What permissive can help with | **HYPOTHESIS** (except mode read in **LIVE** tool and raw block reads in **LIVE** PR #92 permissive session): lifts SELinux denials in a running stock session, e.g. `su` reading SELinux mode/dmesg/procfs, `dji_services` executing/mapping `/data` debug helpers without relabeling, block-device writes if DAC/capabilities permit, or experimental probe modules. Labelled `system_file` module loading itself already works under Enforcing (**LIVE**, PR #92) | Useful for interactive stock-session bring-up/debug probes; not needed for `dji_services` `kexec_load`, labelled module loading, or the already-live `dji_services` SD block-write deployment. Does not close bootchain/secure-world blockers |
-| Existing live references | **LIVE** (2026-12-18): load-only normal `kexec` gate from `dji_services` under Enforcing; SD-card partition deployment by `dji_services` streaming gzip to block devices with readback hashes and unchanged `N3VIDEO` counters. **LIVE** (N3 `0900`/29024, PR #92 permissive, 2026-12-22): raw block **reads** from `su` ADB shell of all 26 dump targets (~7.3 GiB) with matching host/device SHA-256, recorded in the PR #93 [n3_dump.sh](../../tools/root/n3_dump.sh) description (read-only/dry-run by default without changing SELinux state; Enforcing denied `su` raw reads; writes not tested; caveat: final script validated with mock adb after device disconnect before a final live rerun, while the capture method and dump were live). **LIVE (G3)** (2026-12-20): G3 `zv902` build 38460 booted the second-sight SD OS (`G3ROOT`/`G3VENDOR`/`G3VIDEO`, eMMC disabled; [ZV902 matrix](zv902-firmware-matrix.md)). **Branch evidence (unmerged):** N3 SD-OS one-shot manual `kexec` boots on 2026-12-20 (enforcing, and `androidboot.selinux=permissive` — **LIVE** scoped to branch SD-OS permissive boot, not stock PR #92; `research/zv300-decompilation-v2`) and read-only N3 SD-OS telemetry on 2026-12-21/22 (`extract_crypto_keys_goggles`) | Mainline still records load-only and SD deployment under Enforcing; N3 `-e`/cold-boot carrier, restore and eMMC-write-delta gates remain to be absorbed/validated |
+| Existing live references | **LIVE** (2026-12-18): load-only normal `kexec` gate from `dji_services` under Enforcing; SD-card partition deployment by `dji_services` streaming gzip to block devices with readback hashes and unchanged `N3VIDEO` counters. **LIVE** (N3 `0900`/29024, PR #92 permissive, 2026-12-22): raw block **reads** from `su` ADB shell of all 26 dump targets (~7.3 GiB) with matching host/device SHA-256, recorded in the PR #93 [n3_dump.sh](../../tools/root/n3_dump.sh) description (read-only/dry-run by default without changing SELinux state; Enforcing denied `su` raw reads; writes not tested; caveat: final script validated with mock adb after device disconnect before a final live rerun, while the capture method and dump were live). **LIVE (G3)** (2026-12-20): G3 `zv902` build 38460 booted the second-sight SD OS (`G3ROOT`/`G3VENDOR`/`G3VIDEO`, eMMC disabled; [ZV902 matrix](zv902-firmware-matrix.md)). **LIVE (N3 SD-OS)** (2026-12-20/21): one-shot manual `kexec -e` boots (enforcing, and `androidboot.selinux=permissive` scoped to that SD-OS boot, not stock PR #92) and read-only N3 SD-OS telemetry (display/PWM/thermal/media/encoder) | N3 SD-OS one-shot boots and read-only telemetry are live; repeatable cold-boot carrier, restore/rollback and eMMC-write-delta gates remain open |
 
 ### Claim reconciliation
 
@@ -290,8 +322,8 @@ N3 `0900`.
 |---|---|---|
 | **Blocker #4:** a `.ko` can `ioremap` LCDC/display, DMA, VISUB/MCTF clocks and power domains and cleanly quiesce hardware at bring-up | FDT `build_sd_dtb` checks cover storage, `/chosen`, memory, pstore/ramoops, VISUB/MCTF IDs and clock gates (**LIVE FDT / STATIC**, 2026-12-18); `/dev/mem` System-RAM reads are `EPERM` (N3 `0900` config has `CONFIG_DJI_STRICT_MEM=1`/`CONFIG_DEVMEM_ADDR_LIMIT=1`, no `CONFIG_STRICT_DEVMEM`/`CONFIG_IO_STRICT_DEVMEM`); `stock_transition.sh` quiesce reads use `/dev/mem`; no N3 quiesce path is validated (**STATIC**). N3 `0900` exports `__ioremap` and `memremap` non-GPL and 18 `dji_display_*` symbols non-GPL (**STATIC** export table) | **HYPOTHESIS.** `ioremap` for MMIO is plausible and the N3 `0900` export table confirms `__ioremap`/`memremap` and `dji_display_*` exports, but the repo has no proof of exported clock/power-domain APIs, register maps, or a safe quiesce sequence. Direct LCDC/DMA/clock/power-domain writes risk bus hang, panic or watchdog reset. First test a read-only `ioremap` probe of display/DMA/clock state and diff against `stock_transition.sh` expectations; only then controlled writes with rollback and watchdog/panic safety. Permissive does not restore `/dev/mem` |
 | **Blocker #1:** a read-only probe `.ko` can verify `sdhci_dji_ops+0xC8` (eMMC tuning-save callback, non-zero on N3) and call `.data`/`__ro_after_init` baselines live before first `kexec -e` | The G3 eMMC tuning-save guard target `sdhci_dji_ops+0xC8` is already recorded non-zero from N3 profile analysis (**STATIC**, blocker #1); the N3 host prototype has 1,244/1,254 cold-state rules, 39 offset remaps, 10 G3-only skips, N3 pads in `0x9A8100..0x9A9080` and 43/43 host witness checks; `ramoops_probe+0x100` witness matches, while `genpd_power_off_unused+0x50` must use N3 bytes (**STATIC/REPLAY**). N3 `0900` export table has `__ioremap`/`memremap` non-GPL, `register_kprobe` GPL-only with `CONFIG_KPROBES=1`, and no exported `kallsyms_lookup_name`; module signing (`CONFIG_MODULE_SIG`/`CONFIG_MODULE_SIG_FORCE`) and `CONFIG_MODVERSIONS` are absent but capability/policy/vermagic still apply (**STATIC**); G3/`1000` export tables are not verified | **HYPOTHESIS** only for a live probe; the non-zero offset is not new. A probe would **read and compare** `.data`/`__ro_after_init` words against profile baselines, not write them: `__ro_after_init` is read-only after init (write-protected), and second-sight's resets are static image patches. A custom module may use the PR #92 labelled-ext4 route (modules loaded under Enforcing), but custom-module loading, kernel ABI/vermagic and symbol access are not live-tested |
-| **Blockers #5 & #3:** permissive lets `su` run `kexec -c -l`/`-e` and image `mmcblk1p*` directly without `/vendor/default.prop` edits; final unattended cold boot still needs an Enforcing `ro.boot.init_rc` carrier | Only `kexec_load` exists; crash slot loaded while normal slot free; load-only gate passed from `dji_services` under Enforcing 2026-12-18 (rc 0, `kexec_loaded` 0→1→0, `kexec_crash_loaded` stayed 1; no `-e`/`-p`) (**LIVE**). SD-card deployment wrote `N3BOOT`/`N3ROOT`/`N3VENDOR` through a `dji_services` block-streaming listener under Enforcing; readback hashes matched, `N3VIDEO` counters unchanged (**LIVE**). `su` lacks `sys_boot` policy and safe-restore records `su` denied block writes under Enforcing; raw block reads from `su` are **LIVE** under PR #92 permissive (PR #93), but stock-PR-#92 capability bitmaps are unrecorded and the branch SD-OS permissive boot recorded full effective capabilities for a `su`-spawned process (**STATIC/LIVE**). PR #92 writes active `/vendor/n3_selinux_dmslice` and the inactive vendor slice until `restore`, without editing `/vendor/default.prop` (**LIVE/STATIC**) | **Partly DISPROVEN / partly HYPOTHESIS.** Permissive is not required for `dji_services` `kexec_load` or SD imaging; both already work under Enforcing. `su` kexec/reboot and block **writes** under permissive are not established (raw block **reads** are LIVE under PR #92 permissive, PR #93): audit `CapEff`/`CapPrm`/`CapBnd` and do a safe load/unload probe before claiming; SELinux permissive does not grant `CAP_SYS_BOOT`. "Zero `/vendor`" is inaccurate for PR #92 itself (flat active dmslice plus inactive vendor slice until restore), though it avoids `/vendor/default.prop`. The cold-boot need is correct, but not exclusive to `ro.boot.init_rc`: any persistent carrier (flow A/B/C) is required; runtime permissive disappears on reboot and kexec into Enforcing SD OS stays Enforcing |
-| **Safer kexec debugging:** a `.ko` can test ramoops/pstore survives reboot, verify crash slot (`Image_k2`) does not collide with `0x5000000..0x1dffffff`, and log PID/LBA-exact `mmcblk0` writes via `block_rq_issue` tracepoints | FDT pstore/ramoops nodes satisfy `build_sd_dtb` checks and `ramoops_probe+0x100` matches (**LIVE FDT / STATIC**); no repo evidence of live pstore reboot persistence; inspected N3 `0900`/`1000` and G3 `1400`/`1600` embedded configs have `CONFIG_TRACING`, `CONFIG_FTRACE`, `CONFIG_FUNCTION_TRACER`, `CONFIG_TRACEPOINTS`, `CONFIG_KPROBE_EVENTS`, `CONFIG_USB_MON` and `CONFIG_BLK_DEV_IO_TRACE` absent (**STATIC**), and `CONFIG_KPROBES=1` with GPL-only `register_kprobe`. Crash slot is loaded (`kexec_crash_loaded=1`), 12 MiB; the 2026-12-18 load-only gate accepted four segments in `0x5000000..0x1dffffff` while the crash slot stayed loaded (**LIVE**). `Image_k2` is the stock crash kernel loaded by `dji_crashdump.sh` via `kexec -p`; `panic` p3 is the kpanic dump sink (**STATIC**). The existing residual-write plan uses `/sys/block/mmcblk0` write-sector deltas (**STATIC**) | Collision at load time is already **DISPROVEN** by the live load-only gate; the exact crash region can be read via `/proc/iomem` from `dji_services` or a module before `-e`, and `-e` remains untested. Ramoops persistence remains **HYPOTHESIS**: test reserved-memory/driver binding and `/sys/fs/pstore` across a controlled reboot without overwriting crash records. Tracefs/`block_rq_issue` tracing is not compiled in on the inspected builds; for PID/LBA attribution use sysfs sector deltas or build/test a GPL-compatible passive module kprobe hook (**HYPOTHESIS**; `register_kprobe` GPL-only, `kallsyms_lookup_name` not exported). PID/LBA tracing complements, not replaces, sysfs sector deltas. AP UART is unknown/unavailable; LK logs are recoverable from env `lk_log_1..5` |
+| **Blockers #5 & #3:** permissive lets `su` run `kexec -c -l`/`-e` and image `mmcblk1p*` directly without `/vendor/default.prop` edits; final unattended cold boot still needs an Enforcing `ro.boot.init_rc` carrier | Only `kexec_load` exists; crash slot loaded while normal slot free; load-only gate passed from `dji_services` under Enforcing 2026-12-18 (rc 0, `kexec_loaded` 0→1→0, `kexec_crash_loaded` stayed 1; no `-e`/`-p`) (**LIVE**), followed by one-shot manual `kexec -e` SD-OS boots on 2026-12-20/21 (**LIVE**). SD-card deployment wrote `N3BOOT`/`N3ROOT`/`N3VENDOR` through a `dji_services` block-streaming listener under Enforcing; readback hashes matched, `N3VIDEO` counters unchanged (**LIVE**). `su` lacks `sys_boot` policy and safe-restore records `su` denied block writes under Enforcing; raw block reads from `su` are **LIVE** under PR #92 permissive (PR #93), but stock-PR-#92 capability bitmaps are unrecorded and the branch SD-OS permissive boot recorded full effective capabilities for a `su`-spawned process (**STATIC/LIVE**). PR #92 writes active `/vendor/n3_selinux_dmslice` and the inactive vendor slice until `restore`, without editing `/vendor/default.prop` (**LIVE/STATIC**) | **Partly DISPROVEN / partly HYPOTHESIS.** Permissive is not required for `dji_services` `kexec_load` or SD imaging; both already work under Enforcing. `su` kexec/reboot and block **writes** under permissive are not established (raw block **reads** are LIVE under PR #92 permissive, PR #93): audit `CapEff`/`CapPrm`/`CapBnd` and do a safe load/unload probe before claiming; SELinux permissive does not grant `CAP_SYS_BOOT`. "Zero `/vendor`" is inaccurate for PR #92 itself (flat active dmslice plus inactive vendor slice until restore), though it avoids `/vendor/default.prop`. The cold-boot need is correct, but not exclusive to `ro.boot.init_rc`: any persistent carrier (flow A/B/C) is required; runtime permissive disappears on reboot and kexec into Enforcing SD OS stays Enforcing |
+| **Safer kexec debugging:** a `.ko` can test ramoops/pstore survives reboot, verify crash slot (`Image_k2`) does not collide with `0x5000000..0x1dffffff`, and log PID/LBA-exact `mmcblk0` writes via `block_rq_issue` tracepoints | FDT pstore/ramoops nodes satisfy `build_sd_dtb` checks and `ramoops_probe+0x100` matches (**LIVE FDT / STATIC**); no repo evidence of live pstore reboot persistence; inspected N3 `0900`/`1000` and G3 `1400`/`1600` embedded configs have `CONFIG_TRACING`, `CONFIG_FTRACE`, `CONFIG_FUNCTION_TRACER`, `CONFIG_TRACEPOINTS`, `CONFIG_KPROBE_EVENTS`, `CONFIG_USB_MON` and `CONFIG_BLK_DEV_IO_TRACE` absent (**STATIC**), and `CONFIG_KPROBES=1` with GPL-only `register_kprobe`. Crash slot is loaded (`kexec_crash_loaded=1`), 12 MiB; the 2026-12-18 load-only gate accepted four segments in `0x5000000..0x1dffffff` while the crash slot stayed loaded (**LIVE**). `Image_k2` is the stock crash kernel loaded by `dji_crashdump.sh` via `kexec -p`; `panic` p3 is the kpanic dump sink (**STATIC**). The existing residual-write plan uses `/sys/block/mmcblk0` write-sector deltas (**STATIC**) | Collision at load time is already **DISPROVEN** by the live load-only gate; the exact crash region can be read via `/proc/iomem` from `dji_services` or a module before `-e`; one-shot manual `kexec -e` SD-OS boots succeeded on 2026-12-20/21, while pre-`-e` crash-region/ramoops checks remain open. Ramoops persistence remains **HYPOTHESIS**: test reserved-memory/driver binding and `/sys/fs/pstore` across a controlled reboot without overwriting crash records. Tracefs/`block_rq_issue` tracing is not compiled in on the inspected builds; for PID/LBA attribution use sysfs sector deltas or build/test a GPL-compatible passive module kprobe hook (**HYPOTHESIS**; `register_kprobe` GPL-only, `kallsyms_lookup_name` not exported). PID/LBA tracing complements, not replaces, sysfs sector deltas. AP UART is unknown/unavailable; LK logs are recoverable from env `lk_log_1..5` |
 | **Slot-fallback warning:** repeated watchdog resets increment LK `crash_counter` and can trigger automatic fallback to the inactive slot, so move the PR #92 image to SD or `panic` during bring-up | Framework/static mechanism: abnormal boot (`Panic`/`panic`/`hung`/`crash`/`Watchdog` detection in `sw_boot`) increments `crash_counter`; past the LK threshold LK switches slot; the site and threshold are inside encrypted LK; userspace clears counters on a healthy boot (`dji_e3t_platform_config.sh:274-280`); live boot0=fw1000 while running slot2/fw0900 is consistent with a prior fallback (**STATIC/LIVE env**). PR #92 leaves a 4 MiB slice at 124 MiB in the inactive vendor slot and dmslice in active `/vendor` until `restore`; whether fallback boot checks the vendor image is unknown (**STATIC/LIVE**) | Mechanism confirmed at framework/static level; threshold and whether the modified vendor slice breaks a fallback boot are **HYPOTHESIS/unverified**. Repeated watchdog resets during kexec bring-up are a real risk: run `n3_selinux.py restore`, keep a current `safe_restore` kit, and check `unrd` counters/`slot_switched` and `EXT_CSD[179]` after failures. Relocating the image to SD or `panic` is an untested mitigation: SD avoids vendor writes but needs an unmounted SD slice/partition; `panic` is GPT p3, 16 MiB (live-verified kit), non-boot-chain kpanic dump sink—a 4 MiB image there overwrites crash dumps and may conflict with kpanic, so back it up and use safe-restore gates. If fallback happens before `restore`, active/inactive roles swap and `n3_selinux.py restore` can skip the old dmslice because it checks active `/vendor` (**STATIC code analysis, unverified**) |
 
 ### Validation plan (ordered)
@@ -304,7 +336,7 @@ N3 `0900`.
 | 4 | Ramoops/pstore test: verify reserved-memory/ramoops probe, `/sys/fs/pstore` entries and crash region; test record survival across a controlled reboot/kexec | Record persists across the tested reset and is readable from the next boot | Back up existing pstore/`panic` content first; do not overwrite existing crash dumps |
 | 5 | Tracefs/block tracepoints are absent in inspected N3 `0900`/`1000` and G3 `1400`/`1600` embedded configs (`CONFIG_TRACING`/`FTRACE`/`TRACEPOINTS`/`BLK_DEV_IO_TRACE`/`KPROBE_EVENTS` absent; **STATIC**); compare `/sys/block/mmcblk0` write-sector deltas during the pre-`kexec` window; if module attribution is needed, build/test a GPL-compatible passive kprobe hook (`register_kprobe` GPL-only, `kallsyms_lookup_name` not exported) | PID/LBA-exact writes attributed if module hook tested; otherwise totals agree with sysfs sector deltas | Keep trace volume bounded in RAM; no persistent `/data` log writes |
 | 6 | Before kexec bring-up: `n3_selinux.py restore`, `safe_restore.py verify --complete --live`, record `unrd` counters/`EXT_CSD[179]`; if testing SD/`panic` image relocation, back up the target, verify readback and restore it after; after any failed boot inspect `unrd`/`lk_log_*`/boot reason | Baseline restored; fallback state (`crash_counter`, `slot_switched`, active slot) understood after failure | Follow safe-restore gates (no active slot, bootloader/env explicit, rpmb always refused); leave `boot.mode=none` |
-| 7 | First N3 SD-OS boot gate: choose carrier lane, load normal payload with `kexec -c -l`, confirm `kexec_loaded=1` and `kexec_crash_loaded=1`, then controlled `kexec -e`; verify Enforcing, eMMC absent, services/storage | First N3 SD-OS boot; all remaining boot checks above pass | Only after manual restore/rollback, kill/cancel and card-absent tests; G3 38460 live boot is reference only |
+| 7 | Repeatable N3 SD-OS cold-boot gate: one-shot manual `kexec -e` boots were observed (enforcing and permissive, 2026-12-20/21) with eMMC absent and storage/services up; now choose an unattended carrier lane, validate restore/rollback, kill/cancel and card-absent, then repeat cold boots and check Enforcing/eMMC-write deltas | Repeatable N3 SD-OS boots; all remaining boot checks above pass | Only after manual restore/rollback, kill/cancel and card-absent tests; G3 38460 live boot is reference only |
 
 No vendor binaries, keys or decrypted firmware are included in this repository;
 the production kernel and rootfs files referenced above were kept in local scratch
