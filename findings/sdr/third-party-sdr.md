@@ -95,16 +95,16 @@ See also [digital video reception](../digital-video/README.md).
 
 ## Earlier receiver choices
 
-### Evaluated & Rejected External Analog Routes (Historical Record)
+### Earlier External Analog Alternatives (Historical Scoping Note)
 
-Early in the investigation (2026-11-30 to 2026-12-03), before the Sparrow2 BootROM/LK console and internal `RXDFE2/3` I/Q stream were unlocked, several external hardware and proprietary software paths were researched. All five routes below were **explicitly rejected** as project direction on 2026-12-06 in favor of a 100% internal, open-source Sparrow2 SDR implementation.
+Early in the investigation (2026-11-30 to 2026-12-06), before the Sparrow2 BootROM/LK console and internal `RXDFE2/3` I/Q stream were unlocked, several external hardware and proprietary software paths were researched. Routes R1–R4 were temporarily set aside on 2026-12-06 as a scoping guardrail so work on internal Sparrow2 analog reception stayed focused and did not detour into external adapters as a shortcut. That guardrail was temporary: external receive-only hardware paths (UVC/HDMI capture, external VRX, USB Wi-Fi monitor-mode receive, etc.) are not permanently barred from OpenDJI and remain open as separate optional tracks alongside internal Sparrow2 analog reception. Only **R5** (paid / device-locked proprietary plugin ecosystems) remains permanently incompatible with OpenDJI's MIT open-source goals.
 
-| ID | Rejected Route | Why Evaluated / Why Rejected |
+| ID | Route | Status & Historical Note |
 |---|---|---|
-| **R1** | `kepyur`, `wifi-sdr`, `devourer` (Realtek Wi-Fi chip as SDR) | Works externally on PC/Android, but requires external RF hardware and does not use the goggles' built-in Sparrow2 radio. |
-| **R2** | RTL8812BU / RTL8822B USB Wi-Fi dongles (e.g. Archer T3U Plus) | Tested externally in third-party `goggles3-analog` setups; requires hanging an external dongle off USB-C OTG (which also drops ADB) instead of solving internal SDR. |
-| **R3** | OpenVRX / C5VRX or other external analog receivers | External VRX pucks only use the goggles as a display for a separate RF receiver. |
-| **R4** | HDMI / AVIN adapters, UVC capture, or "PC in the loop" for analog | Note: `pc-display` (TCP 5572 H.264 OMX tunnel) remains valid for **digital PC-to-goggles video display**, not as an analog RF solution. |
-| **R5** | Paid / device-locked proprietary plugin ecosystems | Incompatible with OpenDJI's goals (MIT open source, no accounts, no device-locked binaries). |
+| **R1** | `kepyur`, `wifi-sdr`, `devourer` (Realtek Wi-Fi chip as SDR) | Set aside during internal Sparrow2 bring-up (uses external RF hardware rather than the built-in Sparrow2 radio). Open as a separate optional receive-only track, not a substitute for internal Sparrow2. |
+| **R2** | RTL8812BU / RTL8822B USB Wi-Fi dongles (e.g. Archer T3U Plus) | Tested externally in third-party `goggles3-analog` setups; requires hanging an external dongle off USB-C OTG (which also drops ADB). Set aside during internal Sparrow2 bring-up; open as a separate optional receive-only track, not a substitute for internal Sparrow2. |
+| **R3** | OpenVRX / C5VRX or other external analog receivers | External VRX pucks use the goggles as a display for a separate RF receiver. Set aside during internal Sparrow2 bring-up; open as a separate optional receive-only track, not a substitute for internal Sparrow2. |
+| **R4** | HDMI / AVIN adapters, UVC capture, or "PC in the loop" for analog | Set aside during internal Sparrow2 bring-up so internal analog SDR was finished first; open as a separate optional receive-only track, not a substitute for internal Sparrow2. `pc-display` (TCP 5572 H.264 OMX tunnel) is also live for digital PC-to-goggles video display. |
+| **R5** | Paid / device-locked proprietary plugin ecosystems | Rejected / out of scope (incompatible with OpenDJI's goals: MIT open source, no accounts, no device-locked binaries). |
 
 With [`sparrow2-architecture.md`](sparrow2-architecture.md), [`rxdfe-and-iq-streaming.md`](rxdfe-and-iq-streaming.md), and [`analog-fm-cvbs-and-ui.md`](analog-fm-cvbs-and-ui.md) verified on retail N3 hardware, analog 5.8 GHz reception runs inside the goggles' own Sparrow2 + E3T SoC with zero external RF hardware.
