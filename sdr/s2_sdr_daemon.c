@@ -15,9 +15,10 @@
  *
  * Build:
  *   clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -O2 -Wall -Wextra \
- *     -fno-stack-protector -nostdlib -nostdinc -fno-builtin -static \
+ *     -fno-stack-protector -ffreestanding -fno-builtin -nostdlib -static \
  *     -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 \
- *     -o s2_sdr_daemon s2_sdr_daemon.c
+ *     -o s2_sdr_daemon s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c \
+ *     rx_diversity.c usb_bulk.c usb_async.c
  */
 
 typedef unsigned char      u8;
@@ -37,6 +38,11 @@ typedef unsigned long      size_t;
 #include "rx_diversity.h"
 #include "video_state.h"
 #include "soc_temp.h"
+#include "usb_async.h"
+
+static struct usb_async_config g_usb_async_cfg;
+static struct usb_async_stats  g_usb_async_stats;
+struct daemon_async_sink { u8 *dst; u32 off; u32 cap; };
 
 /* ---- Linux aarch64 syscall numbers ---- */
 #define SYS_unlinkat      35
@@ -407,11 +413,16 @@ static void close_sparrow2_bulk10(int fd)
     u32 iface = IFACE_BULK10;
     sys_ioctl(fd, USBDEVFS_RELEASEINTERFACE, &iface);
     sys_close(fd);
+    /* close() kills/reaps any URBs left behind by a failed async cancel. */
+    usb_async_reset();
 }
 
 static s64 bulk_xfer(int fd, u32 ep, void *buf, u32 len, u32 timeout_ms)
 {
     struct usbdevfs_bulktransfer bt = { ep, len, timeout_ms, 0, buf };
+    /* An incomplete async cancel may leave kernel-owned URBs on this fd;
+     * block every synchronous transfer until the fd is closed/reset. */
+    if (usb_async_poisoned()) return -1;
     return sys_ioctl(fd, USBDEVFS_BULK, &bt);
 }
 
@@ -429,6 +440,45 @@ static int bulk_read_exact(int fd, u8 *dst, u32 total, u32 timeout_ms)
     return 0;
 }
 
+static long daemon_async_ioctl(int fd, unsigned long req, void *arg)
+{
+    return (long)sys_ioctl(fd, (u64)req, arg);
+}
+
+static u64 daemon_async_now(void)
+{
+    return now_us();
+}
+
+static void daemon_async_sleep_us(ub_u32 us)
+{
+    struct timespec ts;
+    ts.tv_sec = 0;
+    ts.tv_nsec = (s64)us * 1000LL;
+    sc6(SYS_nanosleep, (u64)&ts, 0, 0, 0, 0, 0);
+}
+
+static long daemon_async_bulk(int fd, u32 ep, void *buf, u32 len, u32 timeout_ms)
+{
+    return (long)bulk_xfer(fd, ep, buf, len, timeout_ms);
+}
+
+static int daemon_async_sink(void *ctx, const ub_u8 *data, ub_u32 len)
+{
+    struct daemon_async_sink *s = (struct daemon_async_sink *)ctx;
+    if (!s || !data || s->off > s->cap || len > s->cap - s->off) return -1;
+    for (ub_u32 i = 0; i < len; i++) s->dst[s->off + i] = data[i];
+    s->off += len;
+    return 0;
+}
+
+static const struct usb_async_io g_usb_async_io = {
+    daemon_async_ioctl,
+    daemon_async_now,
+    daemon_async_sleep_us,
+    daemon_async_bulk,
+};
+
 #ifdef ODJI_PROFILE
 static u64 g_prof_usb_us;   /* defined early: s2_cmd() accumulates into it */
 #endif
@@ -442,7 +492,18 @@ static int s2_cmd_impl(int fd, u32 cmd, u32 a0, u32 a1, u32 a2, u32 a3,
     if (rsp->magic != ODJI_MAGIC || rsp->cmd != cmd) return -1;
     if (rsp->len > 0) {
         if (!payload || rsp->len > max_len) return -1;
-        if (bulk_read_exact(fd, (u8 *)payload, rsp->len, tmo) != 0) return -1;
+        if (g_usb_async_cfg.enabled && usb_async_cmd_supported(cmd, rsp->len)) {
+            struct daemon_async_sink sink;
+            sink.dst = (u8 *)payload;
+            sink.off = 0u;
+            sink.cap = rsp->len;
+            if (usb_async_stream(fd, &g_usb_async_cfg, rsp->len, tmo,
+                                 &g_usb_async_io, daemon_async_sink, &sink,
+                                 &g_usb_async_stats) != 0 ||
+                sink.off != rsp->len) return -1;
+        } else if (bulk_read_exact(fd, (u8 *)payload, rsp->len, tmo) != 0) {
+            return -1;
+        }
     }
     return 0;
 }
@@ -1170,6 +1231,17 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "in_mbps=");    p = buf_u64(p, g_prof_mbps_x10 / 10u);
     p = buf_str(p, ".");           p = buf_u64(p, g_prof_mbps_x10 % 10u); p = buf_str(p, "\n");
 #endif
+    if (g_usb_async_cfg.enabled) {
+        p = buf_str(p, "usb_async=1\n");
+        p = buf_str(p, "usb_chunk=");          p = buf_u64(p, g_usb_async_cfg.chunk);         p = buf_str(p, "\n");
+        p = buf_str(p, "usb_depth=");          p = buf_u64(p, g_usb_async_cfg.depth);         p = buf_str(p, "\n");
+        p = buf_str(p, "usb_calls=");          p = buf_u64(p, g_usb_async_stats.calls);       p = buf_str(p, "\n");
+        p = buf_str(p, "usb_bytes=");          p = buf_u64(p, g_usb_async_stats.bytes);       p = buf_str(p, "\n");
+        p = buf_str(p, "usb_high_water=");     p = buf_u64(p, g_usb_async_stats.high_water);  p = buf_str(p, "\n");
+        p = buf_str(p, "usb_fallbacks=");      p = buf_u64(p, g_usb_async_stats.fallbacks);   p = buf_str(p, "\n");
+        p = buf_str(p, "usb_fallback_bytes="); p = buf_u64(p, g_usb_async_stats.fallback_bytes); p = buf_str(p, "\n");
+        p = buf_str(p, "usb_errors=");         p = buf_u64(p, g_usb_async_stats.errors);      p = buf_str(p, "\n");
+    }
     p = buf_str(p, "route=");     p = buf_str(p, odji_route_name(g_route)); p = buf_str(p, "\n");
     p = buf_str(p, "ant_mode=");  p = buf_str(p, odji_ant_name(g_ant_mode)); p = buf_str(p, "\n");
     p = buf_str(p, "ant_mask=0x"); p = buf_hex16(p, g_ant_mask); p = buf_str(p, "\n");
@@ -2387,9 +2459,12 @@ int c_main(int argc, char **argv)
     int mode_scan_once = 0;
     int scan_all = 0;
     int mode_analog_test = 0;
+    int async_tuning_seen = 0;
     u32 test_freq = 5806u;
     u32 test_frames = 8u;
     const char *ppm_out = NULL;
+
+    usb_async_config_init(&g_usb_async_cfg);
 
     for (int i = 1; i < argc; i++) {
         if (streq(argv[i], "--scan-once")) {
@@ -2443,12 +2518,59 @@ int c_main(int argc, char **argv)
             g_canvas_shm_mode = 1;
         } else if (streq(argv[i], "--canvas-shm")) {
             g_canvas_shm_mode = 1;   /* POC 1.6: publish through the mmap, not the file */
+        } else if (streq(argv[i], "--usb-async")) {
+            g_usb_async_cfg.enabled = 1u;
+        } else if (streq(argv[i], "--usb-async-chunk")) {
+            u32 v = 0u;
+            if (i + 1 >= argc) {
+                err_str("ERROR: --usb-async-chunk requires a value\n");
+                return 2;
+            }
+            if (usb_async_parse_u32(argv[++i], &v) != 0 ||
+                v < USB_ASYNC_HDR_MIN_CHUNK || v > USB_ASYNC_HDR_MAX_CHUNK) {
+                err_str("ERROR: invalid --usb-async-chunk (1024..65536)\n");
+                return 2;
+            }
+            g_usb_async_cfg.chunk = v;
+            async_tuning_seen = 1;
+        } else if (streq(argv[i], "--usb-async-depth")) {
+            u32 v = 0u;
+            if (i + 1 >= argc) {
+                err_str("ERROR: --usb-async-depth requires a value\n");
+                return 2;
+            }
+            if (usb_async_parse_u32(argv[++i], &v) != 0 ||
+                v < USB_ASYNC_HDR_MIN_DEPTH || v > USB_ASYNC_HDR_MAX_DEPTH) {
+                err_str("ERROR: invalid --usb-async-depth (1..32)\n");
+                return 2;
+            }
+            g_usb_async_cfg.depth = v;
+            async_tuning_seen = 1;
         } else if (streq(argv[i], "--help") || streq(argv[i], "-h")) {
             out_str("Usage: s2_sdr_daemon [--daemon | --scan-once [common|all] | --analog <MHz> [--frames N] [--ppm file]]\n"
                     "       [--route host16|host8|ap8|raw] [--ant auto|ant2|ant3|rx0|rx1|mimo|div] [--target n3|g3]\n"
-                    "       [--std auto|ntsc|pal] [--decim 0|1] [--diversity 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>] [--canvas-shm] [--progressive-ap8]\n       --bench-ap8 | --bench-ap8-luma | --verify-ap8 | --verify-ap8-buffered | --verify-ap8-windows | --pace-ap8 < phase.s8 (offline only)\n");
+                    "       [--std auto|ntsc|pal] [--decim 0|1] [--diversity 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>] [--canvas-shm] [--progressive-ap8]\n"
+                    "       [--usb-async [--usb-async-chunk 1024..65536] [--usb-async-depth 1..32]]\n"
+                    "       --bench-ap8 | --bench-ap8-luma | --verify-ap8 | --verify-ap8-buffered | --verify-ap8-windows | --pace-ap8 < phase.s8 (offline only)\n");
             return 0;
         }
+    }
+    if (async_tuning_seen && !g_usb_async_cfg.enabled) {
+        err_str("ERROR: --usb-async-chunk/--usb-async-depth require --usb-async\n");
+        return 2;
+    }
+    if (usb_async_config_validate(&g_usb_async_cfg) != 0) {
+        err_str("ERROR: invalid USB async configuration\n");
+        return 2;
+    }
+    if (g_usb_async_cfg.enabled) {
+        char ab[128], *aq = ab;
+        aq = buf_str(aq, "s2_sdr_daemon: usb_async enabled chunk=");
+        aq = buf_u64(aq, g_usb_async_cfg.chunk);
+        aq = buf_str(aq, " depth=");
+        aq = buf_u64(aq, g_usb_async_cfg.depth);
+        aq = buf_str(aq, "\n");
+        out_str(ab);
     }
 
 #if defined(ODJI_CVBS_WORKER) && !defined(ODJI_CVBS_PIN)

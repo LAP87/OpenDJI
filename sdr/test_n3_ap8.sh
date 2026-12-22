@@ -11,10 +11,29 @@ build_daemon() {
     clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -mtune=cortex-a55 -O3 \
         -Wall -Wextra -fno-stack-protector -ffreestanding -fno-builtin \
         -nostdlib -static -fuse-ld=lld "$@" -o "$tmp/$exe" \
-        s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c rx_diversity.c
+        s2_sdr_daemon.c fm_cvbs_demod.c analog_routes.c rx_diversity.c usb_bulk.c usb_async.c
 }
 build_daemon scalar
 build_daemon parallel -DODJI_CVBS_NEON -DODJI_CVBS_WORKER
+
+# CLI/config smoke for the opt-in daemon USB async mode (no hardware).
+# All checks exit before opening any USB device.
+help_out=$(timeout 30 qemu-aarch64 "$tmp/scalar" --help) ||
+    { echo "daemon --help FAILED" >&2; exit 1; }
+[[ $help_out == *"--usb-async"* &&
+   $help_out == *"--usb-async-chunk 1024..65536"* &&
+   $help_out == *"--usb-async-depth 1..32"* ]] ||
+    { echo "usb-async flags missing from --help" >&2; exit 1; }
+for bad_args in "--usb-async-chunk 100 --usb-async --dir $tmp" \
+                "--usb-async-depth 33 --usb-async --dir $tmp" \
+                "--usb-async-chunk 8192 --dir $tmp" \
+                "--usb-async-depth 8 --dir $tmp"; do
+    set +e
+    timeout 30 qemu-aarch64 "$tmp/scalar" $bad_args >/dev/null 2>&1
+    rc=$?
+    set -e
+    [[ $rc -eq 2 ]] || { echo "invalid usb-async args rc=$rc: $bad_args" >&2; exit 1; }
+done
 
 for signal in fixture noisy pal; do
     "$tmp/gen" --ap8-"$signal" > "$tmp/input"

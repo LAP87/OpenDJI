@@ -13,13 +13,34 @@ import s2_ap_bringup as bringup  # noqa: E402
 
 
 class SdrSourceContractTests(unittest.TestCase):
-    def test_daemon_is_still_synchronous(self):
+    def test_daemon_async_is_opt_in_adapter(self):
         source = (ROOT / "sdr/s2_sdr_daemon.c").read_text(encoding="utf-8")
+        adapter = (ROOT / "sdr/usb_async.c").read_text(encoding="utf-8")
         self.assertIn("USBDEVFS_BULK", source)
         self.assertIn("bulk_xfer", source)
-        # Phase 5.1 baseline: daemon has no depth-N async path yet.
+        self.assertIn("#include \"usb_async.h\"", source)
+        self.assertIn("usb_async_config_init(&g_usb_async_cfg)", source)
+        self.assertIn("streq(argv[i], \"--usb-async\")", source)
+        self.assertIn("g_usb_async_cfg.enabled && usb_async_cmd_supported(cmd, rsp->len)", source)
+        self.assertIn("bulk_read_exact(fd, (u8 *)payload, rsp->len, tmo)", source)
+        self.assertIn("s2_sdr_daemon: usb_async enabled chunk=", source)
+        self.assertIn("usb_async=1\\n", source)
+        self.assertIn("usb_async_reset()", source)
+        self.assertIn("usb_async_poisoned()", source)
+        self.assertIn("ua_poisoned", adapter)
+        self.assertIn("usb_async_reset", adapter)
+        self.assertIn("usb_async_poisoned", adapter)
+        # usbfs URB ioctls/cookies live in the adapter, never in the daemon directly.
         for token in ("USBDEVFS_SUBMITURB", "USBDEVFS_REAPURBNDELAY", "usb_bulk_stream"):
             self.assertNotIn(token, source)
+        for token in ("UA_USBDEVFS_SUBMITURB", "UA_USBDEVFS_REAPURBNDELAY",
+                      "UA_USBDEVFS_DISCARDURB", "usb_bulk_stream"):
+            self.assertIn(token, adapter)
+        # Adapter is receive-only: no device writes or target calls.
+        for forbidden in ("ODJI_TX_ENABLE", "mmcblk0boot", "rpmb", "kernel_write",
+                          "ioremap", "call_usermodehelper"):
+            self.assertNotIn(forbidden, source)
+            self.assertNotIn(forbidden, adapter)
 
     def test_pool_widen_defaults_and_bounds(self):
         hook = (ROOT / "sdr/s2_ap_hook.c").read_text(encoding="utf-8")
@@ -61,13 +82,16 @@ class SdrSourceContractTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("--allow-size-mismatch", msg)
 
-    def test_bench_async_lives_only_in_ctl(self):
+    def test_bench_async_and_daemon_adapter_sources(self):
         ctl = (ROOT / "sdr/s2_usb3_ctl.c").read_text(encoding="utf-8")
+        build = (ROOT / "sdr/build.sh").read_text(encoding="utf-8")
         self.assertIn("bench-async", ctl)
         self.assertIn("USBDEVFS_SUBMITURB", ctl)
         self.assertIn("CMD_USB_POOL", ctl)
         self.assertIn("0x0d1b0001u", ctl)
         self.assertIn("streamraw", ctl)
+        self.assertIn("usb_bulk.c usb_async.c", build)
+        self.assertIn("test_usb_async.c", build)
 
 
 if __name__ == "__main__":
