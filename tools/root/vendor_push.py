@@ -74,6 +74,20 @@ def shell(*args, serial=None, check=True, timeout=60):
     return adb("shell", *args, serial=serial, check=check, timeout=timeout)
 
 
+RCE_MAX_CLIENT_BYTES = 254
+
+
+def _rce_payload(command):
+    """Encode the blackbox 19/31 payload, enforcing the 254-byte client limit."""
+    full = f"foo;{command}"
+    body = full.encode()
+    if len(body) > RCE_MAX_CLIENT_BYTES:
+        raise ValueError(
+            f"RCE command too long ({len(body)} bytes; max {RCE_MAX_CLIENT_BYTES}): "
+            f"{full[:60]}...")
+    return bytes([0x01, 0x02, 0x00, len(body)]) + body + b"\x00"
+
+
 def rce_cmd(command, serial=None, timeout=60):
     """Run a command on the device inside dji_services via the blackbox RCE.
 
@@ -81,12 +95,13 @@ def rce_cmd(command, serial=None, timeout=60):
     We pass our command after `foo;` so injection is delimited; the client
     enforces a `foo;` prefix. Returns (rc, stdout, stderr).
     """
+    try:
+        payload = _rce_payload(command)
+    except ValueError as exc:
+        return 2, "", str(exc)
     sys.path.insert(0, os.path.join(REPO, "tools", "duml"))
     from duml.client import DumlClient   # noqa: E402
     from duml.transport import UsbTransport  # noqa: E402
-
-    full = f"foo;{command}"
-    payload = bytes([0x01, 0x02, 0x00, len(full) & 0xFF]) + full.encode() + b"\x00"
     try:
         t = UsbTransport.find()
     except Exception as exc:  # noqa: BLE001
@@ -226,23 +241,23 @@ def push(local_path, remote_path, serial=None):
     #    and hope dji_services can read via map. Safer: push stage to /data/dji which
     #    dji_services can reach (system_data_file). But /data/dji may not exist.
     #    We probe both.
-    print("3/5 dji_services: write flat file to /vendor root (temp->sync->rename->chmod->md5->sync->ro)")
+    print("3/5 dji_services: write flat file to /vendor root (temp->sync->rename->chmod->sync; md5 verified below)")
     tmp = f"/vendor/.{basename}.vendor_push_tmp"
-    # Blackbox RCE runs `busybox df | grep <string>` — we need cp/sync/mv/chmod/md5.
-    # busybox applets available: cp, mv, sync, chmod, md5sum, rm. Build one shell line.
+    # Blackbox RCE runs `busybox df | grep <string>` — we need cp/sync/mv/chmod.
+    # Keep the payload within the RCE 254-byte limit; md5 verification and stage
+    # cleanup happen over adb right below. Build one shell line.
     script = (
-        f"cp {stage} {tmp} && "
-        f"sync && "
-        f"mv {tmp} {remote_path} && "
-        f"chmod 755 {remote_path} && "
-        f"sync && "
-        f"md5sum {remote_path} && "
-        f"rm -f {stage}"
+        f"cp {stage} {tmp}&&"
+        f"sync&&"
+        f"mv {tmp} {remote_path}&&"
+        f"chmod 755 {remote_path}&&"
+        f"sync"
     )
     rc, out, err = rce_cmd(script, serial=serial, timeout=60)
     if rc != 0:
-        # best-effort cleanup: remount ro even on failure
+        # best-effort cleanup: remount ro and remove the staged host file.
         shell("mount", "-o", "remount,ro", "/vendor", serial=serial, check=False)
+        shell("rm", "-f", stage, serial=serial, check=False)
         raise SystemExit(f"dji_services write failed ({err}):\n{out}")
     # NOTE: the RCE reply carries only the grep status byte, NOT the command's
     # stdout — verify the result via adb (su can read vendor_file) instead.

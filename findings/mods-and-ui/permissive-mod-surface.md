@@ -6,12 +6,12 @@ input, buzzer and DVR on the Goggles N3.
 
 **Device/build and method:** Goggles N3 `e3t_zv300`, fw `01.00.0900`, build `29024`,
 Android 9 (API 28), kernel `5.4.123-rt59`; repository review on 2026-12-22 based on
-`fix/phase0-reconcile` (`origin/main` including PR #92 `971e737`, PR #93 and PR #94). Kernel
-configuration facts come from embedded `autoconf.h` in `kheaders.ko` (N3 `0900`, G3
-`1400`/`1600`) and export facts from the N3 `0900` production kernel
-`__ksymtab`/`__ksymtab_gpl` (**STATIC**). Nothing in this page is a new hardware
-measurement. Existing live results are cited with their source dates; other
-statements are static analysis, external reports or hypotheses.
+`research/phase2-stock-live` (`origin/main` including PR #92 `971e737`, PR #93, PR #94
+and Phase 2.2 live validation). Kernel configuration facts come from embedded
+`autoconf.h` in `kheaders.ko` (N3 `0900`, G3 `1400`/`1600`) and export facts from
+the N3 `0900` production kernel `__ksymtab`/`__ksymtab_gpl` (**STATIC**). No new
+hardware measurements were run for this page; live results are cited with their
+source dates and links.
 
 **Evidence labels** follow [findings/README.md](../README.md#reading-the-evidence):
 **LIVE**, **REPLAY**, **STATIC**, **EXTERNAL**, **HYPOTHESIS**, **DISPROVEN**,
@@ -102,14 +102,14 @@ and N3 observations are build-scoped; check `ls -Z` on the N3 unit before genera
 | Replacing Enforcing `/vendor` staging and reflective `elf_loader` | SELinux execute/map block that motivated `/vendor` and `process:execmem` | Historical `elf_loader.c`/`.h` source is absent from this checkout, so the offline qemu 16/17 result cannot be reproduced from this tree. Keep `/vendor/*.so` as the proven fallback under Enforcing. Current mod counts: 26 directories, 22 manifest entries, 9 Makefile MODS (not 17/17). `resource-redirect`, `display-hook`, `sounds`, `background`, `input-guard`, `clip-poll`, `duml-probe` require direct `LD_PRELOAD` for symbol interposition; the installer now uses each mod's `mod.json` `preload` flag (covering `resource-redirect` and `duml-probe`). | **STATIC** / **HYPOTHESIS** |
 | `mount --bind` over a file (`buzzer.json`, `media_storage_conf.json`) | SELinux `mounton`/file relabel denials (blocked under Enforcing 2026-12-03) | `CAP_SYS_ADMIN` in the caller's user/mount namespace; target visible in the target process's mount namespace; `/system` is dm-verity read-only (a bind does not write the underlying filesystem, but target lookup still applies); mount flags; processes may have cached/opened configs. Diagnostic `mount-test` is not in the Makefile MODS and has no result. Prefer existing interposition mods for UI beeps/read-only resources; `resource-redirect` only redirects read opens (`open`/`fopen`/`access`/`stat`) and never write opens. | **HYPOTHESIS** |
 | `ptrace` into `dji_glasses`/`dji_sys` | SELinux ptrace denial; Enforcing restricted `ptrace` on `dji_services` to `crash_dump` | Linux ptrace: same UID and dumpable target or `CAP_SYS_PTRACE`; target `PR_SET_DUMPABLE`; seccomp. `CONFIG_SECURITY_YAMA` is absent in the embedded configs, so there is no Yama LSM/`ptrace_scope` (**STATIC**). `dji_glasses`/`dji_sys` are UID 0 per [ap-entry-surfaces](../root-and-security/ap-entry-surfaces.md); their dumpable/capability state is unmeasured. Attaching pauses the target: risk to UI health, loader crash guard, watchdogs and USB gadget. `dji_sys` is the duss fork server; stopping it is documented to tear down USB gadget (`2ca3:0020`) requiring a power cycle (2026-12-06), although a later record notes an init restart restored traffic, so treat any pause as high risk and keep a power-cycle recovery path. `odji_patch_bl` is word-checked but not live-tested. | **HYPOTHESIS** |
-| Resident kernel module (any path) | SELinux `module_load` label gate while permissive; only the one-shot `n3_selinux_mod.c` is live-proven | `CAP_SYS_MODULE` in the loading domain; `module_load`/SELinux; exact vermagic/ABI; `kheaders.ko` ships headers/config but no `Module.symvers`/`.config`; embedded configs have no `MODULE_SIG`/`MODULE_SIG_FORCE`/`MODVERSIONS`, so signing is not enforced by config. N3 `0900` `__ksymtab`/`__ksymtab_gpl` marks `register_kprobe`, `usb_register_driver`, `usb_alloc_coherent`, `usb_alloc_streams`, `usb_submit_urb` and `pwm_request` GPL-only, and `__ioremap`, `memremap`, `__put_cred`, `input_register_handler` and 18 `dji_display_*` symbols non-GPL (`put_cred` is `static inline`; only `__put_cred` is exported; `kallsyms_lookup_name` is unexported, kprobe-based resolution **HYPOTHESIS**). `CONFIG_KPROBES=1`/`CONFIG_DEBUG_FS=1`; `CONFIG_KPROBE_EVENTS`/`FTRACE`/`TRACEPOINTS`/`TRACING`/`USB_MON` absent (no tracefs/usbmon). No functional resident driver/display/input/PWM/codec module exists; staying loaded and ABI beyond the one-shot helper are untested. | **STATIC** / **HYPOTHESIS** |
+| Resident kernel module (any path) | SELinux `module_load` label gate while permissive; **LIVE** one-shot `n3_selinux_mod.c` and a resident GPL v2 no-op from a `system_file`-labelled ext4 image under stock Enforcing (2026-12-22) | `CAP_SYS_MODULE` in the loading domain; `module_load`/SELinux; exact vermagic/ABI; `kheaders.ko` ships headers/config but no `Module.symvers`/`.config`; embedded configs have no `MODULE_SIG`/`MODULE_SIG_FORCE`/`MODVERSIONS`, so signing is not enforced by config. Under stock Enforcing, `dji_services` loaded/unloaded the GPL v2 no-op from the labelled ext4 image (`/proc/modules` `Live`, clean `rmmod`), while `insmod` from `/tmp` (`dji_services_tmpfs`) and `/data/local/odji` (`system_data_file`) failed with `avc: denied { module_load }` (`permissive=0`). N3 `0900` `__ksymtab`/`__ksymtab_gpl` marks `register_kprobe`, `usb_register_driver`, `usb_alloc_coherent`, `usb_alloc_streams`, `usb_submit_urb` and `pwm_request` GPL-only, and `__ioremap`, `memremap`, `__put_cred`, `input_register_handler` and 18 `dji_display_*` symbols non-GPL (`put_cred` is `static inline`; only `__put_cred` is exported; `kallsyms_lookup_name` is unexported, kprobe-based resolution **HYPOTHESIS**). `CONFIG_KPROBES=1`/`CONFIG_DEBUG_FS=1`; `CONFIG_KPROBE_EVENTS`/`FTRACE`/`TRACEPOINTS`/`TRACING`/`USB_MON` absent (no tracefs/usbmon). No functional resident driver/display/input/PWM/codec module exists; functional ABI/GPL-symbol/kprobe paths remain untested. | **LIVE** carrier/no-op load; **STATIC/HYPOTHESIS** for functional drivers |
 | `gps.default.so` carrier and `sys_perf` | Not a permissive-mode mechanism by itself | `gps.default.so` is loaded in `dji_sys` via `libduml_hal.so` (static artifact; external patched cold boots; OpenDJI has not booted a patched copy). `sys_perf` filename hooks are the working N3 `0900` cold-boot root. Enabling permissive after reboot still requires a boot-time root/exec path; a `/vendor` carrier may be unnecessary for loading mods if direct `/data` preload is validated, but no live test proves replacement. | **STATIC/EXTERNAL** / **HYPOTHESIS** |
 
 ---
 
 ## 3. Kernel-module opportunity matrix
 
-**Loading constraint (STATIC, LIVE for the switch module):** The existing
+**Loading constraint (STATIC, LIVE for the switch module and resident no-op):** The existing
 `n3_selinux_mod.c` is a freestanding module blob with hardcoded `struct module`
 offsets for N3 kernel `5.4.123-rt59`; it writes a sysfs file and returns
 `-ECANCELED`. A functional module must match the exact kernel build/vermagic and
@@ -323,7 +323,9 @@ have effective `CAP_SYS_ADMIN`/`CAP_SYS_PTRACE`.
    `sched_rt_runtime_us`/`sched_rt_period_us` still exist). A functional module must
    stay loaded until reboot/unload and be verified with a rollback/power-cycle plan;
    confirm debugfs `kprobes` access is read-only and no radio/UI is disturbed. No
-   kernel-module work is complete or verified.
+   functional resident driver module is complete or verified; the Phase 2.2
+   GPL v2 no-op only proves the `system_file`-labelled ext4 load/unload path and
+   `module_load` gate on N3 `0900` Enforcing ([hardening §6.2](../root-and-security/n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22)).
 
 ---
 

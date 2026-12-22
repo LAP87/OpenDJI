@@ -61,6 +61,29 @@ class FakeSocket:
         self.closed = True
 
 
+class VendorPushRceLength(unittest.TestCase):
+    def test_payload_boundary_counts_encoded_bytes(self):
+        # full = "foo;" + command: 250 + 4 = 254 bytes is accepted; 251 is rejected.
+        payload = n3.vp._rce_payload("x" * 250)
+        self.assertEqual(payload[0:4], bytes([0x01, 0x02, 0x00, 254]))
+        self.assertEqual(len(payload), 4 + 254 + 1)
+        for command in ("x" * 251, "\u00e9" * 126):
+            with self.assertRaises(ValueError):
+                n3.vp._rce_payload(command)
+
+    def test_oversized_rce_command_is_rejected_before_usb_access(self):
+        rc, out, err = n3.vp.rce_cmd("x" * 260)
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertIn("too long", err)
+
+    def test_multibyte_rce_command_is_rejected_before_usb_access(self):
+        rc, out, err = n3.vp.rce_cmd("\u00e9" * 126)
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertIn("too long", err)
+
+
 class Geometry(unittest.TestCase):
     def test_offset_and_size_to_sectors(self):
         g = n3.vendor_slice_geometry(4 << 20, 16)
@@ -92,9 +115,10 @@ class SliceDecisions(unittest.TestCase):
         self.args = types.SimpleNamespace(serial=None, build="", yes=True)
         self.vs = n3.vendor_slice_geometry(n3.VENDOR_SLICE_BYTES)
         self.vs["slot"] = "/dev/block/slot"
+        self.install = mock.Mock()
         stubs = {
             "dmslice_is_installed": lambda serial=None: True,
-            "dmslice_install": lambda build, serial=None: None,
+            "dmslice_install": self.install,
             "vendor_slice_locate": lambda serial=None: self.vs,
             "vendor_slice_write": lambda src, vs: self.writes.append(src),
             "vendor_slice_sha256": lambda vs: n3.zeros_sha256(vs["size"]),
@@ -114,9 +138,11 @@ class SliceDecisions(unittest.TestCase):
 
     def test_restore_leaves_foreign_data(self):
         self.read_as("f" * 64, "")
-        with mock.patch.object(n3.vp, "shell"):
-            with self.assertRaises(SystemExit):
+        with mock.patch.object(n3, "dmslice_is_installed", side_effect=[True, False]), \
+                mock.patch.object(n3.vp, "shell"):
+            with self.assertRaises(SystemExit) as cm:
                 n3.cmd_restore(self.args)
+        self.assertIn("unknown data", str(cm.exception))
         self.assertEqual(self.writes, [])
 
     def test_restore_zeroes_our_image(self):
@@ -180,42 +206,136 @@ class SliceDecisions(unittest.TestCase):
         load.assert_not_called()
         self.assertEqual(self.writes, [])
 
-    def test_restore_absent_dmslice_still_zeroes_our_slice(self):
+    def _absent_build_with_dmslice(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        with open(os.path.join(d.name, "n3_selinux_dmslice"), "wb") as f:
+            f.write(b"dmslice")
+        self.args.build = d.name
+        return d.name
+
+    def test_restore_absent_dmslice_installs_temp_helper_zeroes_and_removes(self):
         self.read_as("a" * 64, n3.IMAGE_LABEL)
+        build = self._absent_build_with_dmslice()
         with mock.patch.object(n3, "vendor_slice_locate", return_value=self.vs) as locate, \
-                mock.patch.object(n3, "dmslice_is_installed", return_value=False), \
+                mock.patch.object(n3, "dmslice_is_installed",
+                                  side_effect=[False, False]) as installed, \
                 mock.patch.object(n3, "mount_vendor_rw") as rw, \
+                mock.patch.object(n3, "services_shell_run") as shell_run, \
                 mock.patch.object(n3.vp, "shell") as sh, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             n3.cmd_restore(self.args)
         self.assertEqual(self.writes, ["/dev/zero"])
         locate.assert_called_once_with(None)
-        rw.assert_not_called()
+        self.install.assert_called_once_with(build, None)
+        self.assertEqual(installed.call_count, 2)
+        rw.assert_called_once_with(None)
+        shell_run.assert_called_once_with(f"rm -f {n3.DMSLICE}")
         sh.assert_called_once_with("rm", "-f", n3.IMAGE_STAGE, serial=None, check=False)
         self.assertIn("dmslice is not installed", out.getvalue())
 
-    def test_restore_absent_dmslice_refuses_foreign_data(self):
+    def test_restore_absent_dmslice_removes_temp_helper_on_foreign_data(self):
         self.read_as("f" * 64, "")
-        with mock.patch.object(n3, "dmslice_is_installed", return_value=False), \
+        build = self._absent_build_with_dmslice()
+        with mock.patch.object(n3, "dmslice_is_installed",
+                               side_effect=[False, False]), \
                 mock.patch.object(n3, "mount_vendor_rw") as rw, \
+                mock.patch.object(n3, "services_shell_run") as shell_run, \
                 mock.patch.object(n3.vp, "shell") as sh:
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(SystemExit) as cm:
                 n3.cmd_restore(self.args)
+        self.assertIn("unknown data", str(cm.exception))
         self.assertEqual(self.writes, [])
-        rw.assert_not_called()
-        sh.assert_not_called()
+        self.install.assert_called_once_with(build, None)
+        rw.assert_called_once_with(None)
+        shell_run.assert_called_once_with(f"rm -f {n3.DMSLICE}")
+        sh.assert_called_once_with("rm", "-f", n3.IMAGE_STAGE, serial=None, check=False)
 
     def test_restore_absent_dmslice_skips_write_on_empty_slice(self):
         self.read_as(n3.zeros_sha256(n3.VENDOR_SLICE_BYTES), "")
-        with mock.patch.object(n3, "dmslice_is_installed", return_value=False), \
+        self._absent_build_with_dmslice()
+        with mock.patch.object(n3, "dmslice_is_installed",
+                               side_effect=[False, False]), \
                 mock.patch.object(n3, "mount_vendor_rw") as rw, \
+                mock.patch.object(n3, "services_shell_run") as shell_run, \
                 mock.patch.object(n3.vp, "shell") as sh, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             n3.cmd_restore(self.args)
         self.assertEqual(self.writes, [])
-        rw.assert_not_called()
+        self.install.assert_called_once_with(self.args.build, None)
+        rw.assert_called_once_with(None)
+        shell_run.assert_called_once_with(f"rm -f {n3.DMSLICE}")
         sh.assert_called_once_with("rm", "-f", n3.IMAGE_STAGE, serial=None, check=False)
         self.assertIn("dmslice is not installed", out.getvalue())
+
+    def test_restore_absent_dmslice_cleans_up_if_temp_install_raises(self):
+        self._absent_build_with_dmslice()
+        self.install.side_effect = SystemExit("push failed")
+        with mock.patch.object(n3, "dmslice_is_installed",
+                               side_effect=[False, False]), \
+                mock.patch.object(n3, "mount_vendor_rw") as rw, \
+                mock.patch.object(n3, "services_shell_run") as shell_run, \
+                mock.patch.object(n3.vp, "shell") as sh:
+            with self.assertRaises(SystemExit) as cm:
+                n3.cmd_restore(self.args)
+        self.assertIn("push failed", str(cm.exception))
+        rw.assert_called_once_with(None)
+        shell_run.assert_called_once_with(f"rm -f {n3.DMSLICE}")
+        sh.assert_called_once_with("rm", "-f", n3.IMAGE_STAGE, serial=None, check=False)
+
+    def test_restore_absent_dmslice_cleanup_verifies_deletion(self):
+        self.read_as(n3.zeros_sha256(n3.VENDOR_SLICE_BYTES), "")
+        self._absent_build_with_dmslice()
+        with mock.patch.object(n3, "dmslice_is_installed",
+                               side_effect=[False, True]), \
+                mock.patch.object(n3, "mount_vendor_rw"), \
+                mock.patch.object(n3.vp, "shell"):
+            with self.assertRaises(SystemExit) as cm:
+                n3.cmd_restore(self.args)
+        self.assertIn("could not delete", str(cm.exception))
+
+    def test_restore_cleanup_does_not_mask_slice_error(self):
+        self.read_as("f" * 64, "")
+        with mock.patch.object(n3, "dmslice_is_installed",
+                               side_effect=[True, False]), \
+                mock.patch.object(n3, "mount_vendor_rw"), \
+                mock.patch.object(n3, "services_shell_run",
+                                  side_effect=OSError("rm failed")), \
+                mock.patch.object(n3.vp, "shell"), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit) as cm:
+                n3.cmd_restore(self.args)
+        self.assertIn("unknown data", str(cm.exception))
+        self.assertIn("cleanup failed", err.getvalue())
+        self.assertIn("rm failed", err.getvalue())
+
+    def test_restore_cleanup_failure_reported_when_slice_succeeds(self):
+        self.read_as(n3.zeros_sha256(n3.VENDOR_SLICE_BYTES), "")
+        with mock.patch.object(n3, "dmslice_is_installed",
+                               side_effect=[True, False]), \
+                mock.patch.object(n3, "mount_vendor_rw"), \
+                mock.patch.object(n3, "services_shell_run",
+                                  side_effect=OSError("rm failed")), \
+                mock.patch.object(n3.vp, "shell"):
+            with self.assertRaises(SystemExit) as cm:
+                n3.cmd_restore(self.args)
+        self.assertIn("restore cleanup failed", str(cm.exception))
+        self.assertIn("rm failed", str(cm.exception))
+
+    def test_restore_absent_dmslice_missing_helper_cleans_stage_and_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.args.build = d
+            with mock.patch.object(n3, "dmslice_is_installed", return_value=False), \
+                    mock.patch.object(n3, "mount_vendor_rw") as rw, \
+                    mock.patch.object(n3.vp, "shell") as sh:
+                with self.assertRaises(SystemExit) as cm:
+                    n3.cmd_restore(self.args)
+        self.assertIn("n3_selinux_dmslice", str(cm.exception))
+        self.assertIn("--build", str(cm.exception))
+        self.install.assert_not_called()
+        self.assertEqual(self.writes, [])
+        rw.assert_not_called()
+        sh.assert_called_once_with("rm", "-f", n3.IMAGE_STAGE, serial=None, check=False)
 
     def test_restore_fails_if_dmslice_cannot_be_deleted(self):
         self.read_as("a" * 64, n3.IMAGE_LABEL)
