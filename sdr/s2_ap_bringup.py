@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-s2_ap_bringup.py — Volatile Sparrow2 AP SDR Hook Bringup on DJI Goggles N3 (fw 01.00.0900).
+s2_ap_bringup.py — Volatile Sparrow2 AP SDR Hook Bringup on DJI Goggles N3
+(fw 01.00.0900 / 01.00.1000) and Goggles 3.
 
 Uses battle-tested sparrow2_lk_dump helpers to:
 1. Boot Sparrow2 into LK (2ca3:101e) and sync UART console ']'.
@@ -50,6 +51,28 @@ PROFILES = {
             (0x7104B058, 0x000008EC),  # band[4].start = 2284, band[5].start = 0
             (0x7104B064, 0x00000064),  # band[3].count = 0
             (0x7104B068, 0x000001F4),  # band[4].count = 500, band[5].count = 0
+        ],
+    },
+    "e3t_zv300_1000": {
+        "label": "Goggles N3 (e3t_zv300, fw 01.00.1000)",
+        "hook_bin": ROOT / "s2_ap_hook_n3_1000.bin",
+        "omc_check_addr": 0x89C,
+        "omc_slot": 0x8A0,
+        "expected_omc": "00022d91",
+        "expected_ap_size": 317344,
+        "expected_l1c_size": 647072,
+        "expected_ap_md5": "9c06b4b14ab9c16457282adfa83f15cf",
+        "expected_l1c_md5": "ceb95f5db98fdb40628295b1e0ab5659",
+        "l1c_band4_check": 0x71047430,
+        "l1c_band4_patches": [
+            (0x71047424, 0x00000000),  # disable uncal entry[3]
+            (0x71047430, 0x0ADF08EC),  # entry[4]: nf 2284..2783
+            (0x71047434, 0x00537924),  # base_khz = 5470500 (exact match @2539)
+            (0x7104743C, 0x00000000),  # disable uncal entry[5]
+            (0x7104979C, 0x00000888),  # preserve band[2].start, zero band[3].start
+            (0x710497A0, 0x000008EC),  # band[4].start = 2284, band[5].start = 0
+            (0x710497B0, 0x01F40000),  # band[3].count = 0, band[4].count = 500
+            (0x710497B4, 0x02270000),  # band[5].count = 0, preserve band[6].count
         ],
     },
     "e3t_zv902": {
@@ -186,6 +209,7 @@ def evaluate_modem_preflight(
     l1c_md5: str | None,
     za530_pro_ap_size: int | None = None,
     force_mismatch: bool = False,
+    expected_ap_size: int | None = None,
 ) -> tuple[bool, str]:
     """Check staged Sparrow2 ap.img size against the verified profile before resetting the die."""
     pigeon_str = pigeon_type or "unknown"
@@ -193,7 +217,9 @@ def evaluate_modem_preflight(
     l1c_str = f"{l1c_size}B({l1c_md5 or '?'})" if l1c_size is not None else "missing"
     summary = f"pigeon_current_type={pigeon_str} ap.img={ap_str} l1c.img={l1c_str}"
 
-    expected_sz = EXPECTED_AP_SIZES.get(f"{product}:{variant}") if variant else EXPECTED_AP_SIZES.get(product)
+    expected_sz = expected_ap_size
+    if expected_sz is None:
+        expected_sz = EXPECTED_AP_SIZES.get(f"{product}:{variant}") if variant else EXPECTED_AP_SIZES.get(product)
     if expected_sz is None or ap_size is None or ap_size == expected_sz:
         return True, summary
 
@@ -287,14 +313,26 @@ def push_device_file(transport: str, local: Path, remote: str) -> None:
     push_via_shell_b64(transport, local, remote)
 
 
-def select_profile(product: str, variant: str | None = None) -> dict:
-    """Select the Sparrow2 hook/Band-4 profile for a product and optional modem variant."""
+def select_profile(
+    product: str,
+    variant: str | None = None,
+    ap_size: int | None = None,
+    l1c_size: int | None = None,
+) -> dict:
+    """Select the Sparrow2 hook/Band-4 profile for a product and optional modem variant.
+
+    N3 fw 1000 has its own radio image set (ap.img 317344 B, l1c.img 647072 B)
+    and is selected by those immutable image sizes; callers without image
+    metadata keep the historical product/variant selection.
+    """
     if variant is not None:
         variant = validate_variant_name(variant)
     if product == "e3t_zv902" and variant == "wm1695":
         return PROFILES["e3t_zv902_wm1695"]
     if variant == "wm1695":
         raise ValueError(f"Variant {variant!r} is only supported on e3t_zv902, not {product!r}")
+    if product == "e3t_zv300" and ap_size == 317344 and l1c_size == 647072:
+        return PROFILES["e3t_zv300_1000"]
     if product not in PROFILES:
         raise ValueError(f"Unsupported goggles product {product!r}")
     return PROFILES[product]
@@ -400,7 +438,14 @@ def main(argv: list[str] | None = None) -> int:
 
     transport, product = s2.detect_goggles_transport(args.product)
     try:
-        prof = select_profile(product, args.variant)
+        # Validate product/variant before reading device files.
+        select_profile(product, args.variant)
+        ap_img_path = stage_path(stages, "modem-sparrow-ap")
+        l1c_img_path = stage_path(stages, "modem-sparrow-l1c")
+        pigeon_type = read_pigeon_type(transport)
+        ap_size, ap_md5 = inspect_device_image(transport, ap_img_path)
+        l1c_size, l1c_md5 = inspect_device_image(transport, l1c_img_path)
+        prof = select_profile(product, args.variant, ap_size=ap_size, l1c_size=l1c_size)
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
@@ -408,11 +453,21 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"[*] Target {prof['label']} detected at adb transport {transport}", flush=True)
 
-    ap_img_path = stage_path(stages, "modem-sparrow-ap")
-    l1c_img_path = stage_path(stages, "modem-sparrow-l1c")
-    pigeon_type = read_pigeon_type(transport)
-    ap_size, ap_md5 = inspect_device_image(transport, ap_img_path)
-    l1c_size, l1c_md5 = inspect_device_image(transport, l1c_img_path)
+    # N3 1000 is selected by image size; also require the exact verified image set.
+    for label, got_size, got_md5, want_size, want_md5 in (
+        ("ap.img", ap_size, ap_md5, prof.get("expected_ap_size"), prof.get("expected_ap_md5")),
+        ("l1c.img", l1c_size, l1c_md5, prof.get("expected_l1c_size"), prof.get("expected_l1c_md5")),
+    ):
+        if want_size is None:
+            continue
+        if got_size != want_size or (want_md5 and got_md5 != want_md5):
+            print(
+                f"ERROR: {prof['label']} image mismatch for {label}: "
+                f"got {got_size}B({got_md5 or '?'}), want {want_size}B({want_md5 or '?'})",
+                file=sys.stderr,
+            )
+            return 1
+
     za530_pro_ap_size: int | None = None
     if (
         product == "e3t_zv902"
@@ -433,6 +488,7 @@ def main(argv: list[str] | None = None) -> int:
         l1c_md5=l1c_md5,
         za530_pro_ap_size=za530_pro_ap_size,
         force_mismatch=args.allow_size_mismatch,
+        expected_ap_size=prof.get("expected_ap_size"),
     )
     print(f"[*] Modem preflight: {preflight_msg}", flush=True)
     if not ok:

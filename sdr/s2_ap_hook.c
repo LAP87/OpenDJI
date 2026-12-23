@@ -1,8 +1,11 @@
 /*
- * s2_ap_hook.c — Volatile Sparrow2 AP Cortex-M7 SDR hook for DJI Goggles N3 (fw 01.00.0900).
+ * s2_ap_hook.c — Volatile Sparrow2 AP Cortex-M7 SDR hook for DJI Goggles N3
+ * (fw 01.00.0900 and fw 01.00.1000) and Goggles 3.
  *
  * Installed strictly in volatile AP ITCM at 0x00051000 (MPU R0 RX) by patching 1 word
- * in AP's do_system_init table (0x00000890: omc_init 0x00028781 -> 0x00051001).
+ * in AP's do_system_init table.  N3 0900 patches omc_init at 0x00000890
+ * (stock 0x00028781); N3 1000 patches the true omc_init row at 0x000008A0
+ * (stock 0x00022D91).
  * Writable .bss lives at 0x61180000 (former LK SRAM, already RW in stock AP MPU R4).
  *
  * Programs unused MPU region R12 to map 0x73000000..0x733fffff (4 MiB SHARERAM/HARQRAM)
@@ -39,7 +42,20 @@ typedef void    *(*dev_open_id_fn)(uint32_t dev_id, uint16_t flags);
 typedef int      (*dev_read_fn)(void *dev, uint32_t off, void *buf, uint32_t len);
 typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint32_t len);
 
-#if defined(TARGET_G3_WM1695)
+#if defined(TARGET_N3_1000)
+/* ---- Verified N3 01.00.1000 (e3t_zv300, build 32056) AP Thumb-2 symbols (bit0 = 1) ----
+ * The nine entry addresses match G3 1400; N3 1000 patches the true `omc_init`
+ * table row (0x8A0), not the historical `bsp_version_init` row (0x898). */
+#define STOCK_OMC_INIT   ((omc_init_fn)0x00022d91u)
+#define AP_LOG           ((ap_log_fn)0x00006409u)
+#define KAL_TASK_CREATE  ((kal_task_create_fn)0x0001e3d1u)
+#define VTASK_DELAY      ((vtask_delay_fn)0x00031809u)
+#define XTASK_GET_TICK   ((xtask_tick_fn)0x000350edu)
+#define DEV_FIND_NAME    ((dev_find_name_fn)0x0000e311u)
+#define DEV_OPEN_ID      ((dev_open_id_fn)0x0000e36du)
+#define DEV_READ         ((dev_read_fn)0x0000e399u)
+#define DEV_WRITE        ((dev_write_fn)0x0000e425u)
+#elif defined(TARGET_G3_WM1695)
 /* ---- Verified G3 wm1695 (e3t_zv902, fw 01.00.1600) AP Thumb-2 symbols (bit0 = 1) ---- */
 #define STOCK_OMC_INIT   ((omc_init_fn)0x00027a21u)
 #define AP_LOG           ((ap_log_fn)0x000058d5u)
@@ -81,7 +97,12 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define MPU_RBAR  0xe000ed9cu
 #define MPU_RASR  0xe000eda0u
 
-#if defined(TARGET_G3_WM1695)
+#if defined(TARGET_N3_1000)
+/* N3 1000 L1C plaintext: dump base pointer (AP view of L1C DTCM 0x200020e8)
+ * and RXDFE_DUMP_CTRL (0x20002f9c). */
+#define L1C_DUMP_BASE_PTR  0x712020e8u
+#define L1C_RXDFE_DUMP_CTL 0x71202f9cu
+#elif defined(TARGET_G3_WM1695)
 /* Live L1C dump base pointer (AP view of L1C DTCM 0x20001ec8), RXDFE_DUMP_CTRL & I/Q DMA buffer */
 #define L1C_DUMP_BASE_PTR  0x71201ec8u
 #define L1C_RXDFE_DUMP_CTL 0x71202eacu
@@ -139,7 +160,7 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
  * the ring inside the cacheable window anyway.  Without ODJI_M7_DCACHE the old
  * hard override stands: stock's dump destination, and m7c_on() refuses the cache
  * switch at run time. */
-#if defined(TARGET_G3_1400) || (defined(TARGET_G3_WM1695) && !ODJI_M7_DCACHE)
+#if defined(TARGET_G3_1400) || defined(TARGET_N3_1000) || (defined(TARGET_G3_WM1695) && !ODJI_M7_DCACHE)
 #undef  ODJI_RING_QUIET
 #define ODJI_RING_QUIET 0
 #endif
@@ -219,7 +240,7 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #if ODJI_M7_DCACHE
 #include "m7_cache.h"
 
-#if defined(TARGET_G3_1400)
+#if defined(TARGET_G3_1400) || defined(TARGET_N3_1000)
 #define ODJI_M7C_TARGET M7C_TARGET_G3_1400
 #elif defined(TARGET_G3_WM1695)
 #define ODJI_M7C_TARGET M7C_TARGET_G3_1600
@@ -227,7 +248,7 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define ODJI_M7C_TARGET M7C_TARGET_N3_0900
 #endif
 
-#if !ODJI_RING_QUIET && !defined(TARGET_G3_1400) && !defined(TARGET_G3_WM1695)
+#if !ODJI_RING_QUIET && !defined(TARGET_G3_1400) && !defined(TARGET_G3_WM1695) && !defined(TARGET_N3_1000)
 #error "ODJI_M7_DCACHE needs ODJI_RING_QUIET: the old ring overlaps stock's HARQRAM0"
 #endif
 #if ODJI_RING_QUIET && ((IQ_DUMP_DST != M7C_QUIET_BASE) || (IQ_WINDOW_BYTES != M7C_QUIET_LEN))
@@ -282,7 +303,17 @@ static const struct m7_cache_hw g_m7c_hw = {
 #define ODJI_USB_POOL_NODE 16384u
 #endif
 
-#if defined(TARGET_G3_WM1695)
+#if defined(TARGET_N3_1000)
+/* N3 1000 L1C plaintext uses the G3 1400-style 5-word packed scan record
+ * (g_link_ctx base 0x20085918, stride 0x4ae0, subobject 0x20086390). */
+#define N3_1000_SCAN_SLOT0_A  0x712863a0u  /* bw0 << 16 | nf0 (stock 0x00040a00) */
+#define N3_1000_SCAN_SLOT1_A  0x712863a8u  /* nf1 << 16 | flag (stock 0x08560001) */
+#define N3_1000_SCAN_SLOT1_BW 0x712863acu  /* bw1 (stock 0x00000005) */
+#define N3_1000_SCAN_SLOT0_B  0x712863b4u  /* bw0 << 16 | nf0 mirror (stock 0x00040a00) */
+#define N3_1000_SCAN_SLOT1_B  0x712863b8u  /* bw1 << 16 | nf1 mirror (stock 0x00050856) */
+#define L1C_SCAN_BW           N3_1000_SCAN_SLOT0_A
+#define L1C_RF_CUR_NF         0x7124888cu  /* cur_nf in low16 (0x20048800 + 0x8c) */
+#elif defined(TARGET_G3_WM1695)
 #define L1C_SCAN_BW          0x71254c54u  /* bits[23:16]=bw (stock 0x00040402) */
 #define L1C_SCAN_SLOT0       0x71254c5cu  /* nf0 << 16 | ... (stock 0x03fc0200) */
 #define L1C_SCAN_SLOT1       0x71254c60u  /* flag << 16 | nf1 (stock 0x00010a00) */
@@ -375,14 +406,29 @@ static int is_valid_n3_5g_nf(uint32_t nf)
 
 static uint32_t set_bw_code(uint32_t bw)
 {
-#ifdef TARGET_G3_1400
-    uint32_t w_ab0 = (REG32(G3_SCAN_SLOT0_A) & 0x0000ffffu) | (bw << 16);
-    uint32_t w_ac4 = (REG32(G3_SCAN_SLOT0_B) & 0x0000ffffu) | (bw << 16);
-    uint32_t w_ac8 = (REG32(G3_SCAN_SLOT1_B) & 0x0000ffffu) | (bw << 16);
-    REG32(G3_SCAN_SLOT0_A)  = w_ab0;
-    REG32(G3_SCAN_SLOT1_BW) = bw;
-    REG32(G3_SCAN_SLOT0_B)  = w_ac4;
-    REG32(G3_SCAN_SLOT1_B)  = w_ac8;
+#if defined(TARGET_G3_1400) || defined(TARGET_N3_1000)
+#if defined(TARGET_N3_1000)
+#define SCAN_SLOT0_A  N3_1000_SCAN_SLOT0_A
+#define SCAN_SLOT1_BW N3_1000_SCAN_SLOT1_BW
+#define SCAN_SLOT0_B  N3_1000_SCAN_SLOT0_B
+#define SCAN_SLOT1_B  N3_1000_SCAN_SLOT1_B
+#else
+#define SCAN_SLOT0_A  G3_SCAN_SLOT0_A
+#define SCAN_SLOT1_BW G3_SCAN_SLOT1_BW
+#define SCAN_SLOT0_B  G3_SCAN_SLOT0_B
+#define SCAN_SLOT1_B  G3_SCAN_SLOT1_B
+#endif
+    uint32_t w_ab0 = (REG32(SCAN_SLOT0_A) & 0x0000ffffu) | (bw << 16);
+    uint32_t w_ac4 = (REG32(SCAN_SLOT0_B) & 0x0000ffffu) | (bw << 16);
+    uint32_t w_ac8 = (REG32(SCAN_SLOT1_B) & 0x0000ffffu) | (bw << 16);
+    REG32(SCAN_SLOT0_A)  = w_ab0;
+    REG32(SCAN_SLOT1_BW) = bw;
+    REG32(SCAN_SLOT0_B)  = w_ac4;
+    REG32(SCAN_SLOT1_B)  = w_ac8;
+#undef SCAN_SLOT0_A
+#undef SCAN_SLOT1_BW
+#undef SCAN_SLOT0_B
+#undef SCAN_SLOT1_B
 #else
     uint32_t cur = REG32(L1C_SCAN_BW);
     REG32(L1C_SCAN_BW) = (cur & 0x0000ffffu) | (bw << 16);
@@ -393,7 +439,7 @@ static uint32_t set_bw_code(uint32_t bw)
 
 static uint32_t read_cur_nf(void)
 {
-#if defined(TARGET_G3_1400) || defined(TARGET_G3_WM1695)
+#if defined(TARGET_G3_1400) || defined(TARGET_G3_WM1695) || defined(TARGET_N3_1000)
     return REG32(L1C_RF_CUR_NF) & 0xffffu;
 #else
     return (REG32(L1C_RF_CUR_NF) >> 16) & 0xffffu;
@@ -557,7 +603,13 @@ static void restore_digital_stock(void)
     if (g_search_held) {
         hold_write_stock();
     }
-#if defined(TARGET_G3_WM1695)
+#if defined(TARGET_N3_1000)
+    REG32(N3_1000_SCAN_SLOT0_A)  = 0x00040a00u;
+    REG32(N3_1000_SCAN_SLOT1_A)  = 0x08560001u;
+    REG32(N3_1000_SCAN_SLOT1_BW) = 0x00000005u;
+    REG32(N3_1000_SCAN_SLOT0_B)  = 0x00040a00u;
+    REG32(N3_1000_SCAN_SLOT1_B)  = 0x00050856u;
+#elif defined(TARGET_G3_WM1695)
     set_bw_code(4u);
     REG32(L1C_SCAN_SLOT0) = 0x03fc0200u;
     REG32(L1C_SCAN_SLOT1) = 0x00010a00u;
@@ -583,14 +635,29 @@ static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
         __asm__ volatile("dsb sy\n\t" ::: "memory");
         rehold = 1;
     }
-#ifdef TARGET_G3_1400
-    uint32_t bw0 = REG32(G3_SCAN_SLOT0_A) & 0xffff0000u;
-    uint32_t bw1 = REG32(G3_SCAN_SLOT1_B) & 0xffff0000u;
-    uint32_t flg = REG32(G3_SCAN_SLOT1_A) & 0x0000ffffu;
-    REG32(G3_SCAN_SLOT0_A) = bw0 | nf;
-    REG32(G3_SCAN_SLOT1_A) = flg | (nf << 16);
-    REG32(G3_SCAN_SLOT0_B) = bw0 | nf;
-    REG32(G3_SCAN_SLOT1_B) = bw1 | nf;
+#if defined(TARGET_G3_1400) || defined(TARGET_N3_1000)
+#if defined(TARGET_N3_1000)
+#define SCAN_SLOT0_A  N3_1000_SCAN_SLOT0_A
+#define SCAN_SLOT1_A  N3_1000_SCAN_SLOT1_A
+#define SCAN_SLOT0_B  N3_1000_SCAN_SLOT0_B
+#define SCAN_SLOT1_B  N3_1000_SCAN_SLOT1_B
+#else
+#define SCAN_SLOT0_A  G3_SCAN_SLOT0_A
+#define SCAN_SLOT1_A  G3_SCAN_SLOT1_A
+#define SCAN_SLOT0_B  G3_SCAN_SLOT0_B
+#define SCAN_SLOT1_B  G3_SCAN_SLOT1_B
+#endif
+    uint32_t bw0 = REG32(SCAN_SLOT0_A) & 0xffff0000u;
+    uint32_t bw1 = REG32(SCAN_SLOT1_B) & 0xffff0000u;
+    uint32_t flg = REG32(SCAN_SLOT1_A) & 0x0000ffffu;
+    REG32(SCAN_SLOT0_A) = bw0 | nf;
+    REG32(SCAN_SLOT1_A) = flg | (nf << 16);
+    REG32(SCAN_SLOT0_B) = bw0 | nf;
+    REG32(SCAN_SLOT1_B) = bw1 | nf;
+#undef SCAN_SLOT0_A
+#undef SCAN_SLOT1_A
+#undef SCAN_SLOT0_B
+#undef SCAN_SLOT1_B
 #else
     uint32_t w0 = (REG32(L1C_SCAN_SLOT0) & 0x0000ffffu) | (nf << 16);
     uint32_t w1 = (REG32(L1C_SCAN_SLOT1) & 0xffff0000u) | nf;

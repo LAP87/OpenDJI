@@ -60,6 +60,12 @@ echo "Built s2_ap_hook.bin ($(stat -c%s s2_ap_hook.bin) bytes)"
 # Check entry symbol is exact 0x00051000
 $ARM_NM s2_ap_hook.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
 
+# N3 fw 01.00.1000 / build 32056 radio hook (G3 1400 codebase with N3 layout)
+$ARM_CC $CFLAGS -DTARGET_N3_1000 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_n3_1000.elf
+$ARM_OBJCOPY -O binary s2_ap_hook_n3_1000.elf s2_ap_hook_n3_1000.bin
+echo "Built s2_ap_hook_n3_1000.bin ($(stat -c%s s2_ap_hook_n3_1000.bin) bytes)"
+$ARM_NM s2_ap_hook_n3_1000.elf | grep -E "odji_omc_hook|odji_sdr_task|__bss"
+
 $ARM_CC $CFLAGS -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3.elf
 
 $ARM_OBJCOPY -O binary s2_ap_hook_g3.elf s2_ap_hook_g3.bin
