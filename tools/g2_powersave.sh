@@ -33,14 +33,24 @@ TID=""
 if [ -n "${G2_TRANSPORT_ID:-}" ]; then
     TID="$G2_TRANSPORT_ID"
 else
-    mapfile -t G2_LINES < <(adb devices -l 2>/dev/null | grep 'product:e3t_zv900' | grep 'transport_id:' || true)
-    if [ "${#G2_LINES[@]}" -ne 1 ]; then
-        echo "REFUSE: expected exactly one G2 (product:e3t_zv900) ADB transport, found ${#G2_LINES[@]}" >&2
+    mapfile -t DEV_LINES < <(adb devices -l 2>/dev/null | grep 'transport_id:' || true)
+    G2_TIDS=()
+    for line in "${DEV_LINES[@]}"; do
+        case "$line" in *product:e3t_zv300*) continue ;; esac
+        tid="$(printf '%s\n' "$line" | sed -n 's/.*transport_id:\([0-9][0-9]*\).*/\1/p')"
+        [ -n "$tid" ] || continue
+        dev="$(adb -t "$tid" shell getprop ro.product.device 2>/dev/null | tr -d '\r\n')"
+        if [ "$dev" = "e3t_zv900" ]; then
+            G2_TIDS+=("$tid")
+        fi
+    done
+    if [ "${#G2_TIDS[@]}" -ne 1 ]; then
+        echo "REFUSE: expected exactly one G2 (ro.product.device=e3t_zv900) ADB transport, found ${#G2_TIDS[@]}" >&2
         echo "Attached devices:" >&2
         adb devices -l >&2 || true
         exit 2
     fi
-    TID="$(printf '%s\n' "${G2_LINES[0]}" | sed -n 's/.*transport_id:\([0-9][0-9]*\).*/\1/p')"
+    TID="${G2_TIDS[0]}"
 fi
 [ -n "$TID" ] || { echo "REFUSE: no G2 transport_id" >&2; exit 2; }
 
@@ -51,8 +61,8 @@ if [ "$DEV" != "e3t_zv900" ]; then
     exit 2
 fi
 
-"${ADB[@]}" push "$DEV_HELPER" /data/local/tmp/g2_powersave_dev.sh >/dev/null
-"${ADB[@]}" shell chmod 755 /data/local/tmp/g2_powersave_dev.sh >/dev/null
+"${ADB[@]}" push "$DEV_HELPER" /data/local/g2_powersave_dev.sh >/dev/null
+"${ADB[@]}" shell chmod 755 /data/local/g2_powersave_dev.sh >/dev/null
 
 echo "G2 transport_id=$TID mode=$MODE"
-"${ADB[@]}" shell sh /data/local/tmp/g2_powersave_dev.sh "$MODE"
+"${ADB[@]}" shell sh /data/local/g2_powersave_dev.sh "$MODE"

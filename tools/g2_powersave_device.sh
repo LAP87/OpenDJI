@@ -5,7 +5,7 @@
 # a light watcher that re-applies the screen-off state if stock UI re-brightens.
 set -u
 
-STATE=/data/local/tmp/g2_powersave_state
+STATE=/data/local/g2_powersave_state
 PATHS_FILE=$STATE/paths
 STOP_FILE=$STATE/stopped_services
 PID_FILE=$STATE/watcher.pid
@@ -33,10 +33,11 @@ apply_screen_off() {
             [ -n "$v" ] || v=1453
             echo "$v" > "$f" 2>/dev/null || true
         fi
-        if echo 0 > "$p" 2>/dev/null; then
+        echo 0 > "$p" 2>/dev/null || true
+        if [ "$(cat "$p" 2>/dev/null)" = "0" ]; then
             log "screen $p -> 0 (saved $(cat "$f" 2>/dev/null))"
         else
-            log "WARN cannot write $p"
+            log "WARN cannot write $p (now $(cat "$p" 2>/dev/null))"
         fi
         i=$((i + 1))
     done < "$PATHS_FILE"
@@ -54,7 +55,8 @@ apply_screen_off() {
         if [ ! -f "$STATE/screen_brightness.orig" ]; then
             settings get system screen_brightness 2>/dev/null > "$STATE/screen_brightness.orig" || true
         fi
-        if settings put system screen_brightness 0 2>/dev/null; then
+        settings put system screen_brightness 0 2>/dev/null || true
+        if [ "$(settings get system screen_brightness 2>/dev/null | tr -d '\r')" = "0" ]; then
             log "settings screen_brightness -> 0"
         else
             log "WARN cannot set settings screen_brightness"
@@ -69,7 +71,9 @@ start_watcher() {
         log "watcher already running pid=$pid"
         return 0
     fi
-    if command -v nohup >/dev/null 2>&1; then
+    if command -v setsid >/dev/null 2>&1; then
+        setsid sh "$0" watch >>"$STATE/watch.log" 2>&1 </dev/null &
+    elif command -v nohup >/dev/null 2>&1; then
         nohup sh "$0" watch >>"$STATE/watch.log" 2>&1 </dev/null &
     else
         sh "$0" watch >>"$STATE/watch.log" 2>&1 </dev/null &
@@ -127,7 +131,12 @@ restore_screen() {
         f="$STATE/orig.$i"
         if [ -f "$f" ] && [ -w "$p" ]; then
             v=$(cat "$f" 2>/dev/null || echo 1453)
-            echo "$v" > "$p" 2>/dev/null && log "screen $p -> $v"
+            echo "$v" > "$p" 2>/dev/null || true
+            if [ "$(cat "$p" 2>/dev/null)" = "$v" ]; then
+                log "screen $p -> $v"
+            else
+                log "WARN restore $p expected $v got $(cat "$p" 2>/dev/null)"
+            fi
         fi
         i=$((i + 1))
     done < "$PATHS_FILE" 2>/dev/null || true
@@ -139,7 +148,8 @@ restore_screen() {
     if command -v settings >/dev/null 2>&1 && [ -f "$STATE/screen_brightness.orig" ]; then
         v=$(cat "$STATE/screen_brightness.orig" 2>/dev/null | tr -d '\r')
         case "$v" in ''|*[!0-9]*) v=1453 ;; esac
-        settings put system screen_brightness "$v" 2>/dev/null && log "settings screen_brightness -> $v"
+        settings put system screen_brightness "$v" 2>/dev/null || true
+        log "settings screen_brightness -> $(settings get system screen_brightness 2>/dev/null | tr -d '\r') (saved $v)"
         rm -f "$STATE/screen_brightness.orig"
     fi
 }
