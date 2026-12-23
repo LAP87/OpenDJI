@@ -1,8 +1,9 @@
 # On-device `dji_fw_verify` firmware-decrypt oracle (`IM*H` / `UFIE`)
 
 **Status: ✅ live on the bench ZV900 (Goggles 2, `01.12.0000` / `10.00.81.84`,
-2026-12-23) for a `2803` module; the `2805` path is proven by the device's own
-upgrade log for `01.12.0000`; a full 15-build sweep is pending.**
+2026-12-23) for a `2803` module and all 15 public ZV900 `2805` builds; ✅ live
+on the bench ZV300 (Goggles N3) for the `UFIE`-sealed `01.00.1100` and
+`01.00.1300` `2805` builds (2026-12-24).**
 
 The stock `/system/bin/dji_fw_verify` CLI on a rooted device decrypts signed
 `IM*H` firmware modules and writes their plaintext chunk to `-o` **without
@@ -124,6 +125,35 @@ analysis or Ghidra. The boot images inside the OTA remain `PRAK`/`TBIE`
 sealed; this oracle returns the plaintext `2805` payload, not the boot-chain
 containers.
 
+All 15 ZV900 `2805` outputs were produced on the bench G2 on 2026-12-23 and
+matched the expected sizes and MD5 values in the table above.
+
+### ZV300 2026-12-24 live validation (`2805`, `ZV300` `1100`/`1300`)
+
+On rooted Goggles N3 (`e3t_zv300`), the same stock CLI decrypted both public
+`UFIE`-sealed `2805` modules without flashing or changing partitions:
+
+| Formal | N3 build / slot | Module version | Output bytes | MD5 (matches cfg `md5_unsign`) |
+|---|---|---|---:|---|
+| `01.00.1100` | `01.00.1000` / build `32056` / slot 1 | `10.00.62.25` | 223,250,405 | `db2407541af51501c5704a9d31290174` |
+| `01.00.1300` | `01.00.0900` / build `29024` / slot 2 | `10.00.67.15` | 295,949,302 | `c98c86efdfee4925e632cef4846cabaa` |
+
+Both outputs are plaintext signed Android OTA ZIPs (`PK\x03\x04`; `unzip -t`
+passes) and their byte counts match the IM*H chunk sizes in the cfg manifests.
+The 01.00.0900 fw_verify TA MD5 is
+`6bd6e7f45c842f9763878f1a407262ae`; the 01.00.1000 TA MD5 is
+`c724d1eb13a056c2858ad1d035031608`. The `1300` run was on the `0900` build and
+the `1100` run on the `1000` build; the current `dji.prop.external_version` on
+the `1000` slot may still read `01.00.09.00` even though the boot incremental
+and TA match the `1000` archive. One early `1300` invocation returned
+`fw_util_verify_update failed` without output; repeating the identical command
+produced the verified output. Treat an isolated TA/stream failure as transient
+only after capturing the exact stderr/return; do not change key flags first.
+The N3 `/data` partition is small, so a 295 MB input plus output can exceed one
+filesystem; use a unique scratch directory on partitions with enough free
+space (for example input on `/blackbox/system/` and output on `/data` or
+`/blackbox` when free), then remove both files.
+
 ## 3. Safe operating bounds
 
 - **Prerequisite:** root ADB/TEE access on the device (`uid=0`, `/dev/tee0`
@@ -158,15 +188,13 @@ device's own firmware-verification TA. The per-model requirement is a rooted
 device with usable TEE access and the stock `dji_fw_verify`/TA pair. Do not
 assume that keys, TA policy or the `UFIE` key family are shared across models.
 
-- **Goggles N3 (`ZV300`):** N3 already has root ADB/TEE access documented in
+- **Goggles N3 (`ZV300`):** N3 has root ADB/TEE access documented in
   [`n3-root-and-persistence.md`](n3-root-and-persistence.md) and
   [`update-engine-repair.md`](update-engine-repair.md); its update engine
-  shells out to `dji_fw_verify -n %s -c %s -o %s '%s'` in the same way. The
-  `01.00.1100` and `01.00.1300` `2805` modules are `UFIE`-sealed and fail all
-  public `UFIE` keys offline (see
-  [`crypto-and-containers.md`](crypto-and-containers.md)); the on-device
-  `dji_fw_verify` path is the candidate to unlock those two builds without
-  flashing. Live N3 validation is pending (this thread only operated the G2).
+  shells out to `dji_fw_verify -n %s -c %s -o %s '%s'` in the same way. Live
+  validation on 2026-12-24 unlocked both `UFIE`-sealed `2805` builds
+  (`01.00.1100` and `01.00.1300`) with output sizes/MD5s matching their
+  `zv300.cfg.sig` `md5_unsign` values (see the N3 table above).
 - **Goggles 3 (`ZV902`):** the analogous `dji_fw_verify`/TA path should be
   checked against a G3's own packages before claiming support. A G3 used as an
   oracle for G2 `E3T`/`UFIE` modules was measured to reject them with
@@ -183,6 +211,8 @@ assume that keys, TA policy or the `UFIE` key family are shared across models.
 
 - [`../firmware/zv900-firmware-matrix.md`](../firmware/zv900-firmware-matrix.md) —
   all 15 ZV900 packages, container metadata, expected `md5_unsign`.
+- [`../firmware/zv300-firmware-matrix.md`](../firmware/zv300-firmware-matrix.md) —
+  ZV300/N3 package archive and live-decrypted `1100`/`1300` outputs.
 - [`crypto-and-containers.md`](crypto-and-containers.md) — `IM*H` v2,
   `UFIE`/`TBIE` rows and public-key negatives.
 - [`update-engine-repair.md`](update-engine-repair.md) — how the N3 update
