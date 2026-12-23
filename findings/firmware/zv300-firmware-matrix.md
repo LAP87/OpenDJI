@@ -36,3 +36,5 @@ Comprehensive comparison of DJI Goggles N3 (`ZV300`) firmware releases `01.00.01
 ## 3. Downgrading to `01.00.0900`
 
 Because `antirollback="0"` and `enforce="0"` remain set even in `01.00.1300`, downgrading an unrooted N3 to `01.00.0900` is supported via **DJI Assistant 2 (Consumer Drones Series)** under **GOGGLES → Firmware Update** (select `01.00.0900` and flash; verify SHA-256 first if archiving offline). Note: `enable_storage_upgrading` is disabled in `/system/etc/upgrade.json`.
+
+**On-device `UFIE` unlock (expected, live validation pending).** The `01.00.1100` and `01.00.1300` `2805` modules are `UFIE`-sealed offline, but the N3 already has root ADB/TEE access and its update engine shells out to the stock `dji_fw_verify` CLI (see [update-engine-repair.md](../root-and-security/update-engine-repair.md)). On a rooted N3 that CLI is expected to decrypt the official `2805` modules without flashing, as observed on the ZV900; see [on-device-fw-verify-oracle.md](../root-and-security/on-device-fw-verify-oracle.md). Do not assume ZV900 keys or MD5 values apply to ZV300; verify output size/MD5 against each ZV300 cfg `md5_unsign`.

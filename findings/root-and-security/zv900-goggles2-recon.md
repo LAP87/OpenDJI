@@ -66,6 +66,7 @@ and `09:43` that must be ignored while waiting for replies.
 
 ## 4. Related
 
+- [on-device `dji_fw_verify` oracle](on-device-fw-verify-oracle.md) — decrypts official `UFIE` modules from root ADB without flashing (ZV900 live `2803` proof; applies to other rooted goggles/TA-capable models).
 - [poc-backlog.md](../sdr/poc-backlog.md) §3.1 — this track's queue entry.
 - [g3-root-and-comparison.md](g3-root-and-comparison.md) — the G3 session-root method
   (Toolya `07/60..65`) for comparison; the ZV900 vector is a *different* command family

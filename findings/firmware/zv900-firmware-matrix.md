@@ -103,7 +103,7 @@ The AP partition dumps `normal`/`normal_2`, `tos`/`tos_2`, `scp`/`scp_2` and `bo
 | `01.14.0000` | ✅ | — | read-only | `10.00.81.97`; public root vector reported patched |
 | `01.15.0000` | ✅ | — | read-only | newest public package `10.00.81.98` |
 
-For the 13 builds without live code, root-ADB trigger, SELinux address/word layout, boot-hook timing, UI/input/GLFY deltas and Pigeon behavior remain unmapped. They require either a live unit with read-only probes (official DJI Assistant flash and restore per build) or a private decryption key for the `UFIE` payload; they cannot be recovered from the public packages alone.
+For the 13 builds without live code, root-ADB trigger, SELinux address/word layout, boot-hook timing, UI/input/GLFY deltas and Pigeon behavior remain unmapped. They require either a live unit with read-only probes (official DJI Assistant flash and restore per build) or the device-side decryption oracle: a rooted G2's stock `/system/bin/dji_fw_verify` + fw_verify TA decrypts the official `2803`/`2805` modules in place without flashing (see [on-device-fw-verify-oracle.md](../root-and-security/on-device-fw-verify-oracle.md)). The public package bytes alone remain `UFIE`-sealed to offline keys.
 
 ## Downgrade / anti-rollback
 
@@ -128,7 +128,7 @@ Live `unrd` on a healthy bench state previously showed no `firmware.antirollback
 
 **Verdict:** a package-level downgrade is not blocked by the public `cfg.sig`/header flags, but it is **not proven allowed** by the device RPMB/TEE gate. A failed update or power loss during a slot/bootloader/env write is a separate recovery risk. Keep manual raw writes out of the plan; any recovery uses stable power, the official updater, and a verified backup where applicable.
 
-## AP module (`2805`) is `UFIE`-sealed — no offline extraction
+## AP module (`2805`) is `UFIE`-sealed — offline keys fail; rooted device decrypts in place
 
 The package `.bin` is a plain **tar** archive: `zv900.cfg.sig` (3,200 B XML after its `IM*H`/`PRAK` header), the `2803` CPLD module, and the `2805` `ZV900_E3T` module. The `2805` module is an `IM*H` v2 container with `auth=PRAK`, **`enc=UFIE`** — header `0xE0`, signature `0x180`, one chunk. All 15 builds use the same container scheme.
 
@@ -147,7 +147,9 @@ All six also fail the RSA head-signature check (expected: `PRAK-2020-01` is a di
 
 **Scope of the result.** The tested keys did not yield a verified AP rootfs from the public packages. The two live-build studies used files pulled read-only from the unit's `/system` and `/vendor`, plus decrypted Pigeon images from `/vendor/modem_firmware/pigeon/`.
 
-**Consequence:** the published ZV900 Ghidra pass and function index describe the live `01.12.0000` (`10.00.81.84` / 19109) tree; the older `01.10.0000` (`10.00.79.45` / 13472) slot-1 files were indexed separately in the local gap pass. Neither covers the other 13 public payloads. A per-release binary map for the sealed builds is not achievable from public packages without the UFIE key or a live unit.
+**On-device unlock (2026-12-23).** The official signed modules can be decrypted on a rooted G2 without flashing: stock `/system/bin/dji_fw_verify -n 2805 -c 2805 -o <out> <module.fw.sig>` talks to TEE TA `09db16c0-873b-4fed-b87e-a5d2b86293a2`, verifies `PRAK` and unwraps `UFIE`, writing the plaintext OTA zip. The `2803` path was live-verified on the bench G2 (output 163,492 B, MD5 `037241cca65d64078f86b79f7243f5ac`); the `2805` path is recorded in the device upgrade log for `01.12` (232,291,903 B, MD5 `1f01ab9e26d3e2fe57e6e53156b5aabb`). No recovery, slot switch or partition write occurs in that CLI path. See [on-device-fw-verify-oracle.md](../root-and-security/on-device-fw-verify-oracle.md) for commands, per-build expected MD5s and safety bounds.
+
+**Consequence:** the published ZV900 Ghidra pass and function index describe the live `01.12.0000` (`10.00.81.84` / 19109) tree; the older `01.10.0000` (`10.00.79.45` / 13472) slot-1 files were indexed separately in the local gap pass. A per-release binary map is not achievable offline from the sealed public packages without the UFIE key, but the rooted-device `dji_fw_verify` oracle can produce the plaintext `2805` OTA for every official build without flashing each build.
 
 ## Catalog-wide payload scan — no version is extractable
 
@@ -173,4 +175,4 @@ Every package in the 15-build catalog was scanned end to end for a plaintext ELF
 
 **Not one ELF header in the full catalog.** The `53 ef` counts are byte-pair coincidences in ciphertext; a real ext4 volume would carry a contiguous inode table and matching group descriptor.
 
-So the `UFIE` seal is applied to the whole catalog, not just the older releases. Per-version binaries exist nowhere in the packages; the only source for ZV900 code is a live unit (or a future key). Consequence for coverage claims: a per-release decompile/index for the 13 sealed-only builds is not achievable offline from the public packages; the live-build map covers `01.10.0000` and `01.12.0000`.
+So the `UFIE` seal is applied to the whole catalog, not just the older releases. Per-version binaries exist nowhere in the plaintext package bytes; the sources for ZV900 code are a live unit, a future offline key, or the rooted device's `dji_fw_verify` fw_verify-TA decryption oracle (see [on-device-fw-verify-oracle.md](../root-and-security/on-device-fw-verify-oracle.md)). Consequence for coverage claims: a per-release decompile/index for the 13 sealed-only builds is not achievable offline from the public packages alone; the live-build map covers `01.10.0000` and `01.12.0000`.

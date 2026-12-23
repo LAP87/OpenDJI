@@ -153,6 +153,9 @@ with the coverage table in [`findings/reversing/FUNCTION_INDEX.md`](../reversing
 build `10.00.81.84` / incremental `19109` (the published file keeps the
 historical `zv900-0105.csv.gz` name). It is not a per-release matrix: the public
 packages are `UFIE`-sealed and contain no plaintext ELF at all (see
-[`zv900-firmware-matrix.md`](zv900-firmware-matrix.md#catalog-wide-payload-scan--no-version-is-extractable)),
-so versions other than the indexed live build cannot be indexed without the key.
+[`zv900-firmware-matrix.md`](zv900-firmware-matrix.md#catalog-wide-payload-scan--no-version-is-extractable)).
+A rooted ZV900 can decrypt the official `2805` modules in place with the stock
+`dji_fw_verify` fw_verify-TA oracle without flashing (see
+[`on-device-fw-verify-oracle.md`](../root-and-security/on-device-fw-verify-oracle.md)),
+which makes per-release plaintext trees and indexing possible from the device.
 

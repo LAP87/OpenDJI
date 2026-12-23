@@ -30,6 +30,7 @@ For Goggles 2, see the [ZV900 observations](zv900-goggles2-recon.md).
 |---|---|---|
 | [`root-and-security/selinux-and-injection.md`](selinux-and-injection.md) | `su:s0` vs `dji_services` vs `init` boundaries, two-domain `/vendor` push, `unrd_flush` / `allowx` gating, `dcs_server` live behavior, reflective ELF64 loader | ✅ / ⚠️ |
 | [`root-and-security/crypto-and-containers.md`](crypto-and-containers.md) | `IM*H` v2, `UFIE` encryption in `1100+`, `TBIE/TKIE` Sparrow2 containers, `flight_record` v14 XOR decode, `dji_ftpd` & keychain | ⚠️ |
+| [`root-and-security/on-device-fw-verify-oracle.md`](on-device-fw-verify-oracle.md) | Rooted-device stock `dji_fw_verify` + fw_verify TA decrypts signed `IM*H`/`UFIE` chunks to plaintext without flashing; ZV900 `2803` live-verified, `2805` proven by upgrade log; N3/G3/other-model applicability and safety bounds | ✅ ZV900 / ⚠️ other models |
 | [`root-and-security/ap-entry-surfaces.md`](ap-entry-surfaces.md) | 30+ host-reachable surfaces (adbd dual-dead on stock N3, TCP 5555 whenever adbd runs, `wifi_factory` branch dead code, mass-storage LUN = raw userdata RW, wms factory event `setenforce 0` trap), failure-class playbook | ⚠️ static |
 
 ## Research plans
