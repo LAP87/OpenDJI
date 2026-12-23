@@ -1,19 +1,54 @@
 #!/system/bin/sh
 # On-device G2 (ZV900) powersave helper. Pushed and invoked by tools/g2_powersave.sh.
-# Keeps ADB/UI/radio services alive; darkens the panels (and blanks fb0 when
-# writable), stops optional media/perf services, disables idle radios and runs
-# a light watcher that re-applies the screen-off state if stock UI re-brightens.
+# Turns the active panel off through /dev/dji_display (real panel deinit), stops
+# DJI's LCD monitor from re-initialising it, stops optional media/perf services,
+# disables idle radios and runs a light watcher that re-applies the screen-off
+# state if stock UI re-powers the panel or re-brightens the backlight.
 set -u
 
 STATE=/data/local/g2_powersave_state
 PATHS_FILE=$STATE/paths
 STOP_FILE=$STATE/stopped_services
 PID_FILE=$STATE/watcher.pid
+PANEL_CMD_FILE=$STATE/panel_cmd
 FB=/sys/class/graphics/fb0/blank
 FB_ORIG=$STATE/fb0.blank.orig
+DISP_CTL=/data/local/g2tmp/g2_disp_ctl
 SERVICES="dji_media_server dji_media_player dji_camera3 sys_perf_log"
 
 log() { echo "g2_powersave: $*"; }
+
+disp_get() {
+    [ -x "$DISP_CTL" ] || return 1
+    "$DISP_CTL" get 0 "$1" 2>/dev/null
+}
+
+disp_set() {
+    [ -x "$DISP_CTL" ] || return 1
+    "$DISP_CTL" set 0 "$1" "$2" >/dev/null 2>&1
+}
+
+detect_panel_cmd() {
+    if [ -f "$PANEL_CMD_FILE" ]; then
+        saved=$(cat "$PANEL_CMD_FILE" 2>/dev/null || true)
+        case "$saved" in
+            11|12) echo "$saved"; return 0 ;;
+        esac
+    fi
+    if [ -x "$DISP_CTL" ]; then
+        [ "$(disp_get 11)" = "1" ] && { echo 11; return 0; }
+        [ "$(disp_get 12)" = "1" ] && { echo 12; return 0; }
+    fi
+    if tail -c 100000 /blackbox/system/kmsg.log 2>/dev/null | grep -q 'seeya_049wd0x:'; then
+        echo 11
+        return 0
+    fi
+    if tail -c 100000 /blackbox/system/kmsg.log 2>/dev/null | grep -q 'boe_vx049fhp:'; then
+        echo 12
+        return 0
+    fi
+    echo 11
+}
 
 collect_paths() {
     : > "$PATHS_FILE"
@@ -35,22 +70,13 @@ apply_screen_off() {
         fi
         echo 0 > "$p" 2>/dev/null || true
         if [ "$(cat "$p" 2>/dev/null)" = "0" ]; then
-            log "screen $p -> 0 (saved $(cat "$f" 2>/dev/null))"
+            log "brightness $p -> 0 (saved $(cat "$f" 2>/dev/null))"
         else
             log "WARN cannot write $p (now $(cat "$p" 2>/dev/null))"
         fi
         i=$((i + 1))
     done < "$PATHS_FILE"
-    if [ -e "$FB" ]; then
-        if [ ! -f "$FB_ORIG" ]; then
-            cat "$FB" > "$FB_ORIG" 2>/dev/null || true
-        fi
-        if echo 1 > "$FB" 2>/dev/null; then
-            log "blank $FB -> 1"
-        else
-            log "WARN cannot write $FB"
-        fi
-    fi
+
     if command -v settings >/dev/null 2>&1; then
         if [ ! -f "$STATE/screen_brightness.orig" ]; then
             settings get system screen_brightness 2>/dev/null > "$STATE/screen_brightness.orig" || true
@@ -61,6 +87,40 @@ apply_screen_off() {
         else
             log "WARN cannot set settings screen_brightness"
         fi
+    fi
+
+    if [ -e "$FB" ]; then
+        if [ ! -f "$FB_ORIG" ]; then
+            cat "$FB" > "$FB_ORIG" 2>/dev/null || true
+        fi
+        if echo 1 > "$FB" 2>/dev/null; then
+            log "blank $FB -> 1"
+        else
+            log "WARN cannot write $FB"
+        fi
+    fi
+
+    panel_cmd=$(detect_panel_cmd)
+    echo "$panel_cmd" > "$PANEL_CMD_FILE" 2>/dev/null || true
+    # Keep dji_glasses' LCD monitor from detecting TE loss and re-initialising
+    # the panel behind our back.
+    if [ "$(getprop dji.debug.lcd_recover 2>/dev/null)" != "disable" ]; then
+        setprop dji.debug.lcd_recover disable 2>/dev/null || true
+    fi
+    if [ -x "$DISP_CTL" ]; then
+        if disp_set "$panel_cmd" 0; then
+            sleep 1
+            pwr=$(disp_get "$panel_cmd" || true)
+            if [ "$pwr" = "0" ]; then
+                log "panel cmd=$panel_cmd power -> 0 (display deinitialized)"
+            else
+                log "WARN panel cmd=$panel_cmd power='${pwr:-?}' after off"
+            fi
+        else
+            log "WARN panel cmd=$panel_cmd power-off ioctl failed"
+        fi
+    else
+        log "ERROR missing $DISP_CTL; cannot turn panel off"
     fi
 }
 
@@ -94,13 +154,15 @@ stop_watcher() {
 }
 
 apply_services() {
-    : > "$STOP_FILE"
+    [ -f "$STOP_FILE" ] || : > "$STOP_FILE"
     i=0
     old_ifs=$IFS
     for svc in $SERVICES; do
         state=$(getprop "init.svc.$svc" 2>/dev/null || true)
         if [ "$state" = "running" ]; then
-            echo "$svc" >> "$STOP_FILE"
+            if ! grep -qx "$svc" "$STOP_FILE" 2>/dev/null; then
+                echo "$svc" >> "$STOP_FILE"
+            fi
             if [ "$svc" = "dji_media_server" ]; then
                 setprop dji.media_server 0 2>/dev/null || true
             fi
@@ -112,19 +174,38 @@ apply_services() {
 
     wifi=$(settings get global wifi_on 2>/dev/null | tr -d '\r' || true)
     if [ "$wifi" = "1" ]; then
-        echo 1 > "$STATE/wifi_was_on"
+        [ -f "$STATE/wifi_was_on" ] || echo 1 > "$STATE/wifi_was_on"
         svc wifi disable 2>/dev/null || true
         log "wifi disabled"
     fi
     bt=$(settings get global bluetooth_on 2>/dev/null | tr -d '\r' || true)
     if [ "$bt" = "1" ]; then
-        echo 1 > "$STATE/bt_was_on"
+        [ -f "$STATE/bt_was_on" ] || echo 1 > "$STATE/bt_was_on"
         svc bluetooth disable 2>/dev/null || true
         log "bluetooth disabled"
     fi
 }
 
 restore_screen() {
+    panel_cmd=$(detect_panel_cmd)
+    echo "$panel_cmd" > "$PANEL_CMD_FILE" 2>/dev/null || true
+    if [ -x "$DISP_CTL" ]; then
+        if disp_set "$panel_cmd" 1; then
+            sleep 1
+            pwr=$(disp_get "$panel_cmd" || true)
+            if [ "$pwr" = "1" ]; then
+                log "panel cmd=$panel_cmd power -> 1 (display reinitialized)"
+            else
+                log "WARN panel cmd=$panel_cmd power='${pwr:-?}' after on"
+            fi
+        else
+            log "WARN panel cmd=$panel_cmd power-on ioctl failed"
+        fi
+    else
+        log "ERROR missing $DISP_CTL; cannot restore panel power"
+    fi
+    setprop dji.debug.lcd_recover enable 2>/dev/null || true
+
     i=0
     while IFS= read -r p; do
         [ -n "$p" ] || continue
@@ -133,7 +214,7 @@ restore_screen() {
             v=$(cat "$f" 2>/dev/null || echo 1453)
             echo "$v" > "$p" 2>/dev/null || true
             if [ "$(cat "$p" 2>/dev/null)" = "$v" ]; then
-                log "screen $p -> $v"
+                log "brightness $p -> $v"
             else
                 log "WARN restore $p expected $v got $(cat "$p" 2>/dev/null)"
             fi
@@ -186,7 +267,7 @@ status() {
             v=$(cat "$p" 2>/dev/null || echo '?')
             w='ro'
             [ -w "$p" ] && w='rw'
-            log "screen $p=$v ($w)"
+            log "brightness $p=$v ($w)"
         done < "$PATHS_FILE"
     else
         log "no saved path list yet"
@@ -194,9 +275,21 @@ status() {
             [ -e "$p" ] || continue
             v=$(cat "$p" 2>/dev/null || echo '?')
             w='ro'; [ -w "$p" ] && w='rw'
-            log "screen $p=$v ($w)"
+            log "brightness $p=$v ($w)"
         done
     fi
+    panel_cmd=$(cat "$PANEL_CMD_FILE" 2>/dev/null || true)
+    if [ -x "$DISP_CTL" ]; then
+        if [ -n "$panel_cmd" ]; then
+            pwr=$(disp_get "$panel_cmd" || true)
+            log "panel cmd=$panel_cmd power=${pwr:-?}"
+        else
+            log "panel cmd=unset power=unknown (not applied yet)"
+        fi
+    else
+        log "panel helper=$DISP_CTL missing"
+    fi
+    log "lcd_recover=$(getprop dji.debug.lcd_recover 2>/dev/null)"
     if [ -e "$FB" ]; then
         log "blank $FB=$(cat "$FB" 2>/dev/null || echo '?')"
     else
@@ -245,11 +338,30 @@ watch)
         if [ -f "$PATHS_FILE" ]; then
             while IFS= read -r p; do
                 [ -n "$p" ] || continue
-                [ -e "$p" ] && echo 0 > "$p" 2>/dev/null
+                [ -e "$p" ] || continue
+                cur=$(cat "$p" 2>/dev/null || true)
+                [ "$cur" = "0" ] || echo 0 > "$p" 2>/dev/null
             done < "$PATHS_FILE"
         fi
-        [ -e "$FB" ] && echo 1 > "$FB" 2>/dev/null
-        sleep 1
+        if [ -e "$FB" ]; then
+            cur=$(cat "$FB" 2>/dev/null || true)
+            [ "$cur" = "1" ] || echo 1 > "$FB" 2>/dev/null
+        fi
+        if [ -f "$PANEL_CMD_FILE" ] && [ -x "$DISP_CTL" ]; then
+            panel_cmd=$(cat "$PANEL_CMD_FILE" 2>/dev/null || true)
+            case "$panel_cmd" in
+                11|12)
+                    [ "$(getprop dji.debug.lcd_recover 2>/dev/null)" = "disable" ] || \
+                        setprop dji.debug.lcd_recover disable 2>/dev/null
+                    pwr=$(disp_get "$panel_cmd" || true)
+                    if [ "$pwr" != "0" ]; then
+                        disp_set "$panel_cmd" 0
+                        log "watcher re-powered panel cmd=$panel_cmd off (was '${pwr:-?}')"
+                    fi
+                    ;;
+            esac
+        fi
+        sleep 2
     done
     ;;
 status)

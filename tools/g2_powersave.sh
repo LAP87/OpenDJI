@@ -3,12 +3,12 @@
 # Refuses to run on N3/G3 or any device whose ro.product.device is not e3t_zv900.
 #
 # Usage:
-#   tools/g2_powersave.sh --on       darken/blank the display, stop optional
-#                                    media/perf services, disable idle Wi-Fi/BT,
-#                                    and keep a watcher re-applying screen off
-#   tools/g2_powersave.sh --off      restore screen/services/radios
+#   tools/g2_powersave.sh --on       power down the active panel via /dev/dji_display,
+#                                    stop optional media/perf services, disable idle
+#                                    Wi-Fi/BT, and keep a watcher re-applying screen off
+#   tools/g2_powersave.sh --off      restore panel power/brightness/services/radios
 #   tools/g2_powersave.sh --status   show current G2 powersave state
-#   tools/g2_powersave.sh --probe    read-only: list display controls/services
+#   tools/g2_powersave.sh --probe    read-only: show display controls/services
 set -euo pipefail
 
 MODE="status"
@@ -18,14 +18,33 @@ while [ $# -gt 0 ]; do
         --off) MODE="restore"; shift ;;
         --status) MODE="status"; shift ;;
         --probe) MODE="status"; shift ;;
-        -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
     esac
 done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DEV_HELPER="$SCRIPT_DIR/g2_powersave_device.sh"
+DISP_SRC="$SCRIPT_DIR/g2_disp_ctl.c"
 [ -f "$DEV_HELPER" ] || { echo "missing $DEV_HELPER" >&2; exit 2; }
+[ -f "$DISP_SRC" ] || { echo "missing $DISP_SRC" >&2; exit 2; }
+
+BUILD_TMP="$(mktemp -d "${TMPDIR:-/tmp}/g2_powersave.XXXXXX")"
+trap 'rm -rf -- "$BUILD_TMP"' EXIT
+DISP_BIN="$BUILD_TMP/g2_disp_ctl"
+if command -v clang >/dev/null 2>&1; then
+    clang --target=aarch64-linux-gnu -mcpu=cortex-a53 -O2 -Wall \
+        -fno-stack-protector -nostdlib -nostdinc -fno-builtin \
+        -static -fuse-ld=lld -Wl,--build-id=none \
+        -Wl,-z,noseparate-code -Wl,-z,max-page-size=4096 \
+        -o "$DISP_BIN" "$DISP_SRC"
+elif command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
+    aarch64-linux-gnu-gcc -O2 -Wall -fno-stack-protector -nostdlib -fno-builtin \
+        -static -Wl,--build-id=none -o "$DISP_BIN" "$DISP_SRC"
+else
+    echo "REFUSE: need clang (aarch64 target + lld) or aarch64-linux-gnu-gcc to build g2_disp_ctl" >&2
+    exit 2
+fi
 
 # Select the G2 host transport explicitly; never fall back to adb -s serial
 # because N3 shares the same ADB serial string.
@@ -61,8 +80,10 @@ if [ "$DEV" != "e3t_zv900" ]; then
     exit 2
 fi
 
+"${ADB[@]}" shell 'mkdir -p /data/local/g2tmp && chmod 755 /data/local/g2tmp' >/dev/null
+"${ADB[@]}" push "$DISP_BIN" /data/local/g2tmp/g2_disp_ctl >/dev/null
 "${ADB[@]}" push "$DEV_HELPER" /data/local/g2_powersave_dev.sh >/dev/null
-"${ADB[@]}" shell chmod 755 /data/local/g2_powersave_dev.sh >/dev/null
+"${ADB[@]}" shell chmod 755 /data/local/g2tmp/g2_disp_ctl /data/local/g2_powersave_dev.sh >/dev/null
 
 echo "G2 transport_id=$TID mode=$MODE"
 "${ADB[@]}" shell sh /data/local/g2_powersave_dev.sh "$MODE"
