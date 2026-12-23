@@ -260,10 +260,13 @@ python3 -m unittest discover -s tools/root/tests -p 'test_n3_selinux*.py' -v
    `restore` ran end to end on stock build `32056` Enforcing through the
    `sys_perf` transport, `dmslice` install, the inactive p16 slice at 124 MiB
    and the `ab32056` modules; the slice was zeroed/verified, dmslice and stage
-   removed, `/vendor` left `ro`, and hooks/listener/forward removed. Still open
-   separately: Phase 5.1 live SDR daemon async A/B on N3 `1000` (the fw `1000`
-   radio AP/L1C images are a distinct build; no fw `1000` radio hook profile
-   exists yet).
+   removed, `/vendor` left `ro`, and hooks/listener/forward removed. The
+   related Phase 5.1 SDR follow-up on N3 `1000` is also complete (2026-12-23):
+   live LK dump of the distinct fw `1000` AP/L1C plaintext, verified
+   `TARGET_N3_1000` hook profile, fresh-hook host16 daemon sync/async A/B and
+   forced post-stream synchronous-command stall follow-up with stock restore
+   and cleanup; see [N3 SDR baseline §9](../sdr/n3-sdr-baseline.md#9-live-n3-1000-radio-plaintext-hook-profile-and-daemon-async-ab-2026-12-23).
+   N3 `1000` streaming quiet window, hold/gain/DC and live TX remain open.
 2. **G3 `1400`/`1600` (stock Enforcing carrier audit completed live; runtime
    permissive / tooling wiring open):** live `n3_selinux.py` still refuses G3
    because the G3 runtime-permissive toggle/LSM comparison is untested
@@ -558,7 +561,11 @@ unchanged). Boot_id/slot/selinux unchanged; no `/system` writes.
 removed (all empty), `/blackbox/upgrade/odji_{probe.txt,test.bin,stage.tar}`
 removed, `/data/dji/b.sh` and lock removed, all `sys_perf` hooks removed
 (0 remaining), no TCP 4444 listener, no `adb forward`, no dmslice/stage/slice
-image; `/data/local/tmp/odji` was never staged. Phase 5.1 SDR dry-run on this
-unit recorded distinct fw1000 radio images (`za530_lite` `ap.img=317344 B` md5
-`9c06b4b1…`, `l1c.img=647072 B` md5 `ceb95f5d…`); live SDR hook/async A/B on
-N3 `1000` remains blocked on a fw1000 radio profile.
+image; `/data/local/tmp/odji` was not staged for the Phase 6 SELinux flow
+(it was later used and removed for the Phase 5.1 radio dump/A-B). Phase 5.1
+SDR dry-run on this unit recorded distinct fw1000 radio images (`za530_lite`
+`ap.img=317344 B` md5 `9c06b4b1…`, `l1c.img=647072 B` md5 `ceb95f5d…`);
+that follow-up was then completed on 2026-12-23 with live LK plaintext dump,
+`TARGET_N3_1000` hook profile, host16 daemon sync/async A/B and forced
+post-stream stall follow-up, then stock radio restore and cleanup — see
+[N3 SDR baseline §9](../sdr/n3-sdr-baseline.md#9-live-n3-1000-radio-plaintext-hook-profile-and-daemon-async-ab-2026-12-23).
