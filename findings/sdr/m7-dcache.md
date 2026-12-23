@@ -12,8 +12,10 @@
 > modes (`7141/7137/7141` B default, `8120/8116/8120` B with `ODJI_M7_DCACHE=1`), so
 > `build.sh` accepts both builds. Live D-cache validation found and fixed a CCSIDR
 > off-by-one in whole-cache maintenance (`m7c_all` skipped the last set/way; §2.3.1);
-> `wa030` passed a full pre-fix cached/uncached run, while re-validation of the fixed
-> binaries on all three variants is pending because the G3 left SD-OS ADB.
+> `wa030` passed a full pre-fix cached/uncached run, and on 2026-12-23 all three fixed
+> `ODJI_M7_DCACHE=1` hooks were live-validated (bringup/tune/scan/bw/hold/gain/restore plus
+> three paired uncached/cached `demods8` runs; cached ~4.5–5.0 vs uncached ~3.9–4.3 MB/s;
+> CCR.DC clear, RNR13 RASR=0, restore `scan_bw=0x000403fc`).
 > `ODJI_M7_DCACHE=1` remains off by default.
 > Historical statements below that "G3 images are encrypted / cannot be analysed" refer to
 > the pre-decryption state.
