@@ -266,7 +266,9 @@ python3 -m unittest discover -s tools/root/tests -p 'test_n3_selinux*.py' -v
    `TARGET_N3_1000` hook profile, fresh-hook host16 daemon sync/async A/B and
    forced post-stream synchronous-command stall follow-up with stock restore
    and cleanup; see [N3 SDR baseline §9](../sdr/n3-sdr-baseline.md#9-live-n3-1000-radio-plaintext-hook-profile-and-daemon-async-ab-2026-12-23).
-   N3 `1000` streaming quiet window, hold/gain/DC and live TX remain open.
+   The follow-up (§10 there) closed N3 `1000` quiet-window/streaming ring,
+   hold/gain/DC, pool widen/live route, ap8 and fine `gate-scan` cadence;
+   N3 `1000` D-cache and live TX remain open.
 2. **G3 `1400`/`1600` (stock Enforcing carrier audit completed live; runtime
    permissive / tooling wiring open):** live `n3_selinux.py` still refuses G3
    because the G3 runtime-permissive toggle/LSM comparison is untested

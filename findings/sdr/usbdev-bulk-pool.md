@@ -21,9 +21,15 @@ not establish continuous video, N3 throughput or a decoder frame rate.
 
 ## OpenDJI baseline
 
-**Status:** static reading of the stock AP image + host-side build/tests. **No
-hardware run yet.** Every throughput number is tagged `[measured]` (with the
-document it came from), `[their measurement]`, or `[estimate]` (with its basis).
+**Status:** static reading of the stock AP image + host-side build/tests, plus later live
+bench runs on N3 `0900` (2026-12-23: `pool widen 16384`, `bench-async` 8 MiB 31.84 ->
+96.13 MB/s at 8192×8 / 97.79 MB/s at 16384×8, reverted; [n3-sdr-baseline §8](n3-sdr-baseline.md#8-live-n3-volatile-hook-bench-2026-12-23-approved))
+and N3 `1000` (2026-12-23: `ODJI_USB_POOL_WIDEN=1` hook `s2_ap_hook_n3_1000_pool.bin`,
+baseline `bench-async` 1.875 MiB 27.98 MB/s -> widened 94.57 MB/s at 8192×8 / 82.24 MB/s
+at 16384×8, live widened async host16 route 65–70 ms loop / 27.9–30.1 MB/s vs unwidened
+110–112 ms / 17.4–17.8 MB/s, reverted to 2048/5; [n3-sdr-baseline §10](n3-sdr-baseline.md#10-n3-1000-follow-up-quiet-ring-holdgaindc-pool-widen-ap8-and-cadence-2026-12-23)).
+Every throughput number is tagged `[measured]` (with the document it came from),
+`[their measurement]`, or `[estimate]` (with its basis).
 The addresses are from the *live* firmware, not a look-alike build.
 
 **Scope:** the AP side of the `usb0bulk10` bulk-IN pipe (`2ca3:1020`, iface 10,

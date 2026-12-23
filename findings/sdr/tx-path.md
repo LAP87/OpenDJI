@@ -25,7 +25,7 @@ write at `0x52080000` read back (`0xc4680000`), not TX operation.
 
 ```sh
 ./build.sh
-# -> s2_ap_hook.bin / s2_ap_hook_g3.bin / s2_ap_hook_g3_wm1695.bin
+# -> s2_ap_hook.bin / s2_ap_hook_n3_1000.bin / s2_ap_hook_g3.bin / s2_ap_hook_g3_wm1695.bin
 #    TXDFE window writable; CP/TX release window refused
 ```
 
@@ -57,13 +57,13 @@ It reads the shared guard and `build.sh`, validates an operator attestation JSON
 `safe_restore.py` backup manifest, and fails closed unless all of the following are true:
 
 - `dry_run=true`, `hardware_access=false`, `radiation=false`, `execute=false`, and
-  `tx_poc="2.1"` on an owned target (`n3-0900`, `g3-1400`, or `g3-1600`);
+  `tx_poc="2.1"` on an owned target (`n3-0900`, `n3-1000`, `g3-1400`, or `g3-1600`);
 - explicit operator ownership/approval, dummy load, positive attenuator dB, reference
   receiver, lowest-power start, untouched CP/TX-release registers, validated
   descriptor/DMA, and a restore plan;
-- the shared guard leaves TXDFE open and refuses `0x50013150..0x5001315f`, all three
-  hook builds use the same source, and the backup manifest contains `gpt`, `boot0`,
-  `boot1` and `env` with SHA-256 entries.
+- the shared guard leaves TXDFE open and refuses `0x50013150..0x5001315f`, all default
+  hook builds (N3 `0900`/`1000`, G3 `1400`/`1600`) use the same source, and the backup
+  manifest contains `gpt`, `boot0`, `boot1` and `env` with SHA-256 entries.
 
 Its tests are [`tools/field/tests/test_n3_tx_poc21_gate.py`](../../tools/field/tests/test_n3_tx_poc21_gate.py)
 and the shared guard test is [`sdr/test_tx_guard.c`](../../sdr/test_tx_guard.c). No TX
