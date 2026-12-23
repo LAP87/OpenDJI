@@ -716,3 +716,71 @@ the next live follow-up, so the remaining checks are pending reconnection.
   `SELECT_UAV_REQ` (`set=3,id=0x40`) payloads with watch flag 0/1 and the
   current frequency descriptor; then run `pigeon_iq_tx` +
   `pigeon_sdr_daemon` for ≥60 s once a held gain state is found.
+
+## 2026-12-23 offline follow-up: AGC gain-field candidates in saved snapshots
+
+**Device/build:** same Goggles 2 (`ZV900`, `e3t_zv900`), Pigeon `10.00.81.84`
+as the section above; **method:** offline re-analysis of the saved LIVE
+internal snapshots and static comparison with the external
+`jesuslg123/dji-goggles-v2-analog` Goggles V2/WM150 reference repository
+(`EXTERNAL`). The host G2 was still disconnected during this pass, so no new
+live write or readback was performed.
+
+- **G2 AGC gain tables (`STATIC`):** our `cp_X164` image contains two adjacent
+  59-entry `int16[4]` tables at `0x11608dec` and `0x11608fc4` (the second starts
+  at table-1 entry 59), each entry formatted as
+  `{gain_dB (-46..+12), lna_idx, tia_idx, pga_idx}`. This matches the shape of
+  the WM150 tables documented at `0x11610c74`/`0x11610e4c` (`EXTERNAL`), but
+  the addresses and mappings are build-specific and must not be treated as
+  identical.
+- **Gain-like internal fields (`STATIC` re-analysis of LIVE snapshots):** inside
+  each snapshot run, the only 16-bit fields that tracked the same value for all
+  states were repeated signed values `+40` (`0x0028`), `+10` (`0x000a`) and
+  `-20` (`0xffec`). They appear in several structures that are all zero in the
+  static image (BSS-like runtime state):
+  - fifteen `0x40`-byte records starting at `0x33a0`, one value at record
+    `+0x12` (`0x33b2`..`0x3732`);
+  - fifteen 6-byte-stride entries at `0x3a9a`..`0x3aee` (the 6-byte stride
+    matches the WM150 auxiliary table stride, `EXTERNAL`);
+  - two 4×`s16` arrays at `0x3d8e`..`0x3d94` and `0x3dac`..`0x3db2`, next to
+    eight `u32` values at `0x3d5c`..`0x3d7c` and four `s16` values at
+    `0x3d84`..`0x3d8a` that also vary with state; this block is a candidate
+    live AGC state area (HYPOTHESIS: analogous in role to WM150
+    `0xF8004220..0x4284`, but our G2 `0x4220` block is static constants and the
+    layout differs);
+  - three RF-config-like records with `0xac` stride at `0x8d00`/`0x8dac`/`0x8e58`,
+    each with a 4×`s16` field at `+0x42` (`0x8d42`..`0x8d48`, `0x8dee`..`0x8df4`,
+    `0x8e9a`..`0x8ea0`);
+  - five RF-config-like records with `0xdc` stride at `0xb280 + 0xdc*n`,
+    `n=0..4`, each with a 4×`s16` field at `+0x0c` (`0xb28c`..`0xb5fc`). Each
+    record also carries a frequency-like `u16` at `+0x02` (observed `0x0a42`
+    = 5812 MHz and `0x0a00` = 5746 MHz using the Band-4 conversion in
+    `pigeon_patch_analog.py`), a `0xf000` word at `+0x08`, and a paired `u32`
+    at `+0xac` equal to `0x10100000 | ((gain+7) & 0xffff)`:
+    `0x10100011` (+10), `0x1010002f` (+40), `0x1010fff3` (-20);
+  - descriptor-like structures at `0xbec0` (two gain entries at
+    `0xbedc`/`0xbede`, `0x0a42` near `+0x04`) and `0xe4c0` (two gain entries at
+    `0xe4e4`/`0xe4e6`, `0x0a42` at `0xe4e2`, and `0xfad5e000`/`0xfadb8000`
+    pointer-like words); the latter is a candidate analogue of the WM150 IQ
+    descriptor at `0xF800E4C0`, with different field offsets.
+- **Correction to the earlier snapshot summary (`STATIC`):** the previously
+  listed `0x8D40/8D44/8D48` values mixed runs and were off by two bytes; the
+  actual 4×`s16` fields are at `0x8d42` onward and are repeated in the three
+  `0xac`-stride records. Freeze-peak bins did not map deterministically to a
+  gain value across separate capture runs (for example the `r8` run had
+  strong +40 / mid and weak10 +10 / low and weak3 -20, while the `rb` run had
+  strong, mid and weak10 +10 / low +40 / weak3 -20). Only the three discrete
+  values were consistent; the coarse freeze labels therefore cannot identify
+  the AGC state without a live time series.
+- **Limits and next live checks (`HYPOTHESIS`):** it is not yet proven which
+  field drives the RF hardware, whether writing it persists or is immediately
+  overwritten by the AGC loop, or whether only these three states exist.
+  Prepared `/tmp/opencode/g2_next_live.py gain` writes the candidate groups with
+  the verified `x164_write` payload for `+40`/`+10`/`-20` and samples peaks;
+  the driver now first verifies a non-N3 `e3t_zv900` transport. After G2
+  reconnection: run `gain` and the prepared `unfrozen`/`cpctx`/`gaps`/`select`
+  checks, verify whether the AP can read internal DTCM through the
+  `0xF8000000` alias, and capture time-resolved gain/peak/IQ pairs without
+  mode-2 freeze. If the three states carry coherent video as in WM150
+  (`EXTERNAL`), improving host demod robustness is the parallel path to forcing
+  the AGC state.

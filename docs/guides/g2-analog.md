@@ -107,6 +107,23 @@ Frequency, standard and received strength were not measured.
   the per-core tail `0x110783b8` and the separate SEARCH handler context
   `0x110e9964`; those are the next live dump targets.
 
+- **2026-12-23 offline AGC cross-check (STATIC/EXTERNAL):** `cp_X164` contains
+  two 59-entry `{gain_dB -46..+12, lna, tia, pga}` tables at
+  `0x11608dec`/`0x11608fc4`, matching the shape of the WM150 reference tables.
+  Re-analysis of the saved internal snapshots found repeated signed `+40`,
+  `+10` and `-20` gain-like values in several runtime structures: 15-entry
+  arrays at `0x33a0+0x40*n` and `0x3a9a+6*n`, 4×`s16` arrays at
+  `0x3d8e`/`0x3dac` (candidate AGC state block with nearby power values),
+  three `0xac`-stride records at `0x8d00`, five `0xdc`-stride RF-config-like
+  records at `0xb280` (frequency-like `0x0a42`/`0x0a00`, paired
+  `0x10100000|(gain+7)` words), and descriptor-like blocks at `0xbec0`/`0xe4c0`.
+  The old `0x8D40/8D44/8D48` note was off by two bytes and mixed runs; freeze
+  peak bins do not map deterministically to a gain value. Which field drives
+  the RF hardware and whether writes persist are still untested; the prepared
+  `/tmp/opencode/g2_next_live.py gain` test waits for G2 reconnection and the
+  live driver now refuses to run on an N3-only ADB bus. Details in the
+  [G2 Pigeon bench findings](../../findings/sdr/g2-pigeon-analog-rx-and-display.md#2026-12-23-offline-follow-up-agc-gain-field-candidates-in-saved-snapshots).
+
 Still open: runtime CEVA `X164` frequency-change path without LK reload, a
 stable gain/AGC mode without CP resets, live verification of CP
 `0xFEEDFACE` frames on `/dev/dmi_msg_remote_cmd`, and the stock
