@@ -1,6 +1,6 @@
 # Clipping-aware antenna diversity
 
-Offline only, 2026-12-12. No goggles, no transmitter, no `adb`. The I/Q is
+Offline only, 2026-12-12. Synthetic I/Q only, no `adb`. The I/Q is
 synthetic; the selector is the real code the daemon links. Reproduce with
 `bash sdr/build.sh` (the host suites run it) or:
 

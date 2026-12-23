@@ -6,7 +6,7 @@ Uses exact hardware dump-mux register values decoded from l1c_seg1.bin (0x73052e
   mode 2: 0x5002000c = 0x000000ff, 0x50020010 = 0x00300000
 
 Tests capture first with L1C-only, then (if RXDFE strobe requires active RX scan)
-with stock CP in idle goggles passive DL scan (no paired aircraft, receive-only).
+with stock CP in idle goggles passive DL scan (no paired aircraft).
 Always restores stock `dji.sdrs_agent_service=1` on exit.
 """
 from __future__ import annotations

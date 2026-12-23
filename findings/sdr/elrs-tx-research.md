@@ -4,8 +4,8 @@
 repository's findings (`findings/`, `sdr/`, `mods/`, `docs/`); each claim carries a path.
 Facts about ExpressLRS, CRSF, MSP, Betaflight and Semtech SX12xx silicon are **public
 protocol/datasheet knowledge, not repo findings**, and are marked **[external]**. Nothing was
-transmitted. The default hook build refuses TXDFE writes and `ODJI_TX_ENABLE=1` lifts that
-guard (`sdr/s2_ap_hook.c`); no transmit path has been shown to radiate.
+transmitted in this research. The hook build leaves TXDFE writes enabled and keeps only the
+CP/TX core release window guarded (`sdr/s2_ap_hook.c`); live TX radiation has not been demonstrated yet.
 
 ---
 
@@ -42,11 +42,12 @@ chirps, and no decrypted Sparrow2 image contains a CSS/LoRa modulator. So:
   AES-CCM `v1` — an ELRS receiver would not parse it even if radiated (`radio-control-and-telemetry.md` §5).
 
 Second, even ignoring modulation, **no internal transmit path has ever been shown to
-radiate** in this repo: TXDFE (`0x52080000..0x5209ffff`) and the CP/TX release window
-(`0x50013150..0x5001315f`) are refused by `is_write_forbidden()` in `sdr/s2_ap_hook.c`
-(`0xe0000001`); an `ODJI_TX_ENABLE=1` build makes the TXDFE window writable but the CP/TX
-release stays guarded; the CP owns TDD framing/airtime; FEM/PA enables are GPIO pins held
-by `dji_sdrs_agent` and are not mapped to any public interface (`findings/sdr/tx-path.md`).
+radiate** in this repo: TXDFE (`0x52080000..0x5209ffff`) is writable in the default hook
+build, while the CP/TX release window (`0x50013150..0x5001315f`) stays refused by
+`is_write_forbidden()` in `sdr/s2_ap_hook.c` (`0xe0000001`); the previous default build
+also refused TXDFE with `0xe0000001`; the CP owns TDD framing/airtime; FEM/PA enables are
+GPIO pins held by `dji_sdrs_agent` and are not mapped to any public interface
+(`findings/sdr/tx-path.md`).
 
 **What would be possible instead:**
 
@@ -75,7 +76,7 @@ worktree** — device-tree evidence is from the live G3 census (`findings/sdr/sp
 | Other host UARTs | `sprd-mtty` module present on G3 (g3-live-surface-scan §3) → more UARTs exist; count/nodes not documented | unknown | **Unverified** — likely yes, enumerate `/dev/ttyS*`, `/proc/device-tree/…/uart@…` |
 | Host I2C | G3: `i2c-8` / `i2c-1 @ 0x26` = Pixelworks Iris6 (`findings/root-and-security/g3-root-and-comparison.md` §1); N3 has no Iris6 | Iris6 display processor (G3) | Other `i2c-N` buses unverified — enumerate on device |
 | Host SPI | 1403 GFSK module sits on an SPI bus (SPI command counters in its fw; `dji_gfsk_agent`) | 1403 control module | Other SPI buses unverified |
-| Host USB-C | Dual-role controller: `/sys/class/typec_usb_0/typec_usb/otg_state` = `3` live on G3 (`findings/root-and-security/n3-root-and-persistence.md`); stock gadget `2ca3:0020`, rooted `acm,adb` (`findings/protocol/otg-host-and-field-control.md`); idle-suspend writes `otg_state` via `dji_sys` (`ac103_usb0_into_suspend`), held by `tools/keep_awake.sh` | USB gadget (DUML/ADB/mass-storage) in device mode | **Host mode works** — third-party setups hang dongles off USB-C OTG (historical note R2 in `third-party-sdr.md#earlier-receiver-choices`: external Wi-Fi dongles temporarily set aside during internal Sparrow2 bring-up, open as an optional receive-only track) — but switching role **drops ADB/gadget** (same R2 note). This is the only interface with positive host-mode evidence |
+| Host USB-C | Dual-role controller: `/sys/class/typec_usb_0/typec_usb/otg_state` = `3` live on G3 (`findings/root-and-security/n3-root-and-persistence.md`); stock gadget `2ca3:0020`, rooted `acm,adb` (`findings/protocol/otg-host-and-field-control.md`); idle-suspend writes `otg_state` via `dji_sys` (`ac103_usb0_into_suspend`), held by `tools/keep_awake.sh` | USB gadget (DUML/ADB/mass-storage) in device mode | **Host mode works** — third-party setups hang dongles off USB-C OTG (historical note R2 in `third-party-sdr.md#earlier-receiver-choices`: external Wi-Fi dongles temporarily set aside during internal Sparrow2 bring-up, open as an optional separate track) — but switching role **drops ADB/gadget** (same R2 note). This is the only interface with positive host-mode evidence |
 | Internal xHCI bus `2-1` | Sparrow2 die enumerates there as `2ca3:1020` (sparrow2-architecture.md §1) | the radio die | No (internal) |
 | `/dev/gps_dev` (N3) | `findings/LEXICON.md` §6 | GNSS (`dji_sys` `gnss_enable_loop`) | No |
 | Input events `event0..3` (+`wheel`) | `findings/LEXICON.md` §6 | `dji_glasses` UI (`gpio_keys/ext_touch/ext_key/omc_keys/wheel`) | No |
@@ -96,7 +97,7 @@ exposes a UART bridge.
 
 | Chain element | 5.8 GHz (Sparrow2) — repo status | 2.4 GHz (1403 module) — repo status |
 |---|---|---|
-| PA / TX engine | TXDFE `0x52080000..0x5209ffff`, 4 TX paths (one per RX chain), TX DMA `0x52081000` (stride `0x3000`), descriptor builder L1C `0x71018298` (1,676 B, 13-bit fields × 4 antennas) — **static only**; writes refused by the default build guard (`0xe0000001`); nothing shown to radiate (`findings/sdr/tx-path.md` §2, `findings/sdr/sparrow2-firmware-map.md` §5) | Own PA inside the 1403 module (implied by DJI's own RC link); **DTM exists** (`DTM Fix Freq:%d`) but TX was never exercised; interface is framed SPI + AES-CCM (`radio-control-and-telemetry.md` §5) |
+| PA / TX engine | TXDFE `0x52080000..0x5209ffff`, 4 TX paths (one per RX chain), TX DMA `0x52081000` (stride `0x3000`), descriptor builder L1C `0x71018298` (1,676 B, 13-bit fields × 4 antennas) — **static only**; TXDFE writable in the default build (the previous guard refused it with `0xe0000001`); nothing shown to radiate (`findings/sdr/tx-path.md` §2, `findings/sdr/sparrow2-firmware-map.md` §5) | Own PA inside the 1403 module (implied by DJI's own RC link); **DTM exists** (`DTM Fix Freq:%d`) but TX has not been exercised yet; interface is framed SPI + AES-CCM (`radio-control-and-telemetry.md` §5) |
 | FEM enable / antenna switch | GPIO pins held by `dji_sdrs_agent`; **not mapped to any public interface** (`tx-path.md` §2–3) | Inside the 1403 module; details not in repo — unverified |
 | TDD timing / airtime | Owned by the **CP** (protocol core schedules TDD framing, channel occupancy, PA-enable timing); TXDFE writes from an idle CP have "no defined effect" (`tx-path.md` §3) | Owned by the 1403 firmware / `dji_gfsk_agent`; DJI's own TDD scheme; not documented — unverified |
 | Per-unit calibration | `pwr.bin` = 15 × 8192 signed-int8 **EIRP limit** tables at `0x73000000` (5 distinct groups across 9 module variants — *not* per-unit; `firmware-map` §6). True per-unit cal lives in `amt.bin` (428,128 B) / `rf_nvram.bin` (10,336 B) / `cp_nvram.bin` in the `cali` partition, loaded by CP at boot; whether the AP can re-point the TX path at them without CP cooperation is **not established** (`tx-path.md` §3; g3-live-surface-scan §2, §4) | Per-unit cal inside the 1403's own NVRAM — not in repo, unverified |
@@ -118,7 +119,7 @@ exposes a UART bridge.
   dongles off the goggles' USB-C OTG — recorded in the historical R2 note ("hanging an
   external dongle off USB-C OTG **(which also drops ADB)**",
   `third-party-sdr.md#earlier-receiver-choices`: external Wi-Fi dongles temporarily set
-  aside during internal Sparrow2 bring-up, now open as an optional receive-only track). So
+  aside during internal Sparrow2 bring-up, now open as an optional separate track). So
   role-switching to host works on retail units.
 - **Conflict to design around:** the same controller runs the gadget composition
   (`2ca3:0020` stock RNDIS+mass-storage+DUML; `acm,adb` when rooted —
@@ -217,11 +218,11 @@ no `/dev/iio:*` or DT sensor node appears in any finding. The "100 Hz IMU" is th
 | Sparrow2 PHY is OFDM; channel BW 3.84–122.88 MSPS (bw_code 0..7); no CSS/LoRa modulator in image census | ✅ live RX / ⚠️ static (strings) | `rxdfe-and-iq-streaming.md` §2; `sparrow2-firmware-map.md` §3.6 |
 | L1C band table has a 2.4 GHz row (2400.5–2599.5 MHz) | ⚠️ static (decoded table) | `sparrow2-firmware-map.md` §4 |
 | All verified antennas/RX chains are 5.8 GHz (ANT2/ANT3; G3 RX0..3) | ✅ live | `antenna-paths-and-combos.md` |
-| TXDFE exists (`0x52080000..0x5209ffff`, 4 paths, TX DMA `0x52081000`); writes guarded; nothing radiated | ⚠️ static + guard verified live | `tx-path.md`; `sdr/s2_ap_hook.c` |
+| TXDFE exists (`0x52080000..0x5209ffff`, 4 paths, TX DMA `0x52081000`); TXDFE writable by default, CP/TX release guarded; nothing radiated | ⚠️ static + previous guard verified live | `tx-path.md`; `sdr/s2_ap_hook.c` |
 | CP owns TDD/airtime; FEM/PA enables are `dji_sdrs_agent` GPIOs, unmapped; `pwr.bin` = EIRP limit tables only; per-unit cal in `cali` (`amt.bin`/`rf_nvram.bin`) | ⚠️ static | `tx-path.md` §3; `sparrow2-firmware-map.md` §6; `sparrow2-g3-live-surface-scan.md` §2 |
 | 1403 = separate 2.4 GHz GFSK module, AES-CCM, DTM, SPI command interface, driven by `dji_gfsk_agent` `0x0e03` | ⚠️ static (fw RE) + live DUML id | `radio-control-and-telemetry.md` §5; `decompilation-map.md` |
 | Which chip is the SPI master of the 1403 (E3T vs die AP) | ❌ unverified | — |
-| Goggles USB-C is dual-role; host mode works with external dongles but drops ADB | ✅ (node live on G3) / ⚠️ (dongle setups are third-party reports; historical R2 note temporarily set aside during internal Sparrow2 bring-up, open as an optional receive-only track) | `n3-root-and-persistence.md`; `third-party-sdr.md#earlier-receiver-choices` |
+| Goggles USB-C is dual-role; host mode works with external dongles but drops ADB | ✅ (node live on G3) / ⚠️ (dongle setups are third-party reports; historical R2 note temporarily set aside during internal Sparrow2 bring-up, open as an optional separate track) | `n3-root-and-persistence.md`; `third-party-sdr.md#earlier-receiver-choices` |
 | Goggles can source VBUS on USB-C | ❌ unverified | repo's VBUS analysis is the Orange Pi's (`otg-host-and-field-control.md` §1) |
 | CDC-ACM / ftdi_sio / cp210x / ch341 drivers in goggles kernel 5.4.123-rt59 | ⚠️ static: `cdc_acm` (`CONFIG_USB_ACM=1`), `usb_serial` core/`option` built-in; `ftdi_sio`/`cp210x`/`pl2303`/`ch341` absent from embedded configs; runtime binding unverified (dmesg denied to root on G3) | `../digital-video/usb-host-driver-options.md`; embedded `autoconf.h` in `kheaders.ko` (N3 `0900`, G3 `1400`/`1600`); `sparrow2-g3-live-surface-scan.md` §3, §5 |
 | Raw usbfs claim of vendor-bulk devices works from a root process | ✅ pattern proven on dwc3 (host side) | `sdr/die-usb/die_probe.c` |
@@ -245,7 +246,7 @@ no `/dev/iio:*` or DT sensor node appears in any finding. The "100 Hz IMU" is th
    `/dev/ttyS*`, `/dev/i2c-*`, `/dev/spidev*`. Settles A.2 (spare SPI/I2C/UART) and B.6
    (IMU node) in one pass.
 4. **SX1262 loopback, no PA (hours, ~$8 module):** wire an SX1262 module to any confirmed
-   spare SPI+UART/GPIO, read silicon-version reg `0x42`; no TX. Proves the attach point
+   spare SPI+UART/GPIO, read silicon-version reg `0x42`; TX untouched in that probe. Proves the attach point
    before any radio work.
 5. **CRSF bench loopback (hours, ~$15 ELRS module + USB-UART):** goggles-side script (or
    host script first) → USB-UART → ELRS module on the bench; confirm it accepts `0x16`
@@ -254,8 +255,8 @@ no `/dev/iio:*` or DT sensor node appears in any finding. The "100 Hz IMU" is th
 6. **IMU→channel bench validation (hours):** log the IMU at 100 Hz, run the
    scale/deadband/slew/failsafe mapping from B.6, feed CRSF into SITL in ANGLE mode, verify
    the craft follows head motion smoothly and fails safe on stream loss. No flight needed.
-7. **Internal-radio route (research only):** the repo already documents the
-   `ODJI_TX_ENABLE=1` build; the open links are CP cooperation for TDD, the FEM GPIO map
+7. **Internal-radio route (research only):** the default hook build already leaves TXDFE
+   writable; the open links are CP cooperation for TDD, the FEM GPIO map
    in `dji_sdrs_agent`, and `pwr.bin` re-pointing (`tx-path.md` §3). Even if all were
    solved, the result is DJI-OFDM on 5.8 GHz or GFSK on 2.4 GHz — **not ELRS-compatible**
    (A.1), so this route cannot answer the ELRS question regardless.

@@ -154,7 +154,7 @@ Unindexed work, code-only changes and off-GitHub releases may be missing.
 
 ## Live VTX route profiling (2026-12-22, SD-OS `0900`/`29024`)
 
-Headless, receive-only run on the booted N3 SD-card OS (`e3t_zv300`, fw
+Headless run on the booted N3 SD-card OS (`e3t_zv300`, fw
 `01.00.0900` / build `29024`, zero beeps, `dji_glasses` untouched). Volatile
 `s2_ap_bringup.py --allow-size-mismatch` staged `s2_ap_hook.bin` (9,149 B;
 `za530_lite` `ap.img=330,848 B`, pre-patch word `0x00028781` matched at `0x890`,

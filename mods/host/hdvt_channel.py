@@ -6,7 +6,7 @@ and tails the mod's log. Read-only `--tail` needs no confirmation; commands that
 write the cmd file require --yes --i-own-this-device.
 
 The mod itself is read-only unless the command is `seed*`; seeding changes the
-in-memory channel list inside dji_glasses (no DUML, no TX). See
+in-memory channel list inside dji_glasses (no DUML or radio-register writes). See
 mods/mods/hdvt-channel/README.md.
 
 Examples:

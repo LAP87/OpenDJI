@@ -230,7 +230,7 @@ Completed live 2026-12-20/21/22 (one-shot manual `kexec` boots and read-only SD-
   `dji_media_server` handles ([N3 DVR media storage](n3-dvr-media-storage.md#live-sd-os-media-storage-verification-2026-12-21-build-29024)),
   storage throughput (~21.5–21.9 MB/s) and hardware H.264 encode
   ([analog DVR design](../sdr/analog-dvr-design.md#7-bench-plan--needs-the-goggles)),
-  and receive-only live VTX route/antenna survey
+  and live RX-path VTX route/antenna survey
   ([cadence](../sdr/n3-analog-cadence.md#live-vtx-route-profiling-2026-12-22-sd-os-090029024),
   [antennas](../sdr/antenna-paths-and-combos.md#9-live-n3-5800-mhz-vtx-survey-2026-12-22-sd-os-090029024)).
 

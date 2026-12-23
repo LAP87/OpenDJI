@@ -12,7 +12,7 @@ what to document. Every claim is the originating project's, on its own unit.
 
 | Project | Licence | What it is |
 |---|---|---|
-| **tinkerglass** (PR #84, `MacieGx:feat/analog-video`) | AGPL-3.0 | A complete analog path inside a general mod platform: a receive-only Cortex-M7 program, a picture service, panel pacing, stock-UI integration, recording |
+| **tinkerglass** (PR #84, `MacieGx:feat/analog-video`) | AGPL-3.0 | A complete analog path inside a general mod platform: a Cortex-M7 analog-video program, a picture service, panel pacing, stock-UI integration, recording |
 | **tinkerglass-upstream** (`dmitrii-galantsev`, `stack` branch) | AGPL-3.0 | Rolling build of the stack with the analog and dual-antenna work on top |
 | **AnalG3N** (`0x796935` GitHub, `yi5` on Codeberg) | MIT (fork of OpenDJI) | An OpenDJI fork that pushed the analog path hard: quarter-field TBC, OLED VSync genlock, zero-queue USB3, NEON, DVR, installer |
 | **MacieGx/OpenDJI** (fork branches) | MIT (fork of OpenDJI) | Two documents worth reading: G3 `01.00.1600` recon and the "Select Aircraft" menu RE |

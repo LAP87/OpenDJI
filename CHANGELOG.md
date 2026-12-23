@@ -2,6 +2,13 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **Default TX/RX SDR hook and wording cleanup.** `sdr/s2_ap_hook.c` now leaves
+  TXDFE (`0x52080000..0x5209ffff`) writable in every N3/G3 default build while
+  keeping the CP/TX core release window (`0x50013150..0x5001315f`) guarded for
+  stability. Removed the `ODJI_TX_ENABLE`/`_tx.bin` build split and updated
+  docs, comments, contract checks and the SDR contract test to describe TX/RX
+  operation. See [SDR README](sdr/README.md) and
+  [TX path](findings/sdr/tx-path.md).
 - **N3 daemon depth-N usbfs async adapter (Phase 5.1, host-verified).** Added
   freestanding `sdr/usb_async.c/.h` over `usb_bulk_stream` behind opt-in
   `--usb-async`/`ODJI_USB_ASYNC=1` (`chunk` 1024..65536 default 8192, `depth`

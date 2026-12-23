@@ -6,7 +6,7 @@
  * using LK's already-initialized DWC3 USB 3.0 stack, then re-enters LK's
  * UART console loop so both USB bulk and /dev/ttyS1 stay active.
  *
- * Strictly receive-only. Volatile RAM only; zero flash/OTP writes.
+ * Volatile RAM only; zero flash/OTP writes.
  *
  * Commands over USB 18d1:d00d:
  *   odji:ping                           -> OKAYodji-sdr-v1

@@ -6,9 +6,9 @@
 (`fw-1000`).
 **Rule:** everything is offline unless a task is explicitly marked *device-gated*.
 Device-gated work is read-only or volatile RAM-only: no flash/OTP/efuse/RPMB writes,
-no TX/PA/TXDFE activation, no persistent `/system` or `/vendor` modification, and the
-existing safe-restore/root guard procedures apply. Never copy vendor binaries, keys or
-decrypted firmware into the repository.
+no persistent `/system` or `/vendor` modification, and the existing safe-restore/root
+guard procedures apply. Never copy vendor binaries, keys or decrypted firmware into the
+repository.
 
 ---
 

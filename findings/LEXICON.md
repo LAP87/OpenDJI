@@ -22,7 +22,7 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 | **sys_perf** | `/blackbox/system/sys_perf/{0..3}` — rotating log directory used by `sys_perf_monitor` (`tar` filename hook). |
 | **odji-mods** | MIT `LD_PRELOAD` mod loader (`libodji_loader.so`) + C mod API (`odji_mod_t`) + UI/SDR mods. |
 | **Bionic `LD_PRELOAD` trap** | On Android 9 (bionic API 28), an `LD_PRELOAD`ed `.so` referencing `stdio`/`pthread`/`dirent` deadlocks at startup (`futex_wait`). |
-| **R1–R5 (Historical scoping note)** | External analog alternatives (R1–R4: external Wi-Fi SDR/dongles, OpenVRX/C5VRX, HDMI/AVIN/UVC) temporarily set aside during internal Sparrow2 bring-up so that track stayed focused; open as separate optional receive-only tracks (not substitutes for internal Sparrow2). R5 (paid/device-locked proprietary ecosystems) remains out of scope. |
+| **R1–R5 (Historical scoping note)** | External analog alternatives (R1–R4: external Wi-Fi SDR/dongles, OpenVRX/C5VRX, HDMI/AVIN/UVC) temporarily set aside during internal Sparrow2 bring-up so that track stayed focused; open as separate optional tracks (not substitutes for internal Sparrow2). R5 (paid/device-locked proprietary ecosystems) remains out of scope. |
 | **UavSwitch menu** | `DuStatusMenuUavSwitchDataSource` — the `Status → Switch Aircraft` Embedded Wizard auto-object in `libew_gls.so` (N3 `0900` auto-object @ `0x640c730`); the switch/pairing flow is F1-driven (`ConfirmPairingF1Switching`). |
 | **GUI state (ac103)** | `dji_glasses` reports gui stat `0/1` to `dji_sys` (`ac103_gui_info_callback`); `0` = inactive → `ac103_usb0_into_suspend(1)` — USB/ADB drops after ~5 min without recognized input; `KEY_UNKNOWN` `sendevent` pokes do not reset the idle counter. |
 
@@ -80,7 +80,7 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 | `0x71202e64` | `RXDFE_DUMP_CTRL` (`+0x2e` tap, `+0x2f` enable, `+0x30` `ant_mask`) | ✅ |
 | `0x71252a18` (`+0x904/90c/910`) | `g_link_ctx[0]`: `bw_cfg` (`0x7125331c`), `scan_freq_0/1` (`0x71253324/28`) | ✅ |
 | `0x52043000` / `0x52044000` | Active `RXDFE2` (`ANT2`) and `RXDFE3` (`ANT3`) | ✅ |
-| `0x52080000..0x5209ffff` | `TXDFE` MMIO (**hard-blocked in `s2_ap_hook.c` — receive-only**) | ✅ |
+| `0x52080000..0x5209ffff` | `TXDFE` MMIO (writable in `s2_ap_hook.c`; CP/TX release `0x50013150..0x5001315f` remains guarded) | ✅ |
 | `0x731d8000..0x733bffff` | SHARERAM I/Q DMA ring (mapped RW via AP MPU `R12`) | ✅ |
 
 ---

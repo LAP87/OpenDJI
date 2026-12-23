@@ -23,7 +23,7 @@ the model, firmware and test conditions in its source.
 | DJI Goggles 3 (G3) | `ZV902` | Sparrow2 | [Quick start](#quick-start) · [Firmware matrix](findings/firmware/zv902-firmware-matrix.md) · [Build requirements](findings/firmware/g3-build-support-requirements.md) |
 | DJI Goggles N3 | `ZV300` | Sparrow2 | [Quick start](#quick-start) · [Firmware matrix](findings/firmware/zv300-firmware-matrix.md) |
 
-> **Scope & Safety:** Strictly for **personally owned hardware**, **receive-only** RF operation (TXDFE register space is hard-blocked in software), and **interoperability/repair**. No DJI firmware binaries, proprietary tools, keys, or flight logs are included in this repository.
+> **Scope & Safety:** Strictly for **personally owned hardware**, **TX/RX RF operation** (TXDFE is writable; CP/TX core release registers remain guarded), and **interoperability/repair**. No DJI firmware binaries, proprietary tools, keys, or flight logs are included in this repository.
 
 ---
 
@@ -53,7 +53,7 @@ The [Pigeon radio](findings/sdr/pigeon-zv900-architecture.md) sends FM samples o
 Sparrow2 Die (Cortex-M7 AP + L1C + RXDFE2/3)
   │  Volatile LK bringup (sdr/s2_ap_bringup.py):
   │   - L1C Band 4 expanded 5470.5–5969.5 MHz (NF 0x08ec..0x0adf)
-  │   - s2_ap_hook.bin @ 0x00051000 (MPU R12 SHARERAM RW, TXDFE blocked)
+  │   - s2_ap_hook.bin @ 0x00051000 (MPU R12 SHARERAM RW, TX/RX)
   │   - usb0bulk10 (2ca3:1020 iface 10, ep 0x0b/0x8b, USB 3.0 5000 Mbps)
   ▼
 E3T ARM64 Linux: /data/local/tmp/s2_sdr_daemon (-nostdlib)

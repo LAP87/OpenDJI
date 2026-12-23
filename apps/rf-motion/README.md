@@ -3,8 +3,8 @@
 Passive RF motion score.  Polls `analog.status` and turns changes in signal
 level, H-sync and the per-chain AUTO scan into a 0..1 motion score.
 
-No transmitter is required: a person moving through the room changes the
-multipath pattern, and a VTX or ambient 5.8 GHz source makes that visible.
+A person moving through the room changes the multipath pattern, which a VTX or
+ambient 5.8 GHz source makes visible.
 This is a coarse, fun metric, not a calibrated presence sensor.
 
 ## Run

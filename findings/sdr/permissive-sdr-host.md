@@ -38,7 +38,7 @@ and [n3_selinux hardening §6.2](../root-and-security/n3-selinux-hardening.md#62
 **Limits:** runtime permissive changes SELinux enforcement only. It does not change kernel
 capabilities, module ABI/vermagic checks, the radio die, USB hardware/speed, CPU
 throughput, or persistent boot state. See the safety notes in
-[§7](#7-receive-only-and-safety-limits).
+[§7](#7-radio-safety-limits).
 
 ### 1.2 Loading a resident host module
 
@@ -322,7 +322,7 @@ interfaces, no stopping services):
 | `usbmon`/tracefs/tracepoints on N3 | **Not compiled (STATIC)** | `CONFIG_USB_MON`, `CONFIG_FTRACE`, `CONFIG_TRACEPOINTS`, `CONFIG_KPROBE_EVENTS` and `CONFIG_TRACING` are absent; debugfs exists with `kprobes/{list,enabled,blacklist}` (N3 SD-OS permissive **LIVE**, 2026-12-20, not stock PR #92) and no `tracing`; tracefs mount returns `ENODEV`. **LIVE N3 2026-12-23:** passive GPL v2 kprobe module `n3_usb_spi_trace` loaded/read/unloaded cleanly under stock Enforcing via labelled carrier (see [N3 SDR baseline](n3-sdr-baseline.md)). |
 | GPL kprobe module resolves arbitrary kallsyms symbols | **LIVE** (N3 2026-12-23, bounded module) | `CONFIG_KPROBES=1` and GPL-only `register_kprobe` are present; `kallsyms_lookup_name` remains unexported. `n3_usb_spi_trace` resolved non-exported built-in `dw_slave_irq` (`0xffffffc0105fada0`) and all 5 loaded `spi_slave_nrf52810_rx` local functions by `symbol_name` and captured live events with no radio/GPIO/service changes; `dji_display_wait_vsync` was resolved but saw 0 calls in the window. |
 | N3 panel cadence / unique fields | **HYPOTHESIS** / unqualified | Common-clock timestamps for capture, decode, submit and presentation; optical counter/high-speed camera or VOP trace; report unique fields, gaps, repeats and misses. |
-| `ap8` ceiling on N3 vs G3 | G3 **LIVE** 4.3–4.4 MB/s; N3 not live-measured in repo | Separate N3 `ap8` route throughput test (existing open item in [n3-bench](n3-bench.md)); expect M7-bound. **LIVE N3 SD-OS (2026-12-22):** a receive-only N3 SD-OS VTX run had `host16` deliver 2.70 fps (`in_mbps=13.5`, `loop_ms=144–145`, 34.3 % of one core, `free_wraps=0`), `host8` stalled, and `ap8` switched mid-window (`loop_ms=1133`, `in_mbps=1.4`, `ap8_published=0`); `ant-survey` gave `ANT3` ≈31× `ANT2` and `omc-v1` reported 60–61 °C ([n3-analog-cadence](n3-analog-cadence.md#live-vtx-route-profiling-2026-12-22-sd-os-090029024), [antenna-paths-and-combos](antenna-paths-and-combos.md#9-live-n3-5800-mhz-vtx-survey-2026-12-22-sd-os-090029024)). This is not a clean `ap8` ceiling measurement. |
+| `ap8` ceiling on N3 vs G3 | G3 **LIVE** 4.3–4.4 MB/s; N3 not live-measured in repo | Separate N3 `ap8` route throughput test (existing open item in [n3-bench](n3-bench.md)); expect M7-bound. **LIVE N3 SD-OS (2026-12-22):** a headless N3 SD-OS VTX run had `host16` deliver 2.70 fps (`in_mbps=13.5`, `loop_ms=144–145`, 34.3 % of one core, `free_wraps=0`), `host8` stalled, and `ap8` switched mid-window (`loop_ms=1133`, `in_mbps=1.4`, `ap8_published=0`); `ant-survey` gave `ANT3` ≈31× `ANT2` and `omc-v1` reported 60–61 °C ([n3-analog-cadence](n3-analog-cadence.md#live-vtx-route-profiling-2026-12-22-sd-os-090029024), [antenna-paths-and-combos](antenna-paths-and-combos.md#9-live-n3-5800-mhz-vtx-survey-2026-12-22-sd-os-090029024)). This is not a clean `ap8` ceiling measurement. |
 
 **Related live N3 SD-OS telemetry (2026-12-22).** Live display/backlight/PWM and
 hardware-H.264 telemetry is recorded in
@@ -330,17 +330,17 @@ hardware-H.264 telemetry is recorded in
 [display & compositor](../mods-and-ui/display-compositor-and-ui.md#4-live-n3-display-backlight--interrupt-profile-2026-12-21-sd-os-090029024). It does
 not change the USB host-driver or M7-ceiling analysis above.
 
-## 7. Receive-only and safety limits
+## 7. Radio safety limits
 
-- **Receive-only RF.** Use the default receive-only hook build; do not write TXDFE
-  (`0x52080000..0x5209ffff`) or CP/TX-release (`0x50013150..0x5001315f`) registers, and do
-  not use an `ODJI_TX_ENABLE=1` build for these tests. `is_write_forbidden()` in
-  `sdr/s2_ap_hook.c` blocks those writes and returns `0xe0000001`
-  ([rxdfe-and-iq-streaming](rxdfe-and-iq-streaming.md), [sensor API](../../docs/reference/odji-sensor-api.md),
-  [repository scope](../../README.md)).
-  The repository has a separate transmit-research scope note in [tx-path.md](tx-path.md),
-  but this host/USB work stays receive-only. A host driver should implement bulk-IN only
-  and issue no radio/die register or control writes.
+- **TX and RX RF.** The default hook build leaves `TXDFE` (`0x52080000..0x5209ffff`)
+  writable for both TX and RX; only the CP/TX-release registers (`0x50013150..0x5001315f`)
+  stay write-guarded, with `is_write_forbidden()` in `sdr/s2_ap_hook.c` returning
+  `0xe0000001` there ([rxdfe-and-iq-streaming](rxdfe-and-iq-streaming.md), [sensor API](../../docs/reference/odji-sensor-api.md),
+  [repository scope](../../README.md)). The previous default guard also refused `TXDFE`
+  with `0xe0000001`. Bench practice applies before any live TX: lowest power first and a
+  dummy load/attenuator ([tx-path.md](tx-path.md)).
+  This host/USB work uses bulk-IN transfers and issues no radio/die register or control
+  writes; a host driver should keep control writes separate from that data path.
 - **Do not stop or freeze stock services.** Stopping `dji_sys` tears down the USB gadget
   and needs a power cycle; stopping `dji_glasses` kills the stock UI and can trip the
   loader health watchdog; stopping `dji_sdrs_agent` resets the die to BootROM `2ca3:0040`
