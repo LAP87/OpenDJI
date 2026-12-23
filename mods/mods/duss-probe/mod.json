@@ -5,5 +5,5 @@
   "so": "mod_duss_probe.so",
   "type": "app",
   "default": false,
-  "note": "Symbol-based inline hook of duss_event_handle_one/duss_event_send in libduml_frwk.so (16-byte forwarding trampoline) plus an LD_PRELOAD duss_event_send interposer; dumps the 0x510003 WMS link-state payload to <state>/duss-0x510003.bin (N3 /data/local/tmp/odji, G3 /data/local/odji). N3 target: dji_sys via preload.dji_sys.list. G3 target: root-su dji_glasses UI session (stock dji_services cannot map-exec system_data_file mods). MIT, original code."
+  "note": "Symbol-based inline hook of duss_event_handle_one/duss_event_send in libduml_frwk.so (16-byte forwarding trampoline) plus an LD_PRELOAD duss_event_send interposer; dumps the 0x510003 WMS link-state payload to <state>/duss-0x510003.bin (N3 /data/local/tmp/odji, G3 /data/local/odji, G2 /data/local/tmp/odji static/fail-closed). N3 target: dji_sys via preload.dji_sys.list. G3 target: root-su dji_glasses UI session (stock dji_services cannot map-exec system_data_file mods). G2 build 19109: STATIC symbol/header-compatible (duss_event_handle_one @0xc1d74/864B, duss_event_send @0xc43d8/28B; 20-byte header; dji_lte builds 0x510003, dji_wlm link-state sync builds 0x51000c); G2 live dji_sys launch is unverified and capability g2 is fail-closed. MIT, original code."
 }

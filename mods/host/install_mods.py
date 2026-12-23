@@ -19,10 +19,17 @@ SAFETY:
     Build device libraries with `make docker` in mods/.
 
 Device selection:
-  Both N3 and G3 can share the same adb serial. Pass --transport <id> (e.g.
-  27 for G3, 34 for N3), --usb-port <bus-port>, --product g3|n3, or a unique
-  --serial. Without a selector the installer auto-selects only when exactly
-  one ready device is attached; >1 is an error (never guesses).
+  N3, G2 and G3 can share the same adb serial. Pass --transport <id> (e.g.
+  27 for G3, 34 for N3), --usb-port <bus-port>, --product g3|g2|n3, or a
+  unique --serial. Without a selector the installer auto-selects only when
+  exactly one ready device is attached; >1 is an error (never guesses).
+
+G2:
+  Paths follow the live G2 launcher (sdr/g2_analog_start.sh): loader
+  /data/local/tmp/odji/libodji_loader.so, mods /data/local/tmp/odji/mods,
+  state /data/local/tmp/odji. Static duss-probe compatibility is recorded in
+  the manifest, but there is no verified service-domain launch path for
+  dji_sys on G2; live install/launch is refused (fail closed) until verified.
 
 G3 SELinux path:
   adbd cannot write system_data_file (/data/local/odji), while root su can
@@ -33,9 +40,10 @@ G3 SELinux path:
 Manifest filtering:
   Only mods listed in mods/manifest.toml whose `devices` include the detected
   model are planned/pushed (G3: 16 audited mods including opt-in duss-probe;
-  N3: 25; directory/G2-only mods such as g2-video0 and N3-only menu-inject/
-  buzzer-mute/pc-display/wms-*/hdvt-channel are never pushed to G3). --only
-  for an unsupported mod fails clearly.
+  N3: 25; G2 currently only duss-probe is listed statically and live execution
+  is refused; directory mods such as g2-video0 and N3-only menu-inject/
+  buzzer-mute/pc-display/wms-* are never pushed to G3). --only for an
+  unsupported mod fails clearly.
 
 Injection mechanics (see findings/mods-and-ui/mod-framework-and-bionic.md):
   - LD_PRELOAD list = libodji_loader.so + every interposing mod supported by
@@ -76,6 +84,12 @@ DEV_STATE = "/data/local/tmp/odji"
 # cannot write it, so pushes stream base64 via `adb shell`).
 G3_ROOT = "/data/local/odji"
 G3_STATE = "/data/local/odji"
+# G2 defaults follow sdr/g2_analog_start.sh: loader+state in /data/local/tmp/odji,
+# mods in /data/local/tmp/odji/mods (shell_data_file; adbd push works, su:s0
+# has no shell_data_file allow). Live execution is blocked below.
+G2_STATE = "/data/local/tmp/odji"
+G2_MODS = "/data/local/tmp/odji/mods"
+G2_LOADER = "/data/local/tmp/odji/libodji_loader.so"
 LOADER_DST = "/vendor/libodji_loader.so"
 MODS_DIR = "/vendor"          # flat mod directory; ODJI_MODS_DIR points here
 # Mods that interpose a host symbol must be in LD_PRELOAD, not merely
@@ -94,10 +108,10 @@ if nothing else does. Use only on hardware you own. You accept all risk.
 """
 
 
-def set_roots(root, state):
+def set_roots(root, state, loader=None):
     global DEV_ROOT, DEV_STATE, LOADER_DST, MODS_DIR
     DEV_ROOT, DEV_STATE = root, state
-    LOADER_DST = f"{DEV_ROOT}/libodji_loader.so"
+    LOADER_DST = loader or f"{DEV_ROOT}/libodji_loader.so"
     MODS_DIR = DEV_ROOT
 
 
@@ -244,6 +258,7 @@ def detect_profile(prefix):
         incremental = prop("ro.build.version.incremental")
         model = prop("ro.product.model")
         is_g3 = "zv902" in product or "zv902" in fingerprint
+        is_g2 = "zv900" in product or "zv900" in fingerprint
         is_n3 = "zv300" in product or "zv300" in fingerprint
         if not (product or fingerprint or incremental or model):
             return None
@@ -253,6 +268,7 @@ def detect_profile(prefix):
             "incremental": incremental,
             "model": model,
             "is_g3": is_g3,
+            "is_g2": is_g2,
             "is_n3": is_n3,
             "is_g3_1600": is_g3 and incremental == "38460",
         }
@@ -297,6 +313,9 @@ def probe(prefix, profile=None):
             "G3 1600 (defaults /data/local/odji, base64 shell push fallback)"
             if profile.get("is_g3_1600") else
             "G3 (defaults /data/local/odji)" if profile.get("is_g3") else
+            "G2 (state /data/local/tmp/odji, mods /data/local/tmp/odji/mods; "
+            "live dji_sys target launch blocked/unverified)"
+            if profile.get("is_g2") else
             "N3 (defaults /vendor + /data/local/tmp/odji)"))
     print("\nInterpretation:")
     print("- exe + ppid 1 + an init.svc.<name> => init-spawned: session injection =")
@@ -307,16 +326,20 @@ def probe(prefix, profile=None):
 
 
 def _resolve_model(profile, selection):
-    """Map detected device properties / adb product hint -> n3 | g3."""
+    """Map detected device properties / adb product hint -> n3 | g2 | g3."""
     if profile:
         if profile.get("is_g3"):
             return "g3"
+        if profile.get("is_g2"):
+            return "g2"
         if profile.get("is_n3"):
             return "n3"
     if selection is not None:
         p = (selection.product or "").lower()
         if "zv902" in p or p == "g3":
             return "g3"
+        if "zv900" in p or p == "g2":
+            return "g2"
         if "zv300" in p or p == "n3":
             return "n3"
     return None
@@ -362,7 +385,7 @@ def main():
     ap.add_argument("--usb-port", default=None,
                     help="USB bus-port from `adb devices -l`, e.g. 3-2")
     ap.add_argument("--product", default=None,
-                    help="product filter (g3/zv902, n3/zv300)")
+                    help="product filter (g3/zv902, g2/zv900, n3/zv300)")
     ap.add_argument("--only", action="append", default=None, metavar="ID",
                     help="install only this mod id (repeatable/comma-separated); "
                          "the loader is still included")
@@ -397,30 +420,40 @@ def main():
     model = _resolve_model(profile, selection)
     if profile and model is None:
         raise SystemExit(
-            "unsupported device: expected e3t_zv300 (N3) or e3t_zv902 (G3); "
-            f"ro.product.device={profile.get('product') or '?'}")
+            "unsupported device: expected e3t_zv300 (N3), e3t_zv900 (G2) or "
+            f"e3t_zv902 (G3); ro.product.device={profile.get('product') or '?'}")
     if model is None:
         if executing:
             raise SystemExit("could not detect a supported model "
-                             "(N3/G3) with root adb; refusing to push")
+                             "(N3/G2/G3) with root adb; refusing to push")
         model = "n3"  # offline dry-run with no device: legacy N3 defaults
-    default_root = G3_ROOT if model == "g3" else DEV_ROOT
-    default_state = G3_STATE if model == "g3" else DEV_STATE
+    if model == "g3":
+        default_root, default_state, default_loader = G3_ROOT, G3_STATE, None
+    elif model == "g2":
+        default_root, default_state, default_loader = G2_MODS, G2_STATE, G2_LOADER
+    else:
+        default_root, default_state, default_loader = DEV_ROOT, DEV_STATE, None
     dev_root = args.dev_root if args.dev_root is not None else default_root
     dev_state = args.dev_state if args.dev_state is not None else default_state
-    set_roots(dev_root, dev_state)
+    dev_loader = default_loader
+    if model == "g2" and args.dev_root is not None \
+            and os.path.normpath(args.dev_root) != G2_MODS:
+        dev_loader = None  # explicit custom root gets its own loader sibling
+    set_roots(dev_root, dev_state, loader=dev_loader)
     print(WARN_TEMPLATE.format(state=DEV_STATE))
     if selection is not None:
         print(f"selected: {selection.describe()}")
     if profile:
         kind = ("G3 1600" if profile.get("is_g3_1600")
                 else "G3" if profile.get("is_g3")
+                else "G2" if profile.get("is_g2")
                 else "N3" if profile.get("is_n3") else "unknown")
         print(f"profile:  {kind} build={profile.get('incremental') or '?'} "
-              f"model={model} root={DEV_ROOT} state={DEV_STATE}")
+              f"model={model} root={DEV_ROOT} state={DEV_STATE} "
+              f"loader={LOADER_DST}")
     else:
         print(f"profile:  (no device detected in dry-run) model={model} "
-              f"root={DEV_ROOT} state={DEV_STATE}")
+              f"root={DEV_ROOT} state={DEV_STATE} loader={LOADER_DST}")
 
     try:
         items, preloads = plan(args.build_dir, only=only, model=model)
@@ -437,6 +470,15 @@ def main():
     if not executing:
         print("\nDRY RUN ONLY. Re-run with --yes --i-own-this-device to execute.")
         return 0
+
+    if model == "g2":
+        raise SystemExit(
+            "refusing G2 live install/launch (fail closed): G2 staging paths "
+            "are recorded (/data/local/tmp/odji, /data/local/tmp/odji/mods) "
+            "and root ADB is verified, but there is no verified service-domain "
+            "launch/preload path for dji_sys (duss-probe target); root su:s0 "
+            "has no shell_data_file access. Manifest capability g2 remains "
+            "false until a live G2 bench validates the target launch.")
 
     sel = adb_select.select_adb(["adb"], serial=args.serial,
                                 transport=args.transport,

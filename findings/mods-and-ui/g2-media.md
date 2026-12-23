@@ -73,6 +73,13 @@ The flow index at `c27c543` cited `differences(a, b, where="")` at line 20
 of `tools/media/compare_media_settings.py`. That local helper is absent from this checkout.
 The snapshot records the paths without distributing device configuration files.
 
+## Related mod evidence
+
+The [G2 `duss-probe` static audit](g2-duss-probe.md) covers the G2
+`libduml_frwk.so` symbol/header compatibility and the fail-closed `dji_sys`
+launch blocker for the DUSS probe. It is static only; live validation is
+pending.
+
 ## Unresolved checks
 
 A short reference recording made with the stock UI on a supported pairing

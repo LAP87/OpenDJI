@@ -112,7 +112,7 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
 | `menu-inject` | hardcoded N3 GOT offsets `libew_gls+0x6316bf0` / `+0x6319460` | 1600 `libew_gls.so` is changed massively; bytes at those offsets are non-pointer data (`0x1cde246d08eae20f`, `0xc74c01a798e51691`); only build `29024` is gated in `supported_build()` | **N3-only, build-gated**; explicit G3 1600 rejection log; manifest `devices=["n3"]` |
 | `hdvt-channel` | hardcoded `HdvtManager` offsets (`+0x4a` etc.) | build gate allowed only `29024`; previously still ran read-only polling on other builds; now `mod_init` stays passive on unsupported builds | N3-only; passive on G3 1600 |
 | `wms-probe` / `wms-bitrate` | hardcoded `dji_network` offset `0x18fa0` in wms-probe / WMS table assumptions | not audited as portable; state paths ported | N3-only in manifest |
-| `duss-probe` | `duss_event_handle_one` / `duss_event_send` exported by `libduml_frwk.so` | both exports preserved on 1400/1600 (ELF64 AArch64); signatures 2-arg `int`; first 16 bytes non-PC-relative on both functions; state paths via `odji_state_file()` | **G3 enabled** (`devices=["n3","g3"]`, `default=false`, `target_g3="ui"`); static + host-tested/built, G3 live capture not run (see §2.3/§7); N3 target remains `dji_sys` |
+| `duss-probe` | `duss_event_handle_one` / `duss_event_send` exported by `libduml_frwk.so` | both exports preserved on 1400/1600 (ELF64 AArch64); signatures 2-arg `int`; first 16 bytes non-PC-relative on both functions; state paths via `odji_state_file()` | **G3 enabled** (`devices=["n3","g2","g3"]`, `default=false`, `target_g3="ui"`); static + host-tested/built, G3 live capture not run (see §2.3/§7); N3 target remains `dji_sys` |
 | `memfd-probe` / `mount-test` / `vendor-test` / `pc-display` / `g2-video0` | diagnostics / N3 OMX / G2 VIDEO0 routes | not part of SDR/analog G3 stack; paths/log targets not changed except `mount-test`/`vendor-test` log paths | N3/G2-only, documented |
 
 ### 2.3 `duss-probe` G3 1400/1600 audit (2026-12-23, static)
@@ -159,7 +159,7 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
   G3 (shutdown router/fork-server; would require unsupported `su` relaunch).
   State/log paths use `odji_state_file()` (`/data/local/tmp/odji` on N3,
   `/data/local/odji` on G3).
-- **Manifest/build/tests:** `[mods.duss-probe]` now has `devices=["n3","g3"]`,
+- **Manifest/build/tests:** `[mods.duss-probe]` now has `devices=["n3","g2","g3"]`,
   `default=false`, `needs_ui_restart=true`, `target_g3="ui"`; added to
   `mods/Makefile` (`all`/`check-host`/`test-duss-probe`). Host tests cover the
   parser, `duss_capture` N3/G3 plan+run/restore self-test, `duss_link_table`,
@@ -231,7 +231,7 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
   `/data/local/odji`; port-ready capability note; added `sounds`,
   `background`, `sdr-view` entries; `input-guard` corrected to `preload`;
   G3 support enabled for audited mods including `duss-probe`
-  (`devices=["n3","g3"]`, `default=false`, `target_g3="ui"`);
+  (`devices=["n3","g2","g3"]`, `default=false`, `target_g3="ui"`);
   `menu-inject` N3-only.
 - `mods/host/duss_capture.py` / `duss-probe`: G3 1400/1600 symbol/ABI/prologue
   audit + opt-in manifest enablement; capture tool ported to N3
@@ -303,7 +303,7 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
 4. `buzzer-mute` is **N3-only** (removed from G3 manifest devices): 1600 packs
    `SoundWithBuzzerPolicy` thunks into 8/12-byte regions that the 16-byte
    inline patch would overwrite; runtime guard refuses G3 builds and logs.
-   `duss-probe` is now **G3-enabled** (`devices=["n3","g3"]`, `default=false`,
+   `duss-probe` is now **G3-enabled** (`devices=["n3","g2","g3"]`, `default=false`,
    `target_g3="ui"`): 1400/1600 `libduml_frwk.so` exports and 2-arg `int` ABI
    verified, both 16-byte prologues are non-PC-relative (safe trampoline),
    state paths use `odji_state_file()` and the G3 target is the root-`su`

@@ -17,6 +17,18 @@
  * Both symbols are exported by G3 libduml_frwk.so and their first 16 bytes are
  * non-PC-relative stack/setup instructions, so the copied prologue trampoline
  * is safe (symbol/offset independent; no hardcoded addresses).
+ *
+ * G2 (e3t_zv900, build 19109) STATIC check:
+ *   - /system/lib64/libduml_frwk.so is ELF64/AArch64 and exports
+ *     duss_event_handle_one (0xc1d74, 864 B) and duss_event_send (0xc43d8,
+ *     28 B). The first 16 bytes of both are PC-relative-free, so the same
+ *     16-byte branch/trampoline and LD_PRELOAD interposer apply unchanged.
+ *   - Header layout is identical: msg_id u32@0, from_machine u16@4,
+ *     from_host u16@6, attr u16@8, attr_ext u16@0xa, seq u16@0xc,
+ *     reserved u16@0xe, len u32@0x10, payload@0x14 (20-byte header).
+ *   - G2 caveat: 0x510003 is built by dji_lte push_link_report_info (service
+ *     stopped by default on the pulled unit); G2 dji_wlm link-state sync
+ *     builds 0x51000c in build 19109 and is not matched by dp_is_link_state.
  */
 #define _GNU_SOURCE
 #include <stdint.h>
@@ -45,7 +57,9 @@ typedef struct {
     uint32_t payload_len;
 } dp_msg_t;
 
-/* Pure parser (host-tested): 20-byte DUSS header + payload. */
+/* Pure parser (host-tested): 20-byte DUSS header + payload.
+ * G2 build 19109 duss_event_send_v2 checks payload capacity as
+ * (event_handle_buffer_size - 0x14), confirming the same 20-byte header. */
 int dp_parse(const uint8_t *m, size_t n, dp_msg_t *out)
 {
     if (!m || !out || n < DP_HDR) return -1;

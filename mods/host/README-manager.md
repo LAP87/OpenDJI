@@ -69,6 +69,14 @@ G3 1400/1600 ([devices.g3] overrides; `for_model()` rebases the paths):
   DISABLED, loader.log, <mod>.log, frames, odji_agent.sh, mod_<id>.json
 ```
 
+G2 e3t_zv900 ([devices.g2] metadata; `capabilities.g2 = false`, live
+execution fail-closed): follows the existing G2 launcher layout with loader
+`/data/local/tmp/odji/libodji_loader.so`, mods in
+`/data/local/tmp/odji/mods/`, and state/logs in `/data/local/tmp/odji/`.
+No verified G2 service-domain launch path exists for `dji_sys` (the
+`duss-probe` target); `install_mods.py --yes` and `duss_capture.py --run`
+refuse G2 until a live bench verifies it.
+
 G3 SELinux: `adbd` cannot write `system_data_file` (`/data/local/odji`), while
 root `su:s0` can write/map/execute there; `su`/`dji_services` cannot reach
 `shell_data_file` (`/data/local/tmp`). `install_mods.py` therefore tries
@@ -374,7 +382,8 @@ Do not run `install-persist` on G3; keep `/vendor` untouched on G3 1600
 | `no adb device in 'device' state` | cable, `adb devices`, authorize; Termux: grant USB permission |
 | `2 adb devices … pass --transport/--serial` | N3+G3 share a serial; select with `--transport <id>` (or `--usb-port`/`--product`); serials are masked in output |
 | `--serial matches 2 adb transports` | duplicate serial — use `--transport <id>` or `--usb-port` |
-| `unsupported device` | `getprop ro.product.device` must be `e3t_zv300` (N3) / `e3t_zv902` (G3) |
+| `unsupported device` | `getprop ro.product.device` must be `e3t_zv300` (N3), `e3t_zv900` (G2, static metadata only) / `e3t_zv902` (G3) |
+| `Goggles 2 (g2) capability is disabled` | expected fail-closed state: static `duss-probe` compatibility and `/data/local/tmp/odji` paths are recorded, but no verified service-domain `dji_sys` launch path exists yet |
 | `Goggles 3 support is behind a capability flag` | expected; bench first, then `--allow-g3` (port-ready 1600 host path) |
 | `adb shell is not root` | re-run the E420Z root chain (N3) / `adb_enable.py` (G3); mods need uid 0 |
 | `build artifact missing` | `make docker` in `mods/` |

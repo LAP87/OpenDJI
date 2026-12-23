@@ -23,6 +23,12 @@ requires --run --yes. Device selection never guesses: use --serial/--transport/
 --usb-port/--product or attach exactly one device. dji_sys is the shutdown
 orchestrator; do this with the device running and the owner present.
 
+G2 (e3t_zv900) status: STATICALLY BLOCKED for this launcher. libduml_frwk.so
+exports the symbols and the 20-byte header matches, but G2 dji_sys is an init
+service (system/etc/init/dji_system.rc, property dji.system_service) and no
+in-domain LD_PRELOAD/restart path is verified; root su:s0 also has no access
+to shell_data_file (/data/local/tmp). --run refuses when it detects zv900.
+
 Examples:
   python3 mods/host/duss_capture.py --plan
   python3 mods/host/duss_capture.py --plan --model g3
@@ -83,6 +89,15 @@ TRIGGERS = {
 }
 
 G3_RUN_DIR = "/data/local/odji/duss-probe-run"
+
+
+G2_REFUSAL = (
+    "refusing --run on G2 (e3t_zv900): static duss-probe symbols and 20-byte "
+    "header match, but dji_sys is init-spawned (system/etc/init/dji_system.rc) "
+    "and has no verified in-domain LD_PRELOAD/restart path; root su:s0 also "
+    "cannot access shell_data_file (/data/local/tmp). Live validation / a "
+    "service-domain launch path is still required."
+)
 
 
 def _adb_base(prefix):
@@ -146,8 +161,10 @@ def detect_profile(prefix):
     incremental = prop("ro.build.version.incremental")
     model = prop("ro.product.model")
     is_g3 = "zv902" in product or "zv902" in fingerprint
+    is_g2 = "zv900" in product or "zv900" in fingerprint
     is_n3 = "zv300" in product or "zv300" in fingerprint
-    detected = "g3" if is_g3 else ("n3" if is_n3 else None)
+    detected = ("g3" if is_g3 else ("g2" if is_g2 else
+                ("n3" if is_n3 else None)))
     return detected, {
         "product": product,
         "fingerprint": fingerprint,
@@ -267,6 +284,8 @@ def _collect(prefix, evidence_dir, files):
 
 
 def run(prefix, model="n3", target=None, timeout=25.0, evidence_dir=None):
+    if model == "g2":
+        raise SystemExit(G2_REFUSAL)
     layout = LAYOUTS[model]
     target = target or layout["default_target"]
     if model == "g3" and target == "dji_sys":
@@ -442,13 +461,40 @@ def _self_test():
         for name in ("duss-probe.log", "loader.log", "ui.out",
                      "duss-0x510003.bin"):
             assert os.path.isfile(os.path.join(evid, name)), name
+
+        # G2 fail-closed: detection reports g2 and run refuses before any
+        # service action; --run in main() returns 4 on the same refusal.
+        def fake_g2_shell(prefix, cmd, timeout=60):
+            calls.append(("shell", cmd))
+            if "ro.product.device" in cmd:
+                return "e3t_zv900"
+            if "ro.build.fingerprint" in cmd:
+                return "e3t/e3t_zv900/e3t_zv900:9/PD1A.180720.031/19109:userdebug/test-keys"
+            if "ro.build.version.incremental" in cmd:
+                return "19109"
+            if "ro.product.model" in cmd:
+                return "Goggles 2"
+            return ""
+        shell = fake_g2_shell
+        det, prof = detect_profile(["adb"])
+        assert det == "g2", (det, prof)
+        calls.clear()
+        try:
+            run(["adb"], model="g2", timeout=0.2)
+        except SystemExit as exc:
+            assert "refusing --run on G2" in str(exc), str(exc)
+        else:
+            raise AssertionError("G2 run must be refused")
+        joined = "\n".join(str(c) for c in calls)
+        assert "setprop dji.system_service" not in joined, joined
+        assert "killall" not in joined, joined
     finally:
         shell, adb, pull_file = real_shell, real_adb, real_pull
         subprocess.run = real_run
         import shutil
         shutil.rmtree(tmp, ignore_errors=True)
     print("duss_capture self-test: OK (N3 dji_sys + G3 dji_glasses plan/"
-          "run/restore/cleanup)")
+          "run/restore/cleanup + G2 fail-closed)")
     return 0
 
 
@@ -458,7 +504,7 @@ def main():
     ap.add_argument("--transport", default=None)
     ap.add_argument("--usb-port", default=None)
     ap.add_argument("--product", default=None,
-                    help="product filter (g3/zv902, n3/zv300)")
+                    help="product filter (g3/zv902, g2/zv900, n3/zv300)")
     ap.add_argument("--model", choices=("n3", "g3"), default=None,
                     help="device layout for --plan (auto-detected for --run)")
     ap.add_argument("--target", default=None,
@@ -492,9 +538,12 @@ def main():
             return 3
         prefix = sel.prefix
         detected, profile = detect_profile(prefix)
+        if detected == "g2":
+            print(G2_REFUSAL, file=sys.stderr)
+            return 4
         if detected is None:
-            print("unsupported device: expected e3t_zv300 (N3) or "
-                  "e3t_zv902 (G3); product="
+            print("unsupported device: expected e3t_zv300 (N3), "
+                  "e3t_zv900 (G2) or e3t_zv902 (G3); product="
                   f"{profile.get('product') or '?'}", file=sys.stderr)
             return 4
         if a.model and a.model != detected:

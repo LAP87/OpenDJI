@@ -46,6 +46,16 @@ int main(void)
     dp_parse(buf, sizeof buf, &m);
     if (dp_is_link_state(&m)) { printf("FAIL other matched\n"); return 1; }
 
-    printf("test_duss_probe: OK (header, payload, link-state)\n");
+    /* G2 build 19109 dji_wlm link-state sync uses 0x51000c; the probe's
+     * 0x510003 matcher must not claim it (20-byte header still parses). */
+    uint32_t g2_wlm = 0x51000c;
+    memcpy(buf, &g2_wlm, 4);
+    if (dp_parse(buf, sizeof buf, &m) != 0 || m.msg_id != 0x51000c ||
+        dp_is_link_state(&m)) {
+        printf("FAIL G2 0x51000c handling\n");
+        return 1;
+    }
+
+    printf("test_duss_probe: OK (header, payload, link-state, G2 0x51000c)\n");
     return 0;
 }
