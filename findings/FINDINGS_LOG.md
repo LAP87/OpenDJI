@@ -4,6 +4,13 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-24
+
+| Finding | Status | Source |
+|---|---|---|
+| PC video input POCs built in MIT `odji-vr-shim` commit `2298f73` (branch `research/video-input`, 43/43 tests): PC->phone MJPEG server over `adb reverse` + Jelly/WebView 156 live-verified (phone screenshot, `stream_clients=1`, ~30 fps), G2 Virtual Flight host sender (`g2_video.py`, ffmpeg H.264 -> DUML 0b/53 over usbfs MI04, cap 56,000 B, loopback self-test 11 AUs/96 fragments, model filter skips N3/G3), Android arm64 MediaCodec phone->G2 encoder (`device/phone/g2_phone_stream.c`; on-phone 60 frames 1280x720 Baseline, 309 valid DUML fragments, reassembled == raw H.264, ffprobe 60/60). G2 live video/OTG transfer pending: bench G2 disconnected during session (N3 appeared on port 3-2); `uvc,adb` still lacks MI04. | ✅ phone display + phone encoder + host loopback; ⚠️ G2/OTG live pending | [PC video input POCs](mods-and-ui/video-input-poc.md), [24 December log](log/2026-12-24.md) |
+| G3 PC Display live video + pose (owner-approved deploy): official tinkerglass 0.4.0 bundle (`v0.4.0-3b8fd14e`) + `pcdisplay 0.5.0` installed with `--mods=pcdisplay --no-boot-start` (USB `tinkerglass` config, video `ff/54/03` IF9, ADB IF8, `/vendor` read-only, healthy 35 s). `eyepiece-pc 0.4.0` streamed 1920x1080@60 H.264 test pattern via VC8000D hardware decode to GFX1 plane 6 (60.0 fps shown, 0 drops, p50 capture-to-shown 10.4-11.3 ms, p95 12.2-14.6 ms); panel snapshot confirmed the picture; with `--head-tracking --opentrack 127.0.0.1:4250`, `odji-vr-shim g3` received 442 pose samples by 4.65 s (95 Hz avg incl. startup; eyepiece reported 100.0 Hz) and 785 over 15.19 s. | ✅ live G3 video + 100 Hz pose; tinkerglass left installed, boot start off | [PC video input POCs § PC -> G3](mods-and-ui/video-input-poc.md#3-pc---g3-pc-display-live-video--pose), [24 December log](log/2026-12-24.md) |
+
 ## 2026-12-23
 
 | Finding | Status | Source |

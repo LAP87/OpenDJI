@@ -7,13 +7,18 @@
 
 | Field | Value |
 |---|---|
-| Target | DJI Goggles 2 (`ZV900`, build `10.00.81.84`) live; Goggles 3 (`ZV902`, build `10.00.67.17`) read-only inspection + host loop |
-| Date | 2026-12-20 to 2026-12-23 |
+| Target | DJI Goggles 2 (`ZV900`, build `10.00.81.84`) live; Goggles 3 (`ZV902`, build `10.00.67.17`) live PC Display video + pose (2026-12-23, owner-approved tinkerglass deploy); Android phone live video POCs |
+| Date | 2026-12-20 to 2026-12-24 |
 | Method | **LIVE** root G2 helper + host bridge over ADB/UDP, keepalive and pose/drift characterization; **HOST** unit/end-to-end tests + real `eyepiece-pc`/`eyepiece-xr` with a fake G3 bridge; **STATIC/EXTERNAL** review of tinkerglass/`eyepiece-pc`, G2 USB video/composition and DUSS closure |
 | Repository | https://github.com/LAP87/odji-vr-shim — public MIT repo, branch `main`; commits `e40013a` (initial), `93afa3a` (tools), `1aae1bf` (live capture smoke), `aff9cf2` (keepalive/recenter/calibration/video codec), `839f34c` (rootless blackbox file helpers), `90875d4` (optional G2 tick pacing) and `287154c` (body-frame recenter default after physical calibration) |
-| Status | ✅ G2 live 200 Hz OpenTrack UDP path, 330 s held-ref run, real 300 s timer crossing (extra ref, usage 2->1), optional tick-paced output and physical axis/sign calibration; ✅ G3 host loop with real `eyepiece-pc` 100 Hz; ⚠️ G3 hardware is stock/read-only and not driven; ⚠️ G2 live video injection and rootless G2 acquisition not done |
+| Status | ✅ G2 live 200 Hz OpenTrack UDP path, 330 s held-ref run, real 300 s timer crossing (extra ref, usage 2->1), optional tick-paced output and physical axis/sign calibration; ✅ G3 live PC Display H.264 video + 100 Hz pose with real `eyepiece-pc 0.4.0` and tinkerglass 0.4.0; ✅ PC->phone MJPEG live + phone->G2 MediaCodec/DUML encoder; ⚠️ G2 live video injection and rootless G2 acquisition not done |
 
 ## What was built
+
+The video POC additions (phone MJPEG display, G2 Virtual Flight host sender,
+phone->G2 MediaCodec/DUML encoder and live G3 PC Display deployment) are
+documented separately in [PC video input POCs](video-input-poc.md)
+(`odji-vr-shim` branch `research/video-input`, commit `2298f73`).
 
 A new clean-room MIT repository, **odji-vr-shim** (public at
 https://github.com/LAP87/odji-vr-shim, branch `main`), provides one host-side
@@ -99,9 +104,10 @@ G3: tinkerglass/eyepiece-pc --OpenTrack UDP----------------> odji-vr-shim --+-->
   `--jitter-ms 100`: stdev 0.332 ms / p99 5.14 ms / max 18.36 ms / 0 gaps
   >20 ms, all ~200.0 Hz. Repo commit `90875d4`.
 - G3/OpenTrack UDP CLI path: five synthetic OpenTrack UDP packets were
-  forwarded unchanged (`yaw=12.50, pitch=-3.25, roll=4.75`). Actual G3
-  hardware was only read-only inspected (stock `10.00.67.17`, `adb` USB mode,
-  no tinkerglass/hub/bridge installed) and not modified.
+  forwarded unchanged (`yaw=12.50, pitch=-3.25, roll=4.75`). The G3 was later
+  (2026-12-23, owner-approved) deployed with tinkerglass 0.4.0 + PC Display and
+  live-verified with real `eyepiece-pc 0.4.0` video and 100 Hz pose; see
+  [PC video input POCs](video-input-poc.md#3-pc---g3-pc-display-live-video--pose).
 - **G3 host loop:** clean-room fake protocol-v4 bridge drove real
   `eyepiece-pc 0.4.0` over TCP (`--host`, no G3 access) → shim → OpenTrack UDP:
   **503 poses in 5.020 s (100.0 Hz)**, positions zero, exact pass-through
