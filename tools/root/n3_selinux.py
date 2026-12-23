@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Switch SELinux between enforcing and permissive at runtime on Goggles N3/G3.
 
-Live-supported targets: N3 0900 (RCE transport) and N3 1000 (sys_perf transport;
-live module load pending). G3 1400/1600 are build/offline profiles: the stock
-G3 1600 Enforcing carrier audit completed 2026-12-23 (Phase 6 §7), but live G3
-lacks dji.prop.external_version and the runtime-permissive toggle is untested.
-Owned hardware only.
+Live-supported targets: N3 0900 (RCE transport) and N3 1000 (sys_perf transport).
+G3 1400/1600 are build/offline profiles: the stock G3 1600 Enforcing carrier
+audit completed 2026-12-23 (Phase 6 §7), but the live G3 runtime-permissive
+toggle and LSM-wall comparison are untested. Target identity uses the immutable
+``ro.product.device`` + ``ro.build.version.incremental`` pair; runtime
+``dji.prop.external_version`` can be stale or absent and only warns on a
+mismatch. Owned hardware only.
 
 How it works. The dji_services domain may load kernel modules from files labelled
 system_file. ext4 keeps that label on disk, so we build a small ext4 image on the
@@ -234,7 +236,7 @@ def check_target(serial=None, target=None):
             profile = tp.by_name(target)
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
-        if (dev, ver, build) != (profile.device, profile.firmware, profile.build):
+        if (dev, build) != (profile.device, profile.build):
             raise SystemExit(
                 f"unsupported target for {profile.name}: device={dev!r} "
                 f"version={ver!r} build={build!r}, expected {profile.device!r} "
@@ -248,9 +250,15 @@ def check_target(serial=None, target=None):
     if not profile.live_selinux_tool:
         raise SystemExit(
             f"target {profile.name} is a build/offline profile; the live G3 "
-            "vendor-slice carrier path is not enabled pending live G3 profile "
-            "detection (dji.prop.external_version is absent) and a runtime-"
-            "permissive toggle test"
+            "vendor-slice carrier path is not enabled pending a runtime-"
+            "permissive toggle and LSM-wall comparison test"
+        )
+    if ver != profile.firmware:
+        print(
+            f"warning: runtime dji.prop.external_version={ver!r} differs from "
+            f"{profile.name} profile {profile.firmware!r}; "
+            "verified by device/build identity",
+            file=sys.stderr,
         )
     ACTIVE_PROFILE = profile
     return profile
