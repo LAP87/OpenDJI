@@ -7,11 +7,11 @@
 
 | Field | Value |
 |---|---|
-| Devices | G3 (ZV902, `e3t_zv902`, build `10.00.67.17`, fw `01.00.1600`) live; Android phone (M2012K11AG alioth, LineageOS 24 / Android 17) live; G2 (ZV900, `e3t_zv900`, build `10.00.81.84`) read-only inventory + host/loopback tests, disconnected before live video tests |
+| Devices | G3 (ZV902, `e3t_zv902`, build `10.00.67.17`, fw `01.00.1600`) live; Android phone (M2012K11AG alioth, LineageOS 24 / Android 17) live; N3 (ZV300, `e3t_zv300`, build `10.00.62.24`) live panel-capture test during a monitored quiet window; G2 (ZV900, `e3t_zv900`, build `10.00.81.84`) read-only inventory + host/loopback tests, disconnected before live video tests |
 | Date | 2026-12-23 to 2026-12-24 |
-| Method | **LIVE** phone browser display over `adb reverse`; **LIVE** G3 tinkerglass 0.4.0 + PC Display 0.5.0 deployment, `eyepiece-pc 0.4.0` video and 100 Hz pose; **LIVE** Android phone MediaCodec encoder + DUML dump test; **HOST** G2 Virtual Flight sender loopback/simulator tests; **STATIC** inventory of G2 configfs/init USB rules |
-| Evidence status | ✅ PC -> phone display live; ✅ PC -> G3 video + pose live; ✅ phone encoder + DUML packetizer verified on phone; ✅ G2 host sender loopback verified; ⚠️ G2 live MI04 injection pending (G2 not attached; `uvc,adb` lacks MI04); ⚠️ phone -> G2 live USB-host transfer pending OTG cabling |
-| Repository | `odji-vr-shim` branch `research/video-input`, commit `2298f73` (local, MIT): `odji_vr_shim/phone_cast.py`, `odji_vr_shim/g2_video.py`, `odji_vr_shim/g2_vf.py`, `device/phone/g2_phone_stream.c`, tests (43/43 pass) |
+| Method | **LIVE** phone browser display over `adb reverse`; **LIVE** G3 tinkerglass 0.4.0 + PC Display 0.5.0 deployment, `eyepiece-pc 0.4.0` video and 100 Hz pose; **LIVE** Android phone MediaCodec encoder + DUML dump test; **LIVE** N3 write-back plane capture + host MJPEG relay after a 45 s quiet window; **HOST** G2 Virtual Flight sender loopback/simulator tests; **STATIC** inventory of G2 configfs/init USB rules |
+| Evidence status | ✅ PC -> phone display live; ✅ PC -> G3 video + pose live; ✅ phone encoder + DUML packetizer verified on phone; ✅ G2 host sender loopback verified; ✅ N3 panel -> host MJPEG live (~9.9 fps); ⚠️ N3 -> phone final browser screenshot missed because phone Wi-Fi ADB went offline; ⚠️ G2 live MI04 injection pending (G2 not attached; `uvc,adb` lacks MI04); ⚠️ phone -> G2 live USB-host transfer pending OTG cabling |
+| Repository | `odji-vr-shim` branch `research/video-input`, commits `2298f73` and `8183098` (local, MIT): `odji_vr_shim/phone_cast.py`, `odji_vr_shim/goggle_cast.py`, `odji_vr_shim/g2_video.py`, `odji_vr_shim/g2_vf.py`, `device/phone/g2_phone_stream.c`, `device/n3/n3_screen_stream.c`, tests (46/46 pass) |
 
 This note records the four POC links built for the video-input thread. The
 G2 and phone code is original MIT implementation; tinkerglass and `eyepiece-pc`
@@ -156,8 +156,51 @@ can make the G2 host), G2 in a composition exposing MI04 (not `uvc,adb`),
 pattern on the phone; forwarding a PC screen stream into the phone app would
 be the next step if the phone-as-USB-host route is preferred.
 
+## 5. N3 panel -> phone relay (live N3 capture + host MJPEG)
+
+**Why this route:** the N3 stock firmware has no `screencap` or `screenrecord`
+binary, and the shared N3 was in use by another bench thread. The display
+controller still exposes its plane state in `/proc/display/plane` and the
+write-back plane (`plane 7 - wrb`, 1920x1080, `rgb888-i32`) contains the
+composited panel picture. Direct reads of the UI `gfx0` plane buffer produced
+torn/garbled stripes on this unit; the WRB plane read back a clean panel image.
+
+**Architecture (clean-room MIT):** `device/n3/n3_screen_stream.c` (NDK arm64,
+read-only `/proc/display/plane` + `/dev/mem`) parses the current WRB physical
+address each frame (it changes as the write-back buffer rotates), maps/reads
+it, downscales by nearest neighbour to 480x270 BGRA and writes raw frames on
+stdout. `odji_vr_shim.goggle_cast` builds `adb exec-out` -> ffmpeg (rawvideo ->
+MJPEG) -> `phone_cast` viewer; the phone uses the same `adb reverse` + Jelly
+URL. The helper's stderr is redirected because N3's `adb exec-out` merges
+stderr into stdout, which corrupted the raw stream in the first test.
+
+**Quiet-window check and LIVE test (2026-12-24):** a watcher checked that
+nothing under `/data/local/tmp/odji` changed and no other host `adb` client
+was running for 45 s (transport 10), then the helper was pushed to our own
+`/data/local/tmp/odji-video/` (not the other thread's `/data/local/tmp/odji`),
+run as root with `adb exec-out`, and the relay served **248 MJPEG frames in
+25.08 s (~9.9 fps)** at 960x540; `/snapshot.jpg` showed the N3 panel
+(household wallpaper/UI) and the stream stayed clean. The helper directory
+was removed afterwards and the other N3 files were left untouched.
+
+**Phone leg:** the phone's Wi-Fi ADB dropped before this run (ping 100% loss,
+mDNS no services), so the final Jelly screenshot showing the N3 stream was
+not captured. The identical `phone_cast` MJPEG -> Jelly path was live-verified
+earlier in section 1; once the phone reconnects, `adb reverse` + opening the
+same URL shows the N3 relay without any phone-side change.
+
 ## Limitations and next checks
 
+- N3 -> host MJPEG relay is live-verified (~9.9 fps at 960x540 from 480x270
+  capture) with the helper cleaned up; only the combined phone screenshot is
+  missing because phone Wi-Fi ADB went offline at test time.
+- The N3 capture is a read-only `/dev/mem` write-back read; it may tear on
+  rapid full-screen motion (static/home panel and MJPEG snapshots were clean)
+  and it reads the write-back plane rather than an encoded hardware stream.
+- G2 -> phone and G3 -> phone adapters remain open: G2 has outbound UVC/MJPEG
+  debug camera (host V4L2/`uvcvideo` or phone UVC host app), while G3 has
+  tinkerglass Screen Cast (`screencast` mod not installed; liveview needs a
+  video source) or slow panel snapshots (~3 s/frame with `tg dev snap`).
 - G2 is currently absent from the bench (an N3 occupies its USB port), so
   neither PC -> G2 live injection nor phone -> G2 live OTG streaming could be
   captured. Reconnect G2, keep `/data/enable_uvc`, and run the two pending
@@ -176,9 +219,11 @@ be the next step if the phone-as-USB-host route is preferred.
 
 ## Sources and artifacts
 
-- MIT code: `odji-vr-shim` branch `research/video-input`, commit `2298f73`
-  (`odji_vr_shim/phone_cast.py`, `odji_vr_shim/g2_video.py`,
-  `odji_vr_shim/g2_vf.py`, `device/phone/g2_phone_stream.c`, tests).
+- MIT code: `odji-vr-shim` branch `research/video-input`, commits `2298f73`
+  and `8183098` (`odji_vr_shim/phone_cast.py`,
+  `odji_vr_shim/goggle_cast.py`, `odji_vr_shim/g2_video.py`,
+  `odji_vr_shim/g2_vf.py`, `device/phone/g2_phone_stream.c`,
+  `device/n3/n3_screen_stream.c`, tests).
 - G3 host/device tools: external tinkerglass `v0.4.0` release bundle and
   `eyepiece-pc 0.4.0` binary built from the local checkout; both AGPL-3.0+.
 - Protocol facts: G2 Virtual Flight wire format documented in [G2 head
@@ -188,4 +233,5 @@ be the next step if the phone-as-USB-host route is preferred.
   G3 panel snapshot, H.264/DUML dump and logs under
   `/home/lenny/.hermes/cache/scratch/opencode/` (`phone_cast.png`,
   `video-input/g3_pc_video.png`, `video-input/g2_phone.*`,
-  `video-input/g3-install.log`).
+  `video-input/g3-install.log`, `video-input/n3_cap_one.png`,
+  `video-input/n3_phone_relay_snapshot.jpg`).
