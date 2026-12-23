@@ -831,13 +831,45 @@ class TargetCheck(unittest.TestCase):
         self.assertIs(n3.ACTIVE_PROFILE, profile)
         self.assertEqual(sh.call_count, 3)
 
-    def test_explicit_target_must_match_all_props(self):
+    def test_explicit_target_rejects_different_build(self):
         with mock.patch.object(n3.vp, "shell",
                                side_effect=self.props("e3t_zv300", "01.00.09.00", "29024")):
             with self.assertRaises(SystemExit) as cm:
                 n3.check_target("SER", target="n3-1000")
         self.assertIn("unsupported target for n3-1000", str(cm.exception))
         self.assertIsNone(n3.ACTIVE_PROFILE)
+
+    def test_auto_selects_n3_1000_with_stale_runtime_version(self):
+        err = io.StringIO()
+        with mock.patch.object(n3.vp, "shell",
+                               side_effect=self.props("e3t_zv300", "01.00.09.00", "32056")), \
+                contextlib.redirect_stderr(err):
+            profile = n3.check_target("SER")
+        self.assertEqual(profile.name, "n3-1000")
+        self.assertIn("dji.prop.external_version='01.00.09.00'", err.getvalue())
+
+    def test_explicit_target_accepts_n3_1000_with_stale_runtime_version(self):
+        err = io.StringIO()
+        with mock.patch.object(n3.vp, "shell",
+                               side_effect=self.props("e3t_zv300", "01.00.09.00", "32056")), \
+                contextlib.redirect_stderr(err):
+            profile = n3.check_target("SER", target="n3-1000")
+        self.assertEqual(profile.name, "n3-1000")
+        self.assertIn("warning:", err.getvalue())
+
+    def test_explicit_target_rejects_wrong_device_with_same_build(self):
+        with mock.patch.object(n3.vp, "shell",
+                               side_effect=self.props("e3t_zv902", "01.00.10.00", "32056")):
+            with self.assertRaises(SystemExit) as cm:
+                n3.check_target("SER", target="n3-1000")
+        self.assertIn("unsupported target for n3-1000", str(cm.exception))
+
+    def test_absent_runtime_version_still_selects_by_build(self):
+        with mock.patch.object(n3.vp, "shell",
+                               side_effect=self.props("e3t_zv300", "", "32056")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            profile = n3.check_target("SER")
+        self.assertEqual(profile.name, "n3-1000")
 
     def test_auto_selects_n3_0900(self):
         with mock.patch.object(n3.vp, "shell",

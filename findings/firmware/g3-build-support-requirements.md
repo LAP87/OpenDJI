@@ -120,8 +120,9 @@ trees (static; live 2026-12-23 stock G3 `1600` follow-up is below) show:
   stock G3 `1600` on 2026-12-23 (below; [Phase 6 §7](../root-and-security/phase6-offline-targets.md)).
 - Phase 6 added offline build profiles and the sys_perf hook transport
   scaffold for G3 `1400`/`1600` (and N3 `1000`), plus exact vermagic builds for
-  all four targets. Live `n3_selinux.py` still refuses G3 because live G3 lacks
-  `dji.prop.external_version` and the runtime-permissive toggle is untested;
+  all four targets. Live `n3_selinux.py` still refuses G3 while the runtime-permissive toggle/LSM
+  comparison is untested; target identity uses device + build and absent
+  runtime `dji.prop.external_version` only warns;
   the stock G3 `1600` carrier path, `sys_perf` pivot and `/proc/mounts`
   readability were live-validated on 2026-12-23 (below). See
   [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md).

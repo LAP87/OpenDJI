@@ -119,9 +119,12 @@ subfolder image) — i.e. this SWARM upgrade family is the mechanism behind the
   `system()` hardcoded strings (`rm -rf`, `cp -f`, `mkdir -p` on fixed paths) — no
   attacker-controlled argument, no path traversal.
 - `dji_config_store`: config import/export uses `duss_file_trans_init` with fixed
-  directories; the `system()` calls (`sys_subcmd_export_currect_ack_handler`,
-  `sys_subcmd_import_exist`) build their command from an internal request path that is not
-  host-controlled on the `0x54` bus.
+  directories, but its `0x50/0x10` subcmd `8` `import_exist` does execute
+  `system("tar -xf \"<src>\" ./ -C \"/data/export/imported/\"")` on a
+  host-supplied filename in `/data/export/exist/`; live on stock N3 `1000`
+  (2026-12-23) that is a root-exec path when combined with the `0x8e`
+  `duss_event_shell` `msg_send` DCS file-server upload and subcmd `2` copy
+  (see §9).
 - `dji_amt`: `amt_alloc_and_run_task_thread` builds a `popen()` command from a fixed
   test-script list (`amt_test.sh`-family); the fuzz corpus is factory-only.
 - `dji_sdrs_agent`: `sa_bootctrl_task_entry` builds `brload %s -B %d` /
@@ -159,3 +162,62 @@ subfolder image) — i.e. this SWARM upgrade family is the mechanism behind the
 - `agent_internal_script_upgrade`'s zip is written from a received session buffer — the
   `duss_file_trans` framing/ack sequence has not been reconstructed yet (same status as the
   `duss_event_shell` surface in `duml-and-duss.md`).
+
+## 9. Live DCS tar traversal root entry (N3 1000, 2026-12-23)
+
+| Field | Value |
+|---|---|
+| Device / build | N3 `e3t_zv300`, fw `01.00.1000`/build `32056`, stock Enforcing, active slot 1, boot_id `12a92066-f075-45d4-8086-d1be31aeb16c` |
+| Entry | Host DUML `0x2a -> 0x8e` `duss_event_shell` `00/89` `msg_send host_id=0x1704 cmd_set=0x0 cmd_id=0x2a ...` (DCS `dji_config_store` file server) + `0x50/0x10` subcmd `2`/`8`; **not** `19/31` (closed on fw 1000) |
+| Result | **LIVE** root ADB `uid=0 context=u:r:su:s0`; 16 `sys_perf` hooks fired in ~50 s (boot-id/log dir `0`), `service.adb.root=1` and `sys.usb.config` switched to `rndis,mass_storage,bulk,acm,adb` |
+| Evidence | `/home/lenny/.opendji-safe/n3-1000-live-20261223/logs/` (`dcs-*.txt`, `root-adb-wait.txt`, `root-snapshot.txt`, `exploit-cleanup.txt`) and `backup/` |
+
+**Protocol proven live:**
+
+1. `0x8e` `msg_send` has a `0x3f0`-byte command-string limit (476-byte max DCS
+   event payload for `cmd_set=0/0x2a`; 471 max data bytes after the 5-byte
+   `[op][seq]` header). DCS `duss_file_trans` (`libduml_frwk.so`) expects 980
+   bytes for non-last op2 chunks, but the last chunk of a transfer can be any
+   remainder. Using op1 extension `[file_type=0][info_len=3][0][0][flags=0x02]`
+   enables the extended ACK (`existing_size` at response offset 10) and
+   append lseek for an existing file when `existing_size <= total_size`.
+2. `open` uses arm64 `0x10042 = O_RDWR|O_CREAT|O_DIRECT` (not
+   `O_DIRECTORY`); appends require the existing size to be 512-aligned. The
+   working trick live-tested: upload a file in 512-byte blocks, each as a
+   separate `op1(total=n*512)` + `op2(seq=0, 471 controlled bytes)` +
+   `op3(md5(block))` transfer. DCS reads the last-chunk expected length 512
+   from the event buffer; the 41 bytes past the supplied 471-byte op2 payload
+   are zero, and op3 returned `00` on every block (verified for all 20 blocks
+   of a 10,240-byte tar, `odji1.tar`, SHA-256 of the exact archive built
+   offline). op3 MD5 is computed only over the bytes written by that transfer,
+   not the whole appended file.
+3. `0x50/0x10` subcmd `2` (`import_file`) with the full source path
+   `/data/export/exported/odji1.tar` copied it to `/data/export/exist/odji1.tar`
+   (response `00 02`; missing source returns `04 02`). Subcmd `8`
+   (`import_exist`) with basename `odji1.tar` returned `07 08`: tar ran first
+   (`tar -xf "/data/export/exist/odji1.tar" ./ -C "/data/export/imported/"`)
+   and `pm_import_all` then failed on the empty imported dir. Toybox `tar`
+   printed `drop` warnings and exited 1 but extracted all 17 traversal entries.
+4. The tar entries `./../../../data/dji/b.sh` (mode 755) and
+   `./../../../blackbox/system/sys_perf/{0..3}/ktop.log.999990{1..4};x=${PATH:0:1};sh ${x}data${x}dji${x}b.sh`
+   resolved from `/data/export/imported/` to `/data/dji/b.sh` and the 16 hooks.
+   `sys_perf_monitor` active dir 0 executed `b.sh` within ~50 s (scan cadence
+   ~60 s), creating `/data/dji/odji_adb_lock`, setting `service.adb.root=1`,
+   `service.adb.tcp.port=5555`, `sys.usb.config none`, sleeping 1, then setting
+   `rndis,mass_storage,bulk,acm,adb`; the host saw N3 ADB at 13:22:32 UTC.
+
+**Caveats and cleanup:** DCS upload/list helper returned empty `subcmd1` lists
+for `.tar` names (its list path filters `.sur` names); subcmd2 copy responses
+were used as the source-existence oracle. `dji_config_store` is `u:r:dji_services:s0`
+and its tar child inherits that domain (not `su`), which is sufficient to
+write `/data/dji` and `/blackbox/system/sys_perf` and to start the hook shell.
+All exploit files/hooks/scripts and the `/blackbox/upgrade/odji_*` leftovers
+from the earlier `dji_sys` upload probes were removed after root (see Phase 6
+§8); no `/system`, partition, slot, env or bootloader writes were made.
+
+**Defensive note:** the root cause is twofold: DCS trusts a filtered but
+host-reachable filename in `/data/export/exist/` and passes it to unquoted-ish
+`system("tar -xf ...")` with traversal accepted by toybox; and the
+`0x8e` shell `msg_send` reaches DCS's file server despite `19/31` being closed.
+On fw 1000 the practical host-triggerable root path is this chain unless DCS
+is stopped/removed or the path filter/tar invocation is fixed.

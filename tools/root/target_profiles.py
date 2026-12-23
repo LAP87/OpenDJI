@@ -8,14 +8,16 @@ Values are static offline checks unless marked otherwise in the findings:
 * N3 ``0900``/``29024``: live-verified on stock Enforcing (``19/31`` RCE).
 * N3 ``1000``/``32056``: byte-identical policy and ``sys_perf_monitor`` to
   ``0900``; ``19/31`` is closed, so it uses the stock ``sys_perf`` hook
-  transport. Live module loading is still pending.
+  transport. Live-validated on stock Enforcing (2026-12-23): sys_perf
+  transport/shell, dmslice install, permissive/enforcing module load and
+  restore; runtime ``dji.prop.external_version`` was stale ``01.00.09.00`` on
+  the live build, so identity is device + build.
 * G3 ``1400``/``32055`` and ``1600``/``38460``: policy allows
   ``dji_domain -> system_file module_load`` and the G3 ``sys_perf_monitor`` has
   the same unquoted tar sink. A 2026-12-23 stock G3 ``1600`` Enforcing carrier
   audit live-validated the carrier path and a GPL v2 probe module load/unload
-  (Phase 6 §7), but live G3 lacks ``dji.prop.external_version`` and the
-  runtime-permissive toggle is untested; they remain build/offline profiles in
-  the live tool.
+  (Phase 6 §7), but the runtime-permissive toggle and LSM-wall comparison are
+  untested; they remain build/offline profiles in the live tool.
 """
 from __future__ import annotations
 
@@ -106,12 +108,16 @@ def _prop_matches(expected: str, observed: str) -> bool:
 
 
 def select(device: str, firmware: str, build: str) -> TargetProfile:
-    """Return the unique profile matching device, firmware and build."""
+    """Return the unique profile matching immutable device and build identity.
+
+    ``firmware`` is accepted for API compatibility and included in diagnostics,
+    but it is the mutable runtime ``dji.prop.external_version`` property and is
+    not used to reject an otherwise exact device/build match.
+    """
     matches = [
         profile
         for profile in PROFILES.values()
         if _prop_matches(profile.device, device)
-        and _prop_matches(profile.firmware, firmware)
         and _prop_matches(profile.build, build)
     ]
     if len(matches) == 1:

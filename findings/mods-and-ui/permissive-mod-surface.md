@@ -257,7 +257,8 @@ zero-copy-dmabuf questions.
 Run only on owned hardware with the recovery kit and `n3_selinux.py restore`
 available. Prefer the `dji_services` shell transport from
 [`tools/root/n3_selinux.py`](../../tools/root/n3_selinux.py) (blackbox `19/31` on
-`0900`; `sys_perf` hook transport on N3 `1000`; G3 live refused pending the
+`0900`; `sys_perf` hook transport on N3 `1000` (live-validated 2026-12-23);
+G3 live refused pending the
 audit, see [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md));
 do not stop or freeze `dji_sys` during exploratory tests, and keep a
 power-cycle recovery path. Record device, build, date, commands and raw output.

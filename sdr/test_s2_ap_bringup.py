@@ -205,6 +205,63 @@ class S2ApBringupTests(unittest.TestCase):
         finally:
             local.unlink(missing_ok=True)
 
+    def test_n3_1000_profile_metadata_and_selection(self) -> None:
+        prof = bringup.PROFILES["e3t_zv300_1000"]
+        self.assertEqual(prof["hook_bin"], bringup.ROOT / "s2_ap_hook_n3_1000.bin")
+        self.assertEqual(prof["omc_check_addr"], 0x89C)
+        self.assertEqual(prof["omc_slot"], 0x8A0)
+        self.assertEqual(prof["expected_omc"], "00022d91")
+        self.assertEqual(prof["expected_ap_size"], 317344)
+        self.assertEqual(prof["expected_l1c_size"], 647072)
+        self.assertEqual(prof["expected_ap_md5"], "9c06b4b14ab9c16457282adfa83f15cf")
+        self.assertEqual(prof["expected_l1c_md5"], "ceb95f5db98fdb40628295b1e0ab5659")
+        self.assertEqual(prof["l1c_band4_check"], 0x71047430)
+
+        patches = dict(prof["l1c_band4_patches"])
+        self.assertEqual(len(patches), 8)
+        for addr in patches:
+            self.assertEqual(addr % 4, 0)
+        self.assertEqual(patches[0x71047430], 0x0ADF08EC)
+        self.assertEqual(patches[0x71047434], 0x00537924)
+        self.assertEqual(patches[0x710497A0], 0x000008EC)
+        self.assertEqual(patches[0x710497B0], 0x01F40000)
+        self.assertEqual(patches[0x710497B4], 0x02270000)
+
+        # N3 1000 is selected by its immutable radio image sizes.
+        self.assertIs(
+            bringup.select_profile("e3t_zv300", ap_size=317344, l1c_size=647072),
+            prof,
+        )
+        self.assertIs(bringup.select_profile("e3t_zv300"), bringup.PROFILES["e3t_zv300"])
+        self.assertIs(
+            bringup.select_profile("e3t_zv300", ap_size=298688, l1c_size=547616),
+            bringup.PROFILES["e3t_zv300"],
+        )
+
+        ok, msg = bringup.evaluate_modem_preflight(
+            product="e3t_zv300",
+            variant=None,
+            pigeon_type="za530_lite",
+            ap_size=317344,
+            ap_md5=prof["expected_ap_md5"],
+            l1c_size=647072,
+            l1c_md5=prof["expected_l1c_md5"],
+            expected_ap_size=prof["expected_ap_size"],
+        )
+        self.assertTrue(ok)
+        self.assertIn("317344B", msg)
+        ok_bad, _ = bringup.evaluate_modem_preflight(
+            product="e3t_zv300",
+            variant=None,
+            pigeon_type="za530_lite",
+            ap_size=298688,
+            ap_md5="0123456789abcdef0123456789abcdef",
+            l1c_size=547616,
+            l1c_md5="fedcba9876543210fedcba9876543210",
+            expected_ap_size=prof["expected_ap_size"],
+        )
+        self.assertFalse(ok_bad)
+
     def test_push_device_file_routing_and_fallback(self) -> None:
         local = Path("/tmp/dummy.bin")
         with mock.patch.object(bringup, "push_via_shell_b64") as b64_mock, mock.patch(

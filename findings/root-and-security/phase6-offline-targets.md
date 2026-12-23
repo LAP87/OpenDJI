@@ -10,8 +10,8 @@
 |---|---|
 | Devices / builds | N3 `e3t_zv300` fw `01.00.0900`/`29024` and `01.00.1000`/`32056`; G3 `e3t_zv902` fw `01.00.1400`/`32055` and `01.00.1600`/`38460`; G3 `01.00.1500`/`35808` artifact absent |
 | Date | 2026-12-23 |
-| Method | Host-only offline extraction/read-only checks of archived firmware trees and `kheaders.ko`, compilation/ELF checks, source review and mocked unit tests; 2026-12-23 sessions ran a read-only audit and harmless `sys_perf` pivot on a G3 `1600` SD-OS boot (§6), then a stock **Enforcing** G3 `1600` carrier audit (DUML root ADB, read-only access matrix, harmless `sys_perf` pivot, two-domain `/vendor` write probe, raw vendor-slot reads, inactive-slice `dmslice` map and G3-built GPL v2 probe module load/unload, zram/cleanup; §7). No N3 `1000` live test or G3 runtime-permissive toggle/LSM comparison was run |
-| Evidence | **STATIC** / **REPLAY** artifact inspection and host tests; **LIVE** G3 `1600` SD-OS Permissive audit/pivot (§6) and stock G3 `1600` Enforcing carrier audit/probe load (§7) |
+| Method | Host-only offline extraction/read-only checks of archived firmware trees and `kheaders.ko`, compilation/ELF checks, source review and mocked unit tests; 2026-12-23 sessions ran a read-only audit and harmless `sys_perf` pivot on a G3 `1600` SD-OS boot (§6), then a stock **Enforcing** G3 `1600` carrier audit (DUML root ADB, read-only access matrix, harmless `sys_perf` pivot, two-domain `/vendor` write probe, raw vendor-slot reads, inactive-slice `dmslice` map and G3-built GPL v2 probe module load/unload, zram/cleanup; §7). On stock N3 `1000`/32056 Enforcing, root ADB was obtained through the DCS file-server tar path, fresh env/vendor backups were taken, and `n3_selinux.py --target n3-1000 status/enable/disable/restore` ran live with the `sys_perf` transport, dmslice, target slice and `ab32056` modules (§8). No G3 runtime-permissive toggle/LSM comparison was run |
+| Evidence | **STATIC** / **REPLAY** artifact inspection and host tests; **LIVE** G3 `1600` SD-OS Permissive audit/pivot (§6), stock G3 `1600` Enforcing carrier audit/probe load (§7), and stock N3 `1000` sys_perf/dmslice/module/restore validation (§8) |
 | Tools | `tools/root/n3_selinux.py`, `n3_selinux_build.sh`, `n3_selinux_mod.c`, `target_profiles.py`, `sys_perf_transport.py`, `tools/root/tests/test_n3_selinux*.py`; existing `tools/kernel/{build_kernel_module,dji_config_matrix,g3_storage_check}.py` |
 
 ## Summary
@@ -39,22 +39,23 @@
   the resulting `u:r:dji_services:s0` TCP listener through a host-loopback
   `adb forward`, and removes only the 16 hook paths after arming/waiting and on
   failure.
-- [`n3_selinux.py`](../../tools/root/n3_selinux.py) now selects a target
-  profile from `ro.product.device`, `dji.prop.external_version` and
-  `ro.build.version.incremental` (or an explicit `--target`), validates both
-  built `.ko` `.modinfo` vermagics for `enable`/`disable` (before starting the
-  transport and again before module load), supports `transport="sys_perf"`
-  for the shell and dmslice install, and continues to refuse live G3
-  operations. The stock G3 `1600` carrier audit is now live (§7), but live G3
-  lacks `dji.prop.external_version` (so profile detection/validation fails
-  closed) and a G3 runtime-permissive toggle is still untested.
+- [`n3_selinux.py`](../../tools/root/n3_selinux.py) selects a target profile
+  by immutable `ro.product.device` + `ro.build.version.incremental` (or an
+  explicit `--target`), warns when the mutable runtime
+  `dji.prop.external_version` differs (N3 `1000` live reported stale
+  `01.00.09.00`), validates both built `.ko` `.modinfo` vermagics for
+  `enable`/`disable` (before starting the transport and again before module
+  load), supports `transport="sys_perf"` for the shell and dmslice install,
+  and continues to refuse live G3 operations while the G3 runtime-permissive
+  toggle/LSM comparison is untested. The stock G3 `1600` carrier audit is live
+  (§7), and N3 `1000` validation is live (§8).
 - Offline module builds succeeded for all four targets with matching vermagic,
   `struct module` layout and seven intended undefined exports; the real
   `kheaders.ko` cred-layout test passed for all four targets. The original
   offline phase touched no hardware; the 2026-12-23 follow-up sessions ran the
-  live G3 SD-OS audit (§6) and stock G3 Enforcing carrier probe (§7) with
-  cleanup, while live N3 `1000` and the G3 runtime-permissive/LSM comparison
-  remain gated below.
+  live G3 SD-OS audit (§6), stock G3 Enforcing carrier probe (§7), and stock
+  N3 `1000` sys_perf/dmslice/module validation (§8) with cleanup, while the
+  G3 runtime-permissive/LSM comparison remains gated below.
 
 ## 1. Target identities, kheaders and module builds
 
@@ -72,22 +73,21 @@ Build identities from `build.prop` and `vendor/default.prop`:
 | Target | `ro.product.device` | `ro.build.version.incremental` | `ro.dji.build.version` | Runtime `dji.prop.external_version` |
 |---|---|---|---|---|
 | N3 `0900` | `e3t_zv300` | `29024` | `10.00.59.41` | `01.00.09.00` (live inventory) |
-| N3 `1000` | `e3t_zv300` | `32056` | `10.00.62.24` | profile expects `01.00.10.00` (release-number inference; no live `1000` record) |
+| N3 `1000` | `e3t_zv300` | `32056` | `10.00.62.24` | live 2026-12-23: `01.00.09.00` (stale runtime property; profile nominal `01.00.10.00`) |
 | G3 `1400` | `e3t_zv902` | `32055` | `10.00.62.24` | `01.00.14.00` (documented live baseline) |
 | G3 `1600` | `e3t_zv902` | `38460` | `10.00.67.17` | **absent** on live stock and SD-OS (2026-12-23, §6/§7); profile expects `01.00.16.00` for offline identity |
 
-`dji.prop.external_version` is a runtime property set by `libupgrade_product.so`,
-not an offline `build.prop`/`default.prop` entry. `target_profiles.select()`
-requires all three properties to match; the build incremental is the offline
-verified identity, so a mismatch fails closed rather than loading a
-different-build module. A 2026-12-23 live stock G3 `1600` boot also returned an
-empty `dji.prop.external_version` (while `ro.product.device=e3t_zv902`,
-`ro.build.version.incremental=38460`, `ro.dji.build.version=10.00.67.17`, active
-slot `1`), so both auto-detection and explicit `--target g3-1600` validation
-fail closed and need a property/fallback decision before live G3 tooling can
-be enabled. G3 `1500`/`35808` has no firmware/rootfs/`kheaders.ko` artifact
-(only an `ODJI-sd-builder` metadata profile), so no build or profile was
-added.
+`dji.prop.external_version` is a mutable runtime property set by the upgrade
+stack, not an offline `build.prop`/`default.prop` entry and not an immutable
+build identifier: N3 `1000` live reported stale `01.00.09.00` while build
+`32056` was running, and live stock/SD-OS G3 `1600` returned it empty.
+`target_profiles.select()` and `n3_selinux.py` therefore key on
+`ro.product.device` + `ro.build.version.incremental` (unique across the four
+profiles) and warn when the runtime version differs. G3 remain refused because
+the G3 runtime-permissive toggle/LSM comparison is untested
+(`live_selinux_tool=False`), not because of the runtime property. G3
+`1500`/`35808` has no firmware/rootfs/`kheaders.ko` artifact (only an
+`ODJI-sd-builder` metadata profile), so no build or profile was added.
 
 Header/config facts (the shared headers and `autoconf.h` agree within each
 N3/G3 family; `utsrelease.h` and the `kheaders.ko` file hashes differ per build):
@@ -256,14 +256,22 @@ python3 -m unittest discover -s tools/root/tests -p 'test_n3_selinux*.py' -v
 
 ## 4. Live gates still open
 
-1. **N3 `1000`**: no unit on fw `1000` is attached, so none of the sys_perf
-   transport, shell, dmslice install or `ab32056` module load was executed live.
-   A later live run needs explicit hardware/firmware approval, a backup/`safe_restore`
-   kit and confirmation that the pre-armed N3 `1000` perma-root/root-ADB path is
-   active. The tool first reads the inactive slot and refuses foreign slice
-   data; `restore` is required before OTA/downgrade or leaving the bench.
+1. **N3 `1000` (closed live 2026-12-23, §8):** `status`/`enable`/`disable`/
+   `restore` ran end to end on stock build `32056` Enforcing through the
+   `sys_perf` transport, `dmslice` install, the inactive p16 slice at 124 MiB
+   and the `ab32056` modules; the slice was zeroed/verified, dmslice and stage
+   removed, `/vendor` left `ro`, and hooks/listener/forward removed. The
+   related Phase 5.1 SDR follow-up on N3 `1000` is also complete (2026-12-23):
+   live LK dump of the distinct fw `1000` AP/L1C plaintext, verified
+   `TARGET_N3_1000` hook profile, fresh-hook host16 daemon sync/async A/B and
+   forced post-stream synchronous-command stall follow-up with stock restore
+   and cleanup; see [N3 SDR baseline §9](../sdr/n3-sdr-baseline.md#9-live-n3-1000-radio-plaintext-hook-profile-and-daemon-async-ab-2026-12-23).
+   N3 `1000` streaming quiet window, hold/gain/DC and live TX remain open.
 2. **G3 `1400`/`1600` (stock Enforcing carrier audit completed live; runtime
-   permissive / tooling wiring open):** live `n3_selinux.py` still refuses G3.
+   permissive / tooling wiring open):** live `n3_selinux.py` still refuses G3
+   because the G3 runtime-permissive toggle/LSM comparison is untested
+   (`live_selinux_tool=False`); target identity now uses device/build so the
+   absent runtime `dji.prop.external_version` is only a warning.
    The 2026-12-23 stock **Enforcing** G3 `1600` audit (§7) closed the stock
    access matrix (`su` read/write denials; `/proc/mounts` readable), `sys_perf`
    pivot under Enforcing, two-domain `/vendor` flat-file write, inactive-vendor
@@ -272,10 +280,8 @@ python3 -m unittest discover -s tools/root/tests -p 'test_n3_selinux*.py' -v
    `system_data_file` denial), stock active zram swap, and clean return to the
    SD OS. Still open: G3 runtime-permissive `n3_selinux_mod` enable/disable and
    LSM-wall comparison under Permissive; live G3 `1400` audit (the inactive
-   vendor slot here is `32055`, but the running system is `1600`); and live G3
-   lacks `dji.prop.external_version`, so `n3_selinux.py` profile detection and
-   `--target` validation still fail closed. G3 `1500`/`35808` still lacks an
-   artifact.
+   vendor slot here is `32055`, but the running system is `1600`). G3
+   `1500`/`35808` still lacks an artifact.
 3. **G3 1600 policy caveat:** the extracted `full/system` tree lacks
    `plat_sepolicy.cil` (the report lists it as removed with the `159cd277…`
    hash). The `plat_pub_versioned.cil` and `vendor_sepolicy.cil` files that are
@@ -353,10 +359,11 @@ python3 tools/kernel/g3_storage_check.py <vendor.img> ...
   and read without `shutdown(SHUT_WR)`. On timeout the transport now attempts
   `stop_remote_listener` and reports whether it stopped a listener; host tests
   cover both outcomes. This was live-verified on the G3 SD-OS pivot and again on
-  the stock G3 Enforcing pivot (§7); N3 `1000` remains live-pending.
+  the stock G3 Enforcing pivot (§7) and N3 `1000` (§8).
 - Limitations: SD-OS Permissive does not prove stock Enforcing `su`/`dji_services`
-  policy, and SD-OS lacks `dji.prop.external_version`, so `n3_selinux.py` profile
-  detection fails closed. No G3 carrier/module load, dmslice install, vendor
+  policy, and SD-OS G3 lacks `dji.prop.external_version`; target identity now
+  uses device+build and the live tool remains refused for G3 pending the
+  runtime-permissive toggle/LSM comparison. No G3 carrier/module load, dmslice install, vendor
   slice zero check, stock zram swap or LSM-wall comparison was performed in this
   SD-OS session; the stock Enforcing carrier audit/probe is separately recorded
   in §7, and live G3 commands stay refused. G3 `1600` raw `plat_sepolicy.cil` and
@@ -485,11 +492,80 @@ enable`/`disable` (loading the `n3_selinux_mod` toggle itself) was not executed;
 the LSM-wall comparison under Permissive (ps/shm/connect/reboot/block/dmesg/
 ptrace) remains open; G3 `1400` was not separately audited live (the inactive
 vendor slot is a `32055` build); G3 `1500`/`35808` still lacks artifacts.
-`dji.prop.external_version` is absent on live G3 `1600` stock and SD OS, so
-`n3_selinux.py` auto-detection and explicit `--target g3-1600` validation still
-fail closed; live G3 commands remain refused pending a property/fallback
-decision and an explicit runtime-permissive test. Host verification for this
+`dji.prop.external_version` is absent on live G3 `1600` stock and SD OS;
+target selection now keys device+build and warns on the absent runtime
+property, while `n3_selinux.py` still refuses live G3 (`live_selinux_tool=False`)
+pending an explicit G3 runtime-permissive toggle/LSM comparison. Host verification for this
 follow-up: G3 `opendji_probe.ko` built/verified with `build_kernel_module.py`;
 probe image `e2fsck -fn` clean with
 `security.selinux=u:object_r:system_file:s0`; docs/flow checks run after these
 edits.
+
+
+## 8. N3 1000 live validation (2026-12-23)
+
+| Field | Value |
+|---|---|
+| Device / build | N3 `e3t_zv300`, build `32056`, Android 9, `ro.dji.build.version=10.00.62.24`, active slot `slot_suffix=1`, `androidboot.selinux=enforcing`, boot_id `12a92066-f075-45d4-8086-d1be31aeb16c` |
+| Method | **LIVE** stock Enforcing N3 `1000` validation: DCS file-server/tar root entry (see [n3-permaroot-hunt §9](n3-permaroot-hunt.md#9-live-dcs-tar-traversal-root-entry-n3-1000-2026-12-23)), fresh env/vendor backups, `n3_selinux.py --target n3-1000 status/enable/disable/restore` with the `sys_perf` transport, one-shot `dji_services` capability/EXT_CSD capture, and post-run cleanup. No `/system`, boot, RPMB/OTP/efuse or persistent property writes; `/vendor` stayed `ro` except during the tool's remount for dmslice install/removal |
+| Evidence | Raw logs and backups under `/home/lenny/.opendji-safe/n3-1000-live-20261223/{logs,backup}/` |
+
+**Identity and preflight (LIVE):** `ro.product.device=e3t_zv300`,
+`ro.build.version.incremental=32056`, `ro.build.display.id=e3t_zv300-userdebug 9
+PD1A.180720.031 32056 test-keys`, `/proc/cmdline` `androidboot.slot_suffix=1`,
+`androidboot.active=00010000`, `androidboot.selinux=enforcing`;
+`dji.prop.external_version` is **stale `01.00.09.00`** (upgrade-stack runtime
+property), while `/system/build.prop` md5 `e9cf9ace…` and `/vendor/build.prop`
+md5 `92367153…`/SHA-256 `57552aca…` match build `32056`. Preflight backup:
+active `mmcblk0p15` (fw1000 vendor, `ap.img=317344 B`, `l1c.img=647072 B`)
+SHA-256 `7d1c8638…`, inactive `mmcblk0p16` SHA-256 `0bf9703e…` (matching the
+earlier 19-partition N3 backup), fresh env image SHA-256 `d4b452fa…` (differs
+from the older pre-flip backup `c0110441…`), `panic` `b1dcfe03…`; fresh EXT_CSD
+read as `dji_services` (10,214 B, `PARTITION_CONFIG=0x48`,
+`SEC_COUNT=0x00e90000`).
+
+**Target-selection fix and live tool flow (LIVE):** the pre-fix tool rejected
+the live device (`version='01.00.09.00'` vs expected `01.00.10.00`). Target
+selection now keys `ro.product.device` + `ro.build.version.incremental` and
+warns on runtime version mismatch; host tests in
+`tools/root/tests/test_n3_selinux.py` cover stale and absent runtime versions
+(94 tests OK in that file). Live `status` (64.3 s) returned `dji_services:
+Enforcing`, `adb su: Enforcing (su read denied)`, `dmslice: absent`; `enable
+--yes` (56.8 s) printed the stale-version warning and `SELinux: Permissive`;
+`disable` (40.8 s) returned `SELinux: Enforcing`; `restore` (55.7 s) printed
+`restored: vendor slice zeroed and verified, dmslice removed`; final `status`
+(67.3 s) returned `Enforcing`/`dmslice absent`.
+
+**`sys_perf` shell and dmslice/module evidence (LIVE):** the 16-hook pivot
+started the loopback-forwarded `dji_services` shell in 36.7–40.7 s (one later
+session 5.5 s). Shell: `uid=0(root) context=u:r:dji_services:s0`,
+`CapInh=0`, `CapPrm=CapEff=CapBnd=0000003fffffffff`, `NoNewPrivs=0`,
+`Seccomp=0`, `getenforce=Enforcing`, `enforce=1`, `policyvers=31`,
+`modules_disabled=0`, `kexec_load_disabled=0`, `kptr_restrict=0`,
+`dmesg_restrict=0`, `perf_event_paranoid=2`, `kallsyms=0 B`, `iomem=3277 B`,
+`modules=19`, `dmesg=414,546 B`, `/sys/kernel/debug` 75 entries,
+`ktop_enable=1`. After `enable`: `/vendor/n3_selinux_dmslice` 42,584 B mode
+755 md5 `a912df799ae4f9bd53a09a2c2495f9e3`, `/vendor` `ro` 15 entries; inactive
+p16 slice at 124 MiB SHA-256 `e5514f76…` (host `n3_selinux.img`), ext4 label
+`n3_selinux`; `su` read `/sys/fs/selinux/enforce` = `0`, `getenforce`
+`Permissive`; no module left loaded, no dm/mount/stage residue. After `disable`
+`su` reads were denied again (Enforcing), dmslice/slice remained. After
+`restore`: slice SHA-256 equals the all-zero 4 MiB hash
+`bb9f8df61474d25e71fa00722318cd387396ca1736605e1248821cc0de3d3af8`, p16 raw
+SHA-256 back to `0bf9703e…`, dmslice and stage absent, `/vendor` `ro` 14
+entries, `build.prop` SHA-256 unchanged; active p15 raw SHA-256 changed to
+`fa88004f…` from ext4 metadata create/delete of dmslice (entries/props
+unchanged). Boot_id/slot/selinux unchanged; no `/system` writes.
+
+**Cleanup (LIVE):** DCS files in `/data/export/{exported,exist,imported}`
+removed (all empty), `/blackbox/upgrade/odji_{probe.txt,test.bin,stage.tar}`
+removed, `/data/dji/b.sh` and lock removed, all `sys_perf` hooks removed
+(0 remaining), no TCP 4444 listener, no `adb forward`, no dmslice/stage/slice
+image; `/data/local/tmp/odji` was not staged for the Phase 6 SELinux flow
+(it was later used and removed for the Phase 5.1 radio dump/A-B). Phase 5.1
+SDR dry-run on this unit recorded distinct fw1000 radio images (`za530_lite`
+`ap.img=317344 B` md5 `9c06b4b1…`, `l1c.img=647072 B` md5 `ceb95f5d…`);
+that follow-up was then completed on 2026-12-23 with live LK plaintext dump,
+`TARGET_N3_1000` hook profile, host16 daemon sync/async A/B and forced
+post-stream stall follow-up, then stock radio restore and cleanup — see
+[N3 SDR baseline §9](../sdr/n3-sdr-baseline.md#9-live-n3-1000-radio-plaintext-hook-profile-and-daemon-async-ab-2026-12-23).

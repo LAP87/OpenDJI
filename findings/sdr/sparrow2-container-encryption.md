@@ -135,4 +135,6 @@ This covers the radio-layer TBIE container only. Out of scope, by layer: SoC-sid
 `bootarea.img` outer BootROM container (custom header, not `IM*H`; separate parser needed);
 N3-generation radio-layer containers; and RF air-interface (link-layer AES-CCM) keys —
 a separate layer, out of scope for this document; scope for transmit work now lives with
-[`tx-path.md`](tx-path.md).
+[`tx-path.md`](tx-path.md). N3 fw `1000` AP/L1C plaintext was later obtained without an
+N3 key by live LK decryption/dump on stock `1000`/32056 (valid `sum32`; see
+[`n3-sdr-baseline.md`](n3-sdr-baseline.md#9-live-n3-1000-radio-plaintext-hook-profile-and-daemon-async-ab-2026-12-23)).
