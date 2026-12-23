@@ -198,3 +198,15 @@ the same route/window with `ODJI_USB_ASYNC=0` and `ODJI_USB_ASYNC=1` (e.g.
 and compare `analog.status` `cpu_usb`, `loop_ms`, `in_mbps`, frames, `usb_*`
 stats and canvas/state equality. Default daemon mode remains synchronous;
 progressive AP8 stays synchronous. Do not use stock eMMC for staging.
+
+Approved volatile-hook live results (2026-12-23, N3 `0900`/29024 stock Enforcing,
+`--stage-dir /data/local/tmp/odji`, removed afterwards): host16 async snapshot
+`loop_ms=118`, `in_mbps=16.5`, `cpu_usb=72%`, 56 calls/110,100,480 B,
+`usb_high_water=8`, 0 fallbacks/errors vs sync `loop_ms=122–127`,
+`in_mbps=15.3–16.0`, `cpu_usb=83–86%`; one separate async session stalled after
+one stream at the next synchronous command (open reliability issue). Pool widen
+16384 reached 96.13–97.79 MB/s `bench-async` and was reverted; N3 `demods8` ap8
+was 4.08–4.32 MB/s; coarse `gate-scan` estimated ~530 ms cycle; privileged
+`sched_rt_runtime_us`/`/proc/interrupts`/debugfs `rtmon` remained permission
+denied under Enforcing. See
+[N3 SDR baseline §8](../../findings/sdr/n3-sdr-baseline.md#8-live-n3-volatile-hook-bench-2026-12-23-approved).

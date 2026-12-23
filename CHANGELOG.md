@@ -2,6 +2,20 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **N3 Phase 5.1 live volatile-hook bench (2026-12-23, stock N3 `0900`/29024).**
+  Default TX/RX hook accepted TXDFE same-value write (`w32 0x52080000 = 0xc4680000`
+  → `rb=0xc4680000`). `ODJI_PROFILE=1` daemon `host16` async snapshot
+  (`8192×8`) reported `loop_ms=118`, `in_mbps=16.5`, `cpu_usb=72%`,
+  `usb_calls=56`, `usb_bytes=110100480`, `usb_high_water=8`, 0 errors/fallbacks
+  vs sync `loop_ms=122–127`, `in_mbps=15.3–16.0`, `cpu_usb=83–86%`; a separate
+  async session stalled after one stream at the next synchronous command (open
+  issue). Pool widen 16384 raised `bench-async` 8 MiB from 31.84 to
+  96.13–97.79 MB/s and `revert` restored `2048/5`; N3 `demods8` ap8 was
+  4.08–4.32 MB/s; coarse `gate-scan` estimated ~530 ms N3 cycle. Privileged
+  RT/IRQ/debugfs readings remained permission denied under Enforcing.
+  Staging `/data/local/tmp/odji` removed, stock `2ca3:1020` restored, boot_id
+  unchanged, `/vendor` `ro` 14 entries, `crash_counter=0`, TCP 4444 closed. See
+  [N3 SDR baseline §8](findings/sdr/n3-sdr-baseline.md#8-live-n3-volatile-hook-bench-2026-12-23-approved).
 - **Default TX/RX SDR hook and wording cleanup.** `sdr/s2_ap_hook.c` now leaves
   TXDFE (`0x52080000..0x5209ffff`) writable in every N3/G3 default build while
   keeping the CP/TX core release window (`0x50013150..0x5001315f`) guarded for

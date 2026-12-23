@@ -482,8 +482,11 @@ host kernel module can change after the N3 runtime SELinux permissive path.
   depth ≥ 8 (§5 above), and G3 `1600` is flat ~24–29 MiB/s ([m7-usb-throughput.md](m7-usb-throughput.md) §12).
   Replacing usbfs with a kernel driver does not change that device-side ceiling; the
   measured throughput lever is the radio-side pool widening (`ODJI_USB_POOL_WIDEN=1`,
-  `CMD_USB_POOL` id 19), measured on G3 `1600` only and unavailable in the default
-  `can_widen=0` hook state. N3 pool widening remains **HYPOTHESIS**.
+  `CMD_USB_POOL` id 19), unavailable in the default `can_widen=0` hook state.
+  **LIVE N3 `0900` 2026-12-23:** pool-widen hook `can_widen=1`, `widen 16384` reached
+  96.13–97.79 MB/s `bench-async` (8 MiB, depth 8) and `revert` restored `2048/5`. Pure
+  memory-stream bench, not a live route; details in
+  [n3-sdr-baseline §8](n3-sdr-baseline.md#8-live-n3-volatile-hook-bench-2026-12-23-approved).
 * **Reap wait is bounded, not per-transfer busy polling.** **STATIC**
   [`sdr/s2_usb3_ctl.c`](../../sdr/s2_usb3_ctl.c): `async_reap` polls
   `USBDEVFS_REAPURBNDELAY` and sleeps 50 µs only when no completion is returned

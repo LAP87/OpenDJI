@@ -180,3 +180,25 @@ Band 4 expanded to `5470.5–5969.5 MHz`) and `s2_sdr_daemon` built with
   `298,688 B`, whereas `za530_lite` on this unit carries `330,848 B`
   (`ap_bllk.bin` `330,212 B` + container header/sig); the RAM pre-patch guard
   (`0x00028781`) still matched verbatim.
+
+### Live stock volatile-hook bench (2026-12-23)
+
+Stock N3 `0900`/29024, Enforcing slot 2, boot_id `1f995947…`, default TX/RX hook
+and `ODJI_PROFILE=1` daemon, `host16` / `ant rx0` / `band R ch 4 freq 5806`:
+
+- Sync snapshots (uptime 7 s / 17 s): `loop_ms` 127→122, `in_mbps` 15.3→16.0,
+  `cpu_busy` 95%, `cpu_usb` 86→83%, `cpu_demod` 9→12%, `stall=0`, `dma_ptr`
+  nonzero, `signal_db` -80→-97.
+- Async `--usb-async --usb-async-chunk 8192 --usb-async-depth 8` (uptime 8 s):
+  `loop_ms=118`, `in_mbps=16.5`, `cpu_busy=73%`, `cpu_usb=72%`, `cpu_demod=1%`,
+  `usb_calls=56`, `usb_bytes=110100480` (56 × 1,966,080), `usb_high_water=8`,
+  `usb_fallbacks=0`, `usb_errors=0`. A separate async session advanced one
+  stream then stalled at the next synchronous USB command (`D` in
+  `usb_start_wait_urb`) after the hook stopped answering; reliability open.
+- `gate-scan` 150 samples / ~19.5 s on `host16`: 32 high-burst clusters, median
+  inter-cluster ~538 ms, best-fit ~530–531 ms; loop sampling 97–192 ms. This is a
+  coarse N3 estimate distinct from the G3 ~507 ms figure.
+- `demods8` ap8 ceiling: 4.08–4.10 MB/s at 1.5 MiB, 4.32 MB/s at 512 KiB; pool
+  widen pure `bench-async` 96.13–97.79 MB/s after `widen 16384`, reverted to
+  2048/5. Full table and cleanup:
+  [N3 SDR baseline §8](n3-sdr-baseline.md#8-live-n3-volatile-hook-bench-2026-12-23-approved).
