@@ -127,7 +127,9 @@ cached phase rates were 4.98/4.51/4.68 (`universal`), 4.66/4.72/4.90
 (`wa030`) and 4.68/4.70/4.68 MB/s (`wa530`) vs 3.89–4.35 MB/s uncached; after
 each run CCR.DC was clear and RNR13 RASR = 0, and restore returned
 `scan_bw=0x000403fc`. `universal`'s first combined gain call returned
-`0xe0000005` once and succeeded on diagnostics/repeats. The CCSIDR off-by-one
+`0xe0000005` once and succeeded on diagnostics/repeats; a clean universal-only
+rerun on 2026-12-23 passed 26/26 commands with no retries or error (mean
+4.31 vs 4.52 MB/s; evidence `dcache-universal-clean-20261223/`). The CCSIDR off-by-one
 in whole-cache maintenance is fixed in `m7_cache.h` and host-tested (T11).
 See [`findings/sdr/m7-dcache.md`](../findings/sdr/m7-dcache.md) §2.3.1.
 `ODJI_RAW_STATS_TAIL=1` is for paired raw benchmark builds only. The bench
