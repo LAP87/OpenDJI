@@ -38,10 +38,10 @@
 - [`n3_selinux.py`](../../tools/root/n3_selinux.py) now selects a target
   profile from `ro.product.device`, `dji.prop.external_version` and
   `ro.build.version.incremental` (or an explicit `--target`), validates both
-  built `.ko` `.modinfo` vermagics against the profile before starting the
-  transport or loading, supports `transport="sys_perf"` for the shell and
-  dmslice install, and continues to refuse live G3 operations until the G3
-  read-only carrier audit.
+  built `.ko` `.modinfo` vermagics for `enable`/`disable` (before starting the
+  transport and again before module load), supports `transport="sys_perf"`
+  for the shell and dmslice install, and continues to refuse live G3
+  operations until the G3 read-only carrier audit.
 - Offline module builds succeeded for all four targets with matching vermagic,
   `struct module` layout and seven intended undefined exports; the real
   `kheaders.ko` cred-layout test passed for all four targets. No hardware was
@@ -75,8 +75,8 @@ different-build module. G3 `1500`/`35808` has no firmware/rootfs/`kheaders.ko`
 artifact (only an `ODJI-sd-builder` metadata profile), so no build or profile
 was added.
 
-Header/config facts (the two N3 files are byte-identical; the two G3 files are
-byte-identical):
+Header/config facts (the shared headers and `autoconf.h` agree within each
+N3/G3 family; `utsrelease.h` and the `kheaders.ko` file hashes differ per build):
 
 | Header | Hash / value |
 |---|---|
@@ -183,26 +183,37 @@ carrier.
 - `--target` selects a profile; default auto-detects from the three properties.
   Unknown/mismatched targets fail before any transport or write. G3 profiles
   return a build/offline error; live G3 is not enabled.
-- Before transport start and again in `enable`/`disable`, it verifies both
-  `n3_selinux_permissive.ko` and `n3_selinux_enforcing.ko` exist and their
-  `.modinfo` vermagic matches the selected profile.
+- For `enable`/`disable`, before starting the transport and again inside the
+  command, it verifies both `n3_selinux_permissive.ko` and
+  `n3_selinux_enforcing.ko` exist and their `.modinfo` vermagic matches the
+  selected profile (and that the image exists). `status`/`restore` do not load
+  a module and skip that artifact check.
 - For `transport="sys_perf"` (N3 `1000`), `services_shell_start()` arms hooks
   and sets a loopback `adb forward` endpoint; `services_shell_stop()` uses the
   TCP shell kill and removes only the forward, without a `19/31` fallback.
   `dmslice_install()` uses a `dji_services` TCP shell copy with su remount
-  rw/verify/md5 and remount ro in cleanup instead of `vendor_push.rce_cmd`.
+  rw/verify/md5, removes the temporary/staged files and any unverified
+  installed helper on failure or MD5 mismatch, and attempts the read-only
+  remount in every exit path instead of `vendor_push.rce_cmd`.
 - `services_shell_checked()` appends an exit marker to remote TCP commands so
   write/copy failures are not silently accepted.
 
 `sys_perf_transport.py` encodes `/` as `${x}` after `x=${PATH:0:1}` (the
 existing perma-root hook pattern), keeps no slash or `.tar.gz` in the filename,
-limits names to 255 bytes, requires root ADB, checks the four flight dirs,
-arms 16 exact `ktop.log.9999901..04` hooks, probes `uid=0` through the adb
-forward, and removes the exact hook paths on success, timeout and failure
-(`cleanup_hooks` failure is fatal so hooks cannot respawn the listener). The
-listener is still the same stock unauthenticated `busybox nc -ll -p 4444 -e
-/system/bin/sh` root shell exposed on all device interfaces until TCP stop or
-reboot; the host forward binds loopback only.
+and caps hook filenames at 85 bytes: `sys_perf_monitor` formats the sink into a
+256-byte buffer as `"busybox tar -zvcf %s/%s -C %s %s"`, which is
+`85 + 2*len(filename)` bytes for the `/blackbox/system/sys_perf/<N>` dirs
+(the default listener filename is 82 bytes after the parentheses were
+dropped). It requires root ADB, checks the four flight dirs, arms 16 exact
+`ktop.log.9999901..04` hooks, probes `uid=0` through the adb forward, and
+removes the exact hook paths on success, timeout and failure. A
+`cleanup_hooks` failure after the listener is ready is fatal and attempts to
+stop the verified TCP listener; the timeout/cleanup warning notes that hooks or
+a listener may remain until removed or rebooted. The listener is still the same
+stock unauthenticated `busybox nc -ll -p 4444 -e /system/bin/sh` root shell
+exposed on all device interfaces until TCP stop or reboot; the host forward
+binds loopback only. An `adb forward` rc-0 warning on stderr is accepted as long
+as stdout is one valid port number, avoiding a leaked forward.
 
 Tests run offline:
 
@@ -210,14 +221,17 @@ Tests run offline:
 python3 -m unittest discover -s tools/root/tests -p 'test_n3_selinux*.py' -v
 ```
 
-- 133 tests discovered: 132 OK + 1 optional real-`kheaders` skip by default.
+- 137 tests discovered: 136 OK + 1 optional real-`kheaders` skip by default.
 - With all four real `kheaders.ko` paths supplied via `OPENDJI_KHEADERS_*`:
   20/20 module tests OK (including the new per-target vermagic/layout compile
   test and the four-target cred-layout probe).
 - New tests cover target selection/mismatch/G3 refusal, sys_perf hook
-  encoding/arming/cleanup/adb-forward/timeout paths, sys_perf stop without RCE,
-  remote exit-marker parsing, target vermagic rejection, dmslice sys_perf
-  install/cleanup, and `n3_selinux_build.sh --target/--modules-only` validation.
+  encoding/85-byte monitor limit/arming/cleanup/adb-forward/timeout paths,
+  cleanup-failure listener stop attempt, sys_perf stop without RCE, remote
+  exit-marker parsing, target vermagic rejection, dmslice sys_perf
+  install/cleanup (including rc-0 remount verification failure and unverified
+  helper removal), and `n3_selinux_build.sh --target/--modules-only/READELF`
+  validation.
 - No hardware or device ADB/USB/network connections were used in this phase.
 
 ## 4. Live gates still open

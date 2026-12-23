@@ -48,7 +48,17 @@ CC=${CC:-clang}
 CC_DEVICE=${CC_DEVICE:-aarch64-linux-android28-clang}
 MKE2FS=${MKE2FS:-mke2fs}
 DEBUGFS=${DEBUGFS:-debugfs}
+READELF_WAS_SET=0
+if [ "${READELF+x}" = "x" ]; then READELF_WAS_SET=1; fi
 READELF=${READELF:-llvm-readelf}
+READELF_OK=0
+if command -v "$READELF" >/dev/null 2>&1; then READELF_OK=1; fi
+if [ "$READELF_OK" -eq 0 ]; then
+	if [ "$READELF_WAS_SET" -eq 1 ] || [ -n "$STOCK_KO" ]; then
+		echo "READELF tool not found: $READELF" >&2
+		exit 2
+	fi
+fi
 
 # Keep aligned with tools/root/target_profiles.py (vermagics from the archived kheaders.ko).
 case "$TARGET" in
@@ -96,8 +106,9 @@ modflags="-c -O2 -ffreestanding -fno-builtin -fno-pic -mno-outline-atomics -mgen
 "$CC" --target=aarch64-linux-gnu $modflags -DENFORCE_VAL='"1"' -DVERMAGIC="\"$VERMAGIC\"" \
 	-o "$OUT/n3_selinux_enforcing.ko" "$HERE/n3_selinux_mod.c"
 
-# Verify the emitted vermagic when a readelf tool is available.
-if command -v "$READELF" >/dev/null 2>&1; then
+# Verify the emitted vermagic when a readelf tool is available (or required
+# for --stock-ko above).
+if [ "$READELF_OK" -eq 1 ]; then
 	for ko in n3_selinux_permissive.ko n3_selinux_enforcing.ko; do
 		got=$("$READELF" -p .modinfo "$OUT/$ko" | sed -n 's/.*vermagic=//p' | head -1)
 		[ "$got" = "$VERMAGIC" ] || {

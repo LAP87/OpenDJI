@@ -8,11 +8,12 @@
   for the `dji_services` shell path without `19/31` (16 `ktop.log.*` hooks in
   `/blackbox/system/sys_perf/{0..3}`, loopback adb forward, exact hook cleanup),
   and `n3_selinux_build.sh --target/--modules-only` with emitted-vermagic check.
-  `n3_selinux.py` now detects/validates device/version/build profiles and both
-  module vermagics, uses sys_perf transport/dmslice install on N3 `1000`, and
+  `n3_selinux.py` now detects/validates device/version/build profiles and checks
+  both module vermagics for `enable`/`disable`, uses sys_perf transport/dmslice
+  install on N3 `1000`, and
   refuses live G3 commands pending the carrier audit. Verified archived
   `kheaders.ko`/CIL/config/sys_perf facts, N3 `1000` zero 124 MiB OTA slice, four
-  target module builds, and 133 host tests (132 OK + 1 skip; 20/20 with four
+  target module builds, and 137 host tests (136 OK + 1 skip; 20/20 with four
   real `kheaders.ko`). See
   [Phase 6 offline targets](findings/root-and-security/phase6-offline-targets.md).
 - **N3 Phase 5.1 live volatile-hook bench (2026-12-23, stock N3 `0900`/29024).**

@@ -785,6 +785,8 @@ class TargetCheck(unittest.TestCase):
     def setUp(self):
         self._saved = (n3.ACTIVE_PROFILE, n3._ACTIVE_SHELL_HOST,
                        n3._ACTIVE_SHELL_PORT, n3._ADB_FORWARD)
+        n3.ACTIVE_PROFILE = None
+        n3._ACTIVE_SHELL_HOST = n3._ACTIVE_SHELL_PORT = n3._ADB_FORWARD = None
 
     def tearDown(self):
         (n3.ACTIVE_PROFILE, n3._ACTIVE_SHELL_HOST,
@@ -841,11 +843,13 @@ class TargetCheck(unittest.TestCase):
         self.assertIsNone(n3.ACTIVE_PROFILE)
 
     def test_unknown_target_fails_closed(self):
+        n3.ACTIVE_PROFILE = n3.tp.PROFILES["n3-0900"]
         with mock.patch.object(n3.vp, "shell",
                                side_effect=self.props("e3t_zv300", "01.00.11.00", "99999")):
             with self.assertRaises(SystemExit) as cm:
                 n3.check_target("SER")
         self.assertIn("unsupported target", str(cm.exception))
+        self.assertIsNone(n3.ACTIVE_PROFILE)
 
     def test_getprop_exception_fails_closed(self):
         with mock.patch.object(n3.vp, "shell", side_effect=OSError("adb gone")):
@@ -859,6 +863,8 @@ class SysPerfShellIntegration(unittest.TestCase):
     def setUp(self):
         self._saved = (n3.ACTIVE_PROFILE, n3._ACTIVE_SHELL_HOST,
                        n3._ACTIVE_SHELL_PORT, n3._ADB_FORWARD)
+        n3.ACTIVE_PROFILE = None
+        n3._ACTIVE_SHELL_HOST = n3._ACTIVE_SHELL_PORT = n3._ADB_FORWARD = None
 
     def tearDown(self):
         (n3.ACTIVE_PROFILE, n3._ACTIVE_SHELL_HOST,
@@ -943,7 +949,8 @@ class DmsliceSysPerfInstall(unittest.TestCase):
         with open(self.local, "wb") as f:
             f.write(b"dmslice")
 
-    def run_with(self, *, remount=None, checked=(0, ""), device_md5="abc"):
+    def run_with(self, *, remount=None, checked=(0, ""), device_md5="abc",
+                 mount_info_error=False):
         shell_calls = []
         remount = remount if remount is not None else shell_result()
 
@@ -960,12 +967,15 @@ class DmsliceSysPerfInstall(unittest.TestCase):
         dev_md5 = mock.Mock(return_value=device_md5)
         shell_run = mock.Mock(return_value="")
         mount_ro = mock.Mock()
+        if mount_info_error:
+            mount_info = mock.Mock(side_effect=SystemExit("cannot read mount info"))
+        else:
+            mount_info = mock.Mock(return_value=[
+                ("/dev/block/mmcblk0p16", "/vendor", "ext4", "rw,seclabel")])
         with mock.patch.object(n3.vp, "host_md5", return_value="abc"), \
                 mock.patch.object(n3.vp, "adb", adb), \
                 mock.patch.object(n3.vp, "shell", side_effect=fake_shell), \
-                mock.patch.object(n3, "_read_mount_info",
-                                  return_value=[("/dev/block/mmcblk0p16", "/vendor",
-                                                 "ext4", "rw,seclabel")]), \
+                mock.patch.object(n3, "_read_mount_info", mount_info), \
                 mock.patch.object(n3, "services_shell_checked", shell_checked), \
                 mock.patch.object(n3.vp, "device_md5", dev_md5), \
                 mock.patch.object(n3, "services_shell_run", shell_run), \
@@ -1000,22 +1010,33 @@ class DmsliceSysPerfInstall(unittest.TestCase):
         self.assertIn("remount rw failed", str(exc))
         shell_checked.assert_not_called()
         self.assertIn(("rm", "-f", n3.DMSLICE_STAGE), calls)
-        shell_run.assert_called_once_with("rm -f /vendor/.n3_selinux_dmslice.tmp")
-        mount_ro.assert_not_called()
+        self.assertIn("n3_selinux_dmslice", shell_run.call_args.args[0])
+        mount_ro.assert_called_once_with("SER")
 
-    def test_write_failure_cleans_and_remounts_ro(self):
-        exc, _adb, _checked, dev_md5, _run, mount_ro, _calls = self.run_with(
+    def test_remount_rc0_then_mountinfo_failure_still_remounts_ro(self):
+        exc, _adb, shell_checked, _dev_md5, shell_run, mount_ro, _calls = self.run_with(
+            mount_info_error=True)
+        self.assertIsInstance(exc, SystemExit)
+        self.assertIn("cannot read mount info", str(exc))
+        shell_checked.assert_not_called()
+        self.assertIn(n3.DMSLICE, shell_run.call_args.args[0])
+        mount_ro.assert_called_once_with("SER")
+
+    def test_write_failure_cleans_helper_and_remounts_ro(self):
+        exc, _adb, _checked, dev_md5, shell_run, mount_ro, _calls = self.run_with(
             checked=(1, "chmod failed\n"))
         self.assertIsInstance(exc, SystemExit)
         self.assertIn("dji_services write failed", str(exc))
         dev_md5.assert_not_called()
+        self.assertIn(n3.DMSLICE, shell_run.call_args.args[0])
         mount_ro.assert_called_once_with("SER")
 
-    def test_md5_mismatch_fails_and_remounts_ro(self):
-        exc, _adb, _checked, _dev_md5, _run, mount_ro, _calls = self.run_with(
+    def test_md5_mismatch_removes_unverified_helper_and_remounts_ro(self):
+        exc, _adb, _checked, _dev_md5, shell_run, mount_ro, _calls = self.run_with(
             device_md5="bad")
         self.assertIsInstance(exc, SystemExit)
         self.assertIn("md5 mismatch", str(exc))
+        self.assertIn(n3.DMSLICE, shell_run.call_args.args[0])
         mount_ro.assert_called_once_with("SER")
 
     def test_missing_local_helper_fails_before_adb(self):

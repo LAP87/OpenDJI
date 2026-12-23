@@ -308,8 +308,13 @@ class SourceInvariantTest(unittest.TestCase):
         script = BUILD_SCRIPT.read_text()
         for name, profile in tp.PROFILES.items():
             with self.subTest(target=name):
-                self.assertIn(f"\t{name}) TARGET_VERMAGIC=\"", script)
-                self.assertIn(profile.vermagic, script)
+                match = re.search(
+                    rf"^\t{re.escape(name)}\) TARGET_VERMAGIC=\"([^\"]+)\";;$",
+                    script,
+                    re.M,
+                )
+                self.assertIsNotNone(match, f"missing target row for {name}")
+                self.assertEqual(match.group(1), profile.vermagic)
         self.assertIn("--modules-only", script)
 
     def test_build_script_modules_only_and_target_validation(self):
@@ -322,10 +327,15 @@ class SourceInvariantTest(unittest.TestCase):
             (["--target", "bogus"], "unknown target"),
             (["--target", "n3-1000", "--vermagic", VERMAGIC_N3_0900],
              "does not match"),
+            (["--target", "n3-1000", "--modules-only"],
+             "READELF tool not found"),
         )
         for args, expected in bad:
             with self.subTest(args=args):
-                r = subprocess.run([str(BUILD_SCRIPT), *args], env=env,
+                bad_env = dict(env)
+                if expected == "READELF tool not found":
+                    bad_env["READELF"] = "/nonexistent/readelf"
+                r = subprocess.run([str(BUILD_SCRIPT), *args], env=bad_env,
                                    capture_output=True, text=True)
                 self.assertEqual(r.returncode, 2)
                 self.assertIn(expected, r.stderr)
@@ -362,6 +372,31 @@ class SourceInvariantTest(unittest.TestCase):
             )
             self.assertIn("vermagic=" + tp.PROFILES["n3-1000"].vermagic,
                           modinfo.stdout)
+            # --stock-ko with another profile's module must fail before building.
+            mismatch_out = Path(d) / "mismatch"
+            r = subprocess.run(
+                [str(BUILD_SCRIPT), "--target", "n3-0900", "--stock-ko",
+                 str(out / "n3_selinux_permissive.ko"), "--modules-only",
+                 "--out", str(mismatch_out)],
+                env=dict(os.environ, READELF=readelf),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("--stock-ko vermagic does not match", r.stderr)
+            self.assertFalse(mismatch_out.exists())
+            # A readelf that reports the wrong vermagic fails the post-build check.
+            fake_readelf = Path(d) / "fake-readelf"
+            fake_readelf.write_text("#!/bin/sh\necho 'vermagic=wrong'\n")
+            fake_readelf.chmod(0o755)
+            bad_out = Path(d) / "bad-vermagic"
+            r = subprocess.run(
+                [str(BUILD_SCRIPT), "--target", "n3-1000", "--modules-only",
+                 "--out", str(bad_out)],
+                env=dict(env, CC=str(fake), READELF=str(fake_readelf)),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("vermagic mismatch", r.stderr)
 
 
 HARNESS_TEMPLATE = r"""

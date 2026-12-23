@@ -213,6 +213,7 @@ def services_shell_stop(serial=None, transport: str = "rce") -> None:
 def check_target(serial=None, target=None):
     """Select and verify the exact target profile; stop on any mismatch."""
     global ACTIVE_PROFILE
+    ACTIVE_PROFILE = None
     try:
         dev = vp.shell("getprop", "ro.product.device", serial=serial,
                        check=False).stdout.strip()
@@ -459,7 +460,7 @@ def dmslice_install_sys_perf(local: str, serial=None) -> None:
     host_md5 = vp.host_md5(local)
     vp.adb("push", local, DMSLICE_STAGE, serial=serial, timeout=120)
     tmp = "/vendor/.n3_selinux_dmslice.tmp"
-    remounted_rw = False
+    verified = False
     try:
         r = vp.shell("mount", "-o", "remount,rw", "/vendor",
                      serial=serial, check=False)
@@ -474,7 +475,6 @@ def dmslice_install_sys_perf(local: str, serial=None) -> None:
         options = [o.strip() for o in mounts[0][3].split(",") if o.strip()]
         if "rw" not in options or "ro" in options:
             raise SystemExit(f"/vendor did not remount rw: {mounts[0][3]!r}")
-        remounted_rw = True
         cmd = (
             f"cp {DMSLICE_STAGE} {tmp}&&sync&&mv {tmp} {DMSLICE}&&"
             f"chmod 755 {DMSLICE}&&sync"
@@ -488,17 +488,22 @@ def dmslice_install_sys_perf(local: str, serial=None) -> None:
                 f"md5 mismatch! host={host_md5} device={device_md5} — aborting, "
                 "/vendor left read-only"
             )
+        verified = True
     finally:
+        # Remove both temporary/staged files and an unverified installed
+        # helper (e.g. mv succeeded but chmod/MD5 failed) while /vendor is rw.
+        remove_paths = f"{tmp}" if verified else f"{tmp} {DMSLICE}"
         try:
-            services_shell_run(f"rm -f {tmp}")
+            services_shell_run(f"rm -f {remove_paths}")
         except Exception as exc:  # noqa: BLE001
-            print(f"WARNING: cannot clean {tmp}: {exc}", file=sys.stderr)
+            print(f"WARNING: cannot clean {remove_paths}: {exc}", file=sys.stderr)
         try:
             vp.shell("rm", "-f", DMSLICE_STAGE, serial=serial, check=False)
         except Exception as exc:  # noqa: BLE001
             print(f"WARNING: cannot clean {DMSLICE_STAGE}: {exc}", file=sys.stderr)
-        if remounted_rw:
-            mount_vendor_ro(serial)
+        # Attempt the read-only remount in every exit path (including a rc-0
+        # remount whose mount-table verification failed).
+        mount_vendor_ro(serial)
 
 
 def dmslice_install(build: str, serial=None) -> None:

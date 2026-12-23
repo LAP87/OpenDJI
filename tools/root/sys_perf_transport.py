@@ -43,10 +43,16 @@ HOOK_BASE = "/blackbox/system/sys_perf"
 HOOK_DIRS = (0, 1, 2, 3)
 HOOK_INDICES = (1, 2, 3, 4)
 HOOK_PREFIX = "ktop.log."
-# Linux NAME_MAX is 255 bytes; ext4 stores names as bytes, not characters.
-NAME_MAX = 255
+# sys_perf_monitor builds its sink command in a 256-byte buffer:
+#   "busybox tar -zvcf %s/%s -C %s %s" % (dir, filename + ".tar.gz", dir, filename)
+# For /blackbox/system/sys_perf/<0..3> (dir length 27) that is 85 + 2*len(filename),
+# so the command fits only while the hook filename is <= 85 bytes.
+MONITOR_COMMAND_BYTES = 255
+TAR_COMMAND_OVERHEAD = len("busybox tar -zvcf ") + 1 + len(".tar.gz") + len(" -C ") + 1
+HOOK_DIR_LEN = max(len(f"{HOOK_BASE}/{d}") for d in HOOK_DIRS)
+HOOK_NAME_MAX = (MONITOR_COMMAND_BYTES - TAR_COMMAND_OVERHEAD - 2 * HOOK_DIR_LEN) // 2
 SHELL_PORT = 4444
-LISTENER_COMMAND = "(busybox nc -ll -p 4444 -e /system/bin/sh &)"
+LISTENER_COMMAND = "busybox nc -ll -p 4444 -e /system/bin/sh &"
 
 
 def _shell_output(result):
@@ -79,13 +85,20 @@ def encode_command(command: str) -> str:
 
 
 def hook_name(index: int, command: str) -> str:
-    """Return one ``ktop.log.*`` hook filename carrying ``command``."""
+    """Return one ``ktop.log.*`` hook filename carrying ``command``.
+
+    The limit is the monitor's 255-byte formatted shell command, not ext4's
+    255-byte filename limit: for the four flight dirs the command is
+    ``85 + 2*len(filename)`` bytes, so filenames are capped at 85 bytes.
+    """
     if index not in HOOK_INDICES:
         raise ValueError(f"hook index must be one of {HOOK_INDICES}")
     name = f"{HOOK_PREFIX}999990{index};{encode_command(command)}"
     raw = name.encode("utf-8")
-    if len(raw) > NAME_MAX:
-        raise ValueError(f"hook filename too long ({len(raw)} > {NAME_MAX})")
+    if len(raw) > HOOK_NAME_MAX:
+        raise ValueError(
+            f"hook filename too long ({len(raw)} > {HOOK_NAME_MAX} monitor limit)"
+        )
     if "/" in name or "\0" in name:
         raise ValueError("hook filename contains a path separator or NUL")
     if ".tar.gz" in name:
@@ -175,12 +188,14 @@ def adb_forward_start(serial=None, device_port: int = SHELL_PORT) -> int:
         raise SystemExit(f"cannot create adb forward: {exc}") from exc
     rc, out, err = _shell_output(r)
     lines = [line.strip() for line in out.splitlines() if line.strip()]
-    if rc != 0 or err.strip() or len(lines) != 1 or not lines[0].isdigit():
+    if rc != 0 or len(lines) != 1 or not lines[0].isdigit():
         detail = err.strip() or out.strip() or f"exit code {rc}"
         raise SystemExit(f"cannot create adb forward: {detail}")
     local_port = int(lines[0])
     if not 1 <= local_port <= 65535:
         raise SystemExit(f"invalid adb forward port: {local_port}")
+    # A successful adb forward can still emit daemon/startup warnings on stderr;
+    # accept the valid port without mistaking that for failure.
     return local_port
 
 
@@ -190,8 +205,8 @@ def adb_forward_remove(port: int, serial=None) -> bool:
         r = vp.adb("forward", "--remove", f"tcp:{port}", serial=serial, check=False)
     except Exception:  # noqa: BLE001
         return False
-    rc, _out, err = _shell_output(r)
-    return rc == 0 and not err.strip()
+    rc, _out, _err = _shell_output(r)
+    return rc == 0
 
 
 def probe_services_shell(host: str, port: int, idle: float = 1.5) -> bool:
@@ -220,6 +235,33 @@ def probe_services_shell(host: str, port: int, idle: float = 1.5) -> bool:
         s.close()
 
 
+def stop_remote_listener(host: str, port: int, idle: float = 3.0) -> bool:
+    """Best-effort stop of a verified TCP listener; return True if kill ran."""
+    try:
+        s = socket.create_connection((host, port), timeout=2.0)
+    except OSError:
+        return False
+    try:
+        s.sendall(b"exec 2>&1\npkill -9 -f 'nc -ll -p 4444'; exit\n")
+        s.shutdown(socket.SHUT_WR)
+        s.settimeout(idle)
+        out = b""
+        while True:
+            try:
+                chunk = s.recv(4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out += chunk
+        low = out.decode(errors="replace").lower()
+        return "not found" not in low and "denied" not in low
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
 def start_sys_perf_shell(
     serial=None,
     timeout: float = 90.0,
@@ -239,6 +281,13 @@ def start_sys_perf_shell(
         raise ValueError("timeout must be positive")
     if poll_interval <= 0:
         raise ValueError("poll_interval must be positive")
+    if not 1 <= port <= 65535:
+        raise ValueError("port must be in 1..65535")
+    if command == LISTENER_COMMAND and port != SHELL_PORT:
+        raise ValueError(
+            f"default listener command uses port {SHELL_PORT}; pass a matching "
+            "command for a custom port"
+        )
     check_root(serial)
     forward_port = None
     if use_forward:
@@ -273,15 +322,28 @@ def start_sys_perf_shell(
             try:
                 cleanup_hooks(serial, command=command)
             except SystemExit as exc:
-                raise SystemExit(
-                    f"{exc}; hooks may remain and respawn the listener until "
-                    "removed or rebooted"
-                ) from exc
+                stopped = stop_remote_listener(target_host, target_port)
+                detail = (
+                    f"{exc}; cleanup_hooks failed after the listener was ready; "
+                    "hooks may remain and respawn the listener until removed or "
+                    "rebooted"
+                )
+                if stopped:
+                    detail += "; attempted to stop the verified TCP listener"
+                else:
+                    detail += (
+                        "; the verified uid-0 listener may still be running until "
+                        "reboot"
+                    )
+                raise SystemExit(detail) from exc
             return target_host, target_port, forward_port
-        raise SystemExit(
+        msg = (
             f"timed out after {timeout:g}s waiting for dji_services shell "
-            f"on {target_host}:{target_port}"
+            f"on {target_host}:{target_port}; a hook may have started TCP "
+            f"{SHELL_PORT} without answering, so verify it is stopped or reboot"
         )
+        print(f"WARNING: {msg}", file=sys.stderr)
+        raise SystemExit(msg)
     except BaseException:
         try:
             cleanup_hooks(serial, command=command)

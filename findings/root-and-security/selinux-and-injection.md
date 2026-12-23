@@ -123,7 +123,8 @@ After a reboot the mode is Enforcing again. Run `enable` again (no new writes).
   slice even when dmslice is absent, and `disable` checks the host-built image
   SHA-256. Target profiles now pin `ro.product.device`, `dji.prop.external_version`,
   `ro.build.version.incremental`, vermagic and transport; `n3_selinux.py` verifies
-  both built module vermagics before transport/load. N3 `0900` is live-validated;
+  both built module vermagics for `enable`/`disable` before transport and again
+  before load. N3 `0900` is live-validated;
   N3 `1000` build and `sys_perf` transport are prepared offline; G3 `1400`/`1600`
   are build/offline profiles only and live G3 commands are refused pending the
   carrier audit ([Phase 6 offline targets](phase6-offline-targets.md)). The bootloader is encrypted, so it is not known whether a fallback boot to the
