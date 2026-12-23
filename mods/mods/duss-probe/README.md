@@ -89,10 +89,16 @@ starts `dji_glasses -g -f` with `LD_PRELOAD` loader+probe and
 touched.
 
 **Test status:** parser/plan/run/restore host tests pass; G3 1400/1600
-analysis is static + host-tested. G3 live capture was not executed on
-2026-12-23 because a concurrent live session occupied the G3 UI
-(`init.svc.dji_glasses` stopped, manual `dji_glasses` under tinkerglass);
-no G3 runtime capture claim is made.
+analysis is static + host-tested. On 2026-12-23 G3 live injection was
+validated on build 38460 SD OS in an isolated root-`su` `dji_glasses` launch:
+the loader loaded `duss-probe v0.1.0`, both `duss_event_handle_one`
+(`0x713c9a6ae8` / `0x78dadb0ae8`) and `duss_event_send`
+(`0x713c9aaba4` / `0x78dadb4ba4`) were hooked, and the probe counted **515
+handled DUSS events in 25 s with `match=0`** — no `0x510003` link-state event
+appeared while standalone without an O4/WMS link (so no payload dump was
+produced). Stock `dji_glasses` was restored (`init.svc.dji_glasses=running`,
+`u:r:dji_services:s0`) and the run tree/staging files were removed. Evidence:
+`/home/lenny/.opendji-safe/g3-1600-live/duss-probe-20261223c/`.
 
 ## G2 (`e3t_zv900`, build `19109`) — STATIC analysis only
 

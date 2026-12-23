@@ -112,7 +112,7 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
 | `menu-inject` | hardcoded N3 GOT offsets `libew_gls+0x6316bf0` / `+0x6319460` | 1600 `libew_gls.so` is changed massively; bytes at those offsets are non-pointer data (`0x1cde246d08eae20f`, `0xc74c01a798e51691`); only build `29024` is gated in `supported_build()` | **N3-only, build-gated**; explicit G3 1600 rejection log; manifest `devices=["n3"]` |
 | `hdvt-channel` | hardcoded `HdvtManager` offsets (`+0x4a` etc.) | build gate allowed only `29024`; previously still ran read-only polling on other builds; now `mod_init` stays passive on unsupported builds | N3-only; passive on G3 1600 |
 | `wms-probe` / `wms-bitrate` | hardcoded `dji_network` offset `0x18fa0` in wms-probe / WMS table assumptions | not audited as portable; state paths ported | N3-only in manifest |
-| `duss-probe` | `duss_event_handle_one` / `duss_event_send` exported by `libduml_frwk.so` | both exports preserved on 1400/1600 (ELF64 AArch64); signatures 2-arg `int`; first 16 bytes non-PC-relative on both functions; state paths via `odji_state_file()` | **G3 enabled** (`devices=["n3","g2","g3"]`, `default=false`, `target_g3="ui"`); static + host-tested/built, G3 live capture not run (see §2.3/§7); N3 target remains `dji_sys` |
+| `duss-probe` | `duss_event_handle_one` / `duss_event_send` exported by `libduml_frwk.so` | both exports preserved on 1400/1600 (ELF64 AArch64); signatures 2-arg `int`; first 16 bytes non-PC-relative on both functions; state paths via `odji_state_file()` | **G3 enabled** (`devices=["n3","g2","g3"]`, `default=false`, `target_g3="ui"`); static + host-tested/built + **live hook-injected 2026-12-23** (515 events/25 s, `match=0`, no `0x510003` standalone); N3 target remains `dji_sys` |
 | `memfd-probe` / `mount-test` / `vendor-test` / `pc-display` / `g2-video0` | diagnostics / N3 OMX / G2 VIDEO0 routes | not part of SDR/analog G3 stack; paths/log targets not changed except `mount-test`/`vendor-test` log paths | N3/G2-only, documented |
 
 ### 2.3 `duss-probe` G3 1400/1600 audit (2026-12-23, static)
@@ -169,6 +169,18 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
   `mod_duss_probe.so` SHA-256
   `af131b201b967c8a3a12f3f0f36e579026779d7a63f1995424348a663587d3d4`,
   ELF64 AArch64 Android 28, exports `odji_mod_entry` + `duss_event_send`.
+- **G3 live injection (2026-12-23, isolated run):** staged loader +
+  `mod_duss_probe.so` in `/data/local/odji`, then `duss_capture.py --run`
+  copied them into `duss-probe-run/` and launched `dji_glasses -g -f` with
+  `LD_PRELOAD=loader:probe ODJI_DUSS_AUTOSTART=1`. Loader log: `mods loaded: 1`
+  (`duss-probe v0.1.0`); probe log: `hooked duss_event_handle_one` +
+  `hooked duss_event_send`, `stats seen=515 match=0` over 25 s. No `0x510003`
+  WMS link-state event appeared standalone without an O4/WMS link; the
+  capture timed out (no `duss-0x510003.bin`; the `.bin.missing.txt` in
+  evidence is only an attempted-pull error text) and `duss_capture.py`
+  returned 1. Stock `dji_glasses` was restored (`init.svc.dji_glasses=running`,
+  `u:r:dji_services:s0`) and staging/run files were removed. Evidence:
+  `/home/lenny/.opendji-safe/g3-1600-live/duss-probe-20261223c/`.
 
 ### 2.4 Loader / mod API safety
 
@@ -309,8 +321,10 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
    state paths use `odji_state_file()` and the G3 target is the root-`su`
    `dji_glasses` UI session (stock `dji_services` cannot map-exec
    `/data/local/odji` mods; `dji_sys` is never relaunched on G3). Host tests
-   and NDK build pass; G3 live capture was not run (see §7), so no G3 runtime
-   claim is made; N3 `dji_sys` capture remains live-unverified.
+   and NDK build pass; G3 live hook injection was validated on 2026-12-23
+   (515 DUSS events/25 s, no `0x510003` link-state event standalone without an
+   O4/WMS link; see §2.3/§7), so only the payload capture still needs a live
+   O4/WMS link; N3 `dji_sys` capture remains live-unverified.
 5. `menu-inject` cannot be ported with the N3 GOT offsets; its G3 1600
    object-vtable locations are unknown/unidentified in the Ghidra index.
    Guarded by build gate (`29024` only); manifest N3-only.
@@ -448,3 +462,17 @@ session and could not restore it safely, so duss-probe injection was skipped
 and no device files/services were changed (only read-only adb queries; N3
 `987654321ABCDEF` and Wi-Fi `alioth` were never targeted). No G3 live capture
 claim is made; static + host tests + NDK build stand.
+
+**duss-probe G3 live validation (2026-12-23 ~20:06 CET, completed):** after
+the card reprovision restored the stock SD OS UI, staged
+`libodji_loader.so` + `mod_duss_probe.so` (`af131b20…`) in `/data/local/odji`
+and ran `duss_capture.py --run --yes --serial G3SDADB --model g3 --timeout 25`.
+The isolated root-`su` `dji_glasses` launch loaded `duss-probe v0.1.0`, hooked
+`duss_event_handle_one` and `duss_event_send`, and counted 515 DUSS events in
+25 s with `match=0` (no `0x510003` link-state event while standalone without
+O4/WMS link; no payload capture). The tool restored stock `dji_glasses`
+(`u:r:dji_services:s0`, VOP0 1920x1080@100), removed the run tree; the test
+staging `/data/local/odji` and overlay test script `/data/g3/custom_os_handoff.sh`
+were then removed and the device rebooted cleanly (no marker, no hook/daemon,
+G3VIDEO 15 clips + MISC DBs intact). Evidence:
+`/home/lenny/.opendji-safe/g3-1600-live/duss-probe-20261223c/`.
