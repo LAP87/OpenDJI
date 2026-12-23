@@ -172,9 +172,9 @@ for the live inactive slot, the 2026-12-23 live stock G3 read-only follow-up
 verified the same free/all-zero slice on both active p15 (`38460`) and
 inactive p16 (`32055`) and mapped/loaded a G3 probe module from the inactive
 slice (§6). The tool now has G3 build profiles and the `sys_perf` transport
-scaffold but still refuses live G3 commands (`live_selinux_tool=False`) because
-live G3 lacks `dji.prop.external_version` and the runtime-permissive toggle is
-untested; `19/31` remains closed on G3 `1400`/`1600` (see
+scaffold but still refuses live G3 commands (`live_selinux_tool=False`) while
+the runtime-permissive toggle is untested (target identity uses device + build;
+absent runtime `dji.prop.external_version` only warns); `19/31` remains closed on G3 `1400`/`1600` (see
 [runtime-permissive-surface §4](../root-and-security/runtime-permissive-surface.md#4-goggles-3-applicability)
 and [Phase 6 §7](../root-and-security/phase6-offline-targets.md)).
 
@@ -301,8 +301,9 @@ equivalent) or decryption of its OTA `normal.img`.
    (`/vendor` active p15 `38460`; inactive p16 `32055`/`1400` vendor; vendor
    `build.prop` hash `ec214126…` active) and returned to the SD OS after the
    carrier probe. G3 `1400` was not separately audited live. `n3_selinux.py`
-   still refuses live G3 commands because live G3 lacks
-   `dji.prop.external_version` and the G3 runtime-permissive toggle is untested
+   still refuses live G3 commands because the G3 runtime-permissive toggle is
+   untested; absent runtime `dji.prop.external_version` only warns and identity
+   uses device + build
    ([Phase 6 offline targets §7](../root-and-security/phase6-offline-targets.md)).
 3. **Zram runtime — RESOLVED read-only live 2026-12-23 (§6):** stock G3 `1600`
    Enforcing `/proc/swaps` showed `/dev/block/zram0 partition 153596 KiB, used

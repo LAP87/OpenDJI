@@ -35,8 +35,8 @@ Because `su` owns `remount` and `dji_services` owns `vendor_file` writes, instal
 
 - **Boot-persistent `LD_PRELOAD` in `boot-adb.sh` (M2, disproven 2026-12-02):** Using `setprop dji.glasses_service 0` + launching `/system/bin/dji_glasses` from `/data` failed because `boot-adb.sh` runs in `dji_services` (cannot map `/data/*.so`), while stopping `init`'s `dji_glasses` killed the stock UI. Host-side `field_daemon.py` or RCE launch is used instead.
 - **`dji_sys` stop/start (`setprop dji.system_service 0`) (negative 2026-12-06):** Stopping `dji_sys` tears down the USB gadget (`2ca3:0020` drops off the host bus), requiring a physical power-cycle to recover.
-- **DCS (`dji_config_store`) path:**
-  - `dji_config_store` subcmd `8` (`import_exist`, `0x50/0x10`) passes `tar -xf` with `./../../../` traversal in local toybox tests, and `/init.rc` shadows `djiconfigstore.rc` so `dcs_server` **does** run live (`cali_raw1` AGPS sync every 62 s). However, `/system/bin/dji_config_store` on N3/G3 is labeled `system_file` (lacks `_exec` / `file_contexts` entry) and `/data/export` remains empty.
+- **DCS (`dji_config_store`) path (live root entry on stock N3 `1000`, 2026-12-23):**
+  - `dji_config_store` subcmd `8` (`import_exist`, `0x50/0x10`) runs `tar -xf` with `./../../../` traversal, and `/init.rc` shadows `djiconfigstore.rc` so `dcs_server` **does** run live. The file server is reachable through the `0x8e` `duss_event_shell` `msg_send` path (`host_id=0x1704`): `00/2a` op1/op2/op3 into `/data/export/exported/` (512-byte aligned blocks; op1 extension enables append ack and op2 payload is limited to 471 controlled data bytes with a zero-filled 41-byte tail per block), `0x50/0x10` subcmd `2` `import_file` copies `/data/export/exported/<name>` to `/data/export/exist/<name>`, and subcmd `8` extracts it into `/data/export/imported/`. Live on stock N3 `1000` Enforcing this placed `/data/dji/b.sh` and 16 `sys_perf` hooks via traversal and yielded root ADB (`u:r:su:s0`). Details and caveats: [n3-permaroot-hunt §9](n3-permaroot-hunt.md#9-live-dcs-tar-traversal-root-entry-n3-1000-2026-12-23). `dji_config_store` itself is labeled `system_file`; the tar child runs as `u:r:dji_services:s0`.
 - **Domain-preserving injection blockers (2026-12-03):** `ptrace` on `dji_services` is restricted to `crash_dump`; `wrap.*` properties, `mount --bind`, and `SWARM` (`0x54`) are blocked or dead code on retail N3.
 - **Reflective ELF64 loader (`elf_loader.c`):** Proven offline on x86-64 + `qemu-aarch64` against N3's real `linker64` + `libc.so` for **16/17** mods (`PROT_READ` file mapping → anonymous `mprotect(RX)` via `process:execmem`, no file-backed `PROT_EXEC`). Only `resource-redirect` requires `LD_PRELOAD` for `dlsym(RTLD_NEXT)`. Live `dji_services` kernel `execmem` test remains pending. The historical `elf_loader.c`/`.h` sources are not present in the current checkout; `mods/mods/memfd-probe/memfd_probe.c` now compiles the T3(2) ELF-loader probe only when `ODJI_HAVE_ELF_LOADER` is defined, so it builds without that header.
 
@@ -121,20 +121,20 @@ After a reboot the mode is Enforcing again. Run `enable` again (no new writes).
   `0900` busybox `nc` lacks `-s`; Phase 2.1 documents this residual exposure and
   hardens cleanup ([hardening](n3-selinux-hardening.md)). `restore` inspects the
   slice even when dmslice is absent, and `disable` checks the host-built image
-  SHA-256. Target profiles now pin `ro.product.device`, `dji.prop.external_version`,
-  `ro.build.version.incremental`, vermagic and transport; `n3_selinux.py` verifies
-  both built module vermagics for `enable`/`disable` before transport and again
-  before load. N3 `0900` is live-validated;
-  N3 `1000` build and `sys_perf` transport are prepared offline; G3 `1400`/`1600`
-  are still build/offline profiles in `n3_selinux.py` and live G3 commands are
-  refused. A G3 `1600` SD-OS (Permissive) read-only audit and harmless
-  `su`→`sys_perf` pivot succeeded live on 2026-12-23 (§6), and the follow-up
-  stock G3 `1600` **Enforcing** carrier audit (§7) live-verified the access
-  matrix, `sys_perf` shell, two-domain `/vendor` flat write, inactive-vendor
-  `dmslice` map and a G3-built GPL v2 `system_file` probe module load/unload
-  (negative `system_data_file` load denied). Live G3 `1600` lacks
-  `dji.prop.external_version` (profile detection fails closed) and a G3
-  runtime-permissive toggle/LSM-wall comparison remains untested
+  SHA-256. Target profiles pin `ro.product.device`, `ro.build.version.incremental`,
+  vermagic and transport; the mutable runtime `dji.prop.external_version` is
+  only a mismatch warning (N3 `1000` live reports stale `01.00.09.00`, G3 live
+  may lack it). `n3_selinux.py` verifies both built module vermagics for
+  `enable`/`disable` before transport and again before load. N3 `0900` (RCE
+  transport) and N3 `1000` (`sys_perf` transport, 2026-12-23) are live-validated;
+  G3 `1400`/`1600` are still build/offline profiles in `n3_selinux.py` and live
+  G3 commands are refused while the G3 runtime-permissive toggle/LSM-wall
+  comparison is untested. A G3 `1600` SD-OS (Permissive) read-only audit and
+  harmless `su`→`sys_perf` pivot succeeded live on 2026-12-23 (§6), and the
+  follow-up stock G3 `1600` **Enforcing** carrier audit (§7) live-verified the
+  access matrix, `sys_perf` shell, two-domain `/vendor` flat write,
+  inactive-vendor `dmslice` map and a G3-built GPL v2 `system_file` probe module
+  load/unload (negative `system_data_file` load denied)
   ([Phase 6 offline targets](phase6-offline-targets.md)).
   The bootloader is encrypted, so it is not known whether a fallback boot to the
   inactive slot checks the vendor image. Run `restore` before a firmware update or
@@ -238,8 +238,9 @@ validation plan. Key caveats:
   `/proc/swaps`, `dmesg` and selinuxfs. `19/31` is closed on G3; live G3
   commands are still refused by `n3_selinux.py` (offline G3 build profiles and
   sys_perf transport scaffold exist in [Phase 6 offline targets](phase6-offline-targets.md))
-  because live G3 lacks `dji.prop.external_version` and the G3
-  runtime-permissive toggle is untested. Whether permissive would break the G3
+  because the G3 runtime-permissive toggle and LSM-wall comparison are
+  untested; runtime `dji.prop.external_version` is absent on live G3 and is
+  only a warning. Whether permissive would break the G3
   LSM wall (hidden services, shm `0xDA000000`, `@/duss/mb/*`) is **HYPOTHESIS**
   until SELinux is separated from namespace/DAC/other effects.
 - **Persistence and security:** the mode is volatile until reboot, but `dmslice`
@@ -285,3 +286,19 @@ no-op module loaded/unloaded cleanly from the `system_file`-labelled ext4
 carrier under Enforcing, while the same module was denied `module_load` from
 tmpfs (`dji_services_tmpfs`) and `/data/local/odji` (`system_data_file`). See
 [n3_selinux hardening §6.2](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22).
+
+**Phase 6 stock validation (LIVE, N3 `1000`/32056 Enforcing, 2026-12-23):**
+`n3_selinux.py --target n3-1000 status/enable/disable/restore` ran end to end
+through the `sys_perf_monitor` 16-hook transport and loopback `adb forward`
+without `19/31`: shell `uid=0 u:r:dji_services:s0` with
+`CapPrm=CapEff=CapBnd=0000003fffffffff`, `NoNewPrivs=0`, `Seccomp=0`;
+`status` reported `Enforcing`/`dmslice: absent`; `enable` installed dmslice
+(md5 `a912df79…`) and the 4 MiB `n3_selinux` image in inactive `mmcblk0p16`
+at 124 MiB (SHA-256 `e5514f76…`) and returned `SELinux: Permissive`; `disable`
+returned `SELinux: Enforcing`; `restore` zeroed/verified the slice
+(`bb9f8df6…`) and removed dmslice, returning p16 to its pre-run raw SHA-256
+`0bf9703e…` and `/vendor` to `ro` (14 entries). Cleanup removed all hooks,
+listener, host forward and staging; no `/system` writes. Live identity was
+device `e3t_zv300`/build `32056` with stale `dji.prop.external_version=01.00.09.00`,
+which drove the immutable device/build target-selection fix
+([Phase 6 §8](phase6-offline-targets.md#8-n3-1000-live-validation-2026-12-23)).
