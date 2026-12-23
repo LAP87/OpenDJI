@@ -570,16 +570,18 @@ Ordered by how badly they end.
 `m7c_range_ok` refuses it).  The pre-decryption statement that G3 1600 was also excluded
 is superseded by the decrypted plaintexts and the live quiet-window probes in §2.3.1;
 the G3 1600 targets are eligible with `ODJI_M7_DCACHE=1` and the feature remains off by
-default pending the fixed-binary live re-run.
+default; the fixed-binary live run completed on 2026-12-23 (cached 4.5–5.0 vs
+uncached 3.9–4.3 MB/s; CCR.DC clear and R13 RASR=0 afterwards).
 
 ---
 
 ## 6. What remains unverifiable offline
 
 * Whether the D-cache actually makes the packer faster, and by how much.  The pre-fix
-  `wa030` live pairs measured only `4.30–4.41` MB/s uncached vs `4.60–4.93` MB/s cached
-  (`bw=4`, 256 KiB phase payloads); long payloads and a soak are still needed to separate
-  cache gains from USB/discriminator limits.
+  `wa030` live pairs measured `4.30–4.41` MB/s uncached vs `4.60–4.93` MB/s cached and
+  the 2026-12-23 fixed-binary runs measured ~3.9–4.3 vs ~4.5–5.0 MB/s (`bw=4`, 256 KiB
+  phase payloads); long payloads and a soak are still needed to separate cache gains from
+  USB/discriminator limits.
 * Whether `0x73340000..0x733bffff` is quiet at run time on every G3 target.  The G3 1600
   live probes returned `CONFIRMED` (§2.3.1); static absence of references remains the
   offline evidence, and `quiet_window_probe.py` is the per-unit guard.
