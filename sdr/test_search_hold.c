@@ -134,6 +134,13 @@ int main(void)
 #if ODJI_G3_1600_NEW_LAYOUT
     dc_stock[4] = ODJI_G3_DC_STOCK;
     CHECK(odji_dc_words_valid(dc_stock) == 0, "new DC alternate stock mismatch rejected");
+#elif ODJI_G3_WM1695_LAYOUT
+    dc_stock[4] = ODJI_G3_DC_STOCK_ALT;
+    CHECK(odji_dc_words_valid(dc_stock) == 1, "wm1695 active DC word accepted");
+    dc_stock[4] = ODJI_G3_DC_STOCK;
+    CHECK(odji_dc_words_valid(dc_stock) == 1, "wm1695 stock DC word accepted");
+    dc_stock[4] = 0x01000102u;
+    CHECK(odji_dc_words_valid(dc_stock) == 0, "wm1695 corrupt DC word rejected");
 #endif
 
     CHECK(odji_gain_db_valid(0u) == 1, "0 dB (stock) valid");

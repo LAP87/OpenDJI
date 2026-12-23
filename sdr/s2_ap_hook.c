@@ -638,17 +638,19 @@ static void hold_write_branch2(uint32_t val)
 #endif
 }
 
-static void hold_write_branch_values(uint32_t val)
+/* wm1695 has two distinct 16-bit branch sites (case 2 and case 3) with
+ * different stock and patched encodings, so they must be written separately.
+ * On the other targets branch2 is a no-op. */
+static void hold_write_branch_values(uint32_t branch_val, uint32_t branch2_val)
 {
-    hold_write_branch(val);
-    hold_write_branch2(val);
+    hold_write_branch(branch_val);
+    hold_write_branch2(branch2_val);
     __asm__ volatile("dsb sy\n\t" ::: "memory");
 }
 
 static void hold_write_stock(void)
 {
-    hold_write_branch(ODJI_G3_HOLD_BRANCH_STOCK);
-    hold_write_branch2(ODJI_G3_HOLD_BRANCH2_STOCK);
+    hold_write_branch_values(ODJI_G3_HOLD_BRANCH_STOCK, ODJI_G3_HOLD_BRANCH2_STOCK);
     REG32(ODJI_G3_ANT_CLAMP_ADDR) = ODJI_G3_ANT_CLAMP_STOCK;
     __asm__ volatile("dsb sy\n\t" ::: "memory");
     g_search_held = 0u;
@@ -700,11 +702,13 @@ static uint32_t __attribute__((unused)) search_hold_apply(uint32_t mode, uint32_
 #endif
             if (branch_patched &&
                 REG32(ODJI_G3_RX_PWR_REG) < ODJI_G3_RX_ACTIVE_THRESH) {
-                hold_write_branch_values(ODJI_G3_HOLD_BRANCH_STOCK);
+                hold_write_branch_values(ODJI_G3_HOLD_BRANCH_STOCK,
+                                         ODJI_G3_HOLD_BRANCH2_STOCK);
             }
             wait_active_rx_phase(600u);
         }
-        hold_write_branch_values(ODJI_G3_HOLD_BRANCH_PATCH);
+        hold_write_branch_values(ODJI_G3_HOLD_BRANCH_PATCH,
+                                 ODJI_G3_HOLD_BRANCH2_PATCH);
         g_search_held = 1u;
     } else if (mode == 0u) {
         hold_write_stock();
@@ -801,10 +805,12 @@ static uint32_t __attribute__((unused)) gain_dc_apply(uint32_t gain_db, uint32_t
     }
 
     if (g_search_held) {
-        hold_write_branch_values(ODJI_G3_HOLD_BRANCH_STOCK);
+        hold_write_branch_values(ODJI_G3_HOLD_BRANCH_STOCK,
+                                 ODJI_G3_HOLD_BRANCH2_STOCK);
         VTASK_DELAY(220);
         wait_active_rx_phase(600u);
-        hold_write_branch_values(ODJI_G3_HOLD_BRANCH_PATCH);
+        hold_write_branch_values(ODJI_G3_HOLD_BRANCH_PATCH,
+                                 ODJI_G3_HOLD_BRANCH2_PATCH);
     }
 
     out[0] = gain_db;
@@ -855,7 +861,8 @@ static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
 #if !ODJI_HOLD_GAIN_UNSUPPORTED
     int rehold = 0;
     if (g_search_held && read_cur_nf() != nf) {
-        hold_write_branch_values(ODJI_G3_HOLD_BRANCH_STOCK);
+        hold_write_branch_values(ODJI_G3_HOLD_BRANCH_STOCK,
+                                 ODJI_G3_HOLD_BRANCH2_STOCK);
         rehold = 1;
     }
 #endif
@@ -895,7 +902,8 @@ static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
 #if !ODJI_HOLD_GAIN_UNSUPPORTED
     if (rehold) {
         wait_active_rx_phase(600u);
-        hold_write_branch_values(ODJI_G3_HOLD_BRANCH_PATCH);
+        hold_write_branch_values(ODJI_G3_HOLD_BRANCH_PATCH,
+                                 ODJI_G3_HOLD_BRANCH2_PATCH);
     }
 #endif
     if (out_ms) *out_ms = ms;

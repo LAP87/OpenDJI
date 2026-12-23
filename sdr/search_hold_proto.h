@@ -30,8 +30,10 @@
  *   L1C2 init block 0x20082cf0 + 4 + 0x24), stride 0x124, 5 records, 12
  *   max-gain clamp bytes per record (stock 0x2d2d2d2d x 3 words).
  *   DC-correction records live at 0x733c3b28 (HARQRAM L1C2 literal
- *   0x733c3b14 + 0x14), 4-byte aligned, stride 0x1c, 16 records; stock
- *   0x01000100 for all 16 records (FUN_731918b2 init), slow 0x00000100.
+ *   0x733c3b14 + 0x14), 4-byte aligned, stride 0x1c, 16 records;
+ *   FUN_731918b2 initializes 0x01000100 and FUN_73191544 sets byte +0
+ *   for active contexts (live-observed 0x01000101 on active records),
+ *   slow 0x00000100.
  *
  * All five words/fields were derived from the decrypted L1C2 plaintexts and
  * live-verified on G3 build 38460 (hold/gain/restore) except wm1695, whose
@@ -122,7 +124,7 @@
 #define ODJI_G3_DC_WORD_COUNT       16u
 #define ODJI_G3_DC_WORD_UNALIGNED   0
 #define ODJI_G3_DC_STOCK            0x01000100u
-#define ODJI_G3_DC_STOCK_ALT        0x01000100u
+#define ODJI_G3_DC_STOCK_ALT        0x01000101u
 #else
 #define ODJI_G3_GAIN_EXTRA_WORD     0
 #define ODJI_G3_GAIN_TABLE_BASE     0x71277468u
@@ -234,13 +236,18 @@ static inline int odji_gain_extra_stock_valid(uint32_t i, uint32_t word_c)
 /* Validate the DC-correction control words.  On the new 1600 variants the
  * 16 records cover 4 antennas x 4 bandwidths; records 4..7 stock value is
  * 0x01000001, the others 0x01000100.  On wm1695 FUN_731918b2 initializes all
- * 16 records to 0x01000100.  Slow tracking clears the quick bit. */
+ * 16 records to 0x01000100 and FUN_73191544 sets byte +0 for active contexts,
+ * so records are live-observed as 0x01000100 or 0x01000101.  Slow tracking
+ * clears the quick bit (0x00000100). */
 static inline int odji_dc_words_valid(const uint32_t dc[ODJI_G3_DC_WORD_COUNT])
 {
     for (uint32_t i = 0u; i < ODJI_G3_DC_WORD_COUNT; i++) {
 #if ODJI_G3_1600_NEW_LAYOUT
         uint32_t stock = (i >= 4u && i < 8u) ? ODJI_G3_DC_STOCK_ALT : ODJI_G3_DC_STOCK;
         if (dc[i] != stock && dc[i] != ODJI_G3_DC_SLOW) return 0;
+#elif ODJI_G3_WM1695_LAYOUT
+        if (dc[i] != ODJI_G3_DC_STOCK && dc[i] != ODJI_G3_DC_STOCK_ALT &&
+            dc[i] != ODJI_G3_DC_SLOW) return 0;
 #else
         if (dc[i] != ODJI_G3_DC_STOCK && dc[i] != ODJI_G3_DC_SLOW) return 0;
 #endif

@@ -140,6 +140,13 @@ class TestWm1695Bringup(unittest.TestCase):
         self.assertIn("odji_hold_layout_valid", src)
         self.assertIn("odji_hold_is_active_full", src)
         self.assertIn("ODJI_G3_GAIN_EXTRA_OFF", src)
+        # wm1695 has two distinct branch encodings; never write the same value
+        # to both sites (case 2 0xf1ba->0xe068, case 3 0xe040->0xe01c).
+        self.assertIn("static void hold_write_branch_values(uint32_t branch_val, uint32_t branch2_val)", src)
+        self.assertRegex(src, r"hold_write_branch_values\(ODJI_G3_HOLD_BRANCH_PATCH,\s*ODJI_G3_HOLD_BRANCH2_PATCH\)")
+        self.assertRegex(src, r"hold_write_branch_values\(ODJI_G3_HOLD_BRANCH_STOCK,\s*ODJI_G3_HOLD_BRANCH2_STOCK\)")
+        self.assertNotIn("hold_write_branch_values(ODJI_G3_HOLD_BRANCH_PATCH);", src)
+        self.assertNotIn("hold_write_branch_values(ODJI_G3_HOLD_BRANCH_STOCK);", src)
         # N3 0900 still rejected by the host guard test and target loop covers wm1695.
         self.assertIn("ODJI_G3_WM1695_LAYOUT", test_c)
         self.assertIn("TARGET_G3_WM1695", build)
