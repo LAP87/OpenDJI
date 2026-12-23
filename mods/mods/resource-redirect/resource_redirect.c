@@ -57,6 +57,7 @@
 #include <fcntl.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 
 #include "../../api.h"
 
@@ -80,19 +81,84 @@ static int g_nrules;
 static int g_loaded;
 static FILE *g_log;
 static int g_log_lines;
-/* Result buffer for map_path(). Thread-local so concurrent hooks in the UI
- * process cannot hand each other a overwritten path. */
-static __thread char g_mapped[MAX_PATH];
-
-/* Re-entrancy guard: map_path() itself stats/opens the target, and those
- * calls land in our own hooks. Inside a hook triggered by map_path we must
- * always fall through to the real function. */
-static __thread int in_hook;
+/* map_path() writes into a caller-owned stack buffer: no __thread/emutls in a
+ * preloaded library (bionic's emutls runtime deadlocks if called before libc
+ * init finishes, and the early __open_2/stat hooks fire during startup). */
 
 static int  (*real_open)(const char *, int, ...);
+static int  (*real_open2)(const char *, int);
 static FILE *(*real_fopen)(const char *, const char *);
 static int  (*real_access)(const char *, int);
 static int  (*real_stat)(const char *, struct stat *);
+
+/* Resolve the next implementation only once the constructor has finished.
+ * Before then (libc/linker startup calls __open_2/stat), raw syscalls avoid
+ * dlsym and any interposition recursion.  After construction, forwarding to
+ * RTLD_NEXT preserves the LD_PRELOAD chain (e.g. resource-redirect -> background
+ * -> libc). */
+static void *rr_next_sym(void **slot, const char *name)
+{
+    void *p = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    if (p) return p;
+    p = dlsym(RTLD_NEXT, name);
+    if (p) __atomic_store_n(slot, p, __ATOMIC_RELEASE);
+    return p;
+}
+
+static int rr_ready(void)
+{
+    return __atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE) != 0;
+}
+
+static int rr_raw_open(const char *path, int flags, mode_t mode)
+{
+    return (int)syscall(SYS_openat, -100 /* AT_FDCWD */, path, flags, mode);
+}
+
+static int rr_raw_access(const char *path, int amode)
+{
+#ifdef SYS_faccessat
+    return (int)syscall(SYS_faccessat, -100, path, amode, 0);
+#else
+    return (int)syscall(SYS_access, path, amode);
+#endif
+}
+
+static int rr_raw_stat(const char *path, struct stat *buf)
+{
+#ifdef SYS_newfstatat
+    return (int)syscall(SYS_newfstatat, -100, path, buf, 0);
+#else
+    return (int)syscall(SYS_fstatat, -100, path, buf, 0);
+#endif
+}
+
+static int rr_fopen_flags(const char *mode)
+{
+    int plus = strchr(mode, '+') != NULL;
+    int flags;
+    switch (mode[0]) {
+        case 'r': flags = plus ? O_RDWR : O_RDONLY; break;
+        case 'w': flags = O_CREAT | O_TRUNC | (plus ? O_RDWR : O_WRONLY); break;
+        case 'a': flags = O_CREAT | O_APPEND | (plus ? O_RDWR : O_WRONLY); break;
+        default: errno = EINVAL; return -1;
+    }
+    if (strchr(mode, 'x')) flags |= O_EXCL;
+    if (strchr(mode, 'e')) flags |= O_CLOEXEC;
+    return flags;
+}
+
+static FILE *rr_fopen_raw(const char *path, const char *mode)
+{
+    int flags = rr_fopen_flags(mode);
+    if (flags < 0) return NULL;
+    int fd = rr_raw_open(path, flags, 0666);
+    if (fd < 0) return NULL;
+    char fdm[3] = { mode[0], strchr(mode, '+') ? '+' : 0, 0 };
+    FILE *f = fdopen(fd, fdm);
+    if (!f) close(fd);
+    return f;
+}
 
 static void logline(const char *fmt, ...)
 {
@@ -131,27 +197,15 @@ static const char *log_path(void)
     return buf;
 }
 
-/* Resolve the real access() lazily.  map_path() probes the replacement with
- * access(); fopen/open/stat/__open_2 can all be called before access(), so
- * assuming the access wrapper ran first dereferenced NULL on a matching rule
- * (host-test regression). */
-static int ensure_real_access(void)
-{
-    if (!real_access)
-        *(void **)&real_access = dlsym(RTLD_NEXT, "access");
-    return real_access != NULL;
-}
-
-/* Returns the replacement path, or NULL to keep the stock path. */
-static const char *map_path(const char *path)
+/* Returns the replacement path, or NULL to keep the stock path.
+ * All probes use raw syscalls: an interposed open/access/stat call can happen
+ * before constructors (e.g. from libc/linker startup) and resolving RTLD_NEXT
+ * with dlsym there deadlocks on bionic. */
+static const char *map_path(const char *path, char *out, size_t outn)
 {
     int i;
-    if (in_hook || !g_loaded || !path) return NULL;
-    in_hook = 1;
-    if (!ensure_real_access()) {
-        in_hook = 0;
-        return NULL;
-    }
+    if (!path || !out || outn == 0 ||
+        !__atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE)) return NULL;
     for (i = 0; i < g_nrules; i++) {
         rr_rule_t *r = &g_rules[i];
         const char *tail;
@@ -165,23 +219,27 @@ static const char *map_path(const char *path)
             if (strcmp(path, r->stock) != 0) continue;
             snprintf(cand, sizeof cand, "%s", r->ours);
         }
-        if (real_access(cand, R_OK) == 0) {
+        if (rr_raw_access(cand, R_OK) == 0) {
             logline("redirect: %s -> %s", path, cand);
-            in_hook = 0;
-            memcpy(g_mapped, cand, strlen(cand) + 1);
-            return g_mapped;
+            if (strlen(cand) + 1 > outn) return NULL;
+            memcpy(out, cand, strlen(cand) + 1);
+            return out;
         }
         logline("miss (target unreadable): %s -> %s", path, cand);
     }
-    in_hook = 0;
     return NULL;
 }
 
+/* Bionic constructors must not re-enter an interposed symbol or dlsym: the
+ * LD_PRELOAD constructor runs before the linker is ready for lazy binding and
+ * deadlocks if it calls through our own fopen/open wrappers.  Open the log
+ * and rules with a raw syscall + fdopen (neither is interposed). */
 static void load_rules(void)
 {
-    FILE *f = fopen(conf_path(), "r");
+    int cfd = rr_raw_open(conf_path(), O_RDONLY | O_CLOEXEC, 0644);
+    FILE *f = cfd >= 0 ? fdopen(cfd, "r") : NULL;
     char line[2 * MAX_PATH];
-    if (!f) { g_loaded = 1; return; } /* no rules file = pass-through, still valid */
+    if (!f) { if (cfd >= 0) close(cfd); __atomic_store_n(&g_loaded, 1, __ATOMIC_RELEASE); return; } /* no rules file = pass-through, still valid */
     while (fgets(line, sizeof line, f) && g_nrules < MAX_RULES) {
         char *eq, *nl;
         rr_rule_t *r;
@@ -200,7 +258,7 @@ static void load_rules(void)
         g_nrules++;
     }
     fclose(f);
-    g_loaded = 1;
+    __atomic_store_n(&g_loaded, 1, __ATOMIC_RELEASE);
     logline("rules loaded: %d from %s", g_nrules, conf_path());
 }
 
@@ -217,87 +275,104 @@ static int is_read_only(int flags)
 RR_EXPORT int open(const char *path, int flags, ...)
 {
     mode_t mode = 0;
-    const char *r;
-    if (!real_open) real_open = dlsym(RTLD_NEXT, "open");
+    char mapped[MAX_PATH];
     if (flags & (O_CREAT | O_TMPFILE)) {
         va_list ap;
         va_start(ap, flags);
         mode = (mode_t)va_arg(ap, int);
         va_end(ap);
     }
-    r = is_read_only(flags) ? map_path(path) : NULL;
-    if (r) return real_open(r, flags, mode);
-    return real_open(path, flags, mode);
+    if (!rr_ready()) return rr_raw_open(path, flags, mode);
+    const char *r = is_read_only(flags) ? map_path(path, mapped, sizeof mapped) : NULL;
+    const char *target = r ? r : path;
+    void *fn = rr_next_sym((void **)&real_open, "open");
+    if (fn) return real_open(target, flags, mode);
+    return rr_raw_open(target, flags, mode);
 }
 
 #ifdef __GLIBC__
 RR_EXPORT int open64(const char *path, int flags, ...)
 {
     mode_t mode = 0;
-    const char *r;
-    if (!real_open) real_open = dlsym(RTLD_NEXT, "open");
+    char mapped[MAX_PATH];
     if (flags & (O_CREAT | O_TMPFILE)) {
         va_list ap;
         va_start(ap, flags);
         mode = (mode_t)va_arg(ap, int);
         va_end(ap);
     }
-    r = is_read_only(flags) ? map_path(path) : NULL;
-    if (r) return real_open(r, flags, mode);
-    return real_open(path, flags, mode);
+    if (!rr_ready()) return rr_raw_open(path, flags, mode);
+    const char *r = is_read_only(flags) ? map_path(path, mapped, sizeof mapped) : NULL;
+    const char *target = r ? r : path;
+    void *fn = rr_next_sym((void **)&real_open, "open");
+    if (fn) return real_open(target, flags, mode);
+    return rr_raw_open(target, flags, mode);
 }
 #endif
 
 RR_EXPORT int __open_2(const char *path, int flags)
 {
-    const char *r;
-    if (!real_open) real_open = dlsym(RTLD_NEXT, "open");
-    r = is_read_only(flags) ? map_path(path) : NULL;
-    if (r) return real_open(r, flags, 0);
-    return real_open(path, flags, 0);
+    char mapped[MAX_PATH];
+    if (!rr_ready()) return rr_raw_open(path, flags, 0);
+    const char *r = is_read_only(flags) ? map_path(path, mapped, sizeof mapped) : NULL;
+    const char *target = r ? r : path;
+    void *fn2 = rr_next_sym((void **)&real_open2, "__open_2");
+    if (fn2) return real_open2(target, flags);
+    void *fn = rr_next_sym((void **)&real_open, "open");
+    if (fn) return real_open(target, flags, 0);
+    return rr_raw_open(target, flags, 0);
 }
 
 RR_EXPORT FILE *fopen(const char *path, const char *mode)
 {
-    const char *r;
-    if (!real_fopen) real_fopen = dlsym(RTLD_NEXT, "fopen");
-    if (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+')) return real_fopen(path, mode);
-    r = map_path(path);
-    if (r) return real_fopen(r, mode);
-    return real_fopen(path, mode);
+    char mapped[MAX_PATH];
+    if (!rr_ready()) return rr_fopen_raw(path, mode);
+    if (strchr(mode, 'w') || strchr(mode, 'a') || strchr(mode, '+'))
+        return rr_fopen_raw(path, mode);
+    const char *r = map_path(path, mapped, sizeof mapped);
+    const char *target = r ? r : path;
+    void *fn = rr_next_sym((void **)&real_fopen, "fopen");
+    if (fn) return real_fopen(target, mode);
+    return rr_fopen_raw(target, mode);
 }
 
 #ifdef __GLIBC__
 RR_EXPORT FILE *fopen64(const char *path, const char *mode)
 {
-    if (!real_fopen) real_fopen = dlsym(RTLD_NEXT, "fopen");
     return fopen(path, mode);
 }
 #endif
 
 RR_EXPORT int access(const char *path, int amode)
 {
-    const char *r;
-    if (!real_access) real_access = dlsym(RTLD_NEXT, "access");
-    if (amode != R_OK) return real_access(path, amode);
-    r = map_path(path);
-    if (r) return real_access(r, amode);
-    return real_access(path, amode);
+    char mapped[MAX_PATH];
+    if (!rr_ready()) return rr_raw_access(path, amode);
+    if (amode != R_OK) {
+        void *fn = rr_next_sym((void **)&real_access, "access");
+        if (fn) return real_access(path, amode);
+        return rr_raw_access(path, amode);
+    }
+    const char *r = map_path(path, mapped, sizeof mapped);
+    const char *target = r ? r : path;
+    void *fn = rr_next_sym((void **)&real_access, "access");
+    if (fn) return real_access(target, amode);
+    return rr_raw_access(target, amode);
 }
 
 RR_EXPORT int stat(const char *path, struct stat *buf)
 {
-    const char *r;
-    if (!real_stat) real_stat = dlsym(RTLD_NEXT, "stat");
-    r = map_path(path);
-    if (r) return real_stat(r, buf);
-    return real_stat(path, buf);
+    char mapped[MAX_PATH];
+    if (!rr_ready()) return rr_raw_stat(path, buf);
+    const char *r = map_path(path, mapped, sizeof mapped);
+    const char *target = r ? r : path;
+    void *fn = rr_next_sym((void **)&real_stat, "stat");
+    if (fn) return real_stat(target, buf);
+    return rr_raw_stat(target, buf);
 }
 
 #ifdef __GLIBC__
 RR_EXPORT int stat64(const char *path, struct stat64 *buf)
 {
-    if (!real_stat) real_stat = dlsym(RTLD_NEXT, "stat");
     return stat(path, (struct stat *)buf);
 }
 #endif
@@ -311,10 +386,10 @@ static int mod_init(void)
      * path or the file is mapped twice with two private rule sets (caught by
      * mods/tests on the host). Even then the loader calls init() once per
      * dlopen, so guard anyway: */
-    if (g_loaded) { logline("resource-redirect: init called again, skipped"); return 0; }
-    g_log = fopen(log_path(), "a"); /* rules not loaded yet -> map_path is
-                                      pass-through; in_hook guards anyway */
-    if (!g_log) return 1;
+    if (__atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE)) { logline("resource-redirect: init called again, skipped"); return 0; }
+    int lfd = rr_raw_open(log_path(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    g_log = lfd >= 0 ? fdopen(lfd, "a") : NULL; /* raw open avoids dlsym during constructor */
+    if (!g_log) { if (lfd >= 0) close(lfd); return 1; }
     load_rules();
     logline("resource-redirect: init, rules=%d", g_nrules);
     return 0; /* pass-through mode (no rules) is still a valid state */
