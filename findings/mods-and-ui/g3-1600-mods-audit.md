@@ -104,15 +104,15 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
 | `input-guard` | `EwBspKeyEventProcess` (4-arg) / `EwBspTouchEventProcess` (**5-arg on 1600**) | exported by `libew_gls.so` @ `0x968300` / `0x968410`; GOT JUMP_SLOT relocations @ `0x6cdff38` / `0x6cdff40` still reference the local symbols, so LD_PRELOAD preemption works. 1600 EW caller passes 5 args to Touch (`param_5` used by implementation); 1400/N3 4-arg impl ignores extra x4 (AArch64). Key remains 4-arg | **fixed**: interposer/forwarder now takes/forwards all 5 touch args; host test covers 4-arg key + 5-arg touch; G3 enabled |
 | `sounds` | `buzzer_play` / `buzzer_stop` in `dji_glasses`; `gs_buzzer_*` in `libapp_util.so` | `dji_glasses` imports both via JUMP_SLOT; `libapp_util` exports `buzzer_play` @ `0x2398d4`, `buzzer_stop` @ `0x239920`, `gs_buzzer_playback` @ `0x262808`, `gs_buzzer_play_note` @ `0x262e3c`, `gs_buzzer_warning` @ `0x263328`, `gs_buzzer_pairing` @ `0x262f5c`, `gs_buzzer_pairing_done` @ `0x2630e0`, `gs_buzzer_BatWarning` @ `0x262cb4`, `gs_buzzer_enable_bat` @ `0x262bfc`; all have JUMP_SLOT entries in `libapp_util` | compatible; G3 enabled |
 | `buzzer-mute` | inline hooks on 13 `BuzzerManager`/`SoundWithBuzzerPolicy` mangled symbols + `gs_buzzer_*` | all 13 mangled symbols present in 1600 `libapp_util.so` dynsyms, but 1600 packs `SoundWithBuzzerPolicy` methods into **8-byte/12-byte thunks** back-to-back (`0x25d3dc..0x25d410`); the 16-byte `odji_hk_patch_entry` overwrites adjacent functions | **N3-only**: removed `g3` from manifest `devices`; runtime build guard refuses G3 1400/1600 and logs; use `sounds` on G3 1600 |
-| `clip-poll` | `media_recorder_get_param` (exported by unchanged `libMediaRecorderClient.so`, called via PLT in changed `libapp_util.so`) | `libMediaRecorderClient`/`Server` byte-identical; `libapp_util` still imports `media_recorder_get_param` via JUMP_SLOT @ `0x37e8a0`; 1600 `RecordManager::bgRecTask @0x23eefc` initializes param at vaddr `0x316b50` = `0x0000000100000010` (`mask=0x10, recorder=1`) and calls the PLT with handle `RecordManager+0x18`; stale 1400 comment addresses updated | compatible; G3 enabled; staged + hashes matched live 2026-12-20, UI runtime bench blocked (§7) |
-| `resource-redirect` | `open`/`fopen`/`access`/`stat`/`__open_2` | `dji_glasses` imports `fopen`, `access`, `popen`, `__open_2` on both 1400 and 1600; no open/fopen/access import removed; `open` is imported by `libapp_util`/`libduml_*` | compatible; **`__open_2` wrapper added**; **`map_path` now lazily resolves `RTLD_NEXT access`** (calling `fopen`/`open`/`__open_2` before any `access` previously dereferenced NULL on a matching rule; fixed + host LD_PRELOAD test); added to Makefile/Docker build (`mod_resource_redirect.so`); G3 enabled, staged live 2026-12-20, runtime bench blocked (§7) |
-| `background` | `open`/`openat`/`__open_2` | same import picture as 1400: `dji_glasses` uses `__open_2` directly, other UI libs use `open`; state-dir paths ported | **`__open_2` wrapper added**; `fopen` image loads still require `resource-redirect` (documented); G3 enabled, staged live 2026-12-20, UI runtime/image-override bench blocked (§7) |
+| `clip-poll` | `media_recorder_get_param` (exported by unchanged `libMediaRecorderClient.so`, called via PLT in changed `libapp_util.so`) | `libMediaRecorderClient`/`Server` byte-identical; `libapp_util` still imports `media_recorder_get_param` via JUMP_SLOT @ `0x37e8a0`; 1600 `RecordManager::bgRecTask @0x23eefc` initializes param at vaddr `0x316b50` = `0x0000000100000010` (`mask=0x10, recorder=1`) and calls the PLT with handle `RecordManager+0x18`; stale 1400 comment addresses updated | compatible; G3 enabled; live-verified 2026-12-23 (§7): staged with matching hashes, loaded, armed and counters advanced |
+| `resource-redirect` | `open`/`fopen`/`access`/`stat`/`__open_2` | `dji_glasses` imports `fopen`, `access`, `popen`, `__open_2` on both 1400 and 1600; no open/fopen/access import removed; `open` is imported by `libapp_util`/`libduml_*` | compatible; **`__open_2` wrapper added**; **`map_path` now lazily resolves `RTLD_NEXT access`** (calling `fopen`/`open`/`__open_2` before any `access` previously dereferenced NULL on a matching rule; fixed + host LD_PRELOAD test); added to Makefile/Docker build (`mod_resource_redirect.so`); G3 enabled; live-verified 2026-12-23 (§7): staged with matching hashes, loaded 2 rules and logged live asset redirects; constructor deadlock fixed and session-2 LD_PRELOAD chain verified |
+| `background` | `open`/`openat`/`__open_2` | same import picture as 1400: `dji_glasses` uses `__open_2` directly, other UI libs use `open`; state-dir paths ported | **`__open_2` wrapper added**; `fopen` image loads still require `resource-redirect` (documented); G3 enabled; live-verified 2026-12-23 (§7): staged with matching hashes, open/openat resolved, session-2 served `/data/local/odji/bg/home.jpg` |
 | `analog-menu` / `sdr-view` / `overlay-panel` / `capture` | no external symbols; scan `/proc/self/maps` for 1920×1080×4 `dmabuf` | 1600 `system/etc/display_frame_rate_map.json` lists only `DUSS_DISP_RES_1920X1080_*` timings; 1600 `system/etc/gui/zv902_gui_input.json` has the same 5 devices and 6 key mappings (`158/28/108/103/106/105`) as 1400/N3 | compatible surface/input assumptions; state-dir paths ported |
 | `compositor-hook` | `liblw_compositor_wrapper.so` `compositor_init` / `compositor_register_postprocess_callback` / `compositor_resume`; `odji_overlay_blit_frame` | wrapper byte-identical; symbols preserved; loader/mod lookup paths updated | compatible; G3 enabled |
 | `menu-inject` | hardcoded N3 GOT offsets `libew_gls+0x6316bf0` / `+0x6319460` | 1600 `libew_gls.so` is changed massively; bytes at those offsets are non-pointer data (`0x1cde246d08eae20f`, `0xc74c01a798e51691`); only build `29024` is gated in `supported_build()` | **N3-only, build-gated**; explicit G3 1600 rejection log; manifest `devices=["n3"]` |
 | `hdvt-channel` | hardcoded `HdvtManager` offsets (`+0x4a` etc.) | build gate allowed only `29024`; previously still ran read-only polling on other builds; now `mod_init` stays passive on unsupported builds | N3-only; passive on G3 1600 |
 | `wms-probe` / `wms-bitrate` | hardcoded `dji_network` offset `0x18fa0` in wms-probe / WMS table assumptions | not audited as portable; state paths ported | N3-only in manifest |
-| `duss-probe` | `duss_event_handle_one` / `duss_event_send` exported by `libduml_frwk.so` | exports preserved 1600; symbol-based inline hook; state paths ported | symbol-compatible; left N3-only in manifest pending live bench |
+| `duss-probe` | `duss_event_handle_one` / `duss_event_send` exported by `libduml_frwk.so` | exports preserved 1600; symbol-based inline hook; state paths ported | symbol-compatible; kept N3-only in manifest (excluded from G3 installs; not exercised in the 2026-12-23 G3 live session) |
 | `memfd-probe` / `mount-test` / `vendor-test` / `pc-display` / `g2-video0` | diagnostics / N3 OMX / G2 VIDEO0 routes | not part of SDR/analog G3 stack; paths/log targets not changed except `mount-test`/`vendor-test` log paths | N3/G2-only, documented |
 
 ### 2.3 Loader / mod API safety
@@ -155,8 +155,9 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
 - `mods/host/odji_ctl.py`: per-model path overrides from
   `[devices.g3]` in `mods/manifest.toml`; transport/product/USB selection;
   G3 state writes use the shared push fallback; `install-persist` refuses G3
-  clearly; G3 remains behind `--allow-g3` / `ODJI_ALLOW_G3=1` until live
-  bench. Follow-up fix: `preload.list` is now built only from actually
+  clearly; G3 remains guarded behind `--allow-g3` / `ODJI_ALLOW_G3=1` (still
+  required after the 2026-12-23 live validation). Follow-up fix:
+  `preload.list` is now built only from actually
   installed preload `.so` files (desired manifest defaults such as
   `duml-probe` whose build artifact is absent used to be written into
   `LD_PRELOAD`, making the agent preflight roll back); `mods/device/odji_agent.sh`
@@ -213,7 +214,7 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
 
 ---
 
-## 5. Unresolved / live-bench items
+## 5. Open items and live-bench closeout
 
 1. **Live G3 1600 UI runtime validation — completed 2026-12-23 (§7).**
    Loader `mods loaded: 8`, display-hook target resolution, input-guard/
@@ -235,7 +236,8 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
    `SoundWithBuzzerPolicy` thunks into 8/12-byte regions that the 16-byte
    inline patch would overwrite; runtime guard refuses G3 builds and logs.
    `duss-probe` symbol hooks remain symbol-present on 1600 but manifest keeps
-   it N3-only pending live bench.
+   it N3-only; it was not exercised in the 2026-12-23 G3 live session
+   (excluded by manifest `devices` filtering), so no G3 runtime claim is made.
 5. `menu-inject` cannot be ported with the N3 GOT offsets; its G3 1600
    object-vtable locations are unknown/unidentified in the Ghidra index.
    Guarded by build gate (`29024` only); manifest N3-only.
@@ -345,7 +347,7 @@ N3 never targeted):
   interposers; `map_path` uses a caller-owned stack buffer. `capture` fixes
   `CAP_DIR` string formatting so `mod_capture.so` builds; a separate live
   capture run produced two 1920x1080x4 dmabuf dumps (see
-  `findings/firmware/zv902-1600-sdos-live.md` §9).
+  `findings/firmware/zv902-1600-sdos-live.md` §8.1).
 - **Residual:** `G3VIDEO` was untouched by mods cleanup; pre-existing files
   from another concurrent live session were left in place. No G3 mod files
   or logs remain under `/data/local/odji` after final cleanup (only the

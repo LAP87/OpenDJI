@@ -106,11 +106,12 @@ captured `dmesg`/`logcat` while the stock UI had been up for ~74 minutes.
   present; there is no `/sys/class/backlight` device (brightness is
   managed by `dji_glasses`/Iris, matching the 1600 port notes).
 
-**Frame-pixel capture:** not obtained in the 2026-12-20 session (read-only
-`/proc/<pid>/mem`/`dd` attempt failed and the stock `test_disp` factory tool
-was deliberately not run). **Completed 2026-12-23** using `mod_capture`
-inside `dji_glasses`: see §8.1 (two 8,294,400 B surfaces; `/proc/<pid>/mem`
-on the dmabuf mapping itself returns EIO because it is a PFNMAP mapping).
+**Frame-pixel capture:** *Initial status (2026-12-20, superseded by §8.1):*
+not obtained in that session (read-only `/proc/<pid>/mem`/`dd` attempt failed
+and the stock `test_disp` factory tool was deliberately not run).
+**Completed 2026-12-23** using `mod_capture` inside `dji_glasses`: see §8.1
+(two 8,294,400 B surfaces; `/proc/<pid>/mem` on the dmabuf mapping itself
+returns EIO because it is a PFNMAP mapping).
 
 **Debugfs caution:** reading `/sys/kernel/debug/iris/iris_loopback_debug`
 is not passive: the read triggered `iris_reset()`,
@@ -146,16 +147,19 @@ found (`dji.goggles.mode=released` and `glass_mode` are unrelated 2D/3D
 state). A UI touchpad gesture can also trigger VST (the touchpad tutorial
 strings and `DuVirtualLv*` UI state), but that requires physical input.
 
-Live entry/exit was **not tested**: the device was no longer on
-`G3SDADB` when the follow-up session was due, and the media-server FIFO
-path itself is a write to `/blackbox` plus a service state change that
-must be performed and reverted under the hardware lock with
-`dji_glasses`/camera healthy. The stock scripts also write temporary
-logs/FIFOs under `/blackbox`, which must be removed afterwards. When
-`G3SDADB` is available, test via the test-FIFO method (enter 2D VST,
-observe `/proc/display/status` + `dmesg` VST pipeline logs, then exit with
-`liveview_vst_state 0 0`, remove FIFO/temp logs); do not use bare
-`dji_mb_ctrl` without the explicit G3 port selection.
+**Initial status (2026-12-20, superseded by §8.2):** live entry/exit was
+**not tested** at that time: the device was no longer on `G3SDADB` when the
+follow-up session was due, and the media-server FIFO path itself is a write
+to `/blackbox` plus a service state change that must be performed and
+reverted under the hardware lock with `dji_glasses`/camera healthy. The
+stock scripts also write temporary logs/FIFOs under `/blackbox`, which must
+be removed afterwards. The planned follow-up was the test-FIFO method (enter
+2D VST, observe `/proc/display/status` + `dmesg` VST pipeline logs, then exit
+with `liveview_vst_state 0 0`, remove FIFO/temp logs; do not use bare
+`dji_mb_ctrl` without the explicit G3 port selection). **Completed
+2026-12-23 via the stock test FIFO: VST enter+exit verified (VOP0 switched
+@100→@59 with video plane 4 active, then plane 4 disabled and writeback
+restored) — see §8.2.**
 
 ## 4. Camera, DSP and OP-TEE (LIVE readiness)
 
@@ -220,26 +224,30 @@ observe `/proc/display/status` + `dmesg` VST pipeline logs, then exit with
   `MediaRecorderClient record server get param failed ret=-1007` /
   `MediaRecorderServer Acquire playlist failed ... Get param failed
   ret=-1007` about once per second (present before any DVR test).
-- **Blocked:** no clip was recorded and no DVR helper was pushed because
-  `G3SDADB` disappeared. The prebuilt ARM64 Android-28 helper exists
-  locally at
+- **Initial status (2026-12-20, superseded by §8.3):** no clip was recorded
+  and no DVR helper was pushed in that session because `G3SDADB` disappeared.
+  The prebuilt ARM64 Android-28 helper exists locally at
   `/home/lenny/Projekt/ODJI-sd-builder/tools/dvr/build/odji-dvrctl`
   (17,896 B, SHA-256
   `b1655bd13174c95c6df21e54ee8b3a10ef9974f3e1bc31459d0d09cd47f58532`),
-  links only `libdl.so`/`libc.so`. The planned safe test (when hardware
-  returns) is: push only to `/data/local/tmp` or `/data/local/odji`, run
-  read-only `status`/`info`, then `record --seconds 3` (NormalRecord
-  id 0; never id 1), verify a new `DCIM/.../DJI_*.MP4` (or configured
-  path) on `/mnt/media_rw/sdcard0` / `/mnt/media_rw/emulated`, pull and
-  inspect with `ffprobe`, remove only the new test file, verify the
-  directory/DB state, and restart `dji_glasses` via
-  `setprop dji.glasses_service 0/1` because the standalone helper
-  replaces the `client_gui` media-server listener. Back up/check
-  `MISC/dji_finfo.db` before/after if the recorder updates it.
+  links only `libdl.so`/`libc.so`. The planned safe test was: push only to
+  `/data/local/tmp` or `/data/local/odji`, run read-only `status`/`info`,
+  then `record --seconds 3` (NormalRecord id 0; never id 1), verify a new
+  `DCIM/.../DJI_*.MP4` (or configured path) on `/mnt/media_rw/sdcard0` /
+  `/mnt/media_rw/emulated`, pull and inspect with `ffprobe`, remove only the
+  new test file, verify the directory/DB state, and restart `dji_glasses` via
+  `setprop dji.glasses_service 0/1` because the standalone helper replaces
+  the `client_gui` media-server listener. Back up/check `MISC/dji_finfo.db`
+  before/after if the recorder updates it. **Completed 2026-12-23:**
+  `odji-dvrctl --path /mnt/media_rw/emulated/ODJI_DVR_38460_TEST.MOV record
+  --seconds 3` produced a 3.48 s / 91-frame H.264 High 1920x1080 yuv420p MOV
+  (2,637,203 B, `ffprobe` verified), `MISC/dji_finfo.db` MD5 was unchanged,
+  the test clip was removed and stock `dji_glasses` restarted — see §8.3.
 
 ## 6. Reboot persistence and the device-state incident (reboot LIVE-verified 2026-12-23 — §8.4)
 
-This track did not attempt a reboot. During the live window, **another
+**Initial status (2026-12-20/21, superseded by §8.4):** this track did not
+attempt a reboot in that session. During the live window, **another
 track's concurrent mods session** (its own lock holder, starting around
 23:00 local and documented under
 `/home/lenny/.opendji-safe/g3-1600-live/mods-live-20261220/`) ran
@@ -264,10 +272,12 @@ hours, i.e. it was not a boot loop. This is consistent with the stock
 boot not reaching `dji_sys`/the second-sight autoboot settle check after
 the unclean SD-OS exit (or another early-boot stall); the exact cause
 could not be read without ADB or a serial console. A cold power cycle
-(power button/hardware reset) is required to recover the unit; once
-`G3SDADB` returns, the remaining live items can be resumed. The SD card
-was not formatted, reprovisioned or modified by this track, and the
-autoboot installation was not touched.
+(power button/hardware reset) was required to recover the unit; it
+subsequently returned to `G3SDADB` SD OS and the remaining live items (frame
+capture, VST enter/exit, DVR clip, orderly reboot) were completed on
+2026-12-23 (§8.1–§8.4). The SD card was not formatted, reprovisioned or
+modified by this track in that incident, and the autoboot installation was
+not touched.
 
 ## 7. ODJI-sd-builder `custom_os_hook` live-test assessment
 
@@ -431,6 +441,9 @@ Used the prebuilt `odji-dvrctl` helper (SHA-256 `b1655bd1…`, pushed to
   daemon running.
 
 ## 9. Remaining live items
+
+All other live items in this report (frame capture, Real View/VST enter+exit,
+DVR clip, orderly reboot) are completed (§8).
 
 - `custom_os_hook` live boot only on a separate provisioned SD card (or an
   explicitly approved full reprovision + internal autoboot payload update);
