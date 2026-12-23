@@ -50,6 +50,9 @@ jobs:
       - name: n3_selinux host and module build tests (offline)
         run: |
           python3 -m unittest discover -s tools/root/tests -p 'test_n3_selinux*.py' -v
+      - name: rescue tool host tests (offline)
+        run: |
+          python3 -m unittest discover -s tools/rescue -p 'test_*.py' -v
       - name: N3 DMA layout checks
         run: |
           python3 -m pip install numpy

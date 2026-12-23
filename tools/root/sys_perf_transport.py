@@ -53,6 +53,10 @@ HOOK_DIR_LEN = max(len(f"{HOOK_BASE}/{d}") for d in HOOK_DIRS)
 HOOK_NAME_MAX = (MONITOR_COMMAND_BYTES - TAR_COMMAND_OVERHEAD - 2 * HOOK_DIR_LEN) // 2
 SHELL_PORT = 4444
 LISTENER_COMMAND = "busybox nc -ll -p 4444 -e /system/bin/sh &"
+# Busybox nc closes a persistent connection when the client half-closes its
+# write side before the shell writes its reply. Send this marker after each
+# command and close the socket only after it arrives (or the shell exits).
+SHELL_DONE_MARKER = "__ODJI_DONE__"
 
 
 def _shell_output(result):
@@ -209,6 +213,11 @@ def adb_forward_remove(port: int, serial=None) -> bool:
     return rc == 0
 
 
+def _shell_command(cmd: str) -> bytes:
+    """Send one command plus a done marker without half-closing the socket."""
+    return f"exec 2>&1\n{cmd}\nprintf '{SHELL_DONE_MARKER}\\n'\n".encode()
+
+
 def probe_services_shell(host: str, port: int, idle: float = 1.5) -> bool:
     """Return True if the TCP endpoint answers ``id`` with uid=0."""
     try:
@@ -216,11 +225,11 @@ def probe_services_shell(host: str, port: int, idle: float = 1.5) -> bool:
     except OSError:
         return False
     try:
-        s.sendall(b"exec 2>&1\nid\n")
-        s.shutdown(socket.SHUT_WR)
+        s.sendall(_shell_command("id"))
         s.settimeout(idle)
         out = b""
-        while True:
+        marker = SHELL_DONE_MARKER.encode()
+        while marker not in out and len(out) < 65536:
             try:
                 chunk = s.recv(4096)
             except socket.timeout:
@@ -242,11 +251,12 @@ def stop_remote_listener(host: str, port: int, idle: float = 3.0) -> bool:
     except OSError:
         return False
     try:
+        # No half-close: busybox nc treats a client FIN as connection close and
+        # can drop the reply before pkill runs. The shell exits itself here.
         s.sendall(b"exec 2>&1\npkill -9 -f 'nc -ll -p 4444'; exit\n")
-        s.shutdown(socket.SHUT_WR)
         s.settimeout(idle)
         out = b""
-        while True:
+        while len(out) < 65536:
             try:
                 chunk = s.recv(4096)
             except OSError:
@@ -337,10 +347,16 @@ def start_sys_perf_shell(
                     )
                 raise SystemExit(detail) from exc
             return target_host, target_port, forward_port
+        stopped = stop_remote_listener(target_host, target_port)
+        detail = (
+            "the hook listener did not answer the uid-0 probe; "
+            + (f"attempted to stop the TCP {SHELL_PORT} listener" if stopped else
+               f"a listener may still be running on TCP {SHELL_PORT} until "
+               "removed or rebooted")
+        )
         msg = (
             f"timed out after {timeout:g}s waiting for dji_services shell "
-            f"on {target_host}:{target_port}; a hook may have started TCP "
-            f"{SHELL_PORT} without answering, so verify it is stopped or reboot"
+            f"on {target_host}:{target_port}; {detail}"
         )
         print(f"WARNING: {msg}", file=sys.stderr)
         raise SystemExit(msg)

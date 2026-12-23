@@ -512,11 +512,23 @@ class RemoteShell(unittest.TestCase):
                                return_value=sock) as cc:
             out = n3.services_shell_run("getenforce", idle=2.5)
         self.assertEqual(out, "uid=0(root)\nerror: denied\n")
-        self.assertEqual(sock.sent, [b"exec 2>&1\ngetenforce\n"])
-        self.assertEqual(sock.shutdowns, [socket.SHUT_WR])
+        self.assertEqual(
+            sock.sent,
+            [b"exec 2>&1\ngetenforce\nprintf '__ODJI_DONE__\\n'\n"])
+        # No half-close: busybox nc can drop the reply before the shell runs.
+        self.assertEqual(sock.shutdowns, [])
         self.assertEqual(sock.timeouts, [2.5])
         self.assertTrue(sock.closed)
         cc.assert_called_once_with((n3.SHELL_HOST, n3.SHELL_PORT), timeout=5)
+
+    def test_run_strips_done_marker_and_stops_reading(self):
+        sock = FakeSocket(steps=[b"uid=0(root)\nerror: denied\n",
+                                 b"__ODJI_DONE__\n"])
+        with mock.patch.object(n3.socket, "create_connection",
+                               return_value=sock):
+            out = n3.services_shell_run("getenforce", idle=2.5)
+        self.assertEqual(out, "uid=0(root)\nerror: denied\n")
+        self.assertEqual(sock.shutdowns, [])
 
     def test_run_timeout_returns_partial_output_and_closes(self):
         sock = FakeSocket(steps=[b"partial", socket.timeout("idle timeout")])

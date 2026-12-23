@@ -187,13 +187,15 @@ class ShellHelpers(unittest.TestCase):
 
 class Probe(unittest.TestCase):
     def test_probe_success_sends_exec_redirect_and_id(self):
-        sock = FakeSocket(steps=[b"uid=0(root)\n"])
+        sock = FakeSocket(steps=[b"uid=0(root)\n", b"__ODJI_DONE__\n"])
         with mock.patch.object(spt.socket, "create_connection",
                                return_value=sock) as cc:
             self.assertTrue(spt.probe_services_shell("127.0.0.1", 41234, idle=1.5))
         cc.assert_called_once_with(("127.0.0.1", 41234), timeout=2.0)
-        self.assertEqual(sock.sent, [b"exec 2>&1\nid\n"])
-        self.assertEqual(sock.shutdowns, [socket.SHUT_WR])
+        self.assertEqual(
+            sock.sent, [b"exec 2>&1\nid\nprintf '__ODJI_DONE__\\n'\n"])
+        # Do not half-close: busybox nc can drop the reply before the shell runs.
+        self.assertEqual(sock.shutdowns, [])
         self.assertEqual(sock.timeouts, [1.5])
         self.assertTrue(sock.closed)
 
@@ -243,11 +245,13 @@ class StartShell(unittest.TestCase):
         clean.assert_called_once_with("SER", command=spt.LISTENER_COMMAND)
         fwd_rm.assert_not_called()
 
-    def test_timeout_cleans_hooks_and_forward_and_warns_about_listener(self):
+    def test_timeout_cleans_hooks_and_forward_and_stops_listener(self):
         with mock.patch.object(spt, "check_root"), \
                 mock.patch.object(spt, "adb_forward_start", return_value=41234), \
                 mock.patch.object(spt, "arm_hooks"), \
                 mock.patch.object(spt, "probe_services_shell", return_value=False), \
+                mock.patch.object(spt, "stop_remote_listener",
+                                  return_value=True) as stop_listener, \
                 mock.patch.object(spt, "cleanup_hooks") as clean, \
                 mock.patch.object(spt, "adb_forward_remove") as fwd_rm, \
                 mock.patch.object(spt.time, "monotonic", side_effect=[0.0, 10.0]), \
@@ -255,10 +259,28 @@ class StartShell(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm:
                 spt.start_sys_perf_shell("SER", timeout=10, poll_interval=1)
         self.assertIn("timed out", str(cm.exception))
+        self.assertIn("attempted to stop", str(cm.exception))
         self.assertIn("TCP 4444", str(cm.exception))
         self.assertIn("WARNING", err.getvalue())
+        stop_listener.assert_called_once_with("127.0.0.1", 41234)
         clean.assert_called_once_with("SER", command=spt.LISTENER_COMMAND)
         fwd_rm.assert_called_once_with(41234, serial="SER")
+
+    def test_timeout_warns_if_listener_stop_cannot_connect(self):
+        with mock.patch.object(spt, "check_root"), \
+                mock.patch.object(spt, "adb_forward_start", return_value=41234), \
+                mock.patch.object(spt, "arm_hooks"), \
+                mock.patch.object(spt, "probe_services_shell", return_value=False), \
+                mock.patch.object(spt, "stop_remote_listener",
+                                  return_value=False) as stop_listener, \
+                mock.patch.object(spt, "cleanup_hooks"), \
+                mock.patch.object(spt, "adb_forward_remove"), \
+                mock.patch.object(spt.time, "monotonic", side_effect=[0.0, 10.0]), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as cm:
+                spt.start_sys_perf_shell("SER", timeout=10, poll_interval=1)
+        stop_listener.assert_called_once_with("127.0.0.1", 41234)
+        self.assertIn("may still be running on TCP 4444", str(cm.exception))
 
     def test_arm_failure_removes_forward_and_attempts_hook_cleanup(self):
         with mock.patch.object(spt, "check_root"), \
@@ -340,6 +362,7 @@ class StartShell(unittest.TestCase):
         with mock.patch.object(spt.socket, "create_connection", return_value=sock):
             self.assertTrue(spt.stop_remote_listener("127.0.0.1", 41234))
         self.assertIn(b"pkill -9 -f 'nc -ll -p 4444'", sock.sent[0])
+        self.assertEqual(sock.shutdowns, [])
         sock = FakeSocket(steps=[b"sh: pkill: not found\n"])
         with mock.patch.object(spt.socket, "create_connection", return_value=sock):
             self.assertFalse(spt.stop_remote_listener("127.0.0.1", 41234))
