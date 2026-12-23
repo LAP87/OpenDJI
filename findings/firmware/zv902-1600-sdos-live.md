@@ -22,9 +22,11 @@ compositor, Iris/panel, service graph, root/SELinux, mounts/internal-eMMC
 absence, camera/DSP/OP-TEE readiness, DVR config, **live dmabuf frame
 capture**, **Real View/VST enter+exit**, an actual **3-second DVR H.264 clip**
 and **orderly reboot persistence** (SD OS returns to `G3SDADB` with stock UI
-and intact G3VIDEO). `custom_os_hook` live boot still requires a separate
-provisioned card (§7). The 2026-12-20/21 session's device-loss incident is
-kept below as history.
+and intact G3VIDEO). `custom_os_hook` was live-validated in place on
+2026-12-23 after a user-approved card reprovision (§7.1): the boot hook marker
+executed in `dji_services`, stock UI stayed healthy, a missing script failed
+closed, and G3VIDEO media was restored from the verified backup. The
+2026-12-20/21 session's device-loss incident is kept below as history.
 
 ## 1. Boot state, root ADB, SELinux, mounts and internal eMMC
 
@@ -279,9 +281,11 @@ capture, VST enter/exit, DVR clip, orderly reboot) were completed on
 modified by this track in that incident, and the autoboot installation was
 not touched.
 
-## 7. ODJI-sd-builder `custom_os_hook` live-test assessment
+## 7. ODJI-sd-builder `custom_os_hook` — initial assessment and live validation
 
-**Cannot be safely live-tested in place on the current SD card.**
+**Initial assessment (2026-12-21; superseded by the approved reprovision and
+live validation in §7.1): cannot be safely live-tested in place without a
+full card reprovision.**
 
 - The current card is provisioned with the second-sight bundle. Its
   bootstrap (inside the kexec `rootfs.cpio.gz`, which lives in the
@@ -327,6 +331,62 @@ not touched.
   marker and that stock UI stays alive on a missing script as the
   fail-closed fallback. Until then, only the offline build/ELF/service
   assertions are verified.
+
+### 7.1 Live validation in place (2026-12-23, completed)
+
+The user approved reprovisioning the current card after the 15 existing
+G3VIDEO clips and MISC DBs were backed up and SHA-256 verified at
+`/mnt/storage/lenny/Bilder/DJI/G3_SD_20261223/` (10 root `.mov`, 5
+`DCIM/100MEDIA/DJI_0001..0005.MOV`, `MISC/dji_finfo.db` + `FC8282.db`).
+The card was moved through a USB reader only for that backup, then returned
+to G3; the stock boot had to be restored first (a concurrent tinkerglass RAM
+install was undone, orphaned `tgd`/`tinkerglass_*` processes stopped and the
+stock `dji_glasses` service restored before cloning `/vendor`).
+
+- **Build + overlay:** a fresh ODJI-sd-builder `g3-38460` bundle built against
+  `/home/lenny/.opendji-safe/g3-1600-live/extracted` with
+  `--option custom_os_hook=1 --overlay` produced `sdsvc.x` SHA-256
+  `5d91aea2576dc4f9452eb96c4220306e1bdd105d1ad3518dc23cc8f19c359464`,
+  `g3_custom_os.so` 3,632 B SHA-256
+  `0343d4d89ed4028886b4da1d27be98148cbba89a7db2e99f552bfb197e87c2ac`, and
+  `rootfs.cpio.gz` SHA-256
+  `66b9f3d7a40bd863a5a6c15084a6af0968159fd26d7fcb6db6d7e35ead876e6a`
+  whose bootstrap pins the new `sdsvc.x`. The local overlay added
+  `/vendor/g3_custom_os.so` (0644, `vendor_file`) and
+  `/data/g3/custom_os_handoff.sh` (0755, `system_data_file`, test probe).
+- **Reprovision:** stock G3 (`e3t_zv902`/38460, permissive root ADB, empty
+  `ro.boot.init_rc`) reformatted the card with second-sight `format-sd
+  --yes --root-uuid 93b23bac-8660-4283-b03d-ac2486771954` (the stale backup
+  GPT had to be wiped after the first `sgdisk` CRC failure), `provision-sd`
+  staged the bundle, and `install-autoboot --replace-hook` installed the new
+  kexec payload into internal `/data/g3_sd_boot` + `/vendor/g3_sd_boot`
+  (old proxy backed up). Because stock `/vendor` held the pre-existing
+  autoboot proxy/`g3_sd_boot` artifacts, both G3VENDOR and the G3ROOT
+  `.g3-android-38460/vendor` subtree were cleaned back to factory
+  `lib64/gps.default.so` SHA-256 `57a7043d…` and `build.prop` SHA-256
+  `ec214126…` before staging the flat overlay file; overlay labels/modes and
+  hashes were verified on the mounted partitions.
+- **Boot hook (LIVE):** after reboot the new SD OS came up as
+  `G3SDADB`/`e3t_zv902`/38460 with `ro.boot.init_rc=/sdsvc.x`, root/permissive,
+  `sys.g3_sd_os.handoff_ready=1`, `init.svc.g3_custom_os=stopped` (oneshot
+  exit 0), and stock `dji_glasses` running in `u:r:dji_services:s0` with VOP0
+  `1920x1080@100` and all stock services healthy. `/data/g3/custom_os_live_marker`
+  showed `custom_os_handoff=ran`, `arg1=boot`, uid root with context
+  `u:r:dji_services:s0`, and `LD_PRELOAD` unset in the child; no lingering
+  `g3_custom_os` process remained.
+- **Fail-closed fallback (LIVE):** renaming the script to `.disabled`,
+  removing the marker and rebooting produced no marker and no
+  `g3_custom_os` process while the stock UI stayed running in
+  `u:r:dji_services:s0` (`init.svc.dji_glasses=running`). Restoring the
+  script and rebooting reproduced the marker; the test marker was then
+  removed and the backed-up 15 videos + MISC DBs were pushed back to G3VIDEO
+  and SHA-256 verified against the host backup.
+- **Evidence:** `/home/lenny/.opendji-safe/g3-custom-os-20261223/`
+  (`bundle-hook/`, `overlay/`, `reprovision/`, `evidence/boot-hook-pass/`,
+  `evidence/fallback-missing-script/`, `evidence/final-boot/`). The overlay
+  test script remains at `/data/g3/custom_os_handoff.sh`; the marker was
+  cleared, G3VIDEO media is restored, and the device was left on the new
+  SD OS with no test daemon/helper.
 
 ## 8. 2026-12-23 follow-up live validation (completed)
 
@@ -442,10 +502,7 @@ Used the prebuilt `odji-dvrctl` helper (SHA-256 `b1655bd1…`, pushed to
 
 ## 9. Remaining live items
 
-All other live items in this report (frame capture, Real View/VST enter+exit,
-DVR clip, orderly reboot) are completed (§8).
+All G3 SD OS live items in this report (frame capture, Real View/VST enter+exit,
+DVR clip, orderly reboot and `custom_os_hook` §7.1) are completed.
 
-- `custom_os_hook` live boot only on a separate provisioned SD card (or an
-  explicitly approved full reprovision + internal autoboot payload update);
-  the current card bootstrap pins its `sdsvc.x` hash (§7).
 - No N3 regression was run in this pass (N3 was not targeted).
