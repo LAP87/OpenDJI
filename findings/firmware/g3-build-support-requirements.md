@@ -101,7 +101,7 @@ loaded from a `system_file`-labelled ext4 image. It is live-verified on N3
 [Runtime SELinux permissive surface](../root-and-security/runtime-permissive-surface.md).
 
 Offline checks of extracted G3 `1400` (`32055`) and `1600` (`38460`) firmware
-trees (static; no live G3 test) show:
+trees (static; live 2026-12-23 stock G3 `1600` follow-up is below) show:
 
 - Both builds ship `kheaders.ko` (`5.4.123-rt59-g9f5c230d0af7-ab32055` for 1400,
   `5.4.123-rt59-g4d0cc6697013-ab38460` for 1600), and their embedded
@@ -116,25 +116,36 @@ trees (static; no live G3 test) show:
   `system_file_28_0` `module_load` allow. `su` has no `module_load` rule but can
   write `system_data_file` (`/blackbox` is `system_data_file`), and G3
   `sys_perf_monitor` retains the static unquoted `tar` sink; a
-  `su`→`sys_perf`→`dji_services` bootstrap is plausible but untested live.
+  `su`→`sys_perf`→`dji_services` bootstrap was subsequently validated live on
+  stock G3 `1600` on 2026-12-23 (below; [Phase 6 §7](../root-and-security/phase6-offline-targets.md)).
 - Phase 6 added offline build profiles and the sys_perf hook transport
   scaffold for G3 `1400`/`1600` (and N3 `1000`), plus exact vermagic builds for
-  all four targets; live `n3_selinux.py` still refuses G3 because the carrier
-  path and `/proc/mounts` handling are not live-validated. See
+  all four targets. Live `n3_selinux.py` still refuses G3 because live G3 lacks
+  `dji.prop.external_version` and the runtime-permissive toggle is untested;
+  the stock G3 `1600` carrier path, `sys_perf` pivot and `/proc/mounts`
+  readability were live-validated on 2026-12-23 (below). See
   [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md).
   The N3 `1000` path uses the same `sys_perf` transport and does not need
   `19/31`; G3 `1500`/`35808` has no offline artifact here, so its kernel
   release and policy are unverified.
-- G3 `su` remains denied `getenforce`, `dmesg`/`klogctl`, `/proc/iomem`,
-  `/proc/kallsyms` and `/proc/mounts`; G3 `1400`/`1600` live `su` capability
-  sets, module loading, the `sys_perf` pivot and any permissive behavior on G3
-  are open checks. G3 `/vendor` is raw ext4 (`mmcblk0p16`) and `/system` is
-  dm-verity (`dm-0`); the G3 `1400` OTA `vendor.img` and older G3
-  `vendor_fixed.img` images have a bitmap-clean, all-zero 4 MiB slice at 124 MiB,
-  while G3 `1600` raw `vendor`/`vendor_2` images are unavailable offline and live
-  slot state is unverified. Stock `product_config.sh` configures
-  `/dev/block/zram0` as 150M lz4 swap on both builds, so zram is not a free
-  carrier ([G3 storage/init offline](g3-storage-init-offline.md)).
+- On the 2026-12-23 stock G3 `1600` Enforcing boot, `su` was denied
+  `dmesg`/`klogctl`, `/proc/iomem`, `/proc/kallsyms`, `/proc/uptime`,
+  `/proc/version`, `/proc/modules`, `/proc/swaps` and selinuxfs reads
+  (`/sys/fs/selinux/enforce`/directory), but could read
+  `/proc/mounts`/`/proc/self/mountinfo`, `/proc/partitions` and `/proc/cmdline`
+  and had full capabilities; `dji_services` via the harmless `sys_perf` pivot
+  confirmed `Enforcing`, the two-domain `/vendor` write, inactive-vendor
+  `dmslice` map and G3-built GPL v2 `opendji_probe.ko` load/unload (negative
+  `system_data_file` load denied). G3 `1400` live audit and the G3
+  runtime-permissive toggle/LSM comparison remain open (§7 of
+  [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md)).
+  G3 `/vendor` is raw ext4 (`mmcblk0p16` on a slot-2 boot; the 2026-12-23 slot-1
+  boot mounted `mmcblk0p15`) and `/system` is dm-verity (`dm-0`). The G3 `1400`
+  OTA `vendor.img` and older G3 `vendor_fixed.img` images have a bitmap-clean
+  all-zero 4 MiB slice at 124 MiB; live G3 `1600` reads on 2026-12-23 confirmed
+  both active p15 (`38460`) and inactive p16 (`32055`) have the same free-zero
+  slice, so zram (`150M` lz4 swap, live active swap) is not a free carrier
+  ([G3 storage/init offline](g3-storage-init-offline.md)).
 - G3 `1400`/`1600` `kheaders.ko` headers compile a real-header GPL v2 module
   with `struct module` `0x380`/`init` `0x188`/`exit` `0x330` and target vermagic
   ([module build chain](../root-and-security/kernel-module-build-chain.md)); G3
@@ -147,9 +158,10 @@ Breaking the profile circle therefore still needs one of:
 
 1. the TBIE key for the kernel container on that build, or
 2. a permissive/boot-state change on the unit that lifts the LSM confinement.
-   N3 `0900` has a working module route; G3 still needs a per-target module build
-   (exact vermagic/ABI), a `dji_services` execution/bootstrap path, and live
-   validation; or
+   N3 `0900` has a working module route; G3 `1600` has a live-validated
+   per-target probe module build and `dji_services` carrier path (2026-12-23,
+   below), but its runtime-permissive toggle, live G3 `1400` audit and G3
+   `1500`/`35808` artifacts remain open; or
 3. the build's kernel image obtained from another source.
 
 Until a route from (1)–(3) is validated for the build, a `1400`/`1500`/`1600`

@@ -9,7 +9,7 @@ SELinux permissive tool (`tools/root/n3_selinux.py`, `n3_selinux_mod.c`,
 | Devices / builds | Target N3 `e3t_zv300`, fw `01.00.0900`, build `29024`; header/config cross-checks on N3 `1000` and G3 `1400`/`1600` `kheaders.ko` |
 | Date | 2026-12-22 |
 | Method | **STATIC/REPLAY** host-side source review, header extraction, AArch64 freestanding compile, ELF inspection and unit tests (mocked shell/socket/device boundaries); `qemu-arm`/strings inspection of the extracted N3 busybox binary; **LIVE** Phase 2.2 validation on stock N3 `0900`/29024 Enforcing `dji_services` (2026-12-22, after removing the persistent SD-OS autoboot; §6.2) and an earlier partial SD-OS permissive `su:s0` smoke test (§6.1). `/system` was not written and existing active-slot contents were not overwritten; `enable` adds a flat `/vendor/n3_selinux_dmslice` helper and writes the inactive vendor slot's free slice, both cleaned by `restore`. |
-| Limitations | The full hardened flow and ext4 `module_load` are now live on stock N3 Enforcing, but the spare-microSD Linux-FS partition/direct mount, `panic` carrier, vold/USB `attach_pc`, G3 module loading, and the wider runtime-permissive capability/kallsyms/ptrace/block-write surface remain untested. The 4 MiB slice write and temporary `/vendor` helper persist until `restore`; the live session ended with both cleaned and verified. Android NDK `aarch64-linux-android28-clang` was not installed; host-clang built the modules and a Zig `aarch64-linux-musl` wrapper built static dmslice. TCP 4444 remains an unauthenticated all-interface root listener while the tool runs because the target busybox `nc` lacks `-s` (see §4); it was verified closed after each live command. Live one-shot module loads leave taint `4097` until reboot. |
+| Limitations | The full hardened flow and ext4 `module_load` are live on stock N3 `0900` Enforcing; a stock G3 `1600` Enforcing carrier audit on 2026-12-23 later validated `dmslice` mapping and a G3-built GPL v2 probe module load/unload from a labelled ext4 slice ([Phase 6 §7](phase6-offline-targets.md)), but the spare-microSD Linux-FS partition/direct mount, `panic` carrier, vold/USB `attach_pc`, G3 runtime-permissive toggle and wider runtime-permissive capability/kallsyms/ptrace/block-write surface remain untested. The 4 MiB slice write and temporary `/vendor` helper persist until `restore`; the live session ended with both cleaned and verified. Android NDK `aarch64-linux-android28-clang` was not installed; host-clang built the modules and a Zig `aarch64-linux-musl` wrapper built static dmslice. TCP 4444 remains an unauthenticated all-interface root listener while the tool runs because the target busybox `nc` lacks `-s` (see §4); it was verified closed after each live command. Live one-shot module loads leave taint `4097` until reboot. |
 | Sources | `tools/root/n3_selinux_mod.c`, `tools/root/n3_selinux_build.sh`, `tools/root/n3_selinux_dmslice.c`, `tools/root/n3_selinux_dmslice_lib.h`, `tools/root/n3_selinux.py`, `tools/root/vendor_push.py`; tests under `tools/root/tests/`; four archived `kheaders.ko` files; extracted N3 `0900` `root/xbin/busybox` (`2,033,320` B, SHA-256 `24c3ee12a59ce8688791accd51c6b745b14b86f3f7668a52e2f5a13c5e2af45d`). |
 
 Evidence labels follow [Reading the evidence](../README.md#reading-the-evidence).
@@ -161,7 +161,9 @@ negative `module_load` tests from tmpfs and `/data/local/odji` (§6.2).
 
 Remaining live checks: dedicated 4 MiB Linux-FS partition on a spare microSD
 (direct mount and vold behavior), `panic` carrier, vold/USB `attach_pc`, G3
-module loading, and the broader runtime-permissive capability/capability-gated
+runtime-permissive toggle (a G3 `1600` Enforcing probe module load was completed
+later on 2026-12-23; [Phase 6 §7](phase6-offline-targets.md)), and the broader
+runtime-permissive capability/capability-gated
 surface (capability audit, kallsyms/dmesg/iomem, ptrace, backed-up block write,
 passive kprobe module). TCP 4444 exposure cannot be bound to USB with the stock
 busybox `nc`; stop and verify closure after every run.
@@ -366,7 +368,9 @@ was live-verified by the fixed restore's temporary dmslice install.
 **Not tested / remaining:** spare microSD dedicated Linux-FS-GPT partition and
 its direct-mount/vold behavior (no spare card/reader attached), `panic`
 partition carrier (not exercised; `restore`/backup gates remain), vold/USB
-`attach_pc`, G3 module loading, and the broader runtime-permissive capability
-audit (`CapEff`/`CapPrm`, dmesg/kallsyms/iomem, ptrace, backed-up block write,
-passive kprobe/resident functional module). The live session did not test
-`su` raw block writes or `su` capabilities under the PR #92 toggle.
+`attach_pc`, G3 runtime-permissive toggle (a G3 `1600` Enforcing probe module
+load was completed later on 2026-12-23; [Phase 6 §7](phase6-offline-targets.md)),
+and the broader runtime-permissive capability audit (`CapEff`/`CapPrm`,
+dmesg/kallsyms/iomem, ptrace, backed-up block write, passive kprobe/resident
+functional module). The live session did not test `su` raw block writes or
+`su` capabilities under the PR #92 toggle.

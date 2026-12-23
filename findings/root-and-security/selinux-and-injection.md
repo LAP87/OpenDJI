@@ -126,10 +126,16 @@ After a reboot the mode is Enforcing again. Run `enable` again (no new writes).
   both built module vermagics for `enable`/`disable` before transport and again
   before load. N3 `0900` is live-validated;
   N3 `1000` build and `sys_perf` transport are prepared offline; G3 `1400`/`1600`
-  are build/offline profiles only and live G3 commands are refused pending the
-  carrier audit. A G3 `1600` SD-OS (Permissive) read-only audit and harmless
-  `su`→`sys_perf` pivot succeeded live on 2026-12-23, but stock Enforcing G3
-  carrier/module load remains untested ([Phase 6 offline targets](phase6-offline-targets.md)).
+  are still build/offline profiles in `n3_selinux.py` and live G3 commands are
+  refused. A G3 `1600` SD-OS (Permissive) read-only audit and harmless
+  `su`→`sys_perf` pivot succeeded live on 2026-12-23 (§6), and the follow-up
+  stock G3 `1600` **Enforcing** carrier audit (§7) live-verified the access
+  matrix, `sys_perf` shell, two-domain `/vendor` flat write, inactive-vendor
+  `dmslice` map and a G3-built GPL v2 `system_file` probe module load/unload
+  (negative `system_data_file` load denied). Live G3 `1600` lacks
+  `dji.prop.external_version` (profile detection fails closed) and a G3
+  runtime-permissive toggle/LSM-wall comparison remains untested
+  ([Phase 6 offline targets](phase6-offline-targets.md)).
   The bootloader is encrypted, so it is not known whether a fallback boot to the
   inactive slot checks the vendor image. Run `restore` before a firmware update or
   factory reset.
@@ -209,7 +215,10 @@ validation plan. Key caveats:
   ([kernel module build chain](kernel-module-build-chain.md)). The archived builds' embedded configs show no
   `CONFIG_MODULE_SIG_FORCE`/`CONFIG_MODULE_SIG`/`CONFIG_MODVERSIONS`; module
   loading still requires `CAP_SYS_MODULE`, the SELinux `module_load`/path and
-  matching vermagic/ABI, and G3 module loading remains untested. The inspected
+  matching vermagic/ABI. G3 `1600` loader/`module_load` behavior was
+  live-validated with a GPL v2 probe module from a labelled ext4 slice on
+  2026-12-23 ([Phase 6 §7](phase6-offline-targets.md)); the G3
+  runtime-permissive toggle remains untested. The inspected
   embedded configs also have `CONFIG_KPROBES=1` and `CONFIG_DEBUG_FS=1`, no
   `CONFIG_SECURITY_YAMA`, and no `CONFIG_STRICT_DEVMEM`/`CONFIG_IO_STRICT_DEVMEM`
   (N3 `0900` has `CONFIG_DJI_STRICT_MEM=1` and `CONFIG_DEVMEM_ADDR_LIMIT=1`;
@@ -218,14 +227,21 @@ validation plan. Key caveats:
 - **G3 applicability:** G3 `1400`/`1600` share the `5.4.123-rt59` line and the
   platform `dji_domain` → `system_file_28_0` `module_load` allow, and `su` can
   write `/blackbox` (`system_data_file`) at the CIL level; `sys_perf_monitor`
-  still contains the static tar sink. This makes a `su`→`sys_perf`→`dji_services`
-  pivot plausible, but it is untested live; `19/31` is closed on G3, live G3
-  commands are refused by `n3_selinux.py` (offline G3 build profiles and sys_perf
-  transport scaffold exist in [Phase 6 offline targets](phase6-offline-targets.md)),
-  `su` lacks the G3 `/proc/mounts` and other proc reads, and there is no live G3
-  permissive/module load. Whether permissive would
-  break the G3 LSM wall (hidden services, shm `0xDA000000`, `@/duss/mb/*`) is
-  **HYPOTHESIS** until SELinux is separated from namespace/DAC/other effects.
+  still contains the static tar sink. On 2026-12-23 the `su`→`sys_perf`→
+  `dji_services` pivot was live-validated on G3 `1600` SD-OS (Permissive) and
+  stock **Enforcing**, including the two-domain `/vendor` write, `dmslice` map
+  and a G3-built GPL v2 `system_file` probe module load/unload (§7 of
+  [Phase 6 offline targets](phase6-offline-targets.md)). Live `su` read
+  `/proc/mounts`/`/proc/self/mountinfo` in that stock Enforcing boot (despite no
+  direct `proc_mounts` allow in the inspected CIL) but was denied
+  `/proc/kallsyms`/`/proc/iomem`/`/proc/version`/`/proc/uptime`/`/proc/modules`/
+  `/proc/swaps`, `dmesg` and selinuxfs. `19/31` is closed on G3; live G3
+  commands are still refused by `n3_selinux.py` (offline G3 build profiles and
+  sys_perf transport scaffold exist in [Phase 6 offline targets](phase6-offline-targets.md))
+  because live G3 lacks `dji.prop.external_version` and the G3
+  runtime-permissive toggle is untested. Whether permissive would break the G3
+  LSM wall (hidden services, shm `0xDA000000`, `@/duss/mb/*`) is **HYPOTHESIS**
+  until SELinux is separated from namespace/DAC/other effects.
 - **Persistence and security:** the mode is volatile until reboot, but `dmslice`
   in active `/vendor` and the 4 MiB image in the inactive vendor slot remain on
   disk until `restore`; slot fallback/crash-counter behavior is unknown. Phase
@@ -251,8 +267,10 @@ validation plan. Key caveats:
   `status`/`enable`/`disable`/`restore`, `dmslice` mountinfo/`BLKGETSIZE64` and
   mounted-device refusal as `dji_services`, ext4-image `module_load`, a
   resident GPL v2 no-op load/unload, and negative non-`system_file` loads
-  (`permissive=0` AVCs). Spare-microSD, `panic`, vold/USB and G3 module-loading
-  validation remain pending.
+  (`permissive=0` AVCs). Spare-microSD, `panic` and vold/USB validation remain
+  pending; G3 `1600` stock Enforcing carrier and probe module loading were
+  live-validated on 2026-12-23 while the G3 runtime-permissive toggle remains
+  untested ([Phase 6 offline targets §7](phase6-offline-targets.md)).
 
 **Phase 2.2 stock validation (LIVE, N3 `0900`/29024 Enforcing, 2026-12-22):**
 after removing the persistent SD-OS autoboot carrier, the full hardened flow
