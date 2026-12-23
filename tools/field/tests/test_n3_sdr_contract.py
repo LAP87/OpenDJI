@@ -54,18 +54,62 @@ class SdrSourceContractTests(unittest.TestCase):
 
     def test_tx_rx_write_guard_stays_stable(self):
         hook = (ROOT / "sdr/s2_ap_hook.c").read_text(encoding="utf-8")
+        guard = (ROOT / "sdr/s2_write_guard.h").read_text(encoding="utf-8")
         self.assertNotIn("ODJI_TX_ENABLE", hook)
         # TX and RX are both built in: TXDFE is not blocked by the write guard.
-        guard = hook.split("static int is_write_forbidden(uint32_t addr)", 1)[1].split("\n}", 1)[0]
-        self.assertNotIn("0x52080000u", guard)
-        self.assertNotIn("0x520a0000u", guard)
+        self.assertIn('"s2_write_guard.h"', hook)
+        self.assertIn("odji_is_write_forbidden(addr)", hook)
+        self.assertIn("odji_is_write_forbidden(a)", hook)
+        self.assertNotIn("static int is_write_forbidden", hook)
+        # The pure guard header has no target conditionals or MMIO.
+        self.assertNotIn("#if defined", guard)
+        self.assertNotIn("TARGET_G3", guard)
+        self.assertNotIn("REG32", guard)
+        self.assertNotIn("0x52080000u", guard.split("static inline int odji_is_write_forbidden", 1)[1])
+        self.assertNotIn("0x520a0000u", guard.split("static inline int odji_is_write_forbidden", 1)[1])
         # CP/TX core release stays guarded in every build.
         self.assertIn("0x50013150u", guard)
         self.assertIn("0x50013160u", guard)
+        body = guard.split("static inline int odji_is_write_forbidden", 1)[1].split("\n}", 1)[0]
+        self.assertIn("ODJI_CP_TX_RELEASE_FIRST", body)
+        self.assertIn("ODJI_CP_TX_RELEASE_END", body)
         build = (ROOT / "sdr/build.sh").read_text(encoding="utf-8")
         self.assertNotIn("ODJI_TX_ENABLE", build)
         self.assertNotIn("s2_ap_hook_tx.bin", build)
         self.assertIn("s2_ap_hook_pool.bin", build)
+        # All three default hook targets compile the same guarded source.
+        for macro, bin_name in (("", "s2_ap_hook.bin"),
+                                ("-DTARGET_G3_1400", "s2_ap_hook_g3.bin"),
+                                ("-DTARGET_G3_WM1695", "s2_ap_hook_g3_wm1695.bin")):
+            self.assertIn(bin_name, build)
+            self.assertIn("s2_ap_hook.c", build)
+            if macro:
+                self.assertIn(macro, build)
+        # No live TX trigger/descriptor command has been added to the hook.
+        self.assertNotIn("CMD_TX", hook)
+        self.assertNotIn("0x52081000u", hook)
+        self.assertIn("test_tx_guard.c", build)
+
+    def test_capture_diag_wiring_is_observability_only(self):
+        source = (ROOT / "sdr/s2_sdr_daemon.c").read_text(encoding="utf-8")
+        helper = (ROOT / "sdr/capture_diag.h").read_text(encoding="utf-8")
+        contract = (ROOT / "sdr/build.sh").read_text(encoding="utf-8")
+        self.assertIn('#include "capture_diag.h"', source)
+        self.assertIn("static struct odji_capture_counts g_capture_counts;", source)
+        self.assertIn(
+            "odji_capture_account(&g_capture_counts, cmd, a1, rsp->len);\n"
+            "    return 0;",
+            source,
+        )
+        for key in ("captures_ok", "captures_short", "captures_empty"):
+            self.assertIn(f'"{key}="', source)
+        self.assertIn("odji_capture_classify", helper)
+        self.assertIn("ODJI_CAPTURE_CMD_IQ_CAPTURE 5u", helper)
+        self.assertIn("0x00078000u", helper)
+        self.assertIn("test_capture_diag.c", contract)
+        workflow = (ROOT / ".github/workflows/test.yml").read_text(encoding="utf-8")
+        self.assertIn("test_capture_diag.c", workflow)
+        self.assertIn("test_tx_guard.c", workflow)
 
     def test_n3_size_mismatch_gate(self):
         self.assertEqual(bringup.EXPECTED_AP_SIZES["e3t_zv300"], 298688)

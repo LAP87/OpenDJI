@@ -39,9 +39,11 @@ typedef unsigned long      size_t;
 #include "video_state.h"
 #include "soc_temp.h"
 #include "usb_async.h"
+#include "capture_diag.h"
 
 static struct usb_async_config g_usb_async_cfg;
 static struct usb_async_stats  g_usb_async_stats;
+static struct odji_capture_counts g_capture_counts;
 struct daemon_async_sink { u8 *dst; u32 off; u32 cap; };
 
 /* ---- Linux aarch64 syscall numbers ---- */
@@ -505,6 +507,7 @@ static int s2_cmd_impl(int fd, u32 cmd, u32 a0, u32 a1, u32 a2, u32 a3,
             return -1;
         }
     }
+    odji_capture_account(&g_capture_counts, cmd, a1, rsp->len);
     return 0;
 }
 
@@ -1221,6 +1224,9 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     }
     p = buf_str(p, "frames=");    p = buf_u64(p, frames);              p = buf_str(p, "\n");
     p = buf_str(p, "uptime_s=");  p = buf_u64(p, uptime_s);            p = buf_str(p, "\n");
+    p = buf_str(p, "captures_ok=");    p = buf_u64(p, g_capture_counts.ok);        p = buf_str(p, "\n");
+    p = buf_str(p, "captures_short="); p = buf_u64(p, g_capture_counts.short_len); p = buf_str(p, "\n");
+    p = buf_str(p, "captures_empty="); p = buf_u64(p, g_capture_counts.empty);     p = buf_str(p, "\n");
     p = buf_str(p, "die=Sparrow2-USB3-5G\n");
 #ifdef ODJI_PROFILE
     p = buf_str(p, "cpu_busy=");   p = buf_u64(p, g_prof_busy_pct);   p = buf_str(p, "\n");

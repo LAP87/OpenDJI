@@ -72,10 +72,23 @@ clients so new fields can be added without a version bump.
 | `usb_fallbacks` | int | streams that used the synchronous fallback |
 | `usb_fallback_bytes` | u64 | bytes read through synchronous fallback |
 | `usb_errors` | int | async stream errors |
+| `captures_ok` | u64 | successful `CMD_IQ_CAPTURE` replies with `len == expected` |
+| `captures_short` | u64 | successful `CMD_IQ_CAPTURE` replies with `0 < len < expected` |
+| `captures_empty` | u64 | successful `CMD_IQ_CAPTURE` replies with `len == 0` |
 
 `usb_*` keys are emitted only when the daemon is explicitly launched with
 `--usb-async` (or `ODJI_USB_ASYNC=1` via the launcher); default synchronous
 mode emits none of them.
+
+`captures_*` are always emitted, cumulative since daemon start, and count only
+successful `CMD_IQ_CAPTURE` (`cmd 5`) replies, after magic/cmd and payload
+validation. The expected length matches the hook's `run_iq_capture()`:
+`a1=0` means 491,520 B (`0x78000`), values clamp to `0x1e8000`, and the result
+is rounded down to whole 8-byte pairs (`& ~7`). A zero-length reply is a valid
+dead-window protocol success and counts only as `captures_empty`; transport
+timeout/header failures and overlong replies count none of the three. These
+diagnostic counters do not change capture or frame behavior; the menu does not
+read them.
 
 `ant_mode` is the **requested** mode.  `ant_mask` is the **applied** hardware
 mask.  They differ on N3 when a G3-only mode falls back to `0x0c`; this is

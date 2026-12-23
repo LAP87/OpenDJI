@@ -179,6 +179,26 @@ guarded); do not run pool-widen unless an explicit volatile-hook bench is
 approved. See
 [N3 SDR baseline](../../findings/sdr/n3-sdr-baseline.md).
 
+### Phase 5 POC 2.1 TX offline gate (host-only, no radiation)
+
+Run the shared write-guard test and the fail-closed TX preflight before any future
+volatile TX POC session:
+
+```sh
+gcc -O2 -Wall -Wextra sdr/test_tx_guard.c -o /tmp/t_txguard && /tmp/t_txguard
+python3 tools/field/n3_tx_poc21_gate.py --selftest
+python3 tools/field/n3_tx_poc21_gate.py --template > /tmp/tx-poc21-plan.json
+# Fill the attestations and pass a fresh safe_restore backup directory:
+python3 tools/field/n3_tx_poc21_gate.py --plan /tmp/tx-poc21-plan.json --backup <backup-dir>
+```
+
+The gate never opens a device or writes a register; there is no live TX command yet.
+A pass requires a fresh backup with `gpt`/`boot0`/`boot1`/`env`, dummy load + attenuator
+and reference receiver ready, lowest-power start, untouched CP/TX-release registers,
+validated descriptor/DMA, explicit user approval and a restore plan. Still-missing live
+facts (TXDFE register/descriptor/DMA/power/FEM/restore semantics) are listed in
+[TX path](../../findings/sdr/tx-path.md); do not radiate from this gate.
+
 ### Phase 5.1 daemon depth-N async host gate
 
 Build and host-test the opt-in daemon async adapter before any active bench:
@@ -186,9 +206,15 @@ Build and host-test the opt-in daemon async adapter before any active bench:
 ```sh
 gcc -O2 -Wall -Wextra sdr/usb_bulk.c sdr/test_usb_bulk.c -o /tmp/t_ub && /tmp/t_ub
 gcc -O2 -Wall -Wextra sdr/usb_bulk.c sdr/usb_async.c sdr/test_usb_async.c -o /tmp/t_ua && /tmp/t_ua
+gcc -O2 -Wall -Wextra sdr/test_capture_diag.c -o /tmp/t_capdiag && /tmp/t_capdiag
 ( cd sdr && python3 -m unittest test_sdr_stage_dir -v )
 bash sdr/test_n3_ap8.sh   # includes QEMU --usb-async CLI smoke
 ```
+
+`analog.status` always includes cumulative `captures_ok`/`captures_short`/`captures_empty`
+counters for successful `CMD_IQ_CAPTURE` replies (zero-length dead-window replies count as
+`captures_empty`; transport errors count none). Compare those alongside `usb_*` and
+`frames` during the controlled A/B.
 
 The launcher validates `ODJI_USB_ASYNC*` before local builds, bring-up or adb
 deployment. Only on an approved SD-OS or volatile-hook bench with IPC/output under `/tmp`

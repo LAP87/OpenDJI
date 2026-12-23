@@ -80,7 +80,7 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 | `0x71202e64` | `RXDFE_DUMP_CTRL` (`+0x2e` tap, `+0x2f` enable, `+0x30` `ant_mask`) | ✅ |
 | `0x71252a18` (`+0x904/90c/910`) | `g_link_ctx[0]`: `bw_cfg` (`0x7125331c`), `scan_freq_0/1` (`0x71253324/28`) | ✅ |
 | `0x52043000` / `0x52044000` | Active `RXDFE2` (`ANT2`) and `RXDFE3` (`ANT3`) | ✅ |
-| `0x52080000..0x5209ffff` | `TXDFE` MMIO (writable in `s2_ap_hook.c`; CP/TX release `0x50013150..0x5001315f` remains guarded) | ✅ |
+| `0x52080000..0x5209ffff` | `TXDFE` MMIO (writable by the shared guard in `s2_ap_hook.c`; CP/TX release `0x50013150..0x5001315f` remains guarded; N3 same-value write read back, TX not demonstrated) | ⚠️ guard + same-value write live; TX open |
 | `0x731d8000..0x733bffff` | SHARERAM I/Q DMA ring (mapped RW via AP MPU `R12`) | ✅ |
 
 ---

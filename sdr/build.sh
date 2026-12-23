@@ -164,6 +164,18 @@ if [ -f usb_async.c ] && [ -f test_usb_async.c ] && command -v gcc >/dev/null 2>
     rm -f "$BUILD_TMP"/test_usb_async_build
 fi
 
+if [ -f s2_write_guard.h ] && [ -f test_tx_guard.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra test_tx_guard.c -o "$BUILD_TMP"/test_tx_guard_build
+    "$BUILD_TMP"/test_tx_guard_build
+    rm -f "$BUILD_TMP"/test_tx_guard_build
+fi
+
+if [ -f capture_diag.h ] && [ -f test_capture_diag.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra test_capture_diag.c -o "$BUILD_TMP"/test_capture_diag_build
+    "$BUILD_TMP"/test_capture_diag_build
+    rm -f "$BUILD_TMP"/test_capture_diag_build
+fi
+
 if [ -f video_state.h ] && [ -f test_video_state.c ] && command -v gcc >/dev/null 2>&1; then
     gcc -O2 -Wall -Wextra test_video_state.c -o "$BUILD_TMP"/test_video_state_build
     "$BUILD_TMP"/test_video_state_build

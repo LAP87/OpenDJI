@@ -23,6 +23,8 @@ jobs:
           gcc -O2 -Wall rx_diversity.c test_rx_diversity.c -o /tmp/t_div && /tmp/t_div
           gcc -O2 -Wall usb_bulk.c test_usb_bulk.c -o /tmp/t_ub && /tmp/t_ub
           gcc -O2 -Wall -Wextra usb_bulk.c usb_async.c test_usb_async.c -o /tmp/t_ua && /tmp/t_ua
+          gcc -O2 -Wall -Wextra test_tx_guard.c -o /tmp/t_txguard && /tmp/t_txguard
+          gcc -O2 -Wall -Wextra test_capture_diag.c -o /tmp/t_capdiag && /tmp/t_capdiag
           gcc -O2 -Wall test_video_state.c -o /tmp/t_vs && /tmp/t_vs
           gcc -O2 -Wall test_search_hold.c -o /tmp/t_sh && /tmp/t_sh
           gcc -O2 -Wall test_fm_s8_ap.c -lm -o /tmp/t_fm && /tmp/t_fm
@@ -63,6 +65,7 @@ jobs:
           python3 tools/gate_stats.py --selftest
           python3 sdr/quiet_window_probe.py --selftest
           python3 tools/field/n3_usb_census.py --selftest
+          python3 tools/field/n3_tx_poc21_gate.py --selftest
           python3 -m unittest discover -s tools/field/tests -p 'test_*.py' -v
       - name: pigeon and g2-video0 tests
         run: |
