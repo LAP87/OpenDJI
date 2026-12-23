@@ -53,10 +53,14 @@ the id map differs).
    tarballs — they can move the compressor window off the hooks).
 3. **Plant the dormant `md_upgrade.zip`** as second-sink insurance
    (`n3-permaroot-hunt.md` §1); verify layout only, never fire blindly.
-4. **Rehearse 1000 live:** flip to slot_1 + boot0, power-cycle, measure build
-   `32056`, new `perma.log` boot_id, hook counts, `19/31` → `e8` not `0x00`,
-   id map. Then flip back. Medium-high risk; slot_1 is the previously
-   abandoned 1000 slot.
+4. **Rehearse 1000 live — DONE 2026-12-23 (`LIVE`):** slot 1 `1000`/32056
+   booted and ran the `sys_perf` hook transport, DCS tar root entry, dmslice,
+   module loads/restore and SDR validation tracks; `19/31` was closed on `1000`;
+   rollback to slot 2 `0900`/29024 verified (`PARTITION_CONFIG=0x50`, counters
+   0, `/vendor` `ro` 14 entries, radio `2ca3:1020` 5000M) and post-rollback
+   `0900` `19/31` `e8` + `boot-adb.sh` restored root ADB. Pre-armed boot-time
+   perma-root on `1000` and `0x54/0x30` md-upgrade remain untested. See
+   [N3 SDR baseline §11](../sdr/n3-sdr-baseline.md#11-n3-1000--0900-rollback-and-sys_perf-hook-ordering-2026-12-23).
 5. **OTA runbook:** after each of the 2–3 OTA reboots check
    `tail -5 /data/dji/perma.log` for a new boot_id. If root is missing on 1000,
    do **not** try `19/31`; power-cycle first, then fall back to the Assistant

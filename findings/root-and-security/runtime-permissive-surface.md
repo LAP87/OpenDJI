@@ -328,15 +328,20 @@ are byte-identical across the eight plaintext releases (`159cd277aa4d…`,
 init services and SELinux policy are unchanged. `sys_perf_monitor` is
 byte-identical `0900`↔`1000` and `/data` + `/blackbox` survive OTA
 ([n3-next-rw-goals](n3-next-rw-goals.md)), so a pre-armed `sys_perf` perma-root is
-expected to restore root ADB on `1000` (**HYPOTHESIS**; live rehearsal is still
-listed as pending in that plan).
+expected to restore root ADB on `1000`; the 2026-12-23 live rehearsal booted
+`1000` slot 1 (root obtained via the DCS tar traversal, not a pre-armed boot
+hook), validated the `sys_perf` hook transport, `dmslice`, module load and
+restore, and rolled back cleanly to `0900` slot 2 (post-rollback `19/31` `e8` +
+`boot-adb.sh` restored root ADB); a boot-time pre-armed perma-root test on
+`1000` itself remains untested ([N3 SDR baseline §11](../sdr/n3-sdr-baseline.md#11-n3-1000--0900-rollback-and-sys_perf-hook-ordering-2026-12-23)).
 
 "Only a new vermagic is needed" is **not established** and is incomplete for
 the current tool:
 
 - The `1000` `kheaders.ko` vermagic is `...-ab32056`; its embedded config and
   `module.h` match `0900` (**STATIC**), so a rebuild with that vermagic is the
-  first step, but no module load has been tested on `1000`.
+  first step; live `ab32056` module loads were then validated on stock `1000`
+  Enforcing 2026-12-23 (Phase 6 §8).
 - `n3_selinux.py` now selects profiles by device/version/build and uses the
   `sys_perf` hook transport on N3 `1000` instead of the closed `dji_blackbox 19/31`
   RCE; the transport, dmslice install and `ab32056` module build are
@@ -344,9 +349,8 @@ the current tool:
   `19/31` is closed by the `1000` whitelist
   ([n3-root-and-persistence](n3-root-and-persistence.md)); `su` does not have
   the `module_load` or `vendor_file` write path under Enforcing. The `1000`
-  sys_perf transport, shell, slice carrier and module load still need live
-  validation on an approved `1000` unit; the `0x54/0x30` md-upgrade route remains
-  untested.
+  sys_perf transport, shell, slice carrier and module load were live-validated
+  on 2026-12-23; the `0x54/0x30` md-upgrade route remains untested.
 - `1100` and `1300` are `UFIE`-encrypted packages and cannot be diffed offline;
   `1100` is a separate profile and issue #1 reports the handler alive with a
   changed id map ([crypto-and-containers](crypto-and-containers.md),

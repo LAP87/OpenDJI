@@ -223,10 +223,15 @@ existing perma-root hook pattern), keeps no slash or `.tar.gz` in the filename,
 and caps hook filenames at 85 bytes: `sys_perf_monitor` formats the sink into a
 256-byte buffer as `"busybox tar -zvcf %s/%s -C %s %s"`, which is
 `85 + 2*len(filename)` bytes for the `/blackbox/system/sys_perf/<N>` dirs
-(the default listener filename is 82 bytes after the parentheses were
-dropped). It requires root ADB, checks the four flight dirs, arms 16 exact
-`ktop.log.9999901..04` hooks, probes `uid=0` through the adb forward, and
-removes the exact hook paths on success, timeout and failure. A
+(the default listener filename is 83 bytes including the trailing
+`" #.9999"` sort-index comment). The comment supplies a high parsed monitor
+index so hooks sort after existing `ktop.log.*` logs; without it, archive
+names and unguarded hook tails both resolve to index 0 in
+`extract_index_by_name` and can be deleted before the compression band when
+the active flight directory is full. It requires root ADB, checks the four
+flight dirs, arms 16 exact `ktop.log.<index>;... #.9999` hooks, probes `uid=0`
+through the adb forward, and removes the exact hook paths on success, timeout
+and failure. A
 `cleanup_hooks` failure after the listener is ready is fatal and attempts to
 stop the verified TCP listener; the timeout/cleanup warning notes that hooks or
 a listener may remain until removed or rebooted. The listener is still the same
@@ -571,3 +576,18 @@ that follow-up was then completed on 2026-12-23 with live LK plaintext dump,
 `TARGET_N3_1000` hook profile, host16 daemon sync/async A/B and forced
 post-stream stall follow-up, then stock radio restore and cleanup — see
 [N3 SDR baseline §9](../sdr/n3-sdr-baseline.md#9-live-n3-1000-radio-plaintext-hook-profile-and-daemon-async-ab-2026-12-23).
+
+**Rollback to `0900` slot 2 (LIVE, 2026-12-23):** after the SDR follow-up
+tracks were exhausted, fresh env/boot backups and slot-2 verification preceded
+the `dji_services` slot switch (`unrd` active/bootable/successful updates and
+`mmc_utils bootpart enable 2 1 /dev/block/mmcblk0`), readback
+`PARTITION_CONFIG=0x50`/boot bits 2, and dji_services reboot. Post-reboot
+verified build `29024`/fw `01.00.09.00` slot 2 Enforcing, slot 2 active 1/1/1,
+counters 0, `/vendor` `ro` 14 entries, internal radio `2ca3:1020` 5000M, no
+dmslice/stage/TCP 4444/forward/hooks, and root ADB restored via `19/31` `e8` +
+`boot-adb.sh`. The initial 16-hook transport attempt failed because
+`sys_perf_monitor` sort/delete ordering dropped hook names that resolved to
+index 0 when the active dir held 8 logs; the rollback used a single hook with
+a `#.5` sort comment (live-verified), and `sys_perf_transport.py` gained a
+`#.9999` tail (host-tested). Details and evidence:
+[N3 SDR baseline §11](../sdr/n3-sdr-baseline.md#11-n3-1000--0900-rollback-and-sys_perf-hook-ordering-2026-12-23).
