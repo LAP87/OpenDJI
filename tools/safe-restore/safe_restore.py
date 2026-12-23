@@ -422,15 +422,14 @@ class Map:
         return self._node(name) in self._rw_mounts
 
     def active_slot(self) -> str:
-        """Returns '1'/'2' or 'unknown' (cmdline slot_suffix=2, per bootchain doc)."""
+        """Returns '1'/'2' or 'unknown' (cmdline slot_suffix=2 / androidboot.slot_suffix=2)."""
         if self.mapdir is not None:
             p = self.mapdir / "slot_suffix"
-            return p.read_text().strip() if p.exists() else "unknown"
-        cmd = adb_line(self.adb, "cat /proc/cmdline")
-        for tok in cmd.split():
-            if tok.startswith("slot_suffix="):
-                return tok.split("=", 1)[1].strip()
-        return "unknown"
+            if p.exists():
+                return p.read_text().strip()
+            c = self.mapdir / "cmdline"
+            return parse_slot_suffix(c.read_text()) if c.exists() else "unknown"
+        return parse_slot_suffix(adb_line(self.adb, "cat /proc/cmdline"))
 
     def slot_of(self, name: str) -> str | None:
         """Slot number for slot-class partitions (system->1, system_2->2 ...)."""
@@ -498,6 +497,21 @@ class Map:
             "cmdline": cmdline,
             "partitions": table,
         }
+
+
+def parse_slot_suffix(cmdline: str) -> str:
+    """Extract the active slot from a live kernel cmdline.
+
+    N3/G3 LK passes ``androidboot.slot_suffix=<1|2>``; older fixtures and
+    docs also use the bare ``slot_suffix=<1|2>`` token. Return ``unknown``
+    when neither token is present so callers fail closed or report unknown.
+    """
+    for tok in cmdline.split():
+        for prefix in ("androidboot.slot_suffix=", "slot_suffix="):
+            if tok.startswith(prefix):
+                value = tok[len(prefix):].strip()
+                return value or "unknown"
+    return "unknown"
 
 
 def sha256_of(data_iter) -> tuple[str, int]:
@@ -1130,6 +1144,17 @@ def cmd_selftest(args) -> int:
         run("restore", "--map", str(dev), str(bdir), "--write",
             "--partitions", "cali_raw1", expect_rc=0)
         assert (dev / "cali_raw1.img").read_bytes() == parts["cali_raw1"]
+
+        # 12b. G5 parses the live N3/G3 androidboot.slot_suffix= token too
+        (bdir / "vendor.img").write_bytes(parts["vendor"])
+        (dev / "slot_suffix").unlink()
+        (dev / "cmdline").write_text(
+            "mp_state=production androidboot.slot_suffix=1 quiet")
+        r = run("restore", "--map", str(dev), str(bdir), "--write",
+                "--partitions", "vendor", expect_rc=1)
+        assert "G5" in r.stdout, r.stdout
+        (dev / "cmdline").unlink()
+        (dev / "slot_suffix").write_text("2")
 
         # 13. rehearse: only panic is allowed; dry-run refuses without --yes
         r = run("rehearse", "--map", str(dev), str(bdir), expect_rc=1)
