@@ -149,9 +149,10 @@ Published as
 [`findings/reversing/index/zv900-0105.csv.gz`](../reversing/index/zv900-0105.csv.gz)
 with the coverage table in [`findings/reversing/FUNCTION_INDEX.md`](../reversing/FUNCTION_INDEX.md).
 
-**Scope warning:** this index covers **one release tree**, the build on the
-bench unit (V01.05 / 10.00.70.96). It is not a per-release matrix: the public
+**Scope warning:** this index covers **one release tree**, the bench AP-slot-2
+build `10.00.81.84` / incremental `19109` (the published file keeps the
+historical `zv900-0105.csv.gz` name). It is not a per-release matrix: the public
 packages are `UFIE`-sealed and contain no plaintext ELF at all (see
-[`zv900-firmware-matrix.md`](zv900-firmware-matrix.md#catalog-wide-payload-scan--no-version-is-extractable-2026-12-13)),
-so versions other than the one on the unit cannot be indexed without the key.
+[`zv900-firmware-matrix.md`](zv900-firmware-matrix.md#catalog-wide-payload-scan--no-version-is-extractable)),
+so versions other than the indexed live build cannot be indexed without the key.
 
