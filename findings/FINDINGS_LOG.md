@@ -4,6 +4,10 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-23
+
+See [23 December 2026](log/2026-12-23.md).
+
 ## 2026-12-22
 
 See [22 December 2026](log/2026-12-22.md).

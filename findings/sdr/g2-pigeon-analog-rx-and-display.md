@@ -604,3 +604,115 @@ predicate was checked with a fresh bringup for each case unless noted.
   addresses for AP DDR `0x0F801F00`; (4) once readback/write works, dump the
   X164 internal/external data across the five SEARCH gain states, identify and
   pin the AGC state, then run `pigeon_iq_tx` + `pigeon_sdr_daemon` for ≥60 s.
+
+## 2026-12-23 follow-up: direct X164 LS0 access, safe dumps and SEARCH-state snapshots
+
+**Device:** Goggles 2 (`ZV900`, `e3t_zv900`), Pigeon `2ca3:5002`, build
+`10.00.81.84`, volatile LK mode-0 boot with v24 tooling. **Methods:** LIVE on
+the unit at the bench; STATIC where noted. The host G2 USB disconnected before
+the next live follow-up, so the remaining checks are pending reconnection.
+
+### Direct X164 external-memory load/store and loop forms (LIVE)
+
+- **Direct `LS0.st/ld` external access works from the cave (LIVE):** the
+  verified X1643 word encodings are
+  - `LS0.st{dw} rS,(rP)` = `0x5400 | (P<<4) | ((S&7)<<1) | 1`, with the
+    post-increment form `(rP)+` adding `0x80`; `gS` store base `0x5600`;
+  - `LS0.ld{dw} (rP),rD` = `0x5000 | (P<<4) | ((D&7)<<1) | 1`, with `(rP)+`
+    adding `0x80`; `gD` load base `0x5200`.
+  A live store through `LS0.st` to the shared marker `0x0F801F00` changed it
+  to `0x12345678`, and a live `LS0.ld` from the same address returned the
+  stored value. Post-increment and the split g/r load/store forms were
+  checked with pattern/sentinel tests; earlier N3-derived encodings were
+  wrong for X1643 and are superseded.
+- **Additional scalar forms verified live:** `SC.adds rD,rS,rD` is
+  `0x0800 | (D<<3) | S`; `SC.cmps{eq|neq} rN,#imm,prg0` is
+  `cond | 0x10 | N | (imm<<7)` (`eq = 0x00`, `neq = 0x20`). Branches placed
+  at the end of a 16-byte line execute correctly, including finite copy loops;
+  the cells following a branch in the same line execute on fall-through.
+
+### Working memory payloads and X164 state coverage (LIVE)
+
+- **Safe MB_OUT dumper (`x164_dump_mid.py`, 7 lines / `0x70` bytes):** a
+  3-level 7-word copy loads the source address from shared `0x0F801F00`,
+  preserves `r4` and `g0`, uses `g1..g7`, and copies exactly 2401 words
+  (9604 bytes) to `0x0F801F00..0x0F804484`. Dozens of triggers and repeated
+  captures left Pigeon and the hook healthy.
+- **Ring-base dumper (`x164_dump_fast.py`, 8 lines / `0x80` bytes):** a
+  4-level 7-word copy copies exactly 16807 words (67,228 bytes) from the
+  configured source to ring base `0x0F000000`. One sentinel/count test was
+  exact and left Pigeon healthy, but repeated use sometimes correlated with
+  Pigeon death; it remains less reliable than chunked MB_OUT captures.
+- **Smaller copy (`x164_dump_safe.py`):** 3-level 4-word payload copies 1372
+  words (5488 bytes) and was verified exact after preserving `g0`.
+- **Single-word writer (`x164_write.py`):** config at `0x0F801F00` word0 =
+  target address, word1 = value; preserves `g0`/`r4` and uses `g1` as a
+  temporary. Writes to external `0x0F80F000` and internal `0x1000` both
+  persisted.
+- **Return/register rule:** injected payloads must tail-branch to the normal
+  type-96 wrapper `0x11420932`. They must preserve `r4`, `a9`, and especially
+  `g0`; clobbering `g0` hangs X164/hook/type-26 handling. `g1..g7` and
+  `r0..r3/r5..r7` were clobber-tested safe with health checks.
+- **X164 internal data range:** runtime nonzero data extends to about
+  `0xfffc`; reads/writes above `0x10000` (for example `0x18000`) return or
+  remain zero. The populated internal data records cover
+  `0x1a00..0xe3c0`. Above `0x10000`, the internal data range tested as zero.
+- **CPM scan across gain states:** reading CPM registers in contiguous groups
+  (five bases `0x00/0xc4/0x188/0x24c/0x310`, 49 registers per group, covering
+  `0x00..0x3d0` step 4) gave identical values at the strong and weak3 SEARCH
+  peaks. Writing/reading back CPM `0x1c` and `0x20` works, but the high bits of
+  the CPM address register are masked when read back (for example writing
+  `0x0F800000` returned `0x09800000`, and writing `0x5C000000` to `0x24`
+  returned `0x58000000`). X164 stock code does not use the N3-style data-DMA
+  registers, so the earlier data-DMA negative result remains unresolved and is
+  not used for captures.
+- **Clean internal snapshots:** using the MB_OUT dumper at frozen SEARCH peak
+  bins (`strong`, `mid`, `low`, `weak10`, `weak3`, with repeated
+  `strong2`/`weak10b` capture), region files were collected for starts
+  `0x0000/0x1a00/0x3f84/0x6508/0x8000/0xa584/0xb000/0xd000/0xf584` and
+  health-checked good. External data at `0x116d3700`, the larger external data
+  region at `0x11604e40..0x11645340`, the `0xfac62000..0xfac67fe0` workspace
+  and CP RX context at `0x110563b8` (length `0x22000`) were also captured.
+- **What the snapshots showed:** no obvious 5-state index/control variable was
+  found in the captured X164 internal RAM, CPM registers, external data or the
+  captured CP RX context. Most differing words tracked timers, stack/pointers
+  or demodulator state. Stable state-dependent fields included:
+  - `0xB28C/290`, `0xB368/36C`, `0xB444/448`, `0xB520/524`, `0xB5FC/600`,
+    `0xBEDC` and `0x3A98`, `0x8D40/8D44/8D48` repeated 16-bit values
+    (`0x000A` at strong/mid/weak10, `0x0028` at low, `0xFFEC` at weak3);
+  - `0xB32C/408/4E4/5C0/69C` paired values `0x1010 | (value+7)`
+    (`0x10100011`, `0x1010002F`, `0x1010FFF3`);
+  - `0x7620/7670/888C` values `0x0E/0x16/0x45`; `0x5714` `0xE4` vs `0x36`;
+    `0xD000`-region `0xDDD4`/`0xE4E2` flags; and external
+    `0xfac664b0` `0x0A42` vs `0x0A00`;
+  - the larger external region also had stable changes at
+    `0x11612c80/8c` (`0x4100` vs `0x4101`), `0x11612cbc/cc8`
+    (`0x4704` vs `0x4714`), `0x1163ad34` (`0x2860` vs `0x2862`) and
+    `0x1163d2xx`/`0x1163dbxx` stack/pointer-like words.
+  These look like derived AGC/filter/DC state rather than a proven sweep
+  control; repeated strong/weak10 captures could differ in the `0x3A98`-style
+  arrays, and the coarse peak bins may still mix transition samples, so a
+  missing high/transition state cannot yet be ruled out.
+- **CP context correction from static code:** the earlier CP dump started at
+  `0x110563b8` (`0x101d62dc()` result) and covered `0x22000` bytes, ending
+  just before its per-core tail at `0x110783b8` (`+0x22000`, including the watch
+  flag at `+0x22016` and state byte at `+0x220e8`). The SEARCH_REQ and
+  SELECT_UAV_REQ handlers actually receive the separate static context
+  `0x110e9964` (`0x102146bc()`/literal `0x10213fb0`), which lives in the CP
+  address space and has not yet been dumped across SEARCH states. The
+  `0x110563b8` RX-config fields were static across strong/weak3, but the
+  CP-side search state/timers at `0x110e9964` and the tail at `0x110783b8`
+  remain open checks.
+- **Timing/health:** hook `fastprobe sample` latency is about 80 ms per call
+  (`sample 60 5000` took 4.78 s); the sweep cycle is about 1 s with coarse
+  peak clusters at roughly `3–5`, `30–60`, `210–370`, `940–2160` and `4095`.
+  Pigeon stayed alive for >60 s under repeated safe MB_OUT captures. Stopping
+  `dji_hdvt_gnd` alone did not reset Pigeon; bringup/init occasionally needs a
+  retry.
+- **Next live checks:** capture all five peak bins including the `940–2160`
+  high bin and repeats; dump CP `0x110e9964` and `0x110783b8` across states;
+  test a type-101 dispatch trigger (`0x116d7ef8`, wrapper `0x11420954`) to
+  snapshot the running sweep without mode-2 freeze; exercise real
+  `SELECT_UAV_REQ` (`set=3,id=0x40`) payloads with watch flag 0/1 and the
+  current frequency descriptor; then run `pigeon_iq_tx` +
+  `pigeon_sdr_daemon` for ≥60 s once a held gain state is found.

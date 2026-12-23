@@ -93,6 +93,20 @@ Frequency, standard and received strength were not measured.
   CPM `0x20`/`0x1C` read/write back correctly, while the N3-style data-DMA
   mapping to shared memory has not yet produced an observable write.
 
+- **2026-12-23 X164 memory access and SEARCH-state snapshots (LIVE):** direct
+  `LS0.st/ld` word access to X164 external memory (including shared
+  `0x0F801F00`) works from the cave. The safe MB_OUT dumper
+  (`x164_dump_mid.py`, 7 lines / `0x70` bytes, 9604-byte copies preserving
+  `g0`/`r4`) and single-word writer (`x164_write.py`) ran repeatedly with
+  health checks. CPM `0x00..0x3d0` (step 4) read identical at strong vs weak3,
+  and internal external snapshots across the five coarse SEARCH peak bins
+  showed no proven 5-state gain-control word; observed state-dependent fields
+  and payload encodings are listed in the
+  [G2 Pigeon bench findings](../../findings/sdr/g2-pigeon-analog-rx-and-display.md#2026-12-23-follow-up-direct-x164-ls0-access-safe-dumps-and-search-state-snapshots).
+  Static CP analysis also showed that the previous `0x110563b8` dump missed
+  the per-core tail `0x110783b8` and the separate SEARCH handler context
+  `0x110e9964`; those are the next live dump targets.
+
 Still open: runtime CEVA `X164` frequency-change path without LK reload, a
 stable gain/AGC mode without CP resets, live verification of CP
 `0xFEEDFACE` frames on `/dev/dmi_msg_remote_cmd`, and the stock
