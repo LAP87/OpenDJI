@@ -65,6 +65,9 @@ struct fake_io {
     int reap_order;           /* 0 FIFO, 1 LIFO, 2 alternate first/last */
     int sync_fail;
     int sync_zero_once;
+    int active_slots;         /* kernel-owned URBs not yet reaped */
+    int fail_sync_if_active;  /* make sync BULK fail while async URBs are live */
+    int zero_first_actual;    /* first completion reports status=0, actual=0 */
 };
 
 static ub_u8 pat(int off)
@@ -96,6 +99,7 @@ static long fake_ioctl(struct fake_io *f, unsigned long req, void *arg)
         }
         f->active[slot] = 1;
         f->cancelled[slot] = 0;
+        f->active_slots++;
         if (f->order_len >= 40) return -5;
         f->order[f->order_len++] = slot;
         return 0;
@@ -129,6 +133,7 @@ static long fake_ioctl(struct fake_io *f, unsigned long req, void *arg)
             actual = f->urbs[slot].buffer_length;
             if (f->total - f->delivered < actual) actual = f->total - f->delivered;
             if (actual < 0) actual = 0;
+            if (f->zero_first_actual && f->completion_count == 1) actual = 0;
             if (f->short_first_actual > 0 && f->completion_count == 1 && actual > f->short_first_actual)
                 actual = f->short_first_actual;
             if (actual > 0 && f->urbs[slot].buffer)
@@ -148,6 +153,7 @@ static long fake_ioctl(struct fake_io *f, unsigned long req, void *arg)
         f->urbs[slot].actual_length = actual;
         f->active[slot] = 0;
         f->cancelled[slot] = 0;
+        f->active_slots--;
         f->submitted[slot] = 0;
         *out = u;
         return 0;
@@ -170,6 +176,7 @@ static long fake_ioctl(struct fake_io *f, unsigned long req, void *arg)
         struct test_bulktransfer *bt = (struct test_bulktransfer *)arg;
         int actual;
         f->bulk_calls++;
+        if (f->fail_sync_if_active && f->active_slots > 0) return -16;
         if (f->sync_fail) return -5;
         if (f->sync_zero_once) { f->sync_zero_once = 0; return 0; }
         actual = (int)bt->len;
@@ -211,6 +218,21 @@ static int sink_cb(void *ctx, const ub_u8 *data, ub_u32 len)
     if (s->len + len > sizeof(s->data)) return -1;
     memcpy(s->data + s->len, data, len);
     s->len += len;
+    return 0;
+}
+
+struct check_sink {
+    ub_u32 off;
+    int bad;
+};
+
+static int check_sink_cb(void *ctx, const ub_u8 *data, ub_u32 len)
+{
+    struct check_sink *s = (struct check_sink *)ctx;
+    for (ub_u32 i = 0u; i < len; i++) {
+        if (data[i] != pat((int)(s->off + i))) s->bad = 1;
+    }
+    s->off += len;
     return 0;
 }
 
@@ -452,6 +474,128 @@ static void test_max_depth_and_chunk(void)
     CHECK(st.high_water == 2u && f.submit_calls == 3, "chunk65536 chunks/high water");
 }
 
+static void test_sync_after_async_has_no_pending_urbs(void)
+{
+    struct fake_io f;
+    struct usb_async_config c;
+    struct usb_async_stats st;
+    struct sink_buf s;
+    unsigned char next[16];
+    int total = 100000;
+    long n;
+
+    memset(&s, 0, sizeof(s));
+    memset(&st, 0, sizeof(st));
+    reset_fake(&f);
+    f.total = total + (int)sizeof(next);
+    f.fill_on_reap = 0;
+    f.reap_order = 2; /* out of order */
+    f.fail_sync_if_active = 1;
+    usb_async_config_init(&c); c.enabled = 1u; c.chunk = 1024u; c.depth = 4u;
+    CHECK(usb_async_stream(4, &c, (ub_u32)total, 1000u, &g_io, sink_cb, &s, &st) == 0,
+          "sync-after-async stream rc");
+    check_pattern(&s, total, "sync-after-async stream pattern");
+    CHECK(f.active_slots == 0 && f.order_len == 0,
+          "all async URBs reaped before success");
+    CHECK(st.errors == 0u && st.fallbacks == 0u && st.bytes == (ub_u64)total,
+          "sync-after-async stream stats");
+
+    /* A synchronous bulk transfer must not see any kernel-owned async URB. */
+    n = bulk_cb(4, 0x8bu, next, (ub_u32)sizeof(next), 500u);
+    CHECK(n == (long)sizeof(next), "sync bulk after async succeeds");
+    CHECK(next[0] == pat(total) && next[15] == pat(total + 15),
+          "sync bulk after async preserves stream offset");
+    CHECK(f.bulk_calls == 1 && f.active_slots == 0, "sync call saw no active async URB");
+}
+
+static void test_consecutive_async_streams_cumulative_stats(void)
+{
+    struct fake_io f;
+    struct usb_async_config c;
+    struct usb_async_stats st;
+    struct sink_buf s1, s2;
+    int total1 = 5000, total2 = 7000;
+
+    memset(&s1, 0, sizeof(s1));
+    memset(&s2, 0, sizeof(s2));
+    memset(&st, 0, sizeof(st));
+    reset_fake(&f);
+    f.total = total1 + total2;
+    f.fill_on_reap = 0;
+    f.reap_order = 2;
+    usb_async_config_init(&c); c.enabled = 1u; c.chunk = 1024u; c.depth = 4u;
+    CHECK(usb_async_stream(4, &c, (ub_u32)total1, 1000u, &g_io, sink_cb, &s1, &st) == 0,
+          "first consecutive stream rc");
+    CHECK(f.active_slots == 0 && f.order_len == 0, "first stream drained");
+    CHECK(usb_async_stream(4, &c, (ub_u32)total2, 1000u, &g_io, sink_cb, &s2, &st) == 0,
+          "second consecutive stream rc");
+    check_pattern(&s1, total1, "first consecutive stream pattern");
+    CHECK(s2.len == (ub_u32)total2, "second consecutive stream length");
+    for (int i = 0; i < total2; i++) {
+        if (s2.data[i] != pat(total1 + i)) {
+            CHECK(0, "second consecutive stream continuation pattern");
+            break;
+        }
+    }
+    CHECK(st.calls == 2u && st.bytes == (ub_u64)(total1 + total2) &&
+          st.errors == 0u && st.fallbacks == 0u, "cumulative async stats");
+    CHECK(f.active_slots == 0 && f.order_len == 0, "second stream drained");
+}
+
+static void test_live_shape_8192x8_async_then_sync(void)
+{
+    struct fake_io f;
+    struct usb_async_config c;
+    struct usb_async_stats st;
+    struct check_sink cs;
+    unsigned char next[16];
+    const ub_u32 total = 0x001e0000u; /* live host16 window */
+    long n;
+
+    memset(&st, 0, sizeof(st));
+    memset(&cs, 0, sizeof(cs));
+    reset_fake(&f);
+    f.total = (int)total + (int)sizeof(next);
+    f.fill_on_reap = 0;
+    f.reap_order = 2;
+    f.fail_sync_if_active = 1;
+    usb_async_config_init(&c);
+    c.enabled = 1u; c.chunk = 8192u; c.depth = 8u;
+    CHECK(usb_async_stream(4, &c, total, 3000u, &g_io, check_sink_cb, &cs, &st) == 0,
+          "live 8192x8 async stream rc");
+    CHECK(cs.off == total && !cs.bad, "live 8192x8 byte order");
+    CHECK(st.calls == 1u && st.bytes == (ub_u64)total && st.high_water == 8u &&
+          st.errors == 0u && st.fallbacks == 0u, "live 8192x8 stats");
+    CHECK(f.active_slots == 0 && f.order_len == 0, "live 8192x8 drained");
+    n = bulk_cb(4, 0x8bu, next, (ub_u32)sizeof(next), 500u);
+    CHECK(n == (long)sizeof(next) && next[0] == pat((int)total) &&
+          next[15] == pat((int)total + 15), "live 8192x8 sync command after stream");
+}
+
+static void test_zero_length_completion_tops_up(void)
+{
+    struct fake_io f;
+    struct usb_async_config c;
+    struct usb_async_stats st;
+    struct sink_buf s;
+    int total = 4096;
+
+    memset(&s, 0, sizeof(s));
+    memset(&st, 0, sizeof(st));
+    reset_fake(&f);
+    f.total = total;
+    f.fill_on_reap = 1;
+    f.reap_order = 0;
+    f.zero_first_actual = 1;
+    usb_async_config_init(&c); c.enabled = 1u; c.chunk = 1024u; c.depth = 2u;
+    CHECK(usb_async_stream(4, &c, (ub_u32)total, 1000u, &g_io, sink_cb, &s, &st) == 0,
+          "zero-length completion rc");
+    check_pattern(&s, total, "zero-length completion pattern");
+    CHECK(st.errors == 0u && st.bytes == (ub_u64)total, "zero-length completion stats");
+    CHECK(f.completion_count > total / 1024, "zero-length completion re-submitted");
+    CHECK(f.active_slots == 0 && f.order_len == 0, "zero-length completion drained");
+}
+
 static void test_disabled_and_sync_fail(void)
 {
     struct fake_io f;
@@ -480,6 +624,10 @@ int main(void)
     test_sink_error_cancel();
     test_short_urb_fifo();
     test_max_depth_and_chunk();
+    test_sync_after_async_has_no_pending_urbs();
+    test_live_shape_8192x8_async_then_sync();
+    test_consecutive_async_streams_cumulative_stats();
+    test_zero_length_completion_tops_up();
     test_disabled_and_sync_fail();
     if (failures) {
         printf("usb_async tests: %d FAILURE(S)\n", failures);
