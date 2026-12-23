@@ -109,15 +109,19 @@ read-only with root ADB; the package is not part of the public archive table abo
   (hold/gain/restore status 0; quiet window 0 changed bytes while the HARQRAM0 positive control
   moved); detailed 1600 variant evidence is on the `research/zv902-decompilation` branch. See
   [`../sdr/sparrow2-g3-1600-variants-and-selinux.md`](../sdr/sparrow2-g3-1600-variants-and-selinux.md).
-- **Live SD-card OS test (2026-12-20, build 38460):** after backing up the 10 existing SD-card
-  MOV clips to host storage, the external SD card was formatted and provisioned with the
-  second-sight 38460 bundle; the G3 booted the SD OS (`G3SDADB`, root ADB, G3ROOT/G3VENDOR/
-  G3VIDEO mounts, internal eMMC disabled, stock services running). Deeper read-only validation
-  in [SD OS 1600 live validation](zv902-1600-sdos-live.md) confirms VOP/compositor/Iris6
-  output, camera/DSP/OP-TEE readiness and DVR configuration; live frame capture, Real View
-  (VST) entry/exit, an actual DVR clip and reboot persistence remain blocked after a
-  concurrent-session exit left the unit on an unresponsive stock USB composite (`G3SDADB`
-  absent, cold power cycle required).
+- **Live SD-card OS test (2026-12-20, build 38460; follow-up 2026-12-23):** after backing up
+  the 10 existing SD-card MOV clips to host storage, the external SD card was formatted and
+  provisioned with the second-sight 38460 bundle (`NATARTOS`, `G3ROOT`, `G3VENDOR`,
+  `G3VIDEO`); the G3 booted the SD OS (`G3SDADB`, root `u:r:su:s0`, kernel
+  `5.4.123-rt59-g4d0cc6697013-ab38460`, `/vendor` on G3VENDOR, `/mnt/media_rw/emulated` on
+  G3VIDEO, internal eMMC disabled) with stock services running, and card-present autoboot is
+  installed in `/vendor/g3_sd_boot` + `/data/g3_sd_boot`. Deeper read-only validation in
+  [SD OS 1600 live validation](zv902-1600-sdos-live.md) confirms VOP/compositor/Iris6 output,
+  camera/DSP/OP-TEE readiness and DVR configuration; the **2026-12-23 follow-up** verified
+  two 1920×1080 dmabuf frame captures, Real View/VST enter+exit via the stock test FIFO, a
+  3-second H.264 DVR clip and orderly reboot persistence (SD OS returns to `G3SDADB` with
+  stock UI and intact G3VIDEO; the SD card re-enumerated as `mmcblk0` after reboot vs
+  `mmcblk1` before, internal eMMC still absent).
 - **1400 baseline:** live inventory, root method, RXDFE captures and analog receive cycle are in
   [`../sdr/sparrow2-g3-live-surface-scan.md`](../sdr/sparrow2-g3-live-surface-scan.md),
   [`../sdr/rxdfe-and-iq-streaming.md`](../sdr/rxdfe-and-iq-streaming.md) and
