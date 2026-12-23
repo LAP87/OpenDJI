@@ -4,8 +4,8 @@
 kernel `5.4.123-rt59-g4d0cc6697013-ab38460`, booted from the second-sight
 SD OS bundle (`androidboot.init_rc=/sdsvc.x`).
 
-**Date:** 2026-12-20 22:51–22:56 CET (session 1/2 live, read-only) and
-2026-12-21 follow-up checks.
+**Date:** 2026-12-20 22:51–22:56 CET (session 1/2 live, read-only),
+2026-12-21 follow-up checks and **2026-12-23 follow-up live session** (§8).
 
 **Method:** explicit `adb -s G3SDADB` only (product checked as
 `e3t_zv902`), under the shared `flock /tmp/opencode/g3-hw.lock` hardware
@@ -13,13 +13,18 @@ lock. No flash, partition, SD-card, vendor or `/system` writes; no files
 were created on the device. N3 was never targeted. Raw host evidence is
 outside the repository under
 `/home/lenny/.opendji-safe/g3-sdos-live-20261220/` (`session1/`,
-`session2/`, `recover*/`, `check-latest/`).
+`session2/`, `recover*/`, `check-latest/`) and the 2026-12-23 follow-up at
+`/home/lenny/.opendji-safe/g3-sdos-live-20261223/` (`frame/`, `capture/`,
+`vst/`, `dvr/`, `reboot/`).
 
-**Status:** display/compositor, Iris/panel, service graph, root/SELinux,
-mounts/internal-eMMC absence, camera/DSP/OP-TEE readiness and DVR config
-are **LIVE** verified. Frame pixels, Real View entry/exit, an actual DVR
-clip and reboot persistence are **BLOCKED** because the unit later left
-SD OS during a concurrent live session (see "Device state incident").
+**Status:** **LIVE verified**, including the 2026-12-23 follow-up: display/
+compositor, Iris/panel, service graph, root/SELinux, mounts/internal-eMMC
+absence, camera/DSP/OP-TEE readiness, DVR config, **live dmabuf frame
+capture**, **Real View/VST enter+exit**, an actual **3-second DVR H.264 clip**
+and **orderly reboot persistence** (SD OS returns to `G3SDADB` with stock UI
+and intact G3VIDEO). `custom_os_hook` live boot still requires a separate
+provisioned card (§7). The 2026-12-20/21 session's device-loss incident is
+kept below as history.
 
 ## 1. Boot state, root ADB, SELinux, mounts and internal eMMC
 
@@ -101,15 +106,11 @@ captured `dmesg`/`logcat` while the stock UI had been up for ~74 minutes.
   present; there is no `/sys/class/backlight` device (brightness is
   managed by `dji_glasses`/Iris, matching the 1600 port notes).
 
-**Frame-pixel capture (not completed):** `/data/lastframe.bin` does not
-exist, and the stock `test_disp` factory tool is not a passive observer
-(it opens `/dev/dji_display`, configures planes and has previously been
-observed to leave orphaned processes), so it was not run. A read-only
-attempt to dump the 1920×1080 dmabuf mappings from `/proc/651/mem`
-returned 0 bytes (the `adb exec-out`/`dd` invocation needs correcting to
-separate arguments or an on-device helper). No pixel buffer was obtained;
-frame production is established by the kernel frame/IRQ/writeback counters
-and compositor/IRIS logs above, not by a captured image.
+**Frame-pixel capture:** not obtained in the 2026-12-20 session (read-only
+`/proc/<pid>/mem`/`dd` attempt failed and the stock `test_disp` factory tool
+was deliberately not run). **Completed 2026-12-23** using `mod_capture`
+inside `dji_glasses`: see §8.1 (two 8,294,400 B surfaces; `/proc/<pid>/mem`
+on the dmabuf mapping itself returns EIO because it is a PFNMAP mapping).
 
 **Debugfs caution:** reading `/sys/kernel/debug/iris/iris_loopback_debug`
 is not passive: the read triggered `iris_reset()`,
@@ -118,7 +119,7 @@ is not passive: the read triggered `iris_reset()`,
 but future validation should treat that node as a test command and avoid
 reading it.
 
-## 3. Real View / see-through (BLOCKED live; mechanism mapped offline)
+## 3. Real View / see-through (mechanism mapped; LIVE-verified 2026-12-23 — §8.2)
 
 The stock UI/feature is called **VST** (video see-through) internally:
 `dji_media_service.json` declares `liveview.vst.supportable=true`;
@@ -195,7 +196,7 @@ observe `/proc/display/status` + `dmesg` VST pipeline logs, then exit with
   No TEE panic/assert was found. No TA/xtest transaction was attempted;
   this is driver + supplicant + device-node + log verification.
 
-## 5. G3VIDEO DVR readiness (config LIVE; recording BLOCKED)
+## 5. G3VIDEO DVR readiness (config LIVE; recording LIVE-verified 2026-12-23 — §8.3)
 
 - `/system/etc/media_storage_conf.json` in SD OS is the second-sight
   patched variant: `master_device=STORAGE_MGR_DEV_INDEX_INTERNAL`; both
@@ -236,7 +237,7 @@ observe `/proc/display/status` + `dmesg` VST pipeline logs, then exit with
   replaces the `client_gui` media-server listener. Back up/check
   `MISC/dji_finfo.db` before/after if the recorder updates it.
 
-## 6. Reboot persistence and the device-state incident (BLOCKED)
+## 6. Reboot persistence and the device-state incident (reboot LIVE-verified 2026-12-23 — §8.4)
 
 This track did not attempt a reboot. During the live window, **another
 track's concurrent mods session** (its own lock holder, starting around
@@ -317,16 +318,121 @@ autoboot installation was not touched.
   fail-closed fallback. Until then, only the offline build/ELF/service
   assertions are verified.
 
-## 8. Remaining live items when G3SDADB returns
+## 8. 2026-12-23 follow-up live validation (completed)
 
-1. Re-verify `adb devices -l` and product `e3t_zv902`; do not touch N3.
-2. Corrected read-only frame capture (`adb exec-out dd if=/proc/<pid>/mem
-   bs=4096 skip=<page> count=2025` with separate argv, or a small
-   `/data/local/tmp` helper) and/or a safe preloaded `capture` mod.
-3. Real View/VST enter + exit via the stock `/blackbox/test_binder_fifo`
-   path, with display/log/status verification and cleanup.
-4. DVR 3-second NormalRecord clip to G3VIDEO using `odji-dvrctl`, pull,
-   `ffprobe`, remove test clip, restore stock UI listener.
-5. Safe orderly reboot persistence test only if explicitly allowed after
-   the hardware is recovered (autoboot must return to `G3SDADB`).
-6. `custom_os_hook` live boot only on a separate provisioned card.
+Device returned to `G3SDADB` SD OS; every session was serialized with
+`flock /tmp/opencode/g3-hw.lock`, explicit `adb -s G3SDADB` and product
+`e3t_zv902` checks; N3 was never targeted. Evidence:
+`/home/lenny/.opendji-safe/g3-sdos-live-20261223/` (`frame/`, `capture/`,
+`vst/`, `dvr/`, `reboot/`).
+
+### 8.1 Frame capture (LIVE) — `frame/`, `capture/`
+
+- `/proc/<pid>/mem` reads on the 1920x1080 dmabuf mappings fail with `EIO`
+  (`dd` and a static raw-syscall `pread64` helper both returned EIO at the
+  mapping address), because device-dmabuf `VM_PFNMAP` mappings are not
+  readable via GUP. The read-only host-side `dd` approach is therefore not
+  viable; the stock `test_disp` tool was not used.
+- Built `mod_capture.so` (fixed `CAP_DIR` string formatting so it compiles),
+  loaded it inside `dji_glasses` via `libodji_loader.so` + enabled marker,
+  touched `/data/local/odji/capture-on`, and pulled:
+  - `capture-0.argb` and `capture-1.argb`, each 8,294,400 B (1920x1080x4),
+    `capture.meta` `width=1920 height=1080 stride=1920 bpp=4 format=argb
+    surfaces=2 frame=1`, `capture.state` `surfaces=2 captures=1`,
+    `capture.log` `capture: 2/2 surfaces, frame=1`.
+  - Raw SHA-256: `161df4ecda54bb6a…` (`capture-0`) and
+    `1080949af4b5c7f3…` (`capture-1`); surface0 vs surface1 differ in 8,037 bytes (live surface updates).
+  - Converted via `mods/host/capture_pack.py --meta capture.meta` to
+    `capture-0.png` / `capture-1.png`: 63,306 / 63,307 unique RGB colors,
+    2,073,271 non-black pixels each, full 1920x1080 bbox, alpha all 255,
+    mean RGB `(153.97,136.30,6.28)` / `(153.97,136.29,6.24)`.
+  - `/proc/display/status` during capture showed VOP0 `1920x1080@100`,
+    `plane 5 gfx0` owned by the capture `dji_glasses` PID, `plane 7 wrb`
+    active by `dji_media_server`.
+- Cleanup removed the capture mod/loader/log/raw files from `/data/local/odji`
+  and restored stock `dji_glasses`.
+
+### 8.2 Real View / VST enter + exit (LIVE) — `vst/`
+
+Used the stock test FIFO path (`/blackbox/test_binder_fifo` +
+`/system/bin/test_binder`, sending `8` then `liveview_vst_state 0 1` / `0 0`,
+then `x`; actual busybox is `/system/xbin/busybox`, not `/system/bin`):
+
+- **Enter (`liveview_vst_state 0 1`):** test_binder `cmd excute succeed`;
+  `/proc/display/status` changed VOP0 out mode `1920x1080@100` -> `@59`
+  (`cfg94`), `plane 4 video` enabled at 1920x1080 `yuv420sp-8` (`alpha 255`,
+  order 0), `plane 7 wrb` disabled; `dji_glasses` PID 15896,
+  `dji_media_server` PID 567, `dji_camera3` PID 588 remained alive.
+- **Exit (`liveview_vst_state 0 0`):** test_binder `cmd excute succeed`;
+  plane 4 video disabled and plane 7 wrb re-enabled. The stock
+  `dji_media_server` (PID 567) subsequently aborted with `SIGABRT` in
+  `libOmxLiveDispSink.so` `DisplaySink::deinit()` (log `Can't get mb_channel,
+  the rmlsync channel attr is not enabled`); init restarted
+  `dji_media_server` as PID 16284 and `dji_glasses` resynced `VstManager` to
+  `set vst state to OFF, set vst mode to 2D, set vst type to VIRTUAL_LV`
+  (`logcat_exit.txt`). No FIFO or `test_binder` process remained; VOP0 stayed
+  `@59` until the orderly reboot restored `@100`.
+- Logcat is in `vst/logcat_enter.txt` / `vst/logcat_exit.txt`; display
+  before/enter/exit snapshots are in `display_before.txt`,
+  `display_enter.txt`, `display_exit.txt`.
+
+### 8.3 DVR NormalRecord clip (LIVE) — `dvr/`
+
+Used the prebuilt `odji-dvrctl` helper (SHA-256 `b1655bd1…`, pushed to
+`/data/local/tmp/odji-dvrctl` and removed after):
+
+- `status`/`info` (root su on permissive SD OS) reached `RecorderService`:
+  `id=0 state=1(idle) dev=5 file_type=0 res=1920x1080
+  fps=3276800/65536 (50/1) path=/blackbox/default.mov`,
+  `bitrate=30000000 volume=100 max_duration=0 venc_type=0 video_ch=0
+  audio_ch=0`. The helper returns 139 (SIGSEGV during teardown after printing;
+  `TASK: task queue thread already stopped!`) on G3 SD OS.
+- `record --path /mnt/media_rw/emulated/ODJI_DVR_38460_TEST.MOV --seconds 3`:
+  `set_path -> 0`, `media_recorder_start(id=0) -> 0`, state became
+  `recording` at the target path, `record timer elapsed (3.000s)`,
+  `media_recorder_stop(id=0) -> 0`, state returned `idle` with
+  `final_path=/mnt/media_rw/emulated/ODJI_DVR_38460_TEST.MOV`; helper exited
+  139 after teardown as above.
+- Pulled clip: 2,637,203 B SHA-256 `1f754b976a73f139…`; `ffprobe`: MOV/MP4,
+  duration `3.480000 s`, 1920x1080 H.264 High `yuv420p`, `r_frame_rate=50/1`,
+  `avg_frame_rate=2275/87`, `nb_frames=91`, format size 2,637,203.
+- `MISC/dji_finfo.db` MD5 was unchanged across the recording
+  (`7623d48eba3965adb64ee3fb02c27c0a` before and after); only the new file
+  appeared in G3VIDEO. Existing G3VIDEO files from 2026-12-22 (five
+  `DCIM/100MEDIA/DJI_000{1..5}.MOV` and root `0..9.mov`) were left untouched;
+  the test clip was removed after verification. Stock `dji_glasses` was
+  restarted (`setprop dji.glasses_service 0/1`) to restore the
+  `RecordManager` listener.
+
+### 8.4 Orderly reboot persistence (LIVE) — `reboot/`
+
+- Before: boot ID `7068742f-acda-4870-8a9d-fed29d5e7156`, root/permissive SD
+  OS, services healthy, G3VIDEO files present, `dji_finfo.db` MD5
+  `5def9aa81e6a59a9c13f9be65b2ebe7f`.
+- Issued `/system/xbin/busybox sync; /system/xbin/busybox reboot -f`.
+  `G3SDADB` returned in ~56 s with `dji_glasses`/`dji_media_server` running.
+- After: boot ID `d1315713-b7d3-4f8b-8571-4ce2ee0af20f`, `ro.product.device=
+  e3t_zv902`, build `38460`, `ro.boot.init_rc=/sdsvc.x`, cmdline
+  `androidboot.selinux=permissive enforcing=0 androidboot.init_rc=/sdsvc.x`,
+  root `u:r:su:s0`, SELinux Permissive; stock UI PID 620 in
+  `u:r:dji_services:s0`, `dji_media_server` 566, `dji_sys` 567,
+  `dji_camera3` 580, `dji_sdrs_agent` 381, `tee-supplicant` 558,
+  `interconnect_service` 612; VOP0 `1920x1080@100`; G3VIDEO files intact;
+  no test FIFO/helper left.
+- **Mount/block naming caveat:** before reboot the SD card appeared as
+  `/dev/block/mmcblk1` (`p2` G3ROOT, `p4` G3VENDOR); after this boot the same
+  61,132,800 KiB card enumerated as `mmcblk0` on `f9304000.dwsd0`
+  (`/dev/block/by-name/media -> /dev/block/mmcblk0p3`), with internal eMMC
+  still absent. Scripts must not hardcode `mmcblk1`. `MISC/dji_finfo.db` MD5
+  after boot was `eb3910f45faf18c192994bb09ea1fda1` (media-server boot metadata
+  update).
+- Final cleanup removed capture/VST/mod test artifacts and left only the
+  pre-existing SDR helpers in `/data/local/odji`; stock SD OS healthy, no
+  daemon running.
+
+## 9. Remaining live items
+
+- `custom_os_hook` live boot only on a separate provisioned SD card (or an
+  explicitly approved full reprovision + internal autoboot payload update);
+  the current card bootstrap pins its `sdsvc.x` hash (§7).
+- No N3 regression was run in this pass (N3 was not targeted).

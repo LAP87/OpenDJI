@@ -1,12 +1,12 @@
 # Sparrow2 G3 `01.00.16.00` (`38460`) Variants, `wm1695` Target & SELinux Path Matrix
 
 **Status:** ✅ live-verified on hardware (`e3t_zv902`, build `38460`, volatile RAM only — zero flash writes);
-`universal`/`wa030`/`wa530` SDR profiles and `wm1695`-style static derivation added 2026-12-20,
-then live-validated for tune/scan/bw/restore, search-hold, gain/DC and the D-cache quiet-window
-probe on all three variants (packed L1C scan record, hold/clamp words, gain/DC DTCM tables — see §4).
-The distinct `wm1695` hold/clamp, gain-control and DC layouts were derived statically from its
-decrypted L1C2 plaintext (see §4.6); its hardware live re-test remains pending because the G3
-was left in stock USB-composite mode without ADB (`G3SDADB` absent).
+`universal`/`wa030`/`wa530` SDR profiles were added 2026-12-20 and live-validated for
+tune/scan/bw/restore, search-hold, gain/DC and the D-cache quiet-window probe (packed L1C scan
+record, hold/clamp words, gain/DC DTCM tables — see §4). The fixed D-cache hooks were
+live-validated on all three on 2026-12-23 (§4.6). The distinct `wm1695` hold/clamp,
+gain-control and DC layouts were derived statically from its decrypted L1C2 plaintext
+(§4.7) and live-validated on G3 38460 on 2026-12-23.
 **Companion docs:** [`sparrow2-g3-live-surface-scan.md`](sparrow2-g3-live-surface-scan.md) (`32055` / `01.00.14.00` baseline),
 [`rxdfe-and-iq-streaming.md`](rxdfe-and-iq-streaming.md) (RXDFE + Band 4 expansion),
 [`sparrow2-firmware-map.md`](sparrow2-firmware-map.md) (static census),
@@ -276,8 +276,8 @@ host test `sdr/test_s2_ap_bringup_1600_variants.py` locks all 12 aligned words p
     `0x53000`, so the new-variant hooks must stay below `0x2000` bytes. Enabling packed
     scan + tune/bw/scan/restore initially pushed `wa030` to 8409 B and overwrote the
     AP `omc_init` table (hardfault at `pc=0xeef41f2e`); adding hold/gain/DC took the
-    non-LTO build to 8765 B. Final LTO hooks are `7133/7129/7133` B default and
-    `8108/8104/8108` B with `ODJI_M7_DCACHE=1` (`universal`/`wa030`/`wa530`) with
+    non-LTO build to 8765 B. Final LTO hooks are `7141/7137/7141` B default and
+    `8120/8116/8120` B with `ODJI_M7_DCACHE=1` (`universal`/`wa030`/`wa530`) with
     `-flto`, `-ffunction-sections -fdata-sections -Wl,--gc-sections` and the single weak
     `odji_atan_q8` LUT. The D-cache fit came from outlining the shared RXDFE dump-engine
     arm/stop helpers, shortened logs, and omitting the bench-only
@@ -302,9 +302,9 @@ host test `sdr/test_s2_ap_bringup_1600_variants.py` locks all 12 aligned words p
 `wa030=345024`, `wa530=388992` (plus existing `za530_pro=317344`, `wm1695=309600`,
 N3 `298688`); host tests cover stage redirection of the 7 modem files and preflight.
 The quiet-window question is cleared for all three, and the hooks now fit the 8 KiB
-slot in both modes (`7133/7129/7133` B default; `8108/8104/8108` B with
+slot in both modes (`7141/7137/7141` B default; `8120/8116/8120` B with
 `ODJI_M7_DCACHE=1`). `ODJI_M7_DCACHE=1` remains off by default. See §4.6 for the
-2026-12-20/21 D-cache live status and the CCSIDR maintenance fix.
+2026-12-20/21 pre-fix run and the 2026-12-23 fixed-binary live validation.
 
 ### 4.5 Live validation (2026-12-20, G3 build 38460, volatile RAM)
 
@@ -337,9 +337,9 @@ A `za530_pro` regression with the same hook build also passed hold/gain/restore
 (`hold status` stock `branch=0xe027e146 clamp=0xfe1ff7fb`, `gain stock`
 `tbl0_a=0x0aec1900 tbl0_b=0x06121e2d`, `restore` OK).
 
-### 4.6 D-cache live status (2026-12-20/21, pre-fix binary unless noted)
+### 4.6 D-cache live status (2026-12-20/21 pre-fix; 2026-12-23 fixed)
 
-The `ODJI_M7_DCACHE=1` hooks are now `8108/8104/8108` B
+The `ODJI_M7_DCACHE=1` hooks are now `8120/8116/8120` B
 (`universal`/`wa030`/`wa530`, <=8192 B). Live validation on G3 SD OS build
 38460 with the earlier `8104/8100/8104` B D-cache hooks:
 
@@ -358,9 +358,26 @@ The `ODJI_M7_DCACHE=1` hooks are now `8108/8104/8108` B
   stream commands timed out; the G3 then left SD-OS ADB for stock USB composite
   without `G3SDADB`.
 
-The fixed D-cache binaries are built and host-tested, but a clean live re-run
-on all three variants remains pending because G3SDADB was unavailable
-afterwards. `ODJI_M7_DCACHE=1` stays off by default.
+**Fixed-binary live run (2026-12-23, G3 SD OS build 38460).** All three
+`ODJI_M7_DCACHE=1` hooks (`8120/8116/8120` B) were re-staged and exercised:
+bringup/ping/tune/bw/scan/hold-on/off/restore, IQ capture, `stream`,
+`streamraw` and three paired uncached vs `demods8 --dcache` runs completed on
+`universal`, `wa030` and `wa530`; every `demods8` returned 262144 B. Cached
+rates were `4.98/4.51/4.68` MB/s vs `4.28/3.89/4.13` uncached (`universal`),
+`4.66/4.72/4.90` vs `4.23/4.30/4.18` (`wa030`), `4.68/4.70/4.68` vs
+`4.26/4.35/4.07` (`wa530`). `gain 44 slowdc`/`gain stock` returned status 0
+with stock/restored `tbl0_a=0x0aec1900`, `tbl0_b=0x2d1e082d` on `wa030` and
+`wa530`; `universal`'s first combined run returned `0xe0000005` once, then
+succeeded on the diagnostic and two repeat runs (`status=0`, DC dump showed
+the expected live stock `01000100`/`01000001` words and all-slow
+`00000100`, restored afterwards). After each variant `r32 0xe000ed14` =
+`0x00040200`, RNR=13 RASR = 0, and `ping` reported `dump_dst=0x73340000`;
+final `restore` returned `scan_bw=0x000403fc` with no daemon left. Live RF
+captures differ run-to-run, so cached/uncached phase files were checked for
+size/status/rate rather than bit identity. Evidence:
+`/home/lenny/.opendji-safe/g3-1600-live/dcache-20261223/`,
+`dcache-diag-20261223/`, `dcache-diag2-20261223/`. `ODJI_M7_DCACHE=1` stays
+off by default.
 
 ### 4.7 `wm1695` search-hold, gain and DC layout (STATIC from L1C2 plaintext)
 
@@ -416,20 +433,36 @@ other layouts do not apply.  Derivation is from
   16-record DC table starts at AP `0x733c3b28` (`base + 0x14`), stride `0x1c`,
   count 16 (4 antennas x 4 bandwidths), 4-byte aligned (`DC_WORD_UNALIGNED=0`).
   `FUN_73194f48` initializes all 4x4 records with `FUN_731918b2`, which stores
-  bytes `00 01 00 01` at record `+0x14..+0x17`, so all 16 stock words are
-  `0x01000100` (no records 4–7 alternate on wm1695); slow tracking `0x00000100`.
-- **Hook size.** With the extra 16-bit branch, wm1695 clamp and third gain word,
-  the LTO `s2_ap_hook_g3_wm1695.bin` is 7601 B default and 8564 B with
-  `ODJI_M7_DCACHE=1` (the wm1695 AP plaintext ends at 0x4baf4, so the wa030
-  8 KiB rodata limit does not apply; new-variant hooks are 7133/7129/7133 B
-  default and 8108/8104/8108 B with D-cache). Host `test_search_hold.c` covers
-  `TARGET_G3_WM1695` in the build target loop.
-- **Live status (2026-12-21):** NOT live-verified in this pass.  The G3 was
-  left in stock USB-composite mode without ADB (`G3SDADB` absent; USB 3-2
-  `2ca3:0020` product `Goggles3-753XNAD702G1G8` with 8 stock interfaces;
-  `adb devices -l` at `2026-12-21T05:04+01:00` listed no devices), so
-  no live read/write was attempted (N3 was never targeted).  Remaining live
-  verification: bringup `--variant wm1695 --stage-dir /data/local/odji`,
-  `hold status/on/off`, `gain 44 slowdc`/`gain 20 slowdc`/`gain stock`,
-  `scan 0a3b` before/after hold, `restore`, and DTCM/HARQRAM readback at
-  `0x71282d18` / `0x733c3b28` (prepared in `/tmp/opencode/wm1695_track2_live_test.sh`).
+  bytes `00 01 00 01` at record `+0x14..+0x17` (`0x01000100`);
+  `FUN_73191544` sets byte `+0` for active contexts, so live records are
+  `0x01000100` or `0x01000101`. The hook accepts both plus slow `0x00000100`
+  and restores the exact saved originals.
+- **Dual branch write fix.** The initial static port wrote the same 16-bit value to both
+  branch sites; because case 2 (`0xf1ba -> 0xe068`) and case 3 (`0xe040 ->
+  0xe01c`) have different encodings, `hold on` corrupted case 3 and the radio
+  die vanished. `hold_write_branch_values()` now
+  takes separate branch/case-3 values for all stock/patch writes (host test
+  source assertions added).
+- **Hook size.** With separate branch writes, the extra 16-bit branch, wm1695
+  clamp and third gain word, the LTO `s2_ap_hook_g3_wm1695.bin` is 7665 B
+  default and 8628 B with `ODJI_M7_DCACHE=1` (the wm1695 AP plaintext ends at
+  0x4baf4, so the wa030 8 KiB rodata limit does not apply; new-variant hooks
+  are 7141/7137/7141 B default and 8120/8116/8120 B with D-cache). Host
+  `test_search_hold.c` covers `TARGET_G3_WM1695` in the build target loop.
+- **Live status (2026-12-23): live-verified on G3 build 38460 SD OS.** Evidence:
+  `/home/lenny/.opendji-safe/g3-1600-live/wm1695-live-20261223b/` (volatile
+  bringup + stock restore; N3 never targeted):
+  - `bringup --variant wm1695` loaded the 7665 B hook; ping/tune/scan OK
+    (`scan 0a3b` `rms2=8.52`).
+  - `hold status` stock `active=0 branch=0xf1ba clamp=0xd10d2805`;
+    `hold on` -> `active=1 status=0 branch=0xe068 clamp=0xbf00e00e`; held
+    `scan 0a3b` `rms2=1623.04`; `hold status` stayed `active=1`; `hold off`
+    restored stock; `scan` returned to `rms2=158.20`.
+  - `gain 44 slowdc` -> `status=0 tbl0_a=0x2c2c2c2c tbl0_b=0x2c2c2c2c`;
+    `gain 20 slowdc` -> `status=0` `0x14141414`; `gain stock` -> `status=0`
+    `0x2d2d2d2d`. Pulled gain table showed all 5 records × 3 words changed
+    and restored. DC stock read `0x01000100` × 12 + `0x01000101` × 4 (records
+    4–7 active); `gain 44 slowdc` wrote `0x00000100` to all 16; `gain stock`
+    restored the DC dump byte-for-byte (0 differing bytes).
+  - `restore` -> `status=0 scan_bw=0x00040402`; second restore/ping OK; no
+    `s2_sdr_daemon` running.

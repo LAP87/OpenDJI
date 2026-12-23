@@ -9,7 +9,7 @@
 > scan/NF, search-hold and gain/DC layouts are live-validated, and their own live
 > quiet-window probes returned `CONFIRMED` on 2026-12-20 (quiet window 0 changed bytes;
 > `HARQRAM0` positive control moving; §2.3.1). The hooks now fit the 8 KiB slot in both
-> modes (`7133/7129/7133` B default, `8108/8104/8108` B with `ODJI_M7_DCACHE=1`), so
+> modes (`7141/7137/7141` B default, `8120/8116/8120` B with `ODJI_M7_DCACHE=1`), so
 > `build.sh` accepts both builds. Live D-cache validation found and fixed a CCSIDR
 > off-by-one in whole-cache maintenance (`m7c_all` skipped the last set/way; §2.3.1);
 > `wa030` passed a full pre-fix cached/uncached run, while re-validation of the fixed
@@ -104,8 +104,8 @@ copied; the technique is re-implemented in our own code.
   both G3 targets — the window is unverified there.
 * Cache on: `+951 B` on N3 (7541 → 8492 B of the 24 KiB ITCM slot), entry still at
   `0x00051000`, `arm-none-eabi-nm -u` empty on all three targets (libgcc-free).
-  The G3 `1600` new-variant hooks are `7133/7129/7133` B default and
-  `8108/8104/8108` B with `ODJI_M7_DCACHE=1` (`universal`/`wa030`/`wa530`),
+  The G3 `1600` new-variant hooks are `7141/7137/7141` B default and
+  `8120/8116/8120` B with `ODJI_M7_DCACHE=1` (`universal`/`wa030`/`wa530`),
   both below the 8192 B limit below `wa030` AP rodata at `0x53000`.
 * Even with the cache switch on, the old path is what an unmodified host gets: the cached
   path needs bit 25 of `a3`, which only `demods8 --dcache` sets.
@@ -309,7 +309,7 @@ quiet-window question is cleared.
 
 **Size fix (2026-12-20/21).** The three new 1600 hooks now build in both modes
 within the 8 KiB copy from `0x51000` (wa030 AP rodata starts at `0x53000`):
-default `7133/7129/7133` B and `ODJI_M7_DCACHE=1` `8108/8104/8108` B
+default `7141/7137/7141` B and `ODJI_M7_DCACHE=1` `8120/8116/8120` B
 (`universal`/`wa030`/`wa530`, GCC 16.2 `-Os -flto`). The reductions were:
 outlining the shared RXDFE dump-engine stop/arm/L1C-start sequences used by
 capture/stream/demod, shortening the hook log strings, and omitting the
@@ -347,11 +347,24 @@ were `8104/8100/8104` before the CCSIDR fix):
   G3 itself dropped off SD-OS ADB into the stock USB composite without
   `G3SDADB` (no further live commands were issued; N3 was never touched).
 
-The fixed D-cache binaries (`8108/8104/8108` B) have been built and covered
-by host tests, but a clean live re-run on all three variants (bringup, ping,
-tune/scan, hold/gain/restore, `demods8 --dcache` vs uncached and phase/rate
-check) is still pending because the G3 SD-OS ADB transport was unavailable
-after the failed run. `ODJI_M7_DCACHE=1` stays off by default.
+**Fixed-binary live re-run on G3 build 38460, 2026-12-23.** All three fixed
+`ODJI_M7_DCACHE=1` hooks (`8120/8116/8120` B, with the corrected CCSIDR
+maintenance) were staged from `/data/local/odji` and exercised end-to-end:
+bringup/ping, `tune 0a3b`, `bw 4`, `scan 0a3b`, `hold status/on/off`,
+`gain 44 slowdc`/`gain stock`, `restore`, `iq`, `stream`, `streamraw`, and
+three uncached/cached `demods8 0x40000 0x04 0` pairs each. Every `demods8`
+returned 262144 B. Cached vs uncached phase rates: `universal` `4.98/4.51/4.68`
+vs `4.28/3.89/4.13` MB/s; `wa030` `4.66/4.72/4.90` vs `4.23/4.30/4.18` MB/s;
+`wa530` `4.68/4.70/4.68` vs `4.26/4.35/4.07` MB/s. After each variant
+`r32 0xe000ed14` = `0x00040200` (CCR.DC clear), RNR=13 RASR = 0, and `ping`
+reported `dump_dst=0x73340000`; final restore returned `scan_bw=0x000403fc`
+and no daemon remained. `wa030`/`wa530` `gain` returned `status=0`; `universal`
+had one transient `0xe0000005` on its first combined gain call and then passed
+on the diagnostic and two repeat runs (DC readback `01000100`/`01000001` ->
+`00000100` -> restored). Because each live `demods8` captures fresh RF noise,
+cached/uncached files are not expected to be bit-identical. Evidence:
+`/home/lenny/.opendji-safe/g3-1600-live/dcache-20261223/` (+ `dcache-diag*`).
+`ODJI_M7_DCACHE=1` stays off by default.
 
 ### 2.4 G3 1400 — nothing established
 

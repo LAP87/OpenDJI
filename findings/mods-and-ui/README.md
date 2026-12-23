@@ -9,7 +9,7 @@ lifecycle, use the framework report.
 |---|---|---|
 | [`mods-and-ui/display-compositor-and-ui.md`](display-compositor-and-ui.md) | `libew_gls.so`, `dji_display` (51 `'D'` ioctls), `CompositorPriv`, `analog-menu` v0.3.0 + `sdr-view` + `input-guard`, `buzzer-mute`, 1080p60 OMX PC tunnel | ✅ / ⚠️ |
 | [`mods-and-ui/mod-framework-and-bionic.md`](mod-framework-and-bionic.md) | `odji-mods` loader (`flock` crash guard, `0.02` load delta), bionic API 28 `LD_PRELOAD` deadlock rule, render health signal, `aw99703-bl` powersave | ✅ |
-| [`mods-and-ui/g3-1600-mods-audit.md`](g3-1600-mods-audit.md) | G3 1600 mod/host-tool port: SELinux `/data/local/odji` staging (live-verified with explicit `--serial G3SDADB`), symbol/PLT audit vs 1400, `menu-inject` guard, N3-only mods, keep-awake 1600 evidence, UI runtime bench blocker | ⚠️ static / host-tested + live staging; UI runtime pending |
+| [`mods-and-ui/g3-1600-mods-audit.md`](g3-1600-mods-audit.md) | G3 1600 mod/host-tool port: SELinux `/data/local/odji` staging, symbol/PLT audit vs 1400, `menu-inject` guard, N3-only mods, keep-awake 1600 evidence; **complete 2026-12-23 live runtime** (8 mods loaded, display-hook target, input-guard/clip-poll/sounds/background/resource-redirect, background override, stock restore) | ✅ LIVE + ⚠️ static |
 
 ## Related reports
 
