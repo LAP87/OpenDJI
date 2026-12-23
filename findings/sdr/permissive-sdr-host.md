@@ -33,7 +33,7 @@ and [n3_selinux hardening §6.2](../root-and-security/n3-selinux-hardening.md#62
 | Module | `tools/root/n3_selinux_mod.c`; `license=MIT`, freestanding, no kernel headers, hard-coded `struct module` offsets for kernel `5.4.123-rt59` arm64, `import_ns=VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver` for `kernel_write`. |
 | Commands | `status`, `enable`, `disable`, `restore` work end to end on the tested unit; `restore` zeroes only a slice holding this tool's image and removes `dmslice` from active `/vendor` (when absent it temporarily installs the host helper from `--build` and removes it again). `/system` is not written. |
 | Persistence | Permissive state lives in RAM; after reboot the unit is Enforcing again. `enable` writes the image and `dmslice` to disk until `restore`. |
-| Prerequisites and limits | Target-locked to `e3t_zv300` / `01.00.09.00`; needs root ADB and USB networking; on fw `0900` the helper shell uses the `19/31` blackbox RCE over TCP port 4444 and stops it when done. Modules match this kernel build only. |
+| Prerequisites and limits | Profiles pin N3 `0900` (`e3t_zv300` / `01.00.09.00`) and N3 `1000` (`01.00.10.00`), plus offline-only G3 `1400`/`1600` profiles; N3 `1000` replaces the closed `19/31` RCE with the stock `sys_perf` hook transport and loopback `adb forward`. Both built module vermagics are checked against the profile. G3 live commands are refused pending the carrier audit. See [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md). |
 
 **Limits:** runtime permissive changes SELinux enforcement only. It does not change kernel
 capabilities, module ABI/vermagic checks, the radio die, USB hardware/speed, CPU
@@ -352,9 +352,11 @@ not change the USB host-driver or M7-ceiling analysis above.
   drive `sys_power_pin` (GPIO 96) or toggle `fem_power_pin` (GPIO 99) as part of a passive
   trace; GPIO 0/96 remove the die/require bring-up.
 - **Runtime permissive and module handling.** Permissive lasts until reboot; run
-  `n3_selinux.py restore` before a firmware update or factory reset; the tool target-locks
-  device/firmware and writes only its inactive vendor slice and `dmslice` (never
-  `/system`). A resident kernel module can panic/reboot the device; test on owned hardware
-  with a recovery path (power cycle/full bring-up), keep modules matched to the exact
-  kernel build/ABI and use a GPL-compatible license where GPL-only exports are needed,
-  and restore the slice/tool state when finished.
+  `n3_selinux.py restore` before a firmware update or factory reset; the tool checks
+  the exact device/version/build profile and both module vermagics, and writes only its
+  inactive vendor slice and `dmslice` (never `/system`); N3 `1000` uses the `sys_perf`
+  transport, while G3 live commands are refused pending the carrier audit. A resident
+  kernel module can panic/reboot the device; test on owned hardware with a recovery path
+  (power cycle/full bring-up), keep modules matched to the exact kernel build/ABI and use
+  a GPL-compatible license where GPL-only exports are needed, and restore the slice/tool
+  state when finished.

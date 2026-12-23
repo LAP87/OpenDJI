@@ -68,11 +68,16 @@ Prerequisites, starting from a stock unit. Run all commands from the repository 
    It ends with `bulk IN 0x85: [Errno 5]`. That is expected, USB re-enumerates. Then
    `adb wait-for-device && adb shell id` shows `u:r:su:s0`. To re-root after each boot
    automatically, see [rescue `rearm`](../../tools/rescue/README.md).
-5. Build into `tools/root/build/`: `tools/root/n3_selinux_build.sh --help`. It needs
+5. Build into `tools/root/build/`: `tools/root/n3_selinux_build.sh --help`. Use
+   `--target n3-0900` (or `--stock-ko`/`--vermagic`) for the archived target vermagic;
+   `--target n3-1000` builds the `ab32056` modules and `--modules-only` skips dmslice/image
+   for offline ABI checks. It needs
    LLVM `clang` and `llvm-readelf`, e2fsprogs (`mke2fs`, `debugfs`) and the
    [Android NDK](https://developer.android.com/ndk/downloads) for
    `aarch64-linux-android28-clang` (`CC_DEVICE`). (Tested on macOS: LLVM 23, e2fsprogs
-   1.47.4, NDK r30.) Reading the vermagic needs the root ADB from step 4.
+   1.47.4, NDK r30.) Reading the vermagic from a live stock module needs the root ADB
+   from step 4; the archived `kheaders.ko` vermagics are in
+   [Phase 6 offline targets](phase6-offline-targets.md).
 
 Run (`python3 tools/root/n3_selinux.py`):
 
@@ -116,8 +121,13 @@ After a reboot the mode is Enforcing again. Run `enable` again (no new writes).
   `0900` busybox `nc` lacks `-s`; Phase 2.1 documents this residual exposure and
   hardens cleanup ([hardening](n3-selinux-hardening.md)). `restore` inspects the
   slice even when dmslice is absent, and `disable` checks the host-built image
-  SHA-256. The modules match this kernel build only, and the tool refuses other
-  `ro.product.device` or `dji.prop.external_version` values. The bootloader is encrypted, so it is not known whether a fallback boot to the
+  SHA-256. Target profiles now pin `ro.product.device`, `dji.prop.external_version`,
+  `ro.build.version.incremental`, vermagic and transport; `n3_selinux.py` verifies
+  both built module vermagics for `enable`/`disable` before transport and again
+  before load. N3 `0900` is live-validated;
+  N3 `1000` build and `sys_perf` transport are prepared offline; G3 `1400`/`1600`
+  are build/offline profiles only and live G3 commands are refused pending the
+  carrier audit ([Phase 6 offline targets](phase6-offline-targets.md)). The bootloader is encrypted, so it is not known whether a fallback boot to the
   inactive slot checks the vendor image. Run `restore` before a firmware update or
   factory reset.
 
@@ -206,9 +216,11 @@ validation plan. Key caveats:
   platform `dji_domain` → `system_file_28_0` `module_load` allow, and `su` can
   write `/blackbox` (`system_data_file`) at the CIL level; `sys_perf_monitor`
   still contains the static tar sink. This makes a `su`→`sys_perf`→`dji_services`
-  pivot plausible, but it is untested live; `19/31` is closed on G3, the current
-  tool refuses G3/other builds, `su` lacks the G3 `/proc/mounts` and other proc
-  reads, and there is no live G3 permissive/module load. Whether permissive would
+  pivot plausible, but it is untested live; `19/31` is closed on G3, live G3
+  commands are refused by `n3_selinux.py` (offline G3 build profiles and sys_perf
+  transport scaffold exist in [Phase 6 offline targets](phase6-offline-targets.md)),
+  `su` lacks the G3 `/proc/mounts` and other proc reads, and there is no live G3
+  permissive/module load. Whether permissive would
   break the G3 LSM wall (hidden services, shm `0xDA000000`, `@/duss/mb/*`) is
   **HYPOTHESIS** until SELinux is separated from namespace/DAC/other effects.
 - **Persistence and security:** the mode is volatile until reboot, but `dmslice`

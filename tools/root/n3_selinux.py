@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Switch SELinux between enforcing and permissive at runtime on the Goggles N3.
+"""Switch SELinux between enforcing and permissive at runtime on Goggles N3/G3.
 
-Supported target: ZV300 (e3t_zv300), firmware 01.00.09.00. Owned hardware only.
+Live-supported targets: N3 0900 (RCE transport) and N3 1000 (sys_perf transport;
+live module load pending). G3 1400/1600 are build/offline profiles until the G3
+read-only carrier audit. Owned hardware only.
 
 How it works. The dji_services domain may load kernel modules from files labelled
 system_file. ext4 keeps that label on disk, so we build a small ext4 image on the
@@ -9,6 +11,10 @@ host whose .ko files carry the label. The image is written into free space on th
 inactive vendor slot and mounted read-only through a dm-linear device (this kernel
 has no loop driver). Loading a module from it writes /sys/fs/selinux/enforce.
 The mode lives in RAM, so a reboot brings back Enforcing.
+
+On N3 1000 the old 19/31 blackbox RCE is character-whitelisted, so the dji_services
+shell is started through the stock sys_perf_monitor log-compression hook instead
+(see sys_perf_transport.py).
 
 Commands:
   status    show the SELinux mode and whether dmslice is installed
@@ -33,16 +39,19 @@ Root shell exposure. Commands run through a dji_services shell started as
 not support `-s <bind-address>`; its help is:
   Usage: nc [-iN] [-wN] [-l] [-p PORT] [-f FILE|IPADDR PORT] [-e PROG]
 The listener therefore cannot be bound to the USB address (SHELL_HOST) and is an
-unauthenticated uid 0 shell on all interfaces at TCP 4444 while the tool runs. Cleanup
+unauthenticated uid 0 shell on all interfaces at TCP 4444 while the tool runs. On N3
+1000 the sys_perf hook transport reaches it through a host-loopback adb forward and
+removes its exact /blackbox hook filenames after arming/waiting and on failure. Cleanup
 kills the listener and the handling shell, but an abrupt host crash or interrupted run
 can leave it running until reboot. Treat TCP 4444 as an open root listener and stop it
 explicitly. Remote command stderr is merged into stdout inside the shell with
 `exec 2>&1`. mount_vendor_ro checks the remount result and warns on stderr if /vendor
 fails to remount or still reports rw.
 
-Needs root adb and the USB network link. Build the artifacts first with
-n3_selinux_build.sh. Prerequisites and research are in
-findings/root-and-security/selinux-and-injection.md, section 4.
+Needs root adb (and the USB network link for the N3 0900 RCE path). Build the
+artifacts first with n3_selinux_build.sh --target <profile>. Prerequisites and research
+are in findings/root-and-security/selinux-and-injection.md, section 4, and
+findings/root-and-security/phase6-offline-targets.md.
 """
 from __future__ import annotations
 
@@ -54,10 +63,21 @@ import socket
 import sys
 import time
 
+import sys_perf_transport as spt
+import target_profiles as tp
 import vendor_push as vp
 
 EXPECT_DEVICE = "e3t_zv300"
 EXPECT_VERSION = "01.00.09.00"
+
+# Selected by check_target(); direct function callers/tests keep the 0900 RCE
+# defaults. ACTIVE_PROFILE records the verified target for transport selection.
+ACTIVE_PROFILE = None
+_ACTIVE_SHELL_HOST = None
+_ACTIVE_SHELL_PORT = None
+_ADB_FORWARD = None
+DMSLICE_STAGE = "/data/dji/.n3_selinux_dmslice_stage"
+SHELL_RC_MARKER = "__ODJI_RC="
 
 # The vendor slice that holds the image: the last 4 MiB of ext4 block group 0 on the inactive vendor slot.
 # The allocator fills the vendor image from the front, so this range is free and zero
@@ -76,15 +96,24 @@ SECTOR = 512
 SHELL_HOST, SHELL_PORT = "192.168.60.2", 4444
 
 
-def services_shell_start(serial=None) -> None:
-    """Start a dji_services shell on SHELL_PORT, using one blackbox RCE call.
+def services_shell_start(serial=None, transport: str = "rce") -> None:
+    """Start a dji_services shell on SHELL_PORT and wait until it answers.
 
-    Later commands go over TCP (only the dmslice push still uses the RCE). Opening the
-    DUML channel for each command competes with adb for USB and loses frames, and the
-    RCE reply has no output.
+    ``transport="rce"`` uses one blackbox 19/31 RCE call (N3 0900). On N3 1000
+    and later that handler is closed, so ``transport="sys_perf"`` arms the stock
+    sys_perf_monitor hook and reaches the listener through a host-loopback adb
+    forward. Later commands go over TCP in both cases.
 
     The device's busybox nc (v1.26.2) has no -s bind-address option, so this root
     listener is exposed on all interfaces; see the module docstring."""
+    global _ACTIVE_SHELL_HOST, _ACTIVE_SHELL_PORT, _ADB_FORWARD
+    _ACTIVE_SHELL_HOST = _ACTIVE_SHELL_PORT = _ADB_FORWARD = None
+    if transport == "sys_perf":
+        host, port, fwd = spt.start_sys_perf_shell(serial=serial)
+        _ACTIVE_SHELL_HOST, _ACTIVE_SHELL_PORT, _ADB_FORWARD = host, port, fwd
+        return
+    if transport != "rce":
+        raise SystemExit(f"unknown dji_services transport: {transport!r}")
     start = f"(busybox nc -ll -p {SHELL_PORT} -e /system/bin/sh &)"
     last = ""
     for _ in range(3):
@@ -105,7 +134,9 @@ def services_shell_start(serial=None) -> None:
 
 def services_shell_run(cmd: str, idle: float = 15.0) -> str:
     """Run one shell command as dji_services and return stdout and stderr."""
-    s = socket.create_connection((SHELL_HOST, SHELL_PORT), timeout=5)
+    host = _ACTIVE_SHELL_HOST or SHELL_HOST
+    port = _ACTIVE_SHELL_PORT or SHELL_PORT
+    s = socket.create_connection((host, port), timeout=5)
     try:
         # nc -e connects only the shell's stdin/stdout to the socket. Merge stderr
         # into stdout first so remote errors come back in the returned text.
@@ -128,28 +159,94 @@ def services_shell_run(cmd: str, idle: float = 15.0) -> str:
         s.close()
 
 
-def services_shell_stop(serial=None) -> None:
+def services_shell_checked(cmd: str, idle: float = 15.0):
+    """Run cmd in the dji_services shell and return (exit_code, output).
+
+    The marker is printed by the same shell after the command so a failure is
+    visible even though the nc -e protocol itself has no exit status.
+    """
+    out = services_shell_run(f"({cmd}); echo {SHELL_RC_MARKER}$?", idle=idle)
+    idx = out.rfind(SHELL_RC_MARKER)
+    if idx < 0:
+        return 1, out
+    rest = out[idx + len(SHELL_RC_MARKER):]
+    digits = ""
+    for ch in rest:
+        if ch.isdigit():
+            digits += ch
+        else:
+            break
+    if not digits:
+        return 1, out
+    return int(digits), out[:idx]
+
+
+def services_shell_stop(serial=None, transport: str = "rce") -> None:
     """Stop the dji_services shell so no root listener outlives the run."""
+    global _ACTIVE_SHELL_HOST, _ACTIVE_SHELL_PORT, _ADB_FORWARD
     # -9 so the listener cannot ignore the signal; exit ends the handling shell.
     kill = f"pkill -9 -f 'nc -ll -p {SHELL_PORT}'; exit"
+    rce_fallback = transport != "sys_perf"
     try:
         out = services_shell_run(kill, idle=3)
-    except OSError:
-        vp.rce_cmd(kill, serial=serial, timeout=10)
-        return
-    low = out.lower()
-    if "not found" in low or "denied" in low:
-        # pkill missing or blocked over TCP: also try the blackbox RCE path.
-        vp.rce_cmd(kill, serial=serial, timeout=10)
+    except OSError as exc:
+        if rce_fallback:
+            vp.rce_cmd(kill, serial=serial, timeout=10)
+        else:
+            print(f"WARNING: could not stop TCP shell over the active endpoint: {exc}; "
+                  "the listener may remain until reboot", file=sys.stderr)
+        out = ""
+    if out:
+        low = out.lower()
+        if "not found" in low or "denied" in low:
+            if rce_fallback:
+                # pkill missing or blocked over TCP: also try the blackbox RCE path.
+                vp.rce_cmd(kill, serial=serial, timeout=10)
+            else:
+                print("WARNING: pkill failed over TCP; the sys_perf shell listener "
+                      "may remain until reboot", file=sys.stderr)
+    if transport == "sys_perf" or _ADB_FORWARD is not None:
+        spt.cleanup_sys_perf_shell(_ADB_FORWARD, serial=serial)
+    _ACTIVE_SHELL_HOST = _ACTIVE_SHELL_PORT = _ADB_FORWARD = None
 
 
-def check_target(serial=None) -> None:
-    """Stop on any other device or firmware. The modules match one kernel build."""
-    dev = vp.shell("getprop", "ro.product.device", serial=serial, check=False).stdout.strip()
-    ver = vp.shell("getprop", "dji.prop.external_version", serial=serial, check=False).stdout.strip()
-    if dev != EXPECT_DEVICE or ver != EXPECT_VERSION:
-        raise SystemExit(f"unsupported target: device={dev!r} version={ver!r}, "
-                         f"expected {EXPECT_DEVICE!r} {EXPECT_VERSION!r}")
+def check_target(serial=None, target=None):
+    """Select and verify the exact target profile; stop on any mismatch."""
+    global ACTIVE_PROFILE
+    ACTIVE_PROFILE = None
+    try:
+        dev = vp.shell("getprop", "ro.product.device", serial=serial,
+                       check=False).stdout.strip()
+        ver = vp.shell("getprop", "dji.prop.external_version", serial=serial,
+                       check=False).stdout.strip()
+        build = vp.shell("getprop", "ro.build.version.incremental", serial=serial,
+                         check=False).stdout.strip()
+    except Exception as exc:  # noqa: BLE001
+        raise SystemExit(f"cannot read target properties: {exc}") from exc
+    if target:
+        try:
+            profile = tp.by_name(target)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        if (dev, ver, build) != (profile.device, profile.firmware, profile.build):
+            raise SystemExit(
+                f"unsupported target for {profile.name}: device={dev!r} "
+                f"version={ver!r} build={build!r}, expected {profile.device!r} "
+                f"{profile.firmware!r} {profile.build!r}"
+            )
+    else:
+        try:
+            profile = tp.select(dev, ver, build)
+        except LookupError as exc:
+            raise SystemExit(str(exc)) from exc
+    if not profile.live_selinux_tool:
+        raise SystemExit(
+            f"target {profile.name} is a build/offline profile; the live G3 "
+            "vendor-slice carrier path is not enabled pending the read-only "
+            "G3 carrier audit"
+        )
+    ACTIVE_PROFILE = profile
+    return profile
 
 
 def services_mode() -> str:
@@ -347,10 +444,76 @@ def dmslice_is_installed(serial=None) -> bool:
     return rc == 0 and not out.strip() and not err.strip()
 
 
+def _active_profile():
+    return ACTIVE_PROFILE or tp.PROFILES["n3-0900"]
+
+
+def dmslice_install_sys_perf(local: str, serial=None) -> None:
+    """Install dmslice through the TCP dji_services shell (N3 1000+).
+
+    Mirrors vendor_push.push: su remounts /vendor rw, dji_services copies the
+    staged helper with temp -> sync -> rename -> chmod -> sync, su verifies the
+    host MD5, and /vendor is remounted read-only in every exit path.
+    """
+    if not os.path.isfile(local):
+        raise SystemExit(f"missing {local}, run n3_selinux_build.sh first")
+    host_md5 = vp.host_md5(local)
+    vp.adb("push", local, DMSLICE_STAGE, serial=serial, timeout=120)
+    tmp = "/vendor/.n3_selinux_dmslice.tmp"
+    verified = False
+    try:
+        r = vp.shell("mount", "-o", "remount,rw", "/vendor",
+                     serial=serial, check=False)
+        rc, out, err = _shell_output(r)
+        if rc != 0 or err.strip():
+            detail = err.strip() or out.strip() or f"exit code {rc}"
+            raise SystemExit(f"remount rw failed: {detail}")
+        entries = _read_mount_info(serial)
+        mounts = [e for e in entries if e[1] == "/vendor"]
+        if len(mounts) != 1:
+            raise SystemExit(f"expected one /vendor mount, found {len(mounts)}")
+        options = [o.strip() for o in mounts[0][3].split(",") if o.strip()]
+        if "rw" not in options or "ro" in options:
+            raise SystemExit(f"/vendor did not remount rw: {mounts[0][3]!r}")
+        cmd = (
+            f"cp {DMSLICE_STAGE} {tmp}&&sync&&mv {tmp} {DMSLICE}&&"
+            f"chmod 755 {DMSLICE}&&sync"
+        )
+        rc, out = services_shell_checked(cmd, idle=30)
+        if rc != 0:
+            raise SystemExit(f"dji_services write failed ({rc}): {out.strip()}")
+        device_md5 = vp.device_md5(DMSLICE, serial=serial)
+        if device_md5 != host_md5:
+            raise SystemExit(
+                f"md5 mismatch! host={host_md5} device={device_md5} — aborting, "
+                "/vendor left read-only"
+            )
+        verified = True
+    finally:
+        # Remove both temporary/staged files and an unverified installed
+        # helper (e.g. mv succeeded but chmod/MD5 failed) while /vendor is rw.
+        remove_paths = f"{tmp}" if verified else f"{tmp} {DMSLICE}"
+        try:
+            services_shell_run(f"rm -f {remove_paths}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"WARNING: cannot clean {remove_paths}: {exc}", file=sys.stderr)
+        try:
+            vp.shell("rm", "-f", DMSLICE_STAGE, serial=serial, check=False)
+        except Exception as exc:  # noqa: BLE001
+            print(f"WARNING: cannot clean {DMSLICE_STAGE}: {exc}", file=sys.stderr)
+        # Attempt the read-only remount in every exit path (including a rc-0
+        # remount whose mount-table verification failed).
+        mount_vendor_ro(serial)
+
+
 def dmslice_install(build: str, serial=None) -> None:
     """Copy dmslice, the dm-linear slice tool, into /vendor, the only place dji_services may run it from."""
     if not dmslice_is_installed(serial):
-        vp.push(os.path.join(build, "n3_selinux_dmslice"), DMSLICE, serial=serial)
+        local = os.path.join(build, "n3_selinux_dmslice")
+        if _active_profile().transport == "sys_perf":
+            dmslice_install_sys_perf(local, serial)
+        else:
+            vp.push(local, DMSLICE, serial=serial)
 
 
 def image_path(build: str) -> str:
@@ -359,6 +522,34 @@ def image_path(build: str) -> str:
     if not os.path.isfile(p):
         raise SystemExit(f"missing {p}, run n3_selinux_build.sh first")
     return p
+
+
+def module_vermagic(path: str) -> str:
+    """Read the vermagic string from a built module's .modinfo."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as exc:
+        raise SystemExit(f"cannot read {path}: {exc}") from exc
+    for item in data.split(b"\0"):
+        if item.startswith(b"vermagic="):
+            return item[len(b"vermagic="):].decode("ascii", errors="replace")
+    raise SystemExit(f"missing vermagic in {path}")
+
+
+def verify_build_vermagic(build: str) -> None:
+    """Ensure both built modules match the verified target kernel vermagic."""
+    profile = _active_profile()
+    for name in ("n3_selinux_permissive.ko", "n3_selinux_enforcing.ko"):
+        path = os.path.join(build, name)
+        if not os.path.isfile(path):
+            raise SystemExit(f"missing {path}, run n3_selinux_build.sh first")
+        got = module_vermagic(path)
+        if got != profile.vermagic:
+            raise SystemExit(
+                f"{path} vermagic {got!r} does not match target {profile.name} "
+                f"({profile.vermagic!r}); rebuild with --target {profile.name}"
+            )
 
 
 def file_sha256(path: str) -> str:
@@ -469,6 +660,7 @@ def cmd_status(a) -> None:
 def cmd_enable(a) -> None:
     """Write the image to the slice if needed, then load the permissive module."""
     img = image_path(a.build)
+    verify_build_vermagic(a.build)
     if os.path.getsize(img) != VENDOR_SLICE_BYTES:
         raise SystemExit(f"{img} is not {VENDOR_SLICE_BYTES} bytes, rebuild it")
     vs = vendor_slice_locate(a.serial)
@@ -505,6 +697,7 @@ def cmd_disable(a) -> None:
     if not dmslice_is_installed(a.serial):
         raise SystemExit("dmslice not installed, run enable first")
     img = image_path(a.build)
+    verify_build_vermagic(a.build)
     try:
         expected_sha = file_sha256(img)
     except OSError as exc:
@@ -593,22 +786,27 @@ def cmd_restore(a) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="runtime SELinux mode switch for the Goggles N3")
+    ap = argparse.ArgumentParser(description="runtime SELinux mode switch for Goggles N3/G3")
     ap.add_argument("command", choices=["status", "enable", "disable", "restore"])
     ap.add_argument("--build", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "build"),
                     help="artifact directory")
     ap.add_argument("--serial", help="adb serial")
+    ap.add_argument("--target", choices=list(tp.PROFILES),
+                    help="explicit target profile; default: detect from device props")
     ap.add_argument("--yes", action="store_true", help="do not ask before the first write")
     a = ap.parse_args()
-    check_target(a.serial)
+    profile = check_target(a.serial, a.target)
+    if a.command in ("enable", "disable"):
+        image_path(a.build)
+        verify_build_vermagic(a.build)
     try:
-        services_shell_start(a.serial)
+        services_shell_start(a.serial, transport=profile.transport)
         {"status": cmd_status, "enable": cmd_enable, "disable": cmd_disable, "restore": cmd_restore}[a.command](a)
     finally:
         # Leave nothing behind, also on errors: no mapping, /vendor read-only, no shell.
         # Each step runs even if an earlier one fails.
         for step in (vendor_slice_unmap, lambda: mount_vendor_ro(a.serial),
-                     lambda: services_shell_stop(a.serial)):
+                     lambda: services_shell_stop(a.serial, transport=profile.transport)):
             try:
                 step()
             except Exception:  # noqa: BLE001

@@ -24,7 +24,9 @@ SOURCE = ROOT_DIR / "n3_selinux_mod.c"
 BUILD_SCRIPT = ROOT_DIR / "n3_selinux_build.sh"
 
 sys.path.insert(0, str(REPO_ROOT / "tools" / "kernel"))
+sys.path.insert(0, str(ROOT_DIR))
 import build_kernel_module as bkm  # noqa: E402
+import target_profiles as tp  # noqa: E402
 
 VERMAGIC_N3_0900 = (
     "5.4.123-rt59-g9f5c230d0af7-ab29024 SMP preempt_rt mod_unload aarch64"
@@ -77,13 +79,14 @@ def _tool(name: str) -> str | None:
     return shutil.which(name)
 
 
-def _compile_module(clang: str, out: Path, enforce_val: str) -> None:
+def _compile_module(clang: str, out: Path, enforce_val: str,
+                    vermagic: str = VERMAGIC_N3_0900) -> None:
     cmd = [
         clang,
         "--target=aarch64-linux-gnu",
         *MODFLAGS,
         f'-DENFORCE_VAL="{enforce_val}"',
-        f'-DVERMAGIC="{VERMAGIC_N3_0900}"',
+        f'-DVERMAGIC="{vermagic}"',
         "-o",
         str(out),
         str(SOURCE),
@@ -217,6 +220,38 @@ class ModuleObjectTest(unittest.TestCase):
                     "unexpected outline-atomic/libgcc helper",
                 )
 
+    def test_target_profiles_compile_with_matching_modinfo_and_layout(self):
+        for name, profile in tp.PROFILES.items():
+            for val in ("0", "1"):
+                with self.subTest(target=name, val=val), tempfile.TemporaryDirectory() as d:
+                    path = Path(d) / f"{name}-{val}.ko"
+                    _compile_module(self.clang, path, val, profile.vermagic)
+                    elf = bkm.ELFFile(path)
+                    raw = elf.section_data(".modinfo")
+                    fields = {}
+                    for item in raw.split(b"\0"):
+                        if item:
+                            key, sep, value = item.decode().partition("=")
+                            self.assertEqual(sep, "=")
+                            fields[key] = value
+                    self.assertEqual(fields.get("vermagic"), profile.vermagic)
+                    sec = elf.find_section(".gnu.linkonce.this_module")
+                    self.assertEqual(sec.sh_size, 0x380)
+                    self.assertEqual(sec.sh_addralign, 64)
+                    module_data = elf.section_data(".gnu.linkonce.this_module")
+                    self.assertEqual(module_data[0x18:0x18 + len(b"n3_selinux_mod")],
+                                     b"n3_selinux_mod")
+                    relocs = {
+                        rel.offset: rel
+                        for rel in elf.relocations.get(
+                            ".rela.gnu.linkonce.this_module", [])
+                    }
+                    init = elf.symbols_by_name["n3_init"][0]
+                    exit_ = elf.symbols_by_name["n3_exit"][0]
+                    self.assertEqual(_reloc_target_value(elf, relocs[0x188]), init.value)
+                    self.assertEqual(_reloc_target_value(elf, relocs[0x330]), exit_.value)
+                    self.assertNotEqual(init.value, exit_.value)
+
     def test_cred_cleanup_uses_inline_atomics(self):
         # AArch64-capable disassemblers vary across hosts; generic binutils
         # objdump on x86 cannot decode AArch64 and must not fail the suite.
@@ -268,6 +303,100 @@ class SourceInvariantTest(unittest.TestCase):
             with self.subTest(flag=flag):
                 self.assertIn(flag, script)
         self.assertNotIn("extern void put_cred", SOURCE.read_text())
+
+    def test_build_script_target_table_matches_profiles(self):
+        script = BUILD_SCRIPT.read_text()
+        for name, profile in tp.PROFILES.items():
+            with self.subTest(target=name):
+                match = re.search(
+                    rf"^\t{re.escape(name)}\) TARGET_VERMAGIC=\"([^\"]+)\";;$",
+                    script,
+                    re.M,
+                )
+                self.assertIsNotNone(match, f"missing target row for {name}")
+                self.assertEqual(match.group(1), profile.vermagic)
+        self.assertIn("--modules-only", script)
+
+    def test_build_script_modules_only_and_target_validation(self):
+        if not _tool("bash"):
+            self.skipTest("bash not available")
+        # Invalid/mismatched target options fail before invoking any compiler.
+        env = dict(os.environ, CC="/nonexistent/cc", CC_DEVICE="/nonexistent/ndk",
+                   MKE2FS="/nonexistent/mke2fs", DEBUGFS="/nonexistent/debugfs")
+        bad = (
+            (["--target", "bogus"], "unknown target"),
+            (["--target", "n3-1000", "--vermagic", VERMAGIC_N3_0900],
+             "does not match"),
+            (["--target", "n3-1000", "--modules-only"],
+             "READELF tool not found"),
+        )
+        for args, expected in bad:
+            with self.subTest(args=args):
+                bad_env = dict(env)
+                if expected == "READELF tool not found":
+                    bad_env["READELF"] = "/nonexistent/readelf"
+                r = subprocess.run([str(BUILD_SCRIPT), *args], env=bad_env,
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn(expected, r.stderr)
+        # modules-only with a fake CC verifies vermagic but does not need dmslice/mke2fs.
+        if not _tool("clang"):
+            self.skipTest("clang not available")
+        readelf = shutil.which("llvm-readelf") or shutil.which("readelf")
+        if readelf is None:
+            self.skipTest("readelf not available")
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / "cc"
+            fake.write_text(
+                "#!/bin/sh\n"
+                "exec clang \"$@\" 2>/dev/null || exec gcc \"$@\"\n"
+            )
+            fake.chmod(0o755)
+            out = Path(d) / "out"
+            r = subprocess.run(
+                [str(BUILD_SCRIPT), "--target", "n3-1000",
+                 "--modules-only", "--out", str(out)],
+                env=dict(os.environ, CC=str(fake), CC_DEVICE="/nonexistent/ndk",
+                         MKE2FS="/nonexistent/mke2fs", DEBUGFS="/nonexistent/debugfs",
+                         READELF=readelf),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertTrue((out / "n3_selinux_permissive.ko").is_file())
+            self.assertTrue((out / "n3_selinux_enforcing.ko").is_file())
+            self.assertFalse((out / "n3_selinux_dmslice").exists())
+            self.assertFalse((out / "n3_selinux.img").exists())
+            modinfo = subprocess.run(
+                [readelf, "-p", ".modinfo", str(out / "n3_selinux_permissive.ko")],
+                capture_output=True, text=True,
+            )
+            self.assertIn("vermagic=" + tp.PROFILES["n3-1000"].vermagic,
+                          modinfo.stdout)
+            # --stock-ko with another profile's module must fail before building.
+            mismatch_out = Path(d) / "mismatch"
+            r = subprocess.run(
+                [str(BUILD_SCRIPT), "--target", "n3-0900", "--stock-ko",
+                 str(out / "n3_selinux_permissive.ko"), "--modules-only",
+                 "--out", str(mismatch_out)],
+                env=dict(os.environ, READELF=readelf),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("--stock-ko vermagic does not match", r.stderr)
+            self.assertFalse(mismatch_out.exists())
+            # A readelf that reports the wrong vermagic fails the post-build check.
+            fake_readelf = Path(d) / "fake-readelf"
+            fake_readelf.write_text("#!/bin/sh\necho 'vermagic=wrong'\n")
+            fake_readelf.chmod(0o755)
+            bad_out = Path(d) / "bad-vermagic"
+            r = subprocess.run(
+                [str(BUILD_SCRIPT), "--target", "n3-1000", "--modules-only",
+                 "--out", str(bad_out)],
+                env=dict(env, CC=str(fake), READELF=str(fake_readelf)),
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("vermagic mismatch", r.stderr)
 
 
 HARNESS_TEMPLATE = r"""

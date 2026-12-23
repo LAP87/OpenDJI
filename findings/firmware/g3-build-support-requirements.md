@@ -109,18 +109,22 @@ trees (static; no live G3 test) show:
   `CONFIG_MODVERSIONS`. The headers archive includes `include/linux/module.h`
   and `include/generated/autoconf.h` but not `Module.symvers`.
 - `plat_pub_versioned.cil` is byte-identical to N3 `0900`/`1000` in both G3
-  builds and G3 `1400`'s `plat_sepolicy.cil` is also byte-identical; `dji_domain`
-  (which includes `dji_services`) still has the `system_file_28_0` `module_load`
-  allow. `su` has no `module_load` rule but can
+  builds and G3 `1400`'s `plat_sepolicy.cil` is also byte-identical; the G3
+  `1600` extracted tree lacks `plat_sepolicy.cil` as a raw file (the full-tree
+  report lists it as removed with the same `159cd277…` hash).
+  `dji_domain` (which includes `dji_services`) still has the
+  `system_file_28_0` `module_load` allow. `su` has no `module_load` rule but can
   write `system_data_file` (`/blackbox` is `system_data_file`), and G3
   `sys_perf_monitor` retains the static unquoted `tar` sink; a
   `su`→`sys_perf`→`dji_services` bootstrap is plausible but untested live.
-- The current tool is N3 `0900`-only: it refuses other `ro.product.device` /
-  `dji.prop.external_version` values, obtains its `dji_services` shell through
-  the N3 `19/31` RCE that is closed on G3 `1400`/`1600`, and reads
-  `/proc/mounts` as `su` (G3 `su` has no `/proc/mounts` allow in the 1600 CIL).
-  G3 `1500`/`35808` has no offline artifact here, so its kernel release and
-  policy are unverified.
+- Phase 6 added offline build profiles and the sys_perf hook transport
+  scaffold for G3 `1400`/`1600` (and N3 `1000`), plus exact vermagic builds for
+  all four targets; live `n3_selinux.py` still refuses G3 because the carrier
+  path and `/proc/mounts` handling are not live-validated. See
+  [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md).
+  The N3 `1000` path uses the same `sys_perf` transport and does not need
+  `19/31`; G3 `1500`/`35808` has no offline artifact here, so its kernel
+  release and policy are unverified.
 - G3 `su` remains denied `getenforce`, `dmesg`/`klogctl`, `/proc/iomem`,
   `/proc/kallsyms` and `/proc/mounts`; G3 `1400`/`1600` live `su` capability
   sets, module loading, the `sys_perf` pivot and any permissive behavior on G3

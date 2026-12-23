@@ -130,6 +130,9 @@ class SliceDecisions(unittest.TestCase):
             patcher = mock.patch.object(n3, name, fn)
             patcher.start()
             self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(n3, "verify_build_vermagic")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def read_as(self, sha, label):
         patcher = mock.patch.object(n3, "vendor_slice_read", lambda vs: (sha, label))
@@ -676,6 +679,7 @@ class Disable(unittest.TestCase):
             "dmslice_is_installed": mock.Mock(return_value=True),
             "vendor_slice_read": mock.Mock(return_value=(self.sha, n3.IMAGE_LABEL)),
             "module_load": mock.Mock(return_value="Enforcing"),
+            "verify_build_vermagic": mock.Mock(),
         }.items():
             patcher = mock.patch.object(n3, name, value)
             patcher.start()
@@ -730,9 +734,10 @@ class Disable(unittest.TestCase):
 
 class MainCleanup(unittest.TestCase):
     def test_cleanup_steps_run_even_if_one_fails(self):
+        profile = n3.tp.PROFILES["n3-0900"]
         with mock.patch.object(sys, "argv", ["n3_selinux.py", "status"]), \
-                mock.patch.object(n3, "check_target") as check, \
-                mock.patch.object(n3, "services_shell_start"), \
+                mock.patch.object(n3, "check_target", return_value=profile) as check, \
+                mock.patch.object(n3, "services_shell_start") as start, \
                 mock.patch.object(n3, "cmd_status", side_effect=RuntimeError("boom")), \
                 mock.patch.object(n3, "vendor_slice_unmap",
                                   side_effect=RuntimeError("unmap failed")) as unmap, \
@@ -740,10 +745,373 @@ class MainCleanup(unittest.TestCase):
                 mock.patch.object(n3, "services_shell_stop") as stop:
             with self.assertRaises(RuntimeError):
                 n3.main()
-        check.assert_called_once_with(None)
+        check.assert_called_once_with(None, None)
+        start.assert_called_once_with(None, transport="rce")
         unmap.assert_called_once_with()
         mount_ro.assert_called_once_with(None)
-        stop.assert_called_once_with(None)
+        stop.assert_called_once_with(None, transport="rce")
+
+    def test_main_passes_sys_perf_transport_for_n3_1000(self):
+        profile = n3.tp.PROFILES["n3-1000"]
+        with mock.patch.object(sys, "argv", ["n3_selinux.py", "status"]), \
+                mock.patch.object(n3, "check_target", return_value=profile) as check, \
+                mock.patch.object(n3, "services_shell_start") as start, \
+                mock.patch.object(n3, "cmd_status"), \
+                mock.patch.object(n3, "vendor_slice_unmap"), \
+                mock.patch.object(n3, "mount_vendor_ro"), \
+                mock.patch.object(n3, "services_shell_stop") as stop:
+            n3.main()
+        check.assert_called_once_with(None, None)
+        start.assert_called_once_with(None, transport="sys_perf")
+        stop.assert_called_once_with(None, transport="sys_perf")
+
+    def test_main_verifies_artifacts_before_starting_transport(self):
+        profile = n3.tp.PROFILES["n3-0900"]
+        with mock.patch.object(sys, "argv", ["n3_selinux.py", "enable", "--yes"]), \
+                mock.patch.object(n3, "check_target", return_value=profile), \
+                mock.patch.object(n3, "image_path") as img, \
+                mock.patch.object(n3, "verify_build_vermagic",
+                                  side_effect=SystemExit("bad vermagic")) as verify, \
+                mock.patch.object(n3, "services_shell_start") as start:
+            with self.assertRaises(SystemExit) as cm:
+                n3.main()
+        self.assertIn("bad vermagic", str(cm.exception))
+        img.assert_called_once_with(os.path.join(os.path.dirname(os.path.abspath(n3.__file__)), "build"))
+        verify.assert_called_once()
+        start.assert_not_called()
+
+
+class TargetCheck(unittest.TestCase):
+    def setUp(self):
+        self._saved = (n3.ACTIVE_PROFILE, n3._ACTIVE_SHELL_HOST,
+                       n3._ACTIVE_SHELL_PORT, n3._ADB_FORWARD)
+        n3.ACTIVE_PROFILE = None
+        n3._ACTIVE_SHELL_HOST = n3._ACTIVE_SHELL_PORT = n3._ADB_FORWARD = None
+
+    def tearDown(self):
+        (n3.ACTIVE_PROFILE, n3._ACTIVE_SHELL_HOST,
+         n3._ACTIVE_SHELL_PORT, n3._ADB_FORWARD) = self._saved
+
+    def props(self, device, firmware, build):
+        return [
+            shell_result(device + "\n"),
+            shell_result(firmware + "\n"),
+            shell_result(build + "\n"),
+        ]
+
+    def test_profiles_cover_expected_builds_and_transports(self):
+        self.assertEqual(set(n3.tp.PROFILES), {"n3-0900", "n3-1000", "g3-1400", "g3-1600"})
+        self.assertEqual(n3.tp.PROFILES["n3-0900"].transport, "rce")
+        for name in ("n3-1000", "g3-1400", "g3-1600"):
+            self.assertEqual(n3.tp.PROFILES[name].transport, "sys_perf")
+        self.assertTrue(n3.tp.PROFILES["n3-1000"].live_selinux_tool)
+        self.assertFalse(n3.tp.PROFILES["g3-1400"].live_selinux_tool)
+        self.assertFalse(n3.tp.PROFILES["g3-1600"].live_selinux_tool)
+        for name, profile in n3.tp.PROFILES.items():
+            self.assertEqual(profile.name, name)
+            self.assertIn("-ab" + profile.build + " ", profile.vermagic)
+
+    def test_auto_selects_n3_1000_and_records_active_profile(self):
+        with mock.patch.object(n3.vp, "shell",
+                               side_effect=self.props("e3t_zv300", "01.00.10.00", "32056")) as sh:
+            profile = n3.check_target("SER")
+        self.assertEqual(profile.name, "n3-1000")
+        self.assertIs(n3.ACTIVE_PROFILE, profile)
+        self.assertEqual(sh.call_count, 3)
+
+    def test_explicit_target_must_match_all_props(self):
+        with mock.patch.object(n3.vp, "shell",
+                               side_effect=self.props("e3t_zv300", "01.00.09.00", "29024")):
+            with self.assertRaises(SystemExit) as cm:
+                n3.check_target("SER", target="n3-1000")
+        self.assertIn("unsupported target for n3-1000", str(cm.exception))
+        self.assertIsNone(n3.ACTIVE_PROFILE)
+
+    def test_auto_selects_n3_0900(self):
+        with mock.patch.object(n3.vp, "shell",
+                               side_effect=self.props("e3t_zv300", "01.00.09.00", "29024")):
+            profile = n3.check_target("SER")
+        self.assertEqual(profile.name, "n3-0900")
+
+    def test_g3_profile_is_rejected_for_live_selinux_tool(self):
+        with mock.patch.object(n3.vp, "shell",
+                               side_effect=self.props("e3t_zv902", "01.00.16.00", "38460")):
+            with self.assertRaises(SystemExit) as cm:
+                n3.check_target("SER")
+        self.assertIn("build/offline profile", str(cm.exception))
+        self.assertIn("g3-1600", str(cm.exception))
+        self.assertIsNone(n3.ACTIVE_PROFILE)
+
+    def test_unknown_target_fails_closed(self):
+        n3.ACTIVE_PROFILE = n3.tp.PROFILES["n3-0900"]
+        with mock.patch.object(n3.vp, "shell",
+                               side_effect=self.props("e3t_zv300", "01.00.11.00", "99999")):
+            with self.assertRaises(SystemExit) as cm:
+                n3.check_target("SER")
+        self.assertIn("unsupported target", str(cm.exception))
+        self.assertIsNone(n3.ACTIVE_PROFILE)
+
+    def test_getprop_exception_fails_closed(self):
+        with mock.patch.object(n3.vp, "shell", side_effect=OSError("adb gone")):
+            with self.assertRaises(SystemExit) as cm:
+                n3.check_target("SER")
+        self.assertIn("cannot read target properties", str(cm.exception))
+        self.assertIn("adb gone", str(cm.exception))
+
+
+class SysPerfShellIntegration(unittest.TestCase):
+    def setUp(self):
+        self._saved = (n3.ACTIVE_PROFILE, n3._ACTIVE_SHELL_HOST,
+                       n3._ACTIVE_SHELL_PORT, n3._ADB_FORWARD)
+        n3.ACTIVE_PROFILE = None
+        n3._ACTIVE_SHELL_HOST = n3._ACTIVE_SHELL_PORT = n3._ADB_FORWARD = None
+
+    def tearDown(self):
+        (n3.ACTIVE_PROFILE, n3._ACTIVE_SHELL_HOST,
+         n3._ACTIVE_SHELL_PORT, n3._ADB_FORWARD) = self._saved
+
+    def test_start_sys_perf_uses_transport_and_sets_active_endpoint(self):
+        with mock.patch.object(n3.spt, "start_sys_perf_shell",
+                               return_value=("127.0.0.1", 43210, 43210)) as start, \
+                mock.patch.object(n3.vp, "rce_cmd") as rce:
+            n3.services_shell_start("SER", transport="sys_perf")
+        start.assert_called_once_with(serial="SER")
+        rce.assert_not_called()
+        self.assertEqual((n3._ACTIVE_SHELL_HOST, n3._ACTIVE_SHELL_PORT,
+                          n3._ADB_FORWARD), ("127.0.0.1", 43210, 43210))
+
+    def test_start_rejects_unknown_transport(self):
+        with self.assertRaises(SystemExit) as cm:
+            n3.services_shell_start("SER", transport="bogus")
+        self.assertIn("unknown dji_services transport", str(cm.exception))
+
+    def test_shell_run_uses_active_forward_endpoint(self):
+        n3._ACTIVE_SHELL_HOST, n3._ACTIVE_SHELL_PORT = "127.0.0.1", 43210
+        sock = FakeSocket(steps=[b"uid=0(root)\n"])
+        with mock.patch.object(n3.socket, "create_connection", return_value=sock) as cc:
+            n3.services_shell_run("id")
+        cc.assert_called_once_with(("127.0.0.1", 43210), timeout=5)
+
+    def test_stop_sys_perf_does_not_use_rce_and_removes_forward(self):
+        n3._ACTIVE_SHELL_HOST, n3._ACTIVE_SHELL_PORT, n3._ADB_FORWARD = (
+            "127.0.0.1", 43210, 43210)
+        with mock.patch.object(n3, "services_shell_run",
+                               side_effect=OSError("closed")), \
+                mock.patch.object(n3.vp, "rce_cmd") as rce, \
+                mock.patch.object(n3.spt, "cleanup_sys_perf_shell") as clean, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            n3.services_shell_stop("SER", transport="sys_perf")
+        rce.assert_not_called()
+        clean.assert_called_once_with(43210, serial="SER")
+        self.assertIn("listener may remain", err.getvalue())
+        self.assertIsNone(n3._ACTIVE_SHELL_HOST)
+        self.assertIsNone(n3._ACTIVE_SHELL_PORT)
+        self.assertIsNone(n3._ADB_FORWARD)
+
+    def test_stop_sys_perf_warns_if_pkill_missing_without_rce(self):
+        n3._ACTIVE_SHELL_HOST, n3._ACTIVE_SHELL_PORT, n3._ADB_FORWARD = (
+            "127.0.0.1", 43210, 43210)
+        with mock.patch.object(n3, "services_shell_run",
+                               return_value="sh: pkill: not found\n"), \
+                mock.patch.object(n3.vp, "rce_cmd") as rce, \
+                mock.patch.object(n3.spt, "cleanup_sys_perf_shell") as clean, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            n3.services_shell_stop("SER", transport="sys_perf")
+        rce.assert_not_called()
+        clean.assert_called_once_with(43210, serial="SER")
+        self.assertIn("pkill failed", err.getvalue())
+
+
+class CheckedShell(unittest.TestCase):
+    def test_parses_exit_marker_and_strips_it(self):
+        cases = [
+            ("hello\n__ODJI_RC=0", (0, "hello\n")),
+            ("no-newline__ODJI_RC=7\n", (7, "no-newline")),
+            ("oops", (1, "oops")),
+            ("__ODJI_RC=x\n", (1, "__ODJI_RC=x\n")),
+        ]
+        for out, expected in cases:
+            with self.subTest(out=out):
+                with mock.patch.object(n3, "services_shell_run",
+                                       return_value=out) as run:
+                    self.assertEqual(n3.services_shell_checked("true", idle=2), expected)
+                run.assert_called_once_with(
+                    f"(true); echo {n3.SHELL_RC_MARKER}$?", idle=2)
+
+
+class DmsliceSysPerfInstall(unittest.TestCase):
+    def setUp(self):
+        self._saved_profile = n3.ACTIVE_PROFILE
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(setattr, n3, "ACTIVE_PROFILE", self._saved_profile)
+        self.local = os.path.join(self.tmp.name, "n3_selinux_dmslice")
+        with open(self.local, "wb") as f:
+            f.write(b"dmslice")
+
+    def run_with(self, *, remount=None, checked=(0, ""), device_md5="abc",
+                 mount_info_error=False):
+        shell_calls = []
+        remount = remount if remount is not None else shell_result()
+
+        def fake_shell(*args, serial=None, check=True, timeout=60):
+            shell_calls.append(args)
+            if args == ("mount", "-o", "remount,rw", "/vendor"):
+                return remount
+            if args == ("rm", "-f", n3.DMSLICE_STAGE):
+                return shell_result()
+            raise AssertionError(f"unexpected shell call: {args!r}")
+
+        adb = mock.Mock()
+        shell_checked = mock.Mock(return_value=checked)
+        dev_md5 = mock.Mock(return_value=device_md5)
+        shell_run = mock.Mock(return_value="")
+        mount_ro = mock.Mock()
+        if mount_info_error:
+            mount_info = mock.Mock(side_effect=SystemExit("cannot read mount info"))
+        else:
+            mount_info = mock.Mock(return_value=[
+                ("/dev/block/mmcblk0p16", "/vendor", "ext4", "rw,seclabel")])
+        with mock.patch.object(n3.vp, "host_md5", return_value="abc"), \
+                mock.patch.object(n3.vp, "adb", adb), \
+                mock.patch.object(n3.vp, "shell", side_effect=fake_shell), \
+                mock.patch.object(n3, "_read_mount_info", mount_info), \
+                mock.patch.object(n3, "services_shell_checked", shell_checked), \
+                mock.patch.object(n3.vp, "device_md5", dev_md5), \
+                mock.patch.object(n3, "services_shell_run", shell_run), \
+                mock.patch.object(n3, "mount_vendor_ro", mount_ro):
+            exc = None
+            try:
+                n3.dmslice_install_sys_perf(self.local, serial="SER")
+            except BaseException as e:  # noqa: BLE001
+                exc = e
+        return exc, adb, shell_checked, dev_md5, shell_run, mount_ro, shell_calls
+
+    def test_success_installs_verifies_and_remounts_ro(self):
+        exc, adb, shell_checked, dev_md5, shell_run, mount_ro, calls = self.run_with()
+        self.assertIsNone(exc)
+        adb.assert_called_once_with("push", self.local, n3.DMSLICE_STAGE,
+                                    serial="SER", timeout=120)
+        cmd = shell_checked.call_args.args[0]
+        self.assertIn(f"cp {n3.DMSLICE_STAGE} /vendor/.n3_selinux_dmslice.tmp", cmd)
+        self.assertIn(f"mv /vendor/.n3_selinux_dmslice.tmp {n3.DMSLICE}", cmd)
+        self.assertIn(f"chmod 755 {n3.DMSLICE}", cmd)
+        shell_checked.assert_called_once_with(cmd, idle=30)
+        dev_md5.assert_called_once_with(n3.DMSLICE, serial="SER")
+        self.assertIn(("mount", "-o", "remount,rw", "/vendor"), calls)
+        self.assertIn(("rm", "-f", n3.DMSLICE_STAGE), calls)
+        shell_run.assert_called_once_with("rm -f /vendor/.n3_selinux_dmslice.tmp")
+        mount_ro.assert_called_once_with("SER")
+
+    def test_remount_failure_stops_before_write_and_cleans_stage(self):
+        exc, adb, shell_checked, _dev_md5, shell_run, mount_ro, calls = self.run_with(
+            remount=shell_result(returncode=1, stderr="denied\n"))
+        self.assertIsInstance(exc, SystemExit)
+        self.assertIn("remount rw failed", str(exc))
+        shell_checked.assert_not_called()
+        self.assertIn(("rm", "-f", n3.DMSLICE_STAGE), calls)
+        self.assertIn("n3_selinux_dmslice", shell_run.call_args.args[0])
+        mount_ro.assert_called_once_with("SER")
+
+    def test_remount_rc0_then_mountinfo_failure_still_remounts_ro(self):
+        exc, _adb, shell_checked, _dev_md5, shell_run, mount_ro, _calls = self.run_with(
+            mount_info_error=True)
+        self.assertIsInstance(exc, SystemExit)
+        self.assertIn("cannot read mount info", str(exc))
+        shell_checked.assert_not_called()
+        self.assertIn(n3.DMSLICE, shell_run.call_args.args[0])
+        mount_ro.assert_called_once_with("SER")
+
+    def test_write_failure_cleans_helper_and_remounts_ro(self):
+        exc, _adb, _checked, dev_md5, shell_run, mount_ro, _calls = self.run_with(
+            checked=(1, "chmod failed\n"))
+        self.assertIsInstance(exc, SystemExit)
+        self.assertIn("dji_services write failed", str(exc))
+        dev_md5.assert_not_called()
+        self.assertIn(n3.DMSLICE, shell_run.call_args.args[0])
+        mount_ro.assert_called_once_with("SER")
+
+    def test_md5_mismatch_removes_unverified_helper_and_remounts_ro(self):
+        exc, _adb, _checked, _dev_md5, shell_run, mount_ro, _calls = self.run_with(
+            device_md5="bad")
+        self.assertIsInstance(exc, SystemExit)
+        self.assertIn("md5 mismatch", str(exc))
+        self.assertIn(n3.DMSLICE, shell_run.call_args.args[0])
+        mount_ro.assert_called_once_with("SER")
+
+    def test_missing_local_helper_fails_before_adb(self):
+        os.unlink(self.local)
+        with mock.patch.object(n3.vp, "adb") as adb:
+            with self.assertRaises(SystemExit) as cm:
+                n3.dmslice_install_sys_perf(self.local, serial="SER")
+        self.assertIn("missing", str(cm.exception))
+        adb.assert_not_called()
+
+    def test_dmslice_install_selects_transport_by_active_profile(self):
+        n3.ACTIVE_PROFILE = n3.tp.PROFILES["n3-1000"]
+        with mock.patch.object(n3, "dmslice_is_installed", return_value=False), \
+                mock.patch.object(n3, "dmslice_install_sys_perf") as sys_perf, \
+                mock.patch.object(n3.vp, "push") as rce_push:
+            n3.dmslice_install("/build", serial="SER")
+        sys_perf.assert_called_once_with(os.path.join("/build", "n3_selinux_dmslice"),
+                                         "SER")
+        rce_push.assert_not_called()
+        n3.ACTIVE_PROFILE = None
+        with mock.patch.object(n3, "dmslice_is_installed", return_value=False), \
+                mock.patch.object(n3, "dmslice_install_sys_perf") as sys_perf, \
+                mock.patch.object(n3.vp, "push") as rce_push:
+            n3.dmslice_install("/build", serial="SER")
+        rce_push.assert_called_once_with(os.path.join("/build", "n3_selinux_dmslice"),
+                                         n3.DMSLICE, serial="SER")
+        sys_perf.assert_not_called()
+
+
+class VermagicCheck(unittest.TestCase):
+    def setUp(self):
+        self._saved_profile = n3.ACTIVE_PROFILE
+        self.addCleanup(setattr, n3, "ACTIVE_PROFILE", self._saved_profile)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def write_module(self, name, vermagic=None):
+        path = os.path.join(self.tmp.name, name)
+        payload = b"\x00license=MIT\x00name=n3_selinux_mod\x00"
+        if vermagic is not None:
+            payload += b"vermagic=" + vermagic.encode() + b"\x00"
+        with open(path, "wb") as f:
+            f.write(payload)
+        return path
+
+    def test_matching_vermagic_passes_for_both_modules(self):
+        n3.ACTIVE_PROFILE = n3.tp.PROFILES["n3-1000"]
+        for name in ("n3_selinux_permissive.ko", "n3_selinux_enforcing.ko"):
+            self.write_module(name, n3.ACTIVE_PROFILE.vermagic)
+        n3.verify_build_vermagic(self.tmp.name)
+        self.assertEqual(
+            n3.module_vermagic(os.path.join(self.tmp.name, "n3_selinux_permissive.ko")),
+            n3.ACTIVE_PROFILE.vermagic,
+        )
+
+    def test_mismatched_vermagic_fails_before_load(self):
+        n3.ACTIVE_PROFILE = n3.tp.PROFILES["n3-1000"]
+        self.write_module("n3_selinux_permissive.ko",
+                          n3.tp.PROFILES["n3-0900"].vermagic)
+        self.write_module("n3_selinux_enforcing.ko", n3.ACTIVE_PROFILE.vermagic)
+        with self.assertRaises(SystemExit) as cm:
+            n3.verify_build_vermagic(self.tmp.name)
+        self.assertIn("does not match target n3-1000", str(cm.exception))
+        self.assertIn("--target n3-1000", str(cm.exception))
+
+    def test_missing_module_or_vermagic_fails(self):
+        n3.ACTIVE_PROFILE = n3.tp.PROFILES["n3-0900"]
+        with self.assertRaises(SystemExit) as cm:
+            n3.verify_build_vermagic(self.tmp.name)
+        self.assertIn("missing", str(cm.exception))
+        self.write_module("n3_selinux_permissive.ko", None)
+        self.write_module("n3_selinux_enforcing.ko", n3.ACTIVE_PROFILE.vermagic)
+        with self.assertRaises(SystemExit) as cm:
+            n3.verify_build_vermagic(self.tmp.name)
+        self.assertIn("missing vermagic", str(cm.exception))
 
 
 class Hashing(unittest.TestCase):
