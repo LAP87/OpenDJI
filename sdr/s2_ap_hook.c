@@ -26,6 +26,7 @@
 #include "fm_fe_m7.h"
 #include "fm_sync_detect.h"
 #include "iq_wrap.h"
+#include "s2_write_guard.h"
 #define CMD_IQ_CAPTURE_ALIGN 20u
 
 typedef int      (*omc_init_fn)(void);
@@ -353,18 +354,8 @@ static void map_shareram_mpu_r12(void)
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
 }
 
-/* Address write guard (adv25 F6).
- *
- * TXDFE (0x52080000..0x5209ffff) is writable so both TX and RX paths are
- * available.  The CP/TX core release window (0x50013150..5f) stays refused:
- * releasing the TX core from under a running CP corrupts the die.  Register
- * map and open questions: findings/sdr/tx-path.md. */
-static int is_write_forbidden(uint32_t addr)
-{
-    if (addr >= 0x50013150u && addr < 0x50013160u) return 1; /* CP/TX core release regs */
-    return 0;
-}
-
+/* Address write guard (adv25 F6): TXDFE writable, CP/TX core release refused.
+ * The pure predicate is shared with host tests in s2_write_guard.h. */
 static uint32_t get_live_dump_base(void)
 {
     uint32_t base = REG32(L1C_DUMP_BASE_PTR);
@@ -1613,7 +1604,7 @@ static void odji_sdr_task(void *arg)
         }
         case CMD_W32: {
             uint32_t addr = req->a0 & ~3u;
-            if (is_write_forbidden(addr)) {
+            if (odji_is_write_forbidden(addr)) {
                 uint32_t err = 0xe0000001u;
                 send_rsp(opened, CMD_W32, 0xe0000001u, &err, 4u);
                 break;
@@ -1701,7 +1692,7 @@ static void odji_sdr_task(void *arg)
             uint32_t ok = 0u;
             for (uint32_t i = 0; i < pairs; i++) {
                 uint32_t a = kv[i * 2u] & ~3u;
-                if (is_write_forbidden(a)) continue;
+                if (odji_is_write_forbidden(a)) continue;
                 REG32(a) = kv[i * 2u + 1u];
                 ok++;
             }

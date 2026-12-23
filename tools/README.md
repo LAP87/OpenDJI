@@ -53,6 +53,7 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 - [`tools/field/README.md`](field/README.md) — field controller and N3 USB census.
 - `tools/field/n3_usb_census.py` — read-only N3 USB/OTG/role/driver census over root ADB (`--live`, `--selftest`, JSON output); tests in `tools/field/tests/test_n3_usb_census.py`; see [N3 USB host/OTG baseline](../findings/digital-video/n3-usb-host-otg-baseline.md).
 - `tools/field/usb_descriptor_parse.py` — pure-stdlib USB configuration/SuperSpeed endpoint companion parser + live N3 `2ca3:1020` fixture; tests in `tools/field/tests/test_usb_descriptor_parse.py`; see [N3 SDR baseline](../findings/sdr/n3-sdr-baseline.md).
+- `tools/field/n3_tx_poc21_gate.py` — host-only POC 2.1 TX offline gate (`--selftest`, `--template`, `--plan`, `--backup`): checks the shared TXDFE/CP-TX-release guard, operator attestations and backup manifest; no device access and no TX trigger. Tests in `tools/field/tests/test_n3_tx_poc21_gate.py`; see [TX path](../findings/sdr/tx-path.md).
 
 ### `tools/opendji-web/`
 - [`tools/opendji-web/README.md`](opendji-web/README.md) — field client (WebUSB + in-page ADB).
