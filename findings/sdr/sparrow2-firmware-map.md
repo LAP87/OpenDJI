@@ -94,8 +94,12 @@ provides a local command surface.
 
 Register/SPI/RFFE timing-queue engine: `reg`/`spi`/`rffe` modules, `dsp_pll`, `IqCali`
 (IQ calibration), RSSI indication, `rf_ctrl_branch`, `PbchR2/R3TimeAdj` (PBCH timing
-adjust). The overlay is pure higher-level logic — it contains no direct MMIO base
-references; all hardware access goes through L1C-base functions.
+adjust). The overlay also contains direct TX-side MMIO references (correcting the earlier
+"no direct MMIO base references" statement): the TX block at N3 `1000`
+`0x73018a84..0x73018c36` (pool `0x73018c38..`) references `0x50013000`, `0x52081000`,
+`0x52081500`, `0x52083900`, and `0x52083f00`; G3 `1400` has the same block shifted `+0x54`
+(`0x73018a30..`) and N3 `0900` at `0x73018aa8..0x73018c40` (with different RAM pointers).
+The full register offsets are listed in [`tx-path.md`](tx-path.md) §2.
 
 ### 3.5 CP2 overlay — RRM extension (M-profile, `0x73078000`)
 
@@ -153,15 +157,19 @@ product uses those bands.
 
 ## 5. TX path — TXDFE register interface (L1C)
 
-Four L1C functions (addresses from the G3 1400 image, base `0x71000000`) touch the TXDFE
-block at `0x52080000`:
+L1C functions touching the TXDFE block at `0x52080000` (G3 `1400` base `0x71000000`, N3
+`1000` live-dumped L1C BLLK base `0x71000000`). N3 `1000` TX-specific BLLK functions are
+G3 `1400` shifted **`+0x280`** (instruction semantics/sizes unchanged apart from relocated
+call/RAM targets); N3 `0900` uses an older layout and a different descriptor field layout:
 
-| Function | Behaviour |
-|---|---|
-| `0x71018284` | writes `0x0FFFFFFF` to `TXDFE+0x14`, `+0x28`, `+0x3c` — **IRQ enable** masks (three groups) |
-| `0x71018984` | writes `+0x10`, `+0x24`, `+0x38` — **IRQ disable** masks (same three groups) |
-| `0x71018298` | 1,676-byte **TX descriptor builder** — bitfield-packs 13-bit fields per antenna into 4 stack slots = **4 TX paths** |
-| `0x71018dd0` | reads `TXDFE+0x1c` (per-path status), extracts 4 per-path nibbles, calls the mask writers |
+| Function | G3 `1400` | N3 `1000` | Behaviour |
+|---|---:|---:|---|
+| IRQ enable/mask-set | `0x71018284` | **`0x71018504`** | writes `0x0FFFFFFF` to `TXDFE+0x14/+0x28/+0x3c` |
+| TX descriptor builder | `0x71018298` | **`0x71018518`** | 1,676 B; bitfield-packs 13-bit fields per antenna into 4 TX paths |
+| IRQ mask/all-ones | `0x71018984` | **`0x71018c04`** | writes `0x0FFFFFFF` to `TXDFE+0x10/+0x24/+0x38` |
+| Zero writer / IRQ clear | `0x71018e40` | **`0x710190c0`** | writes `0x00000000` to `TXDFE+0x10/+0x24/+0x38` |
+| Status/event | `0x71018dd0` | **`0x71019050`** | reads `TXDFE+0x1c`, extracts 4 nibbles, tests bit1/bit3 and queues event `0xc00f` |
+| TX DMA trigger helper | `0x71018af4` (literal `0x71018b0c`) | **`0x71018d74`** (literal `0x71018d8c`) | writes `r1` to `0x52081000 + index*0x3000 + 0x64` after `isb`/`dsb` |
 
 Register map established so far:
 
@@ -172,11 +180,15 @@ Register map established so far:
 | `+0x38 / +0x3c` | IRQ mask group C (disable / enable) |
 | `+0x1c` | per-path status (4 nibbles, one per TX path) |
 
-TX DMA engine at `0x52081000` (single reference site `0x71018b0c`). The descriptor builder's
-13-bit packed fields × 4 antenna paths is the TX-side equivalent of the RXDFE2/3 structures
-documented in `rxdfe-and-iq-streaming.md`. The hook build leaves this TXDFE window writable by
-default; only the CP/TX core release registers stay write-guarded, and the links that remain
-unverified are listed in tx-path.md.
+TX DMA engine at `0x52081000` (`index*0x3000` stride, trigger `+0x64`). The descriptor
+builder's 13-bit packed fields × 4 antenna paths is the TX-side equivalent of the RXDFE2/3
+structures documented in `rxdfe-and-iq-streaming.md`. The L1C2 overlay also directly
+configures the TX channel (`0x52081000 + i*0x3000` fields `+0x50/+0x54/+0x58/+0x5c/+0x60/+0x78`,
+`0x52083f00 + i*0x3000`, `0x52083900` 0x200-byte setup, `0x52081500` 0xc00-byte setup, and
+`0x50013000+0xd8/+0xdc`) at N3 `1000` `0x73018a84..0x73018c36`; see
+[`tx-path.md`](tx-path.md) §2 for the L1C2 table and safety note. The hook build leaves the
+TXDFE window writable by default; only the CP/TX core release registers stay write-guarded,
+and the links that remain unverified are listed in tx-path.md.
 
 ## 6. TX power tables — `pwr.bin` decoded
 
@@ -237,7 +249,8 @@ between the `0300` and `1400` generations.
 - Full TXDFE register map beyond the IRQ masks / status / descriptor format (§5).
 - The exact semantics of each of the 25 IPC queues (names known, message formats not yet).
 - `bootarea.img` outer BootROM container (separate parser; see encryption doc §6).
-- N3-generation radio images (separate generation, out of scope here).
+- N3-generation radio images beyond the live-dumped N3 `1000` AP/L1C and TX-side mapping
+  above; live TX remains unexercised.
 
 *Analysis tooling: offline container decryption + capstone/radare2 static disassembly +
 string/table extraction. All addresses refer to the G3 `1400` image set unless stated
