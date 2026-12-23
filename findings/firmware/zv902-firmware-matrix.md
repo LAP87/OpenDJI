@@ -84,7 +84,7 @@ read-only with root ADB; the package is not part of the public archive table abo
 | Changed/new ELF index | 135 programs, 136,274 functions, 0 failures/empty |
 | Crash kernel `Image_k2` | 5,212,168 B; 161 metadata-only changed bytes vs 1400, 0 function-body changes, 35,923 identical kallsyms symbols |
 | Sparrow2 tree | 122 files: 49 unchanged, 53 changed, 20 new (`universal/`, `wa030/`); root == `za530_pro` |
-| Kernel / build support | `5.4.123-rt59-ab38460`; see [build requirements](g3-build-support-requirements.md) |
+| Kernel / build support | `5.4.123-rt59-g4d0cc6697013-ab38460`; see [build requirements](g3-build-support-requirements.md) and [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md) |
 
 ### Sparrow2 radio variant evolution
 

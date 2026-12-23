@@ -53,8 +53,10 @@ module from a read-only ext4 image mapped with `dm-linear`; the module writes `0
 `1` to `/sys/fs/selinux/enforce` with kernel credentials and returns `-ECANCELED` so
 nothing remains loaded. Permissive lasts until reboot; `restore` zeroes the slice
 and removes `dmslice`. It requires root ADB and the USB network/blackbox transport.
-The module matches one kernel build/vermagic and refuses other product/version
-values.
+The module matches one kernel build/vermagic; target profiles pin product,
+version, build and transport, both built module vermagics are checked, and G3
+profiles are build/offline-only while live G3 is refused
+([Phase 6 offline targets](../root-and-security/phase6-offline-targets.md)).
 
 **What permissive changes:** SELinux policy denials become audit-only. Labeled
 access checks that failed under Enforcing — `dji_services` execute/map on
@@ -255,7 +257,9 @@ zero-copy-dmabuf questions.
 Run only on owned hardware with the recovery kit and `n3_selinux.py restore`
 available. Prefer the `dji_services` shell transport from
 [`tools/root/n3_selinux.py`](../../tools/root/n3_selinux.py) (blackbox `19/31` on
-`0900`); do not stop or freeze `dji_sys` during exploratory tests, and keep a
+`0900`; `sys_perf` hook transport on N3 `1000`; G3 live refused pending the
+audit, see [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md));
+do not stop or freeze `dji_sys` during exploratory tests, and keep a
 power-cycle recovery path. Record device, build, date, commands and raw output.
 
 ### 5.1 Read-only preflight

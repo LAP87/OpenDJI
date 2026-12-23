@@ -287,8 +287,11 @@ equivalent) or decryption of its OTA `normal.img`.
    and bytes at offset 124 MiB.
 2. **G3 1400/1600 live slots:** OTA `vendor.img` is not a live slot dump; check
    both active/inactive slots (slot suffix 2 vs 1) after runtime vendor drift
-   and before using the 124 MiB slice. `n3_selinux.py` hardcodes N3 device and
-   `19/31` path, so G3 bootstrap/storage tooling is not validated.
+   and before using the 124 MiB slice. `n3_selinux.py` live commands still
+   refuse G3 pending the carrier audit (Phase 6 added offline G3 target
+   profiles and the `sys_perf` transport scaffold, see
+   [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md)),
+   so G3 bootstrap/storage tooling is not live-validated.
 3. **Zram runtime:** read-only live check of `/proc/swaps`,
    `/dev/block/zram0`, `/sys/block/zram0/*`, and SELinux AVC for
    `mkswap`/`swapon` under Enforcing; do not reconfigure stock zram without a
