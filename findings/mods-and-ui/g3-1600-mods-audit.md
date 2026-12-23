@@ -228,10 +228,12 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
    both wrappers was exercised in the 2026-12-23 session (resource-redirect
    live redirect and background home override passed).
 3. `analog-menu` hardware backlight sysfs path
-   `/sys/class/backlight/aw99703-bl/brightness` is N3-specific; on G3 the row
-   degrades read-only if the node is absent/not writable (no write attempted on
-   failure). Confirm G3 backlight path live if hardware brightness control is
-   desired.
+   `/sys/class/backlight/aw99703-bl/brightness` is N3-specific; a read-only G3
+   SD OS check on 2026-12-23 found `/sys/class/backlight/` empty (no
+   `aw99703-bl` or other class entry; evidence
+   `/home/lenny/.opendji-safe/g3-1600-live/dcache-universal-clean-20261223/backlight.txt`).
+   The row therefore degrades read-only on G3 (no write attempted on absence),
+   and that sysfs class exposes no G3 hardware brightness control.
 4. `buzzer-mute` is **N3-only** (removed from G3 manifest devices): 1600 packs
    `SoundWithBuzzerPolicy` thunks into 8/12-byte regions that the 16-byte
    inline patch would overwrite; runtime guard refuses G3 builds and logs.

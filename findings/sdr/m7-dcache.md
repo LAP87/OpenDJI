@@ -366,6 +366,11 @@ on the diagnostic and two repeat runs (DC readback `01000100`/`01000001` ->
 `00000100` -> restored). Because each live `demods8` captures fresh RF noise,
 cached/uncached files are not expected to be bit-identical. Evidence:
 `/home/lenny/.opendji-safe/g3-1600-live/dcache-20261223/` (+ `dcache-diag*`).
+A separate clean `universal` rerun on 2026-12-23 completed all 26 commands on
+attempt 1 with no retries and no `0xe0000005` (evidence
+`/home/lenny/.opendji-safe/g3-1600-live/dcache-universal-clean-20261223/`);
+its three pairs measured 4.20/4.27/4.46 MB/s uncached vs 4.62/4.66/4.28 MB/s
+cached (mean 4.31 vs 4.52 MB/s; pair 3 was noise-limited).
 `ODJI_M7_DCACHE=1` stays off by default.
 
 ### 2.4 G3 1400 — nothing established

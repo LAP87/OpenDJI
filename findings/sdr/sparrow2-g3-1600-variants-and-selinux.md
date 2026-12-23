@@ -376,8 +376,11 @@ final `restore` returned `scan_bw=0x000403fc` with no daemon left. Live RF
 captures differ run-to-run, so cached/uncached phase files were checked for
 size/status/rate rather than bit identity. Evidence:
 `/home/lenny/.opendji-safe/g3-1600-live/dcache-20261223/`,
-`dcache-diag-20261223/`, `dcache-diag2-20261223/`. `ODJI_M7_DCACHE=1` stays
-off by default.
+`dcache-diag-20261223/`, `dcache-diag2-20261223/`. A separate clean `universal`
+rerun completed 26/26 commands on attempt 1 with no retries and no
+`0xe0000005` (mean 4.31 vs 4.52 MB/s; evidence
+`/home/lenny/.opendji-safe/g3-1600-live/dcache-universal-clean-20261223/`).
+`ODJI_M7_DCACHE=1` stays off by default.
 
 ### 4.7 `wm1695` search-hold, gain and DC layout (STATIC from L1C2 plaintext)
 
