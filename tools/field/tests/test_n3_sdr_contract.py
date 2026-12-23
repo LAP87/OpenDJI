@@ -1,4 +1,4 @@
-"""Host contract checks for the Phase 5 SDR receive-only/pool/daemon boundaries."""
+"""Host contract checks for the Phase 5 SDR TX/RX, pool and daemon boundaries."""
 from __future__ import annotations
 
 import sys
@@ -36,8 +36,8 @@ class SdrSourceContractTests(unittest.TestCase):
         for token in ("UA_USBDEVFS_SUBMITURB", "UA_USBDEVFS_REAPURBNDELAY",
                       "UA_USBDEVFS_DISCARDURB", "usb_bulk_stream"):
             self.assertIn(token, adapter)
-        # Adapter is receive-only: no device writes or target calls.
-        for forbidden in ("ODJI_TX_ENABLE", "mmcblk0boot", "rpmb", "kernel_write",
+        # Adapter/daemon must not touch block devices or kernel internals.
+        for forbidden in ("mmcblk0boot", "rpmb", "kernel_write",
                           "ioremap", "call_usermodehelper"):
             self.assertNotIn(forbidden, source)
             self.assertNotIn(forbidden, adapter)
@@ -52,17 +52,19 @@ class SdrSourceContractTests(unittest.TestCase):
             hook,
         )
 
-    def test_receive_only_guards_stay_default(self):
+    def test_tx_rx_write_guard_stays_stable(self):
         hook = (ROOT / "sdr/s2_ap_hook.c").read_text(encoding="utf-8")
-        self.assertIn("#ifdef ODJI_TX_ENABLE", hook)
-        self.assertIn("0x52080000u", hook)
-        self.assertIn("0x520a0000u", hook)
-        self.assertIn("0x50013150u", hook)
-        self.assertIn("0x50013160u", hook)
+        self.assertNotIn("ODJI_TX_ENABLE", hook)
+        # TX and RX are both built in: TXDFE is not blocked by the write guard.
+        guard = hook.split("static int is_write_forbidden(uint32_t addr)", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("0x52080000u", guard)
+        self.assertNotIn("0x520a0000u", guard)
+        # CP/TX core release stays guarded in every build.
+        self.assertIn("0x50013150u", guard)
+        self.assertIn("0x50013160u", guard)
         build = (ROOT / "sdr/build.sh").read_text(encoding="utf-8")
-        # TX image is opt-in; the default build path must not set -DODJI_TX_ENABLE
-        # outside the guarded ODJI_TX_ENABLE block.
-        self.assertIn('if [ -n "${ODJI_TX_ENABLE:-}" ]', build)
+        self.assertNotIn("ODJI_TX_ENABLE", build)
+        self.assertNotIn("s2_ap_hook_tx.bin", build)
         self.assertIn("s2_ap_hook_pool.bin", build)
 
     def test_n3_size_mismatch_gate(self):

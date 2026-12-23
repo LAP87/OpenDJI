@@ -4,7 +4,7 @@
 
 Takes the user's own stock `/vendor/modem_firmware/pigeon/` containers
 (`normal.img`, `cp.img`, `info.img`), decrypts them with the public
-`TBIE-2020-02` key, applies strictly receive-only patches:
+`TBIE-2020-02` key, applies these analog-path patches:
 
   - `normal.img`: patches `system/bin/setup_usb.sh` in `LRFS` to enable ADB on
     Pigeon interface 6 (`normal_adb_plain.img`).
@@ -15,8 +15,7 @@ Takes the user's own stock `/vendor/modem_firmware/pigeon/` containers
   - `info.img`: repacks plaintext `info_plain.img`.
 
 Output containers are plaintext (`--plaintext`) for volatile LK mode-0 bringup via
-`sdr/pigeon_bringup.py` (never flashes `modem-pub_key`, never touches OTP/efuse,
-never enables TX/PA).
+`sdr/pigeon_bringup.py` (never flashes `modem-pub_key`, never touches OTP/efuse).
 """
 
 from __future__ import annotations

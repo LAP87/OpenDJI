@@ -173,9 +173,10 @@ carrier/restore path as Phase 4.2, or an approved SD-OS test), read
 `/proc/n3_usb_spi_trace` (read-only; `0444`) twice for deltas, cross-check
 `/sys/bus/usb/devices/2-1/urbnum`, then `rmmod` immediately. The module only
 timestamps and reads scalar fields; it never calls USB/SPI/GPIO/display target
-functions, never writes GPIO 0/96/99, never stops `dji_sdrs_agent` and never touches
-RF/TX. Keep `ODJI_TX_ENABLE` unset and do not run pool-widen unless an explicit
-volatile-hook bench is approved. See
+functions, never writes GPIO 0/96/99 and never stops `dji_sdrs_agent`. The
+default hook exposes both TXDFE and RX paths (CP/TX core release registers stay
+guarded); do not run pool-widen unless an explicit volatile-hook bench is
+approved. See
 [N3 SDR baseline](../../findings/sdr/n3-sdr-baseline.md).
 
 ### Phase 5.1 daemon depth-N async host gate

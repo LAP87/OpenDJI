@@ -2,7 +2,7 @@
 # odji_analog_start.sh — One-command launcher for N3 internal Sparrow2 SDR + ODJI Analog UI
 #
 # Brings up the volatile Sparrow2 AP hook (5470.5-5969.5 MHz Band 4 expansion,
-# receive-only), deploys s2_sdr_daemon + ODJI UI mods (menu-inject, display-hook,
+# TX/RX), deploys s2_sdr_daemon + ODJI UI mods (menu-inject, display-hook,
 # analog-menu, sdr-view) to /data/local/tmp/odji/ (zero /vendor writes), and
 # starts the live SDR <-> UI bridge daemon.
 #

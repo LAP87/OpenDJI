@@ -208,7 +208,7 @@ empty or single-clip card hides the whole effect.
 **External bench result (G3 01.00.1600).** Tinkerglass PR #139
 identified the same loop and interposed `media_recorder_get_param` to answer the
 `0x10`/recorder-1 query from the first reply while analog is on. Their bench, eight
-clips stored, analog on, no transmitter, three 20 s runs: `dji_media_server`
+clips stored, analog on, VTX powered off, three 20 s runs: `dji_media_server`
 **9.2–9.4 % → 2.6–2.7 % of all four cores**, idle **15.0–15.8 % → 22.1–24.0 %**.
 Those figures are theirs and must not be quoted as ours until §8 is run on the N3.
 
@@ -301,10 +301,10 @@ cross-core contention; **step 3** recovers ~0.1 core + flash writes. None requir
 code change; all are reversible. If step 4 breaks the analog canvas, restore
 `dji.media_server 1` and stop there.
 
-### 8.1 The clip-poll A/B (read-only, no TX)
+### 8.1 The clip-poll A/B (read-only)
 
 Purpose: confirm on the N3 that the `0x10` query is what burns the media server's
-CPU, and that the cache removes it. Analog on, **no transmitter**, nothing else
+CPU, and that the cache removes it. Analog on, **VTX powered off**, nothing else
 changed between the two runs.
 
 **Done 2026-12-12; result in §7 (62 % → 20 % of one core).** The recipe below is kept

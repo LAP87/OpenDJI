@@ -12,8 +12,8 @@ and carries a different firmware container set. The boot ROM / LK USB IDs are
 the same family (`2ca3:0040` → `18d1:d00d`), so the Sparrow2 volatile-bringup
 methodology ports; the payloads, partitions and core layout do not.
 
-> **Scope:** personally owned hardware, receive-only RF. Nothing here writes
-> flash or touches OTP/efuse. The live experiments in this document are
+> **Scope:** personally owned hardware; both TX and RX are supported. Nothing here
+> writes flash or touches OTP/efuse. The live experiments in this document are
 > read-only unless explicitly marked as a bench plan.
 
 ---
@@ -732,9 +732,9 @@ The repository's own prior work is the other half of the map:
 
 ## 9. Safety and open items
 
-**Safety:** receive-only RF; no TXDFE/TX-release writes; no OTP/efuse/RPMB; no
-`/system` writes; back up `/vendor/modem_firmware/pigeon` and `/cali/sdr`
-before any Pigeon flash. A Pigeon flash is a radio-flash operation, not an
+**Safety:** TX and RX are both supported; CP/TX-release writes remain guarded; no
+OTP/efuse/RPMB; no `/system` writes; back up `/vendor/modem_firmware/pigeon` and
+`/cali/sdr` before any Pigeon flash. A Pigeon flash is a radio-flash operation, not an
 Android `/system` change; the host bootchain and the goggles UI are separate.
 
 **Open items (in order):**
@@ -754,8 +754,8 @@ Android `/system` change; the host bootchain and the goggles UI are separate.
 4. Enable ADB (`sys.usb.config` + `adb`), bring up the host RNDIS peer, and
    confirm `adb connect 192.168.100.2:5555`.
 5. Map the live SDR registers: use the decrypted `RTOS`/`X164`/`X450`/`X451`
-   strings and the `PHYS`/`RFNV` blobs to pick safe read addresses; do not write
-   TX/PA/OTP.
+   strings and the `PHYS`/`RFNV` blobs to pick safe read addresses; TX/PA writes
+   are a later bench step and OTP is off-limits.
 6. If the Pigeon LK accepts a re-encrypted `normal.img` without `modem-pub_key`,
    document the exact gate and add a `pigeon_rescue.py` recovery path.
 7. The N3 `0x54/0x30` md-upgrade sink is **absent** on ZV900: `host_dji_sys`

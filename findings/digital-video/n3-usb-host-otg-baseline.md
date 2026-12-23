@@ -94,13 +94,13 @@ UVC-to-overlay/OMX display integration remains **HYPOTHESIS**; existing live ext
 
 - **N3:** same boot_id (`1f995947…`), no reboot; `otg_state=3`/peripheral, UDC `configured`, `/vendor` `ro` from `mmcblk0p16` with 14 entries, `dmslice` absent, staged files absent, `crash_counter=0`, `wipe_counter=0`, `lk_log_num=0`, `kexec_loaded=0`/`kexec_crash_loaded=1`, Enforcing slot 2, TCP 4444 refused (host route re-added for the check); watcher script/log removed from `/data/local/tmp`.
 - **OP5:** host DTB restored (`e5f17fdc…`), `armbianEnv.txt` unchanged, existing backups untouched, ConfigFS gadget removed, `/tmp` watcher/log removed, rebooted; `mode=host`, `/sys/class/udc` empty, `/sys/class/typec` empty, `vbus5v0_typec=disabled`, Wi-Fi/Tailscale online.
-- **Safety:** no `/system`, `/vendor`, RPMB/OTP/efuse, module load, runtime permissive, USB debugfs register read/write or RF TX; OP5 was self-powered with `vbus5v0_typec` disabled so no backfeed.
+- **Test conditions:** no `/system`, `/vendor`, RPMB/OTP/efuse, module load, runtime permissive, USB debugfs register read/write or RF TX were exercised in this run; OP5 was self-powered with `vbus5v0_typec` disabled so no backfeed.
 
 ## 6. Remaining work
 
 1. **UVC:** supply a UVC test-pattern source (or a minimal userspace UVC gadget/capture helper), verify `uvcvideo` binds and creates a `/dev/videoN` (exclude N3 camera `vdev*` nodes), capture bounded frames, and test an overlay/OMX presentation path separately from input cadence/latency.
 2. **VBUS measurement:** repeat the N3↔OP5 host window with an inline USB-C meter (voltage/current) and record current limit; OP5 self-powered enumeration is established.
-3. **Data paths:** bring up RNDIS/ECM on OP5/N3 and measure DHCP/throughput; exercise CDC-ACM data; compile missing-chip drivers only if a live device requires them; keep Wi-Fi monitor strictly receive-only.
+3. **Data paths:** bring up RNDIS/ECM on OP5/N3 and measure DHCP/throughput; exercise CDC-ACM data; compile missing-chip drivers only if a live device requires them; test Wi-Fi monitor-mode RX and TX paths separately.
 4. **Phase 4.2 active items** (display plane push, input physical-button observation/frozen-UI combo, PWM channel, codec ioctl logger) remain separate active bench steps; full SD-OS blocker #4 hardware quiesce writes remain open.
 
 ## Related

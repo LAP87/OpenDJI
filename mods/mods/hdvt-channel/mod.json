@@ -7,6 +7,6 @@
     "label": "Hdvt channel list (log/seed)"
   },
   "default": false,
-  "note": "Logs HdvtManager's channel list (+0x4a/+0x4b) from inside dji_glasses and can seed the static 5.8 GHz plan on fw 0900 (incremental 29024). Read-only by default; seeding requires an explicit command-file line. No DUML, no TX, no /system.",
+  "note": "Logs HdvtManager's channel list (+0x4a/+0x4b) from inside dji_glasses and can seed the static 5.8 GHz plan on fw 0900 (incremental 29024). Read-only by default; seeding requires an explicit command-file line. No DUML or radio-register writes, no /system.",
   "type": "hook"
 }

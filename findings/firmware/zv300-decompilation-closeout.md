@@ -206,7 +206,7 @@ also recovered separately outside the N3 `01.00.0900` index. Evidence:
 ## 5. Safety and repository hygiene
 
 - Device-gated work was read-only or volatile RAM only: no flash/OTP/efuse/RPMB
-  writes, no TX/PA/TXDFE activation, no persistent `/system`/`/vendor` modification.
+  writes, no persistent `/system`/`/vendor` modification.
 - Radio was restored to stock `2ca3:1020`; live probe files were removed from device
   scratch after pulling. Live TA probing verified signed-only `.fw.sig` files but did
   not extract keys or decrypt TBIE targets; direct `cmd1` `fw_util_load` on

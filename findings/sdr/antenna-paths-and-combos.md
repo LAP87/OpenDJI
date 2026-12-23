@@ -418,7 +418,7 @@ statistics used by the survey.
 
 ## 9. Live N3 `5800 MHz` VTX survey (2026-12-22, SD-OS `0900`/`29024`)
 
-Receive-only `ant-survey` executed on `F 4 5800 MHz` (`host16`, live VTX,
+Live `ant-survey` executed on `F 4 5800 MHz` (`host16`, live VTX,
 `za530_lite` active chains `RXDFE2`/`RXDFE3` only; `temp_valid=1`, `temp_c=60`):
 
 ```text

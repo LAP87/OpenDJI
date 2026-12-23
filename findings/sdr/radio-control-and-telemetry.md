@@ -119,7 +119,7 @@ Static RE of `zv300_1403_v48.00.07.47_20260113.pro.fw.sig` (`88,128 B`, IM\*H `P
 - **Refuted claims (adversarial review):**
   - The `"KEY:%02x...IV:%02x..."` string at `0x12828` is **dead data with zero xrefs** — it does not print cleartext keys.
   - Contains zero CVBS/FM/NTSC/PAL/IQ strings — `1403` is a 2.4 GHz GFSK link, not an analog video path. Its `APP_PAIR_STATE`/`APP_SLEEP_STATE` framing points at app pairing, **not** at the RC path (see §5.1).
-- **Safety:** DTM / TX functions are never exercised (receive-only policy).
+- **Status:** DTM / TX functions have not been exercised yet; no live `1403` TX measurement is recorded here.
 
 ### 5.1 It keeps transmitting in analog mode
 

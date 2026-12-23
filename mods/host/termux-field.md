@@ -101,7 +101,7 @@ Limit conclusions to the tested conditions (AGENTS.md §1.2).
 
 ## Limits
 
-Use only your own hardware for receive-only work. Do not write to `/system`,
+Use only your own hardware. Do not write to `/system`,
 flash firmware or access block devices. The `DISABLED` kill switch and crash
 guard still apply on the phone. This kit wraps the desktop commands and
 uses the same write paths.

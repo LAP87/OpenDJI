@@ -10,7 +10,7 @@
  *   - /data/local/tmp/odji/scan-results.txt (per-channel live RF RSSI/peak table)
  *   - /data/local/tmp/odji/sdr-canvas.bin (640x360 ARGB live RF spectrum + waterfall + scanner + FM scope)
  *
- * Strictly receive-only on own hardware. Instant <100 ms DIGITAL <-> ANALOG switching
+ * Own hardware. Instant <100 ms DIGITAL <-> ANALOG switching
  * without rebooting Sparrow2 (toggles L1C BW 20/10 MHz + scan slots).
  *
  * Build:

@@ -2,7 +2,7 @@
 # g2_analog_start.sh — One-command launcher for DJI Goggles 2 (ZV900 / Pigeon)
 # internal 5.8 GHz SDR + Route C VIDEO0 analog video pipeline.
 #
-# Receive-only, zero /system or /vendor writes, zero OTP/efuse writes.
+# TX/RX analog pipeline; zero /system or /vendor writes, zero OTP/efuse writes.
 #
 # Usage:
 #   ./sdr/g2_analog_start.sh --vendor-dir <pigeon_fw_dir> --ogs-path <ogs_dir>
