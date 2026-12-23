@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-23
+
+| Finding | Status | Source |
+|---|---|---|
+| G2 physical axis/sign calibration (85 s live capture, 16,966 samples, 200.03 Hz, unit quaternions) at ~70° reference yaw: body-frame recenter gave **yaw +56.8°** for right turn, **pitch +38.1°** for look-up and **roll +27.2°** for right-ear-down tilt, matching OpenTrack signs with no `--invert-*` needed. The same data showed world-frame delta mixes pure look-up into yaw/roll at non-zero reference yaw (world yaw -7.9°, pitch +15.4°, roll -35.2°), so `odji-vr-shim` default recenter was corrected back to body frame in `287154c` (30/30 tests, AArch64 builds pass). | ✅ live G2 signs + default fix | [G2 head tracking](protocol/g2-headtracking.md#gfly-gls_flyctrl-orientation-source-and-userspace-shim-path), [odji-vr-shim](mods-and-ui/odji-vr-shim.md), [23 December log](log/2026-12-23.md) |
+
 ## 2026-12-21
 
 | Finding | Status | Source |

@@ -9,7 +9,7 @@
 |---|---|
 | Device | DJI Goggles 2 (ZV900), `ro.product.device=e3t_zv900` |
 | Firmware | `ro.dji.build.version=10.00.81.84`, incremental `19109` (Android 9 userdebug/test-keys) |
-| Date | 2026-12-15 to 2026-12-21 (live bench + GitHub Issue #84 cross-report + static closure) |
+| Date | 2026-12-15 to 2026-12-23 (live bench + GitHub Issue #84 cross-report + static closure + physical calibration) |
 | Method | **STATIC** disassembly of AP binaries (`dji_sys`, `libapp_util.so`, `libduml_hal.so`, `libduml_osal.so`), `dji.json` routes and kernel module (`icc_chnl.ko`); **LIVE** root ADB on the bench G2, `/blackbox/system/system.log`, `/proc/driver/icc`, `GFLY*.DAT` blackbox logs and controlled DUSS framing through an experimental `dji_upgrade`-domain harness; **EXTERNAL** GitHub Issue #84 reports from other G2 owners; **HOST** parser and codec tests |
 | Evidence status | **STATIC** message/layout, lifecycle, route and consumer analysis; **HOST** tests pass; **LIVE** exhaustive `0x15/0x08` injection matrix delivered/ACKed with no native `0x15/0x02`; **LIVE** M7 300 s disable and ICC state transitions observed; **LIVE** GFLY `0x4A4D`/`0x089C` IMU records decoded (200/50 Hz, unit quaternion), streamed to a PC over root ADB/TCP, and kept continuous for 579 s with periodic `dji_glasses` restarts and >330 s with a held `fg_pm` reference, with a real 300 s `dji_glasses` timer crossing observed (extra reference, usage 2->1) while ICC stayed OPEN and GFLY stayed continuous; **HOST** tick-paced output option verified live; **STATIC** closure: `0x15/0x02` is an aircraft-gimbal-only command gated by FC/UAV link and UI, not a pose stream, and GFLY supersedes it for VR |
 
@@ -442,13 +442,18 @@ follow-up reply was posted yet at the time of writing.
   **2.594° over 330 s** (~0.47°/min yaw on the tilted bench pose). Host arrival
   is bursty (p50 3.18 ms, p99.79 ms, max 46.6 ms without extra ADB load; mean
   5.0 ms) due to the 5 ms EOF poll/file flushes despite clean device ticks.
-  Exact sensor-to-host latency needs external motion/clock sync. Physical
-  axis/sign calibration (yaw right, pitch up, roll right ear down) still needs
-  a human bench run; `odji_vr_shim.axis_calibrate` provides the procedure. The
-  host bridge now defaults to world-frame recentering
-  (`q_cur * conj(q_ref)`), which keeps tilted-reference world-yaw drift in yaw
-  instead of mapping it into roll (`conj(q_ref) * q_cur`, selectable with
-  `--recenter-frame body`). Optional **tick pacing** (`--tick-paced
+  Exact sensor-to-host latency needs external motion/clock sync. **Physical
+  axis/sign calibration (2026-12-23):** an 85 s live capture (16,966 samples,
+  200.03 Hz, unit quaternions) with the headset at ~70° reference yaw measured
+  body-frame deltas of **yaw +56.8°** for turning right, **pitch +38.1°** for
+  looking up and **roll +27.2°** for right-ear-down tilt. Signs match the
+  OpenTrack convention (`+yaw` right, `+pitch` up, `+roll` right ear down) and
+  need no `--invert-*`. The same capture showed that world-frame recentering
+  mixes a pure look-up into yaw/roll when reference yaw is non-zero (body
+  pitch +38.1° became world-delta yaw -7.9°, pitch +15.4°, roll -35.2°), so
+  the host bridge default is **body-frame** `conj(q_ref) * q_cur` again
+  (`--recenter-frame world` remains selectable for gravity-aligned analysis).
+  Optional **tick pacing** (`--tick-paced
   --jitter-ms MS`) schedules output on the 3.84 MHz device-tick timeline with a
   jitter buffer: in 18 s live captures, raw output had interval stdev 5.54 ms /
   p99 18.58 ms / max 25.70 ms (31 gaps >20 ms); `--jitter-ms 60` gave stdev
@@ -561,10 +566,12 @@ for cleanup after the investigation.
   the plaintext allowlist + production LOGH encryption, uses untested normal
   DUSS mode, and exports snapshots rather than a tail (see rootless survey
   above). Quaternion coordinate convention was consistent with body-to-world
-  gravity (mean error 0.053°), but physical axis/sign calibration and
-  long-term drift against motion were not performed; stationary drift was
-  ~0.5°/min yaw on the tilted bench unit and host arrival bursts reached
-  ~47 ms.
+  gravity (mean error 0.053°); physical axis/sign calibration was verified on
+  2026-12-23 (positive yaw right, pitch up, roll right ear down in body-frame
+  recentering; no inversion needed). Stationary drift was ~0.5°/min yaw on the
+  tilted bench unit and raw host arrival bursts reached ~47 ms. Per-unit sign
+  checks are still advisable on other headsets, and motion-to-photon latency
+  against an external reference remains unmeasured.
 - The rooted diagnostic USB composition (`uvc,adb`) exposes no vendor bulk
   interface 4, which may explain why a PC-side bulk capture cannot be compared
   on this bench as configured; a stock/PC composition or a route switch needs

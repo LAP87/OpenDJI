@@ -8,10 +8,10 @@
 | Field | Value |
 |---|---|
 | Target | DJI Goggles 2 (`ZV900`, build `10.00.81.84`) live; Goggles 3 (`ZV902`, build `10.00.67.17`) read-only inspection + host loop |
-| Date | 2026-12-20 |
+| Date | 2026-12-20 to 2026-12-23 |
 | Method | **LIVE** root G2 helper + host bridge over ADB/UDP, keepalive and pose/drift characterization; **HOST** unit/end-to-end tests + real `eyepiece-pc`/`eyepiece-xr` with a fake G3 bridge; **STATIC/EXTERNAL** review of tinkerglass/`eyepiece-pc`, G2 USB video/composition and DUSS closure |
-| Repository | https://github.com/LAP87/odji-vr-shim — public MIT repo, branch `main`; commits `e40013a` (initial), `93afa3a` (tools), `1aae1bf` (live capture smoke), `aff9cf2` (keepalive/recenter/calibration/video codec), `839f34c` (rootless blackbox file helpers) and `90875d4` (optional G2 tick pacing) |
-| Status | ✅ G2 live 200 Hz OpenTrack UDP path, 330 s held-ref run and real 300 s timer crossing (extra ref, usage 2->1); ✅ optional tick-paced output live-tested; ✅ G3 host loop with real `eyepiece-pc` 100 Hz; ⚠️ G3 hardware is stock/read-only and not driven; ⚠️ G2 live video injection and rootless G2 acquisition not done |
+| Repository | https://github.com/LAP87/odji-vr-shim — public MIT repo, branch `main`; commits `e40013a` (initial), `93afa3a` (tools), `1aae1bf` (live capture smoke), `aff9cf2` (keepalive/recenter/calibration/video codec), `839f34c` (rootless blackbox file helpers), `90875d4` (optional G2 tick pacing) and `287154c` (body-frame recenter default after physical calibration) |
+| Status | ✅ G2 live 200 Hz OpenTrack UDP path, 330 s held-ref run, real 300 s timer crossing (extra ref, usage 2->1), optional tick-paced output and physical axis/sign calibration; ✅ G3 host loop with real `eyepiece-pc` 100 Hz; ⚠️ G3 hardware is stock/read-only and not driven; ⚠️ G2 live video injection and rootless G2 acquisition not done |
 
 ## What was built
 
@@ -28,13 +28,14 @@ G3: tinkerglass/eyepiece-pc --OpenTrack UDP----------------> odji-vr-shim --+-->
 
 - **Host bridge** (`odji_vr_shim`): stdlib-only Python CLI with:
   - `g2` input: TCP line stream from the G2 helper, Hamilton quaternion
-    recentering (default world-frame `q_rel = q_current * conjugate(q_ref)`,
-    `--recenter-frame body` for `conjugate(q_ref) * q_current`), ZYX
+    recentering (default body-frame `q_rel = conjugate(q_ref) * q_current`,
+    `--recenter-frame world` for `q_current * conjugate(q_ref)`), ZYX
     yaw/pitch/roll, optional sign inversion (`--invert-yaw/pitch/roll`),
-    `SIGUSR1` recenter. World-frame recenter keeps tilted-reference world-yaw
-    drift in yaw instead of mapping it into roll. Optional `--tick-paced
-    --jitter-ms MS` schedules output on the 3.84 MHz device-tick timeline to
-    smooth bursty ADB arrivals (adds jitter-buffer latency).
+    `SIGUSR1` recenter. Body-frame recenter keeps head-relative yaw/pitch/roll
+    independent of reference yaw; the world-frame option mixes pitch/roll when
+    reference yaw is non-zero. Optional `--tick-paced --jitter-ms MS` schedules
+    output on the 3.84 MHz device-tick timeline to smooth bursty ADB arrivals
+    (adds jitter-buffer latency).
   - `g3` / `udp` input: OpenTrack "UDP over network" packet input (six
     little-endian float64 `x, y, z, yaw, pitch, roll`) with optional Euler
     recentering.
@@ -84,6 +85,14 @@ G3: tinkerglass/eyepiece-pc --OpenTrack UDP----------------> odji-vr-shim --+-->
   580–584 s while status stayed active, ICC stayed OPEN, `GFLY048.DAT` kept
   growing and a 95 s bridge capture delivered 19,001 samples (199.993 Hz, no
   host gap >47.2 ms).
+- **Physical axis/sign calibration (G2, 2026-12-23):** 85 s live capture
+  (16,966 samples, 200.03 Hz, unit quaternions) at ~70° reference yaw measured
+  body-frame deltas **yaw +56.8°** (turn right), **pitch +38.1°** (look up) and
+  **roll +27.2°** (right ear down); signs matched OpenTrack, no `--invert-*`
+  needed. The same data showed world-frame recenter mixes pure look-up into
+  yaw/roll at non-zero reference yaw (world delta yaw -7.9°, pitch +15.4°,
+  roll -35.2°), so default recenter was corrected back to body frame in
+  `287154c`.
 - **Tick pacing live test (G2, 18 s per mode, 2026-12-21):** raw interval stdev
   5.54 ms / p99 18.58 ms / max 25.70 ms / 31 gaps >20 ms; `--tick-paced
   --jitter-ms 60`: stdev 0.606 ms / p99 5.14 ms / max 37.87 ms / 1 gap >20 ms;
@@ -218,10 +227,13 @@ simultaneous video/pose analysis found:
   crossing with one extra reference was observed (usage 2->1, ICC OPEN, GFLY
   continuous); visual UI assessment, an exclusive controlled crossing and
   Virtual Flight coexistence remain.
-- Physical axis/sign calibration is provided by `axis_calibrate.py` but still
-  needs a human bench run; stationary drift was ~0.5°/min yaw on the tilted
-  bench unit and raw host arrival is bursty (up to ~47 ms without extra ADB
-  load), mitigated by optional `--tick-paced` (adds jitter-buffer latency).
+- Physical axis/sign calibration was verified on 2026-12-23 with
+  `axis_calibrate.py` (positive yaw right, pitch up, roll right ear down,
+  no inversion); per-unit sign checks are still advisable on other headsets.
+  Stationary drift was ~0.5°/min yaw on the tilted bench unit and raw host
+  arrival is bursty (up to ~47 ms without extra ADB load), mitigated by
+  optional `--tick-paced` (adds jitter-buffer latency). Motion-to-photon
+  latency against an external reference is unmeasured.
 - G2 live video injection (stock MI04 composition switch or device-side
   receiver) is not implemented/tested; the offline protocol codec is included.
   G2/G3 simultaneous video + pose remains the main hardware follow-up; for G3
