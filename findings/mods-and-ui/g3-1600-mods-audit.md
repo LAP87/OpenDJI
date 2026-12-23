@@ -112,7 +112,7 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
 | `menu-inject` | hardcoded N3 GOT offsets `libew_gls+0x6316bf0` / `+0x6319460` | 1600 `libew_gls.so` is changed massively; bytes at those offsets are non-pointer data (`0x1cde246d08eae20f`, `0xc74c01a798e51691`); only build `29024` is gated in `supported_build()` | **N3-only, build-gated**; explicit G3 1600 rejection log; manifest `devices=["n3"]` |
 | `hdvt-channel` | hardcoded `HdvtManager` offsets (`+0x4a` etc.) | build gate allowed only `29024`; previously still ran read-only polling on other builds; now `mod_init` stays passive on unsupported builds | N3-only; passive on G3 1600 |
 | `wms-probe` / `wms-bitrate` | hardcoded `dji_network` offset `0x18fa0` in wms-probe / WMS table assumptions | not audited as portable; state paths ported | N3-only in manifest |
-| `duss-probe` | `duss_event_handle_one` / `duss_event_send` exported by `libduml_frwk.so` | exports preserved 1600; symbol-based inline hook; state paths ported | symbol-compatible; kept N3-only in manifest (excluded from G3 installs; not exercised in the 2026-12-23 G3 live session) |
+| `duss-probe` | `duss_event_handle_one` / `duss_event_send` exported by `libduml_frwk.so` | exports preserved 1600; symbol-based inline hook; state paths ported | symbol-compatible; excluded from G3 in manifest (N3 + G2 static; not exercised in the 2026-12-23 G3 live session) |
 | `memfd-probe` / `mount-test` / `vendor-test` / `pc-display` / `g2-video0` | diagnostics / N3 OMX / G2 VIDEO0 routes | not part of SDR/analog G3 stack; paths/log targets not changed except `mount-test`/`vendor-test` log paths | N3/G2-only, documented |
 
 ### 2.3 Loader / mod API safety
@@ -238,7 +238,7 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
    `SoundWithBuzzerPolicy` thunks into 8/12-byte regions that the 16-byte
    inline patch would overwrite; runtime guard refuses G3 builds and logs.
    `duss-probe` symbol hooks remain symbol-present on 1600 but manifest keeps
-   it N3-only; it was not exercised in the 2026-12-23 G3 live session
+   it off G3 (N3 + G2 static); it was not exercised in the 2026-12-23 G3 live session
    (excluded by manifest `devices` filtering), so no G3 runtime claim is made.
 5. `menu-inject` cannot be ported with the N3 GOT offsets; its G3 1600
    object-vtable locations are unknown/unidentified in the Ghidra index.

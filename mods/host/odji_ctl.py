@@ -54,7 +54,7 @@ EXIT_PARTIAL = 5
 
 VALID_TYPES = {"preload", "hook", "ui"}
 VALID_RISK = {"low", "med", "high"}
-MODEL_IDS = {"n3", "g3"}
+MODEL_IDS = {"n3", "g2", "g3"}
 
 
 # ---------------------------------------------------------------------------
@@ -497,13 +497,15 @@ def connect(manifest: Manifest, args: argparse.Namespace,
         fp = fingerprint.lower()
         if "e3t_zv300" in fp or "zv300" in fp:
             match = "n3"
+        elif "e3t_zv900" in fp or "zv900" in fp:
+            match = "g2"
         elif "e3t_zv902" in fp or "zv902" in fp:
             match = "g3"
 
     if match is None:
         raise CtlError(EXIT_UNSUPPORTED,
                        f"unsupported device (ro.product.device={product or '?'}); "
-                       "expected ZV300/N3 or ZV902/G3")
+                       "expected ZV300/N3, ZV900/G2 or ZV902/G3")
     caps = manifest.capabilities
     if match == "g3":
         # G3 1600 host port is ready but kept behind the explicit bench flag
@@ -513,6 +515,13 @@ def connect(manifest: Manifest, args: argparse.Namespace,
                            "Goggles 3 support is behind a capability flag; set "
                            "ODJI_ALLOW_G3=1 or pass --allow-g3 after the G3 bench "
                            "(1600 port path is /data/local/odji)")
+    elif match == "g2" and not caps.get("g2", False):
+        raise CtlError(EXIT_UNSUPPORTED,
+                       "Goggles 2 (g2) capability is disabled in manifest: "
+                       "duss-probe is statically symbol/header-compatible and "
+                       "the /data/local/tmp/odji staging paths are recorded, "
+                       "but no verified service-domain dji_sys launch/preload "
+                       "path exists yet (live validation pending)")
     elif not caps.get(match, False):
         raise CtlError(EXIT_UNSUPPORTED, f"{match} capability disabled in manifest")
 
@@ -1388,6 +1397,11 @@ def _persist_command(manifest: Manifest, args, apply_mode: bool,
                        "install-persist/uninstall-persist is N3-only "
                        "(boot-adb.sh hook); G3 1600 uses the toolya session "
                        "root and /data/local/odji staging")
+    if dev is not None and dev.model == "g2":
+        raise CtlError(EXIT_UNSUPPORTED,
+                       "install-persist/uninstall-persist is N3-only "
+                       "(boot-adb.sh hook); G2 has no verified service-domain "
+                       "launch hook (dji_sys is init-spawned)")
     remote = "/data/dji/odji_agent.sh"
     actions = [
         f"push {AGENT_SRC.relative_to(REPO)} -> {remote} (mode 0755)",
@@ -1449,7 +1463,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--usb-port", default=None,
                         help="USB bus-port from `adb devices -l`, e.g. 3-2")
     common.add_argument("--product", default=None,
-                        help="product filter (g3/zv902, n3/zv300)")
+                        help="product filter (g3/zv902, g2/zv900, n3/zv300)")
     common.add_argument("--json", action="store_true", help="stable JSON output")
     common.add_argument("--apply", action="store_true",
                         help="actually write to the device (default: dry-run)")

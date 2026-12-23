@@ -307,6 +307,14 @@ class ManifestTests(unittest.TestCase):
         # buzzer-mute: N3-only due to packed 8/12-byte thunks on G3 1600.
         self.assertEqual(m.mods["buzzer-mute"].devices, ["n3"])
         self.assertIn("38460", str(m.devices["g3"].get("firmware_seen", "")))
+        # G2: duss-probe statically audited; g2 capability remains fail-closed.
+        self.assertEqual(m.mods["duss-probe"].devices, ["n3", "g2"])
+        self.assertNotIn("g3", m.mods["duss-probe"].devices)
+        self.assertIn("e3t_zv900", m.devices["g2"]["product"])
+        self.assertIn("19109", str(m.devices["g2"].get("firmware_seen", "")))
+        self.assertIn("enable_uvc", str(m.devices["g2"].get("root", "")))
+        self.assertIn("blocked", str(m.devices["g2"].get("target_launch", "")))
+        self.assertFalse(m.capabilities["g2"])
 
     def test_g3_paths_override(self):
         mod = load_module()
@@ -321,6 +329,18 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(g3.preload_file, "/data/local/odji/preload.list")
         self.assertEqual(g3.intent_file, "/data/local/odji/mods.enabled")
         self.assertEqual(g3.index_file, "/data/local/odji/mods.index")
+
+    def test_g2_paths_override(self):
+        mod = load_module()
+        m = mod.load_manifest(MANIFEST)
+        g2 = m.for_model("g2")
+        self.assertEqual(g2.state_dir, "/data/local/tmp/odji")
+        self.assertEqual(g2.mods_dir, "/data/local/tmp/odji/mods")
+        self.assertEqual(g2.loader, "/data/local/tmp/odji/libodji_loader.so")
+        self.assertEqual(g2.preload_file, "/data/local/tmp/odji/preload.list")
+        self.assertEqual(g2.intent_file, "/data/local/tmp/odji/mods.enabled")
+        self.assertEqual(g2.index_file, "/data/local/tmp/odji/mods.index")
+        self.assertIn("duss-probe", [x.id for x in g2.supported("g2")])
 
     def test_mini_parser_matches_tomllib(self):
         try:
@@ -423,6 +443,13 @@ class DeviceDetectionTests(unittest.TestCase):
         self.assertEqual(data["device"]["model"], "g3")
         self.assertEqual(data["device"]["firmware"], "38460")
         self.assertEqual(data["data"]["state_dir"], "/data/local/odji")
+
+    def test_g2_detected_and_capability_blocked(self):
+        d = self.make(product="e3t_zv900", firmware="19109")
+        rc, data, out, err = run(["status", "--json"], d.env)
+        self.assertEqual(rc, 4)                      # EXIT_UNSUPPORTED
+        self.assertIn("Goggles 2", data["error"]["message"])
+        self.assertIn("dji_sys", data["error"]["message"])
 
     def test_unsupported_device(self):
         d = self.make(product="e3t_zv901")

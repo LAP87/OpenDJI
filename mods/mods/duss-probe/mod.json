@@ -5,5 +5,5 @@
   "so": "mod_duss_probe.so",
   "type": "app",
   "default": false,
-  "note": "Inline-hooks duss_event_handle_one in libduml_frwk.so (forwarding trampoline) and dumps the 0x510003 WMS link-state payload to /data/local/tmp/odji/duss-0x510003.bin. Load into the receiving host (dji_sys via preload.dji_sys.list). MIT, original code."
+  "note": "Inline-hooks duss_event_handle_one in libduml_frwk.so (forwarding trampoline) and dumps the 0x510003 WMS link-state payload to <state>/duss-0x510003.bin. Load into the receiving host (dji_sys via preload.dji_sys.list). G2 e3t_zv900 build 19109 is STATIC symbol/header-compatible (duss_event_handle_one @0xc1d74/864B, duss_event_send @0xc43d8/28B; 20-byte header; G2 dji_lte builds 0x510003, dji_wlm link-state sync builds 0x51000c); G2 live target launch for dji_sys is unverified and capability g2 is fail-closed. MIT, original code."
 }

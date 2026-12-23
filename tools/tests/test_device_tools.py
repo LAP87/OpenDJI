@@ -205,8 +205,9 @@ class InstallModsTests(unittest.TestCase):
             build = Path(td)
             for name in ("libodji_loader.so", "mod_analog_menu.so",
                          "mod_display_hook.so", "mod_duml_probe.so",
-                         "mod_menu_inject.so", "mod_g2_video0.so",
-                         "mod_pc_display.so", "mod_wms_probe.so"):
+                         "mod_duss_probe.so", "mod_menu_inject.so",
+                         "mod_g2_video0.so", "mod_pc_display.so",
+                         "mod_wms_probe.so"):
                 (build / name).write_bytes(b"x")
             im.set_roots(im.G3_ROOT, im.G3_STATE)
             items, preloads = im.plan(str(build), only=["display-hook"],
@@ -241,6 +242,95 @@ class InstallModsTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm:
                 im.plan(str(build), only=["g2-video0"], model="g3")
             self.assertIn("not in mods/manifest.toml", str(cm.exception))
+
+    def test_g2_plan_filters_and_paths(self):
+        spec = importlib.util.spec_from_file_location(
+            "install_mods_g2_mod", REPO / "mods" / "host" / "install_mods.py")
+        im = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        sys.modules[spec.name] = im
+        if str(REPO / "mods" / "host") not in sys.path:
+            sys.path.insert(0, str(REPO / "mods" / "host"))
+        spec.loader.exec_module(im)
+        with tempfile.TemporaryDirectory() as td:
+            build = Path(td)
+            for name in ("libodji_loader.so", "mod_duss_probe.so",
+                         "mod_display_hook.so", "mod_analog_menu.so",
+                         "mod_resource_redirect.so", "mod_g2_video0.so"):
+                (build / name).write_bytes(b"x")
+            im.set_roots(im.G2_MODS, im.G2_STATE, loader=im.G2_LOADER)
+            items, preloads = im.plan(str(build), model="g2")
+            notes = {note for _, _, note in items}
+            self.assertIn("loader", notes)
+            self.assertIn("duss-probe", notes)
+            for banned in ("display-hook", "analog-menu", "resource-redirect",
+                           "menu-inject", "g2-video0", "duml-probe",
+                           "wms-probe", "hdvt-channel"):
+                self.assertNotIn(banned, notes, banned)
+            dsts = [dst for _, dst, _ in items]
+            self.assertIn("/data/local/tmp/odji/libodji_loader.so", dsts)
+            self.assertIn("/data/local/tmp/odji/mods/mod_duss-probe.so", dsts)
+            self.assertIn("/data/local/tmp/odji/mod_duss-probe.json", dsts)
+            self.assertEqual(preloads, ["/data/local/tmp/odji/libodji_loader.so"])
+            # duss-probe static support is G2-only here (G3 is separate).
+            items, _ = im.plan(str(build), only=["duss-probe"], model="g2")
+            self.assertIn("duss-probe", {n for _, _, n in items})
+            with self.assertRaises(SystemExit) as cm:
+                im.plan(str(build), only=["duss-probe"], model="g3")
+            self.assertIn("not supported on g3", str(cm.exception))
+            with self.assertRaises(SystemExit) as cm:
+                im.plan(str(build), only=["display-hook"], model="g2")
+            self.assertIn("not supported on g2", str(cm.exception))
+            with self.assertRaises(SystemExit) as cm:
+                im.plan(str(build), only=["g2-video0"], model="g2")
+            self.assertIn("not in mods/manifest.toml", str(cm.exception))
+        self.assertEqual(im._resolve_model({"is_g2": True}, None), "g2")
+        self.assertEqual(im._resolve_model(
+            None, type("S", (), {"product": "e3t_zv900"})()), "g2")
+
+    def test_cli_dry_run_autodetects_g2_and_fails_closed_live(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            stub = make_fake_adb(td, """
+                import sys
+                args = sys.argv[1:]
+                if len(args) >= 2 and args[0] in ("-s", "-t"):
+                    args = args[2:]
+                if args and args[0] == "devices":
+                    print("List of devices attached")
+                    print("SAME\\tdevice product:e3t_zv900 transport_id:41 usb:3-3")
+                    sys.exit(0)
+                cmd = " ".join(args[1:]) if args and args[0] == "shell" else ""
+                if cmd.startswith("getprop ro.product.device"):
+                    print("e3t_zv900")
+                elif cmd.startswith("getprop ro.build.version.incremental"):
+                    print("19109")
+                elif cmd.startswith("getprop ro.build.fingerprint"):
+                    print("e3t/e3t_zv900/e3t_zv900:9/PD1A.180720.031/19109:userdebug/test-keys")
+                sys.exit(0)
+            """)
+            build = td / "build"
+            build.mkdir()
+            env = dict(os.environ)
+            env["PATH"] = str(td) + os.pathsep + env.get("PATH", "")
+            r = subprocess.run(
+                [sys.executable, str(REPO / "mods" / "host" / "install_mods.py"),
+                 "--build-dir", str(build), "--only", "duss-probe",
+                 "--product", "g2"],
+                capture_output=True, text=True, timeout=30, env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("G2", r.stdout)
+            self.assertIn("model=g2", r.stdout)
+            self.assertIn("/data/local/tmp/odji/mod_duss-probe.json", r.stdout)
+            self.assertIn("DRY RUN ONLY", r.stdout)
+            # Live execution is fail-closed for G2 (no verified dji_sys path).
+            r = subprocess.run(
+                [sys.executable, str(REPO / "mods" / "host" / "install_mods.py"),
+                 "--build-dir", str(build), "--only", "duss-probe",
+                 "--product", "g2", "--yes", "--i-own-this-device"],
+                capture_output=True, text=True, timeout=30, env=env)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("refusing G2 live install/launch", r.stdout + r.stderr)
 
     def test_cli_dry_run_autodetects_g3_1600(self):
         with tempfile.TemporaryDirectory() as td:

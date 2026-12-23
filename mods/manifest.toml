@@ -9,6 +9,10 @@
 # vendor_file) and state/logs/kill switch in /data/local/tmp/odji. G3
 # 1400/1600 stages flat loader+mods AND state/logs under /data/local/odji
 # (system_data_file; see [devices.g3] and findings/mods-and-ui/g3-1600-mods-audit.md).
+# G2 e3t_zv900 statically audited for duss-probe only; paths follow the live
+# G2 launcher (sdr/g2_analog_start.sh): loader+state in /data/local/tmp/odji,
+# mods in /data/local/tmp/odji/mods. No verified G2 service-domain launch for
+# dji_sys yet, so g2 capability is gated (see [devices.g2]).
 #
 # `so` is the DEVICE filename (dashes, as install_mods.py pushes it); `build`
 # is the local build artifact name (underscores, mods/build/).
@@ -41,6 +45,16 @@ n3 = true
 g3 = false
 g3_1600 = "staging/apply live-verified 2026-12-20; UI runtime bench blocked (see audit section 7)"
 g3_selinux = "su: /data/local/odji (system_data_file); no shell_data_file"
+# G2: static compatibility of duss-probe is established (libduml_frwk.so
+# exports duss_event_handle_one/duss_event_send; 20-byte DUSS header matches).
+# Staging path /data/local/tmp/odji (+ mods/) is grounded in the live G2
+# launcher, but there is no verified G2 service-domain launch/preload path for
+# dji_sys (target of duss-probe); root su:s0 has no shell_data_file access.
+# Keep false until a live G2 validation session verifies the target launch.
+g2 = false
+g2_static = "libduml_frwk.so exports duss_event_handle_one @0xc1d74/864B and duss_event_send @0xc43d8/28B (build 19109); 20-byte header matches N3/G3"
+g2_blocker = "no verified service-domain dji_sys launch path; dji_lte (0x510003 producer) is stopped; dji_wlm link-state sync builds 0x51000c"
+g2_selinux = "root su:s0 has no shell_data_file rule; /data/local/tmp is shell_data_file"
 # How the boot hook is installed: opt-in append to the proven boot primitive.
 persist = "boot-adb.sh (opt-in, removable)"
 persist_status = "unverified"
@@ -71,6 +85,32 @@ preload_file = "/data/local/odji/preload.list"
 intent_file = "/data/local/odji/mods.enabled"
 index_file = "/data/local/odji/mods.index"
 domain_preserving_start = "unverified on G3 (session su:s0 injection)"
+
+[devices.g2]
+name = "DJI Goggles 2"
+model = "ZV900"
+product = ["e3t_zv900", "zv900"]
+# Root: SSID shell-injection marker /data/enable_uvc (GxVRX, fw V01.05);
+# 2026-12-23 full pull ran root ADB uid=0/u:r:su:s0 with the marker present
+# and slot 2 active (findings/root-and-security/zv900-goggles2-recon.md).
+root = "SSID injection marker /data/enable_uvc (GxVRX; fw V01.05); full pull 2026-12-23 uid=0 su:s0, slot 2 active"
+firmware_seen = "10.00.81.84 / Android 9 build 19109 (slot2); slot1 build 13472"
+# Existing G2 live tooling (sdr/g2_analog_start.sh, docs/guides/g2-analog.md)
+# stages loader at /data/local/tmp/odji/libodji_loader.so and mods under
+# /data/local/tmp/odji/mods; state/logs live in /data/local/tmp/odji
+# (shell_data_file, verified in the extracted userdata pull). Note root
+# su:s0 has no shell_data_file allow (full pull `ls /data/local/tmp` denied).
+mods_dir = "/data/local/tmp/odji/mods"
+state_dir = "/data/local/tmp/odji"
+loader = "/data/local/tmp/odji/libodji_loader.so"
+preload_file = "/data/local/tmp/odji/preload.list"
+intent_file = "/data/local/tmp/odji/mods.enabled"
+index_file = "/data/local/tmp/odji/mods.index"
+# dji_sys is init-spawned by dji_system.rc (dji.system_service=1); there is no
+# verified in-domain LD_PRELOAD/hook launch path on G2. Keep fail-closed until
+# a service-domain bench verifies it.
+domain_preserving_start = "blocked: dji_sys is an init service (dji_system.rc); no verified G2 in-domain launch/preload path"
+target_launch = "blocked: dji_sys init service; root su:s0 has no shell_data_file access; live validation pending"
 
 # ---------------------------------------------------------------------------
 # Mod entries. Keys are stable ids; the id field must match the table key.
@@ -419,7 +459,10 @@ path = "mods/mods/duss-probe"
 so = "mod_duss-probe.so"
 build = "mod_duss_probe.so"
 type = "hook"
-devices = ["n3"]
+# G2 e3t_zv900 build 19109: libduml_frwk.so exports duss_event_handle_one and
+# duss_event_send with the same 20-byte header; static compatibility only.
+# G2 live dji_sys target launch remains unverified (capability g2 = false).
+devices = ["n3", "g2"]
 deps = []
 risk = "med"
 default = false
@@ -427,7 +470,7 @@ needs_ui_restart = false
 target = "dji_sys"
 host_helper = "mods/host/duss_capture.py"
 log = "duss-probe.log"
-description = "Inline-hooks duss_event_handle_one in libduml_frwk.so and dumps the 0x510003 WMS link-state payload. Target process is dji_sys (preload.dji_sys.list), not the UI."
+description = "Inline-hooks duss_event_handle_one in libduml_frwk.so and dumps the 0x510003 WMS link-state payload. Target process is dji_sys (preload.dji_sys.list), not the UI. G2 build 19109 is statically symbol/header-compatible (g2 capability gated pending a verified dji_sys launch path)."
 
 [mods.memfd-probe]
 id = "memfd-probe"

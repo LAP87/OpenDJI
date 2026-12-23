@@ -10,6 +10,12 @@ Safety: the default is --plan (print the steps, change nothing). Executing
 requires --run --yes. dji_sys is the shutdown orchestrator; do this with the
 device running and the owner present.
 
+G2 (e3t_zv900) status: STATICALLY BLOCKED for this launcher. libduml_frwk.so
+exports the symbols and the 20-byte header matches, but G2 dji_sys is an init
+service (system/etc/init/dji_system.rc, property dji.system_service) and no
+in-domain LD_PRELOAD/restart path is verified; root su:s0 also has no access
+to shell_data_file (/data/local/tmp). --run refuses when it detects zv900.
+
 Examples:
   python3 mods/host/duss_capture.py --plan
   python3 mods/host/duss_capture.py --run --yes
@@ -63,6 +69,8 @@ def plan(target="dji_sys"):
   7. adb pull {BIN} -> local, then duss_link_table.py --raw
   8. restore: killall -9 {target}; setprop {prop} 1
 
+N3 only: G2 (e3t_zv900) fails closed in run(); dji_sys has no verified
+service-domain launch path on G2 and su:s0 cannot read shell_data_file.
 This stops the system service briefly. Run with --run --yes when ready."""
 
 
@@ -77,6 +85,22 @@ def _verify(serial):
         raise SystemExit(f"probe not in preload list: {listed!r}")
 
 
+def _g2_blocked(serial):
+    """Fail closed for G2: static symbol/layout match only, no verified dji_sys
+    launch path. Read-only getprop probe; never touches services."""
+    product = shell("getprop ro.product.device", serial=serial).lower()
+    fingerprint = shell("getprop ro.build.fingerprint", serial=serial).lower()
+    if "zv900" in product or "zv900" in fingerprint:
+        print("refusing --run on G2 (e3t_zv900): static duss-probe symbols and "
+              "20-byte header match, but dji_sys is init-spawned "
+              "(system/etc/init/dji_system.rc) and has no verified in-domain "
+              "LD_PRELOAD/restart path; root su:s0 also cannot access "
+              "shell_data_file (/data/local/tmp). Live validation / a "
+              "service-domain launch path is still required.")
+        return True
+    return False
+
+
 def _wait_for_capture(serial, timeout):
     deadline = time.monotonic() + timeout
     last = ""
@@ -89,6 +113,8 @@ def _wait_for_capture(serial, timeout):
 
 
 def run(serial=None, target="dji_sys", timeout=25.0):
+    if _g2_blocked(serial):
+        return 4
     prop, _ = TRIGGERS.get(target, ("dji.system_service", "ctl.stop"))
     _verify(serial)
     print(f"stopping {target} ...")
@@ -121,9 +147,14 @@ def run(serial=None, target="dji_sys", timeout=25.0):
 
 def _self_test():
     calls = []
+    state = {"product": "e3t_zv300"}
 
     def fake_shell(cmd, serial=None, timeout=30):
         calls.append(cmd)
+        if cmd.startswith("getprop ro.product.device"):
+            return state["product"]
+        if cmd.startswith("getprop ro.build.fingerprint"):
+            return "e3t/e3t_zv300/e3t_zv300:9/PD1A.180720.031/29024:userdebug/test-keys"
         if cmd.startswith("ls "):
             return f"{LOADER}\n{PROBE}\n{STATE}/preload.dji_sys.list"
         if "cat " in cmd and "preload" in cmd:
@@ -159,9 +190,17 @@ def _self_test():
         for want in ("setprop dji.system_service 0", "LD_PRELOAD=",
                      "setprop dji.system_service 1"):
             assert want in joined, (want, joined)
+        # G2 fail-closed: refuse before stopping/starting dji_sys.
+        calls.clear()
+        state["product"] = "e3t_zv900"
+        assert run(timeout=0.2) == 4
+        g2_joined = "\n".join(str(c) for c in calls)
+        assert "getprop ro.product.device" in g2_joined
+        assert "setprop dji.system_service" not in g2_joined, g2_joined
+        assert "killall" not in g2_joined, g2_joined
     finally:
         shell, adb = real_shell, real_adb
-    print("duss_capture self-test: OK (plan + stop/start/restore)")
+    print("duss_capture self-test: OK (plan + stop/start/restore + G2 fail-closed)")
     return 0
 
 

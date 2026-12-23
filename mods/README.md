@@ -1,6 +1,6 @@
 # odji-mods — On-Device Mod Framework for DJI Goggles 2 / Goggles 3 / Goggles N3
 
-For G2, see the [VIDEO0 display mod](mods/g2-video0/README.md) and [analog video bench guide](../docs/guides/g2-analog.md).
+For G2, see the [VIDEO0 display mod](mods/g2-video0/README.md), [analog video bench guide](../docs/guides/g2-analog.md), and the [duss-probe G2 static/blocker note](mods/duss-probe/README.md). G2 `duss-probe` is statically symbol/header-compatible (`libduml_frwk.so` exports + 20-byte DUSS header, build 19109), but `[capabilities] g2 = false` and live `dji_sys` launching is fail-closed until a service-domain bench verifies it ([finding](../findings/mods-and-ui/g2-duss-probe.md)).
 
 > **Status:** Active MIT-licensed mod framework (`libodji_loader.so` + UI/SDR
 > mods) built with Android NDK r27c (API 28, bionic). Zero DJI vendor code or
@@ -93,7 +93,7 @@ The table links to modules with individual guides.
 These entries describe repository coverage. Their inclusion does not establish
 device compatibility or test status.
 
-[`duml-probe`](mods/duml-probe/) · [`duss-probe`](mods/duss-probe/) · [`ftp-creds-watch`](mods/ftp-creds-watch/) · [`memfd-probe`](mods/memfd-probe/) · [`mount-test`](mods/mount-test/) · [`resource-redirect`](mods/resource-redirect/) · [`sdr-status`](mods/sdr-status/) · [`usb-adb-toggle`](mods/usb-adb-toggle/) · [`vendor-test`](mods/vendor-test/)
+[`duml-probe`](mods/duml-probe/) · [`duss-probe`](mods/duss-probe/) (N3 + G2 static; G2 live target launch blocked) · [`ftp-creds-watch`](mods/ftp-creds-watch/) · [`memfd-probe`](mods/memfd-probe/) · [`mount-test`](mods/mount-test/) · [`resource-redirect`](mods/resource-redirect/) · [`sdr-status`](mods/sdr-status/) · [`usb-adb-toggle`](mods/usb-adb-toggle/) · [`vendor-test`](mods/vendor-test/)
 
 ### Host tools
 
@@ -173,9 +173,13 @@ make test-host
 
 ## Install & Recovery
 
-When N3 and G3 are both attached they can share the same adb serial; pass
-`--transport <id>` (or `--usb-port`/`--product g3|n3`/unique `--serial`) to
-every host tool. Never rely on implicit first-device selection.
+When N3, G2 and G3 are attached they can share the same adb serial; pass
+`--transport <id>` (or `--usb-port`/`--product g3|g2|n3`/unique `--serial`) to
+every host tool. Never rely on implicit first-device selection. G2
+(`e3t_zv900`) is currently manifest metadata/filtering only: `install_mods.py`
+plans the grounded `/data/local/tmp/odji` layout but refuses live execution
+and `duss_capture.py --run` fails closed because no service-domain `dji_sys`
+launch path is verified yet.
 
 ```sh
 # N3 (defaults: flat /vendor + state /data/local/tmp/odji)

@@ -1,8 +1,8 @@
 """Deterministic adb / USB device selection and SELinux-safe file push.
 
-Several goggles units (N3 `e3t_zv300`, G3 `e3t_zv902`) can be attached at
-the same time and may even report the same adb serial.  Never choose the
-first device implicitly:
+Several goggles units (N3 `e3t_zv300`, G2 `e3t_zv900`, G3 `e3t_zv902`) can be
+attached at the same time and may even report the same adb serial.  Never
+choose the first device implicitly:
 
 * select by adb transport id (`--transport`), USB bus-port (`--usb-port`),
   product/device name (`--product`) or a unique serial (`--serial`);
@@ -155,6 +155,8 @@ def _norm_product(p: str) -> str:
     return {
         "g3": "zv902", "goggles3": "zv902", "goggles 3": "zv902",
         "e3t_zv902": "zv902", "goggles_3": "zv902",
+        "g2": "zv900", "goggles2": "zv900", "goggles 2": "zv900",
+        "e3t_zv900": "zv900", "goggles_2": "zv900",
         "n3": "zv300", "gogglesn3": "zv300", "goggles n3": "zv300",
         "e3t_zv300": "zv300", "goggles_n3": "zv300",
     }.get(p, p)
@@ -463,6 +465,7 @@ def select_usb_devices(candidates: list, *, usb_port: str | None = None,
             # Common product strings: "DJI Goggles 3"/"e3t_zv902"/"Goggles N3"
             aliases = {
                 "zv902": ("zv902", "goggles 3", "goggles3", "g3"),
+                "zv900": ("zv900", "goggles 2", "goggles2", "g2"),
                 "zv300": ("zv300", "n3", "goggles n3", "gogglesn3"),
             }.get(want, (want,))
             return any(a in p for a in aliases)
