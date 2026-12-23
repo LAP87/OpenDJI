@@ -15,10 +15,10 @@ artifact availability.
 | Field | Value |
 |---|---|
 | Device / builds | G3 `e3t_zv902`: fw `01.00.1400` / build `32055`; fw `01.00.1600` / build `38460`. Older G3 `01.00.0029`–`01.00.1300` checked as context. N3 `e3t_zv300` fw `01.00.1000` / build `32056` checked for artifact availability. G3 `01.00.1500` / build `35808`: no firmware artifact available. |
-| Date | 2026-12-22 |
-| Method | **STATIC** host-side read-only inspection: SHA-256, ext4 superblock/group descriptor/block bitmap parsing, direct slice hashing, `debugfs`/`dumpe2fs`/`e2fsck -fn` read-only queries, text search of extracted init/config/SELinux files, and file inventories. Recorded logs are cited as **REPLAY**. No ADB, USB, network, device state or artifact writes; nothing was mounted. |
-| Sources | `opendji-archive/artifacts/` (`fw-1400zv902`, older `fw-*zv902`, `firmware-archive/ddd-2026-12-07`, `fw-1000`, `g3-1400`), `~/.opendji-safe/` (`g3-1600-full`, `g3-1600-live`, `g3-sdos-live-20261220`, `zv300/gap_run`), `ODJI-sd-builder`, `second-sight-38460`, `OpenDJI/references/repos/earlynerd/second-sight`, and `goggles-backup`. |
-| Limitations | No G3 `1600` raw vendor/vendor_2 image was found; `1600` conclusions about the 124 MiB slice are therefore unknown. The G3 `1400` image inspected is the OTA image, not a live dump of either slot. The `1400` OTA file is 4096 B shorter than its superblock size (missing one free tail block). Zram runtime state and SELinux behavior under Enforcing were not measured live. G3 `1500`/`35808` artifacts and N3 `1000` plaintext kernel/export tables were not found in the inspected locations. |
+| Date | 2026-12-22 (offline phase); 2026-12-23 live stock G3 follow-up (§6) |
+| Method | **STATIC** host-side read-only inspection: SHA-256, ext4 superblock/group descriptor/block bitmap parsing, direct slice hashing, `debugfs`/`dumpe2fs`/`e2fsck -fn` read-only queries, text search of extracted init/config/SELinux files, and file inventories. Recorded logs are cited as **REPLAY**. The original offline phase used no ADB, USB, network, device state or artifact writes and mounted nothing. A 2026-12-23 live stock G3 `1600` Enforcing follow-up read both live vendor slots read-only and ran a backed-up inactive-slice `dmslice` + G3 `opendji_probe.ko` load/unload (§6, [Phase 6 §7](../root-and-security/phase6-offline-targets.md)). |
+| Sources | `opendji-archive/artifacts/` (`fw-1400zv902`, older `fw-*zv902`, `firmware-archive/ddd-2026-12-07`, `fw-1000`, `g3-1400`), `~/.opendji-safe/` (`g3-1600-full`, `g3-1600-live`, `g3-sdos-live-20261220`, `zv300/gap_run`, `g3-stock-carrier-audit-20261223`), `ODJI-sd-builder`, `second-sight-38460`, `OpenDJI/references/repos/earlynerd/second-sight`, and `goggles-backup`. |
+| Limitations | The original offline phase had no G3 `1600` raw vendor/vendor_2 image; the 2026-12-23 live stock G3 read both slots read-only: active `mmcblk0p15` is build `38460` (`f561be42…`), inactive `mmcblk0p16` is the older build `32055`/`1400` (`bc17ea35…`), and both have a bitmap-free all-zero 124 MiB slice (§6). Stock zram active swap was confirmed read-only; carrier reuse remains untested. The G3 `1400` OTA file is 4096 B shorter than its superblock size (missing one free tail block). G3 `1500`/`35808` artifacts and N3 `1000` plaintext kernel/export tables were not found in the inspected locations. |
 | Helper | [`tools/kernel/g3_storage_check.py`](../../tools/kernel/g3_storage_check.py) and [`tools/kernel/test_g3_storage_check.py`](../../tools/kernel/test_g3_storage_check.py) reproduce the ext4/slice checks read-only. |
 
 Evidence labels follow [Reading the evidence](../README.md#reading-the-evidence).
@@ -122,9 +122,13 @@ From extracted metadata (all **STATIC**; hashes match between `1400` and
 - The live G3 `1400` cmdline shows `androidboot.slot_suffix=2`
   (`androidboot.active=00010000`); its live `mount.txt` shows
   `/dev/block/mmcblk0p16` mounted on `/vendor` (and `/system` on `dm-0`).
-  Thus the active slot-2 vendor is `p16` (`vendor_2`); `p15` (`vendor`) is
-  the inactive vendor slot under this naming. The `1600` live extract also
-  carries `ro.boot.slot_suffix=2`/`slot_suffix=2` in the existing live docs.
+  Thus on that `1400` boot the active slot-2 vendor is `p16` (`vendor_2`);
+  `p15` (`vendor`) is the inactive vendor slot under this naming. The
+  `1600` live extract also carried `ro.boot.slot_suffix=2` in the older docs,
+  but the 2026-12-23 live stock G3 `1600` boot showed
+  `androidboot.slot_suffix=1` (`androidboot.active=00010000`) with `/vendor` on
+  `mmcblk0p15` (`38460` vendor) and inactive `p16` holding a `32055`/`1400`
+  vendor; slot suffix is not fixed per build and must be checked live (§6).
 - `fw-1400zv902/root_vendor/etc/fstab.e3t` and
   `g3-1600-full/full/vendor/etc/fstab.e3t`
   (`757ce6df4cf1b6cb55e167b244c91016bec699ba0c077452d263ffa8e754ba7e`)
@@ -146,7 +150,9 @@ From extracted metadata (all **STATIC**; hashes match between `1400` and
   strongly indicates 144 MiB vendor partitions, but no GPT dump or sysfs
   partition-size capture of G3 `mmcblk0p15`/`p16` was found in these offline
   artifacts to confirm the GPT byte sizes independently. `cmdline` carries
-  only `ptn_panic`/`ptn_media`, not `ptn_vendor`.
+  only `ptn_panic`/`ptn_media`, not `ptn_vendor`. The 2026-12-23 live stock
+  `1600` `/proc/partitions` showed `mmcblk0p15` and `p16` each `147,456` KiB
+  (144 MiB), matching the ext4 block count (§6).
 - The `1400` and `1600` vendor trees differ in content/build props, but only
   the `1400` OTA image and older G3 packages provide ext4 geometry metadata
   offline; `1600` has no raw image or package metadata in the inspected paths.
@@ -158,14 +164,19 @@ From extracted metadata (all **STATIC**; hashes match between `1400` and
   same is not measured here, and live vendor content can differ from the OTA
   image.
 
-**Carrier implication (STATIC):** for G3 `1400` and older G3 vendor images,
-a 4 MiB slice at 124 MiB fits the same `dm-linear` geometry used by
-`n3_selinux.py` (start sector `124 × 2048 = 253,952`; `8,192` sectors;
-`1,024` 4 KiB blocks) and is free/all-zero in those images. For G3 `1600`, and
-for the live inactive slot of either build, the slice still has to be verified
-on a raw partition or a read-only device check. The N3 tool also rejects
-non-N3 device/version strings and depends on the N3 `19/31` RCE, which is
-closed on G3 `1400`/`1600` (see [runtime-permissive-surface §4](../root-and-security/runtime-permissive-surface.md#4-goggles-3-applicability)).
+**Carrier implication (STATIC, completed live in §6):** for G3 `1400` and older
+G3 vendor images, a 4 MiB slice at 124 MiB fits the same `dm-linear` geometry
+used by `n3_selinux.py` (start sector `124 × 2048 = 253,952`; `8,192` sectors;
+`1,024` 4 KiB blocks) and is free/all-zero in those images. For G3 `1600` and
+for the live inactive slot, the 2026-12-23 live stock G3 read-only follow-up
+verified the same free/all-zero slice on both active p15 (`38460`) and
+inactive p16 (`32055`) and mapped/loaded a G3 probe module from the inactive
+slice (§6). The tool now has G3 build profiles and the `sys_perf` transport
+scaffold but still refuses live G3 commands (`live_selinux_tool=False`) because
+live G3 lacks `dji.prop.external_version` and the runtime-permissive toggle is
+untested; `19/31` remains closed on G3 `1400`/`1600` (see
+[runtime-permissive-surface §4](../root-and-security/runtime-permissive-surface.md#4-goggles-3-applicability)
+and [Phase 6 §7](../root-and-security/phase6-offline-targets.md)).
 
 ## 2. G3 1400/1600 zram init: actual config and SELinux policy
 
@@ -282,26 +293,31 @@ equivalent) or decryption of its OTA `normal.img`.
 
 ## 4. Explicit unknowns and follow-ups
 
-1. **G3 1600 124 MiB slice:** raw `vendor`/`vendor_2` image missing; obtain an
-   OTA/raw image or read the inactive slot read-only and check the ext4 bitmap
-   and bytes at offset 124 MiB.
-2. **G3 1400/1600 live slots:** OTA `vendor.img` is not a live slot dump; check
-   both active/inactive slots (slot suffix 2 vs 1) after runtime vendor drift
-   and before using the 124 MiB slice. `n3_selinux.py` live commands still
-   refuse G3 pending the carrier audit (Phase 6 added offline G3 target
-   profiles and the `sys_perf` transport scaffold, see
-   [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md)),
-   so G3 bootstrap/storage tooling is not live-validated.
-3. **Zram runtime:** read-only live check of `/proc/swaps`,
-   `/dev/block/zram0`, `/sys/block/zram0/*`, and SELinux AVC for
-   `mkswap`/`swapon` under Enforcing; do not reconfigure stock zram without a
-   separate reversible test plan.
+1. **G3 1600 124 MiB slice — RESOLVED live 2026-12-23 (§6):** active p15
+   `38460` (`f561be42…`) and inactive p16 `32055` (`bc17ea35…`) were read
+   read-only; both are 144 MiB ext4 images with a bitmap-free all-zero 4 MiB
+   slice at 124 MiB (`bb9f8df6…`, start sector 253,952, 8,192 sectors).
+2. **G3 1400/1600 live slots — PARTIAL:** live stock `1600` slot 1 was audited
+   (`/vendor` active p15 `38460`; inactive p16 `32055`/`1400` vendor; vendor
+   `build.prop` hash `ec214126…` active) and returned to the SD OS after the
+   carrier probe. G3 `1400` was not separately audited live. `n3_selinux.py`
+   still refuses live G3 commands because live G3 lacks
+   `dji.prop.external_version` and the G3 runtime-permissive toggle is untested
+   ([Phase 6 offline targets §7](../root-and-security/phase6-offline-targets.md)).
+3. **Zram runtime — RESOLVED read-only live 2026-12-23 (§6):** stock G3 `1600`
+   Enforcing `/proc/swaps` showed `/dev/block/zram0 partition 153596 KiB, used
+   93696 KiB, priority 100`; `/sys/block/zram0/disksize=157286400`,
+   `comp_algorithm=... [lz4]`, `size=307200`, `/dev/block/zram0` present. It is
+   active swap; do not reconfigure without a separate reversible test plan.
 4. **G3 1500/35808:** obtain `kheaders.ko`, vendor image or OTA package; only
    reference pins exist locally.
 5. **N3 1000 exports:** no plaintext kernel/export table offline; capture or
    decrypt separately if N3 `1000` symbol licensing/export data is needed.
-6. **dm-linear on G3:** `CONFIG_BLK_DEV_DM=1` is static-config present, but
-   dm-linear mapping/mount/load behavior on G3 remains untested here.
+6. **dm-linear on G3 — RESOLVED live 2026-12-23 (§6):** `dmslice` mapped the
+   inactive G3 `1600` p16 slice at 124 MiB, refused the mounted active p15 and
+   `vendor` alias, mounted a `n3_selinux` ext4 image read-only, and loaded/unloaded
+   a G3-built GPL v2 probe module under stock Enforcing; slice zeroed/verified
+   and inactive raw SHA matched the backup.
 
 ## 5. Reproduced verification commands
 
@@ -347,3 +363,36 @@ SELinux/config searches were run read-only with `grep -RIn` over the
 `g3-1600-full/full/{system,vendor}`, and `g3-1600-live/extracted` trees,
 excluding binary files; the exact matched lines and hashes are recorded in
 §2–§3.
+
+## 6. Live stock G3 1600 follow-up (LIVE, 2026-12-23)
+
+Read-only stock G3 `e3t_zv902`/38460 Enforcing audit (slot `1` active, root ADB
+via DUML `0x1b/0x07/0x64`, no permissive call; [Phase 6 §7](../root-and-security/phase6-offline-targets.md)):
+
+- **Active vendor slot p15:** 150,994,944 B raw image SHA-256
+  `f561be42b0ea20ce47b71b099880b1f677a5a56717e65e9902b8ff0c85a23675`;
+  36,864×4 KiB blocks, free 21,715 (84.82 MiB), group-0 used 11,111, free tail
+  from 46.0 MiB; clean ext4 UUID `57f8f4bc-abf4-655f-bf67-946fc0f9f25b`;
+  `build.prop` `ec214126…` (fingerprint build `38460`); `/vendor` mounted
+  read-only; top-level 17 entries (includes `g3_sd_boot`, proxy `gps.default.so`
+  `7c9910f1…` 4,408 B and `gps.default.stock.so` `57a7043d…` 33,680 B).
+- **Inactive vendor slot p16:** 150,994,944 B raw image SHA-256
+  `bc17ea35756e4940858d9b3e1ce0b86af04094313cbc21afdb29885c1abb20c3`;
+  free 22,552 (88.09 MiB), group-0 used 10,302, free tail from 42.46 MiB; clean
+  ext4; `build.prop` `8ac06fe5…` fingerprint build `32055` (G3 `1400` vendor),
+  stock `gps.default.so` `57a7043d…` and no `g3_sd_boot`.
+- **Slice and carrier:** both slots have a bitmap-unused, all-zero 4 MiB slice
+  at 124 MiB (start sector 253,952, 8,192 sectors; zero SHA-256
+  `bb9f8df61474d25e71fa00722318cd387396ca1736605e1248821cc0de3d3af8`).
+  `dmslice` was temporarily installed, mapped p16's slice, refused mounted
+  p15/`vendor`, wrote a 4 MiB `n3_selinux` probe image (`d1625268…`), mounted it
+  read-only (`dm-1`) and loaded/unloaded G3-built GPL v2 `opendji_probe.ko`
+  (`3063ce3a…`, vermagic `ab38460`, on-disk `system_file` label) as
+  `dji_services` under Enforcing; negative load from `/data/local/odji` was
+  denied. Cleanup zeroed/verified the slice, matched `sha256sum
+  /dev/block/mmcblk0p16` to the backup `bc17ea35…`, removed the helper/mount/dm
+  and returned `/vendor` to `ro`.
+- **Zram:** active swap confirmed as above; no reconfiguration/write test.
+- Raw logs/backups: `/home/lenny/.opendji-safe/g3-stock-carrier-audit-20261223/`
+  (`vendor_active_p15.img`, `vendor_inactive_p16.img`, `g3_storage_check.txt`,
+  `carrier_module_probe.txt`).

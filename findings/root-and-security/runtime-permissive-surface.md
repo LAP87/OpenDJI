@@ -158,8 +158,8 @@ Source: [n3_selinux_mod.c](../../tools/root/n3_selinux_mod.c), [n3_selinux_build
 | `.modinfo` | `license=MIT`, `name=n3_selinux_mod`, `depends=`, `import_ns=VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver`, `vermagic=...` | **STATIC** `n3_selinux_mod.c:93-99` |
 | License / future symbols | The six symbols used here resolved on N3 `0900` with `license=MIT` (**LIVE**). Future modules cannot assume other symbols are non-GPL; a non-GPL module cannot normally resolve `EXPORT_SYMBOL_GPL` symbols, and symbol exports/CRCs must be checked per build. N3 `0900` export tables are verified in §3.2: 5,410 non-GPL and 4,707 GPL-only exports; `kallsyms_lookup_name` is not exported, while `register_kprobe`, USB and `pwm_request` examples are GPL-only. `kheaders.ko` does not ship `Module.symvers` or `.config`. | **STATIC**; future-symbol use **HYPOTHESIS** |
 | Credential cleanup | Phase 2.1 replaces the leak with inline usage decrement on verified offset 0 + `__put_cred()` only when usage reaches zero; `put_cred()` is `static inline`, only `__put_cred` is exported (non-GPL), and `__put_cred` is called only after correct refcount handling. `kernel_write`/`filp_close` errors are checked; success still returns `-ECANCELED`. | **STATIC/REPLAY** target headers + mock-kernel tests; **LIVE** load of the hardened one-shot modules on stock N3 Enforcing (`enable`/`disable`, no resident module, no crash) [hardening](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22) |
-| Persistent/resident modules | PR #92 is a one-shot toggle only. It returns an error and calls no exit cleanup; a resident module needs init returning success, a keep/load path, and a controlled unload/cleanup path. | **STATIC** `n3_selinux_mod.c:49-65`; **LIVE** resident GPL v2 no-op loaded from the labelled ext4 carrier under stock Enforcing (`/proc/modules` `Live`, then clean `rmmod`) [hardening](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22) |
-| Target scope | `target_profiles.py` defines N3 `0900`/`1000` and G3 `1400`/`1600` device/version/build/vermagic/transport profiles. `n3_selinux.py` auto-detects or accepts `--target`, validates all three device properties, checks both built module vermagics for `enable`/`disable` before transport and again before load, and uses the `19/31` RCE on N3 `0900` or the `sys_perf` hook transport on N3 `1000`; G3 profiles remain refused for live commands. A G3 `1600` SD-OS (Permissive) read-only audit and harmless `su`→`sys_perf` pivot succeeded live on 2026-12-23, but stock Enforcing G3 carrier/module load is still untested. | **STATIC/REPLAY** + **LIVE** G3 SD-OS audit/pivot [Phase 6 offline targets](phase6-offline-targets.md) |
+| Persistent/resident modules | PR #92 is a one-shot toggle only. It returns an error and calls no exit cleanup; a resident module needs init returning success, a keep/load path, and a controlled unload/cleanup path. | **STATIC** `n3_selinux_mod.c:49-65`; **LIVE** resident GPL v2 no-op loaded from the labelled ext4 carrier under stock N3 Enforcing (`/proc/modules` `Live`, then clean `rmmod`) [hardening](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22); **LIVE** G3 `1600` stock Enforcing probe module load/unload [Phase 6 §7](phase6-offline-targets.md) |
+| Target scope | `target_profiles.py` defines N3 `0900`/`1000` and G3 `1400`/`1600` device/version/build/vermagic/transport profiles. `n3_selinux.py` auto-detects or accepts `--target`, validates all three device properties, checks both built module vermagics for `enable`/`disable` before transport and again before load, and uses the `19/31` RCE on N3 `0900` or the `sys_perf` hook transport on N3 `1000`; G3 profiles remain refused for live commands. A G3 `1600` SD-OS (Permissive) read-only audit/pivot (§6) and the stock **Enforcing** carrier audit/probe module load (§7) succeeded live on 2026-12-23; G3 profile detection still fails closed because live G3 lacks `dji.prop.external_version`, and the G3 runtime-permissive toggle/LSM comparison remains untested. | **STATIC/REPLAY** + **LIVE** G3 SD-OS and stock Enforcing audits [Phase 6 offline targets](phase6-offline-targets.md) |
 
 `n3_selinux_build.sh` packages both `.ko` files in a 4 MiB ext4 image labelled
 `n3_selinux`, with each `.ko` carrying on-disk `security.selinux =
@@ -214,9 +214,11 @@ It does **not** contain `Module.symvers`, kernel source, or `.config`/`auto.conf
 - `CONFIG_MODULE_SIG`, `CONFIG_MODULE_SIG_FORCE` and `CONFIG_MODVERSIONS` are
   not defined in these four builds' embedded configs. Module signing is therefore
   not enforced by this config; module loading still requires `CAP_SYS_MODULE`,
-  the SELinux `module_load`/path and matching vermagic/ABI, and is untested on G3.
-  `kheaders.ko` exists as a module but does not ship `Module.symvers` or
-  `.config`.
+  the SELinux `module_load`/path and matching vermagic/ABI. A G3 `1600` GPL v2
+  probe module was loaded/unloaded from the labelled carrier on stock Enforcing
+  on 2026-12-23 ([Phase 6 §7](phase6-offline-targets.md)); the G3
+  runtime-permissive toggle remains untested. `kheaders.ko` exists as a module
+  but does not ship `Module.symvers` or `.config`.
 - Absent on the inspected builds: `CONFIG_KPROBE_EVENTS`, `CONFIG_FTRACE`,
   `CONFIG_FUNCTION_TRACER`, `CONFIG_TRACEPOINTS`, `CONFIG_TRACING`,
   `CONFIG_USB_MON`, `CONFIG_BLK_DEV_IO_TRACE`, `CONFIG_SECURITY_YAMA`,
@@ -359,9 +361,9 @@ Offline CIL/config comparisons (**STATIC**) and repository live evidence:
 |---|---|---|---|---|
 | N3 `0900`/29024 | `...g9f5c230d0af7-ab29024`; present | `dji_domain` → `system_file_28_0` `module_load`; platform CIL identical to G3 1400, vendor CIL differs | N/A (tool runs as `dji_services` via `19/31`) | **LIVE** PR #92 |
 | N3 `1000`/32056 | `...g9f5c230d0af7-ab32056`; present | policy byte-identical to `0900` | `sys_perf` hook survives; `19/31` closed | **STATIC/HYPOTHESIS**; no live module load |
-| G3 `1400`/32055 | `...g9f5c230d0af7-ab32055`; present | `plat_sepolicy.cil` and `plat_pub_versioned.cil` byte-identical to N3; `dji_domain` includes `dji_services`; `module_load` allow same; `su` has no `module_load` | `/blackbox(/.*)?` is `system_data_file`; `su_28_0` has file/dir RW/create on `system_data_file_28_0`; `sys_perf_monitor` retains unquoted `busybox tar` sink (same binary as 1600, hash `c3a570eb…`) | **STATIC** for policy/sink; build/offline profile and sys_perf transport scaffold in [Phase 6 offline targets](phase6-offline-targets.md); **live carrier/module load untested**, live tool refuses G3 |
+| G3 `1400`/32055 | `...g9f5c230d0af7-ab32055`; present | `plat_sepolicy.cil` and `plat_pub_versioned.cil` byte-identical to N3; `dji_domain` includes `dji_services`; `module_load` allow same; `su` has no `module_load` | `/blackbox(/.*)?` is `system_data_file`; `su_28_0` has file/dir RW/create on `system_data_file_28_0`; `sys_perf_monitor` retains unquoted `busybox tar` sink (same binary as 1600, hash `c3a570eb…`) | **STATIC** for policy/sink; build/offline profile and sys_perf transport scaffold in [Phase 6 offline targets](phase6-offline-targets.md); **G3 `1400` live audit untested**, live tool refuses G3 |
 | G3 `1500`/35808 | Not verified; no offline artifact | Not verified | Not verified | Need firmware/kheaders artifact or read-only live check |
-| G3 `1600`/38460 | `...g4d0cc6697013-ab38460`; present | `plat_pub_versioned.cil` still identical (`33f381bc…`); raw `plat_sepolicy.cil` is absent from the extracted tree (report records it removed with the `159cd277…` hash); `dji_domain` still includes `dji_services`; `vendor_sepolicy.cil` differs from 1400 (`eb249763…`) but `module_load` allow unchanged; `su` still no `module_load` | `su` `system_data_file_28_0` write rule unchanged; `/data/local/odji` is `system_data_file`, `/data/local/tmp` is `shell_data_file`; CIL has no `su` allow on `proc_mounts`/`proc_kallsyms`/`proc_iomem`/`proc_version` | **STATIC**; build/offline profile and sys_perf transport scaffold in [Phase 6 offline targets](phase6-offline-targets.md); **untested live** |
+| G3 `1600`/38460 | `...g4d0cc6697013-ab38460`; present | `plat_pub_versioned.cil` still identical (`33f381bc…`); raw `plat_sepolicy.cil` is absent from the extracted tree (report records it removed with the `159cd277…` hash); `dji_domain` still includes `dji_services`; `vendor_sepolicy.cil` differs from 1400 (`eb249763…`) but `module_load` allow unchanged; `su` still no `module_load` | `su` `system_data_file_28_0` write rule unchanged; `/data/local/odji` is `system_data_file`, `/data/local/tmp` is `shell_data_file`; CIL has no `su` allow on `proc_mounts`/`proc_kallsyms`/`proc_iomem`/`proc_version`, though live stock Enforcing `su` read `/proc/mounts`/`self/mountinfo` | **STATIC** policy + **LIVE** stock G3 `1600` Enforcing carrier audit/probe load 2026-12-23 ([Phase 6 §7](phase6-offline-targets.md)); runtime-permissive toggle untested and live tool still refuses G3 (missing `dji.prop.external_version`) |
 
 Offline checks completed:
 
@@ -389,60 +391,90 @@ Offline checks completed:
   [sparrow2-g3-live-surface-scan](../sdr/sparrow2-g3-live-surface-scan.md),
   [rescue-matrix](rescue-matrix.md#1-entry-surfaces-what-is-reachable-per-state),
   [g3-mb-route-map](../protocol/g3-mb-route-map.md)).
+  On the 2026-12-23 stock G3 `1600` Enforcing boot, `su` held full capabilities
+  (`0000003fffffffff`), was denied `/proc/uptime|version|kallsyms|iomem|
+  modules|swaps`, `dmesg`, selinuxfs reads, debugfs and zram sysfs/device,
+  but could read `/proc/cmdline`, `/proc/mounts`, `/proc/self/mountinfo` and
+  `/proc/partitions` ([Phase 6 §7](phase6-offline-targets.md)). `ps -A` from
+  `su` produced `avc: denied { getattr }` on `dji_services` `/proc/<pid>` entries
+  (`permissive=0`) confirming the SELinux LSM wall rather than only a PID
+  namespace; the `dji_services` `sys_perf` shell listed 23 matching `dji_*`/
+  `sys_perf` processes.
 - G3 `1400` mount table shows `/system` on `/dev/block/dm-0` (verity), `/vendor`
   on raw `/dev/block/mmcblk0p16` (read-only); a `dm-linear` slice or `/vendor`
   remount is not automatically implied by the presence of dm-verity.
 
 Open G3 checks (live unless marked offline):
 
-1. **Read-only capability/policy audit:** on G3 `1400`/`1600` root ADB, record
-   `CapEff`/`CapPrm`/`CapBnd` for `su` and a DJI service if reachable;
-   `modules_disabled`, `kexec_load_disabled`; exact `uname -r`; whether
-   `/sys/fs/selinux/enforce` is readable; whether `/proc/mounts` is denied;
-   `/data/local/odji` permissions. Offline: G3 `1400` OTA `vendor.img` and older
-   G3 `vendor_fixed.img` images have a bitmap-clean, all-zero 4 MiB slice at
-   124 MiB; G3 `1600` raw `vendor`/`vendor_2` images are unavailable offline and
-   live slot state is unverified ([G3 storage/init offline](../firmware/g3-storage-init-offline.md)).
-2. **Bootstrap test on an owned/sacrificial G3 with backup:** write a harmless
-   marker via `su` into `/blackbox/system/sys_perf/` and verify whether
-   `sys_perf_monitor` executes it as `u:r:dji_services:s0` (the G3 sink is
-   currently static-only, **HYPOTHESIS**). If it does, check whether
-   `dji_services` can mount a `system_file`-labelled ext4 image and load a
-   G3-built one-shot test module under Enforcing, or whether another
-   `dji_services` command path is needed.
-3. **G3 module build test:** compile the one-shot module with the G3 vermagic
-   and derived struct offsets; test on a sacrificial unit with `restore`/
-   `safe_restore` in place. G3 `1500` needs its own artifact/vermagic.
+1. **Read-only capability/policy audit — DONE for G3 `1600` stock Enforcing
+   (LIVE 2026-12-23; G3 `1400` separate audit still open):** `su` and
+   `dji_services` both had `CapEff=CapPrm=CapBnd=0000003fffffffff`, no
+   seccomp/NoNewPrivs; `su` was denied selinuxfs reads, `/proc/uptime`,
+   `/proc/version`, `/proc/kallsyms`, `/proc/iomem`, `/proc/modules`,
+   `/proc/swaps`, `dmesg`, debugfs and zram sysfs/device, while
+   `/proc/mounts`/`/proc/self/mountinfo`, `/proc/cmdline`, `/proc/partitions`,
+   `kexec_load_disabled=0`, `perf_event_paranoid=2` and `/data/local/odji`
+   (0777) were readable; `dji_services` saw `modules_disabled=0`,
+   `kexec_load_disabled=0`, `kptr_restrict=0`, `dmesg_restrict=0`,
+   `permissive=0` denials for `su` and `/proc/kallsyms` 0 bytes. Live vendor
+   slots were read (`38460` active p15, `32055` inactive p16), both with a
+   bitmap-free all-zero 124 MiB slice; stock zram was active swap
+   ([Phase 6 §7](phase6-offline-targets.md)). G3 `1400` OTA/vendor_fixed images
+   were already verified offline; `dji.prop.external_version` was absent live.
+2. **Bootstrap test on an owned/sacrificial G3 with backup — DONE (LIVE stock
+   G3 `1600` Enforcing, 2026-12-23):** `su` armed the 16 `sys_perf` hooks and
+   `sys_perf_monitor` executed them as `u:r:dji_services:s0`; the loopback TCP
+   shell confirmed `Enforcing`/`enforce=1`, performed a two-domain `/vendor`
+   flat-file create/read/delete (cleaned, `ro`), opened inactive vendor
+   `mmcblk0p16`/`vendor_2` read-write, mapped the inactive slice with `dmslice`,
+   mounted a `n3_selinux`-labelled ext4 image and loaded/unloaded the G3-built
+   GPL v2 `opendji_probe.ko` (`insmod_rc=0`, `/proc/modules Live`, `rmmod_rc=0`);
+   the same module from `/data/local/odji` (`system_data_file`) was denied
+   `module_load` (`permissive=0`). Cleanup zeroed and verified the slice, matched
+   the inactive-slot raw SHA to the pre-test backup, removed helper/mount/dm,
+   listener/hooks/forward ([Phase 6 §7](phase6-offline-targets.md)).
+3. **G3 module build test — PARTIAL (LIVE `1600` probe, 2026-12-23):** the G3
+   `1600` GPL v2 `opendji_probe.ko` was built with `build_kernel_module.py`
+   against the archived `ab38460` `kheaders.ko` and loaded/unloaded from the
+   labelled carrier under stock Enforcing; the `n3_selinux_mod` one-shot toggle
+   (permissive/enforcing) has not been loaded on G3. G3 `1500` still needs its
+   own artifact/vermagic.
 4. **LSM-wall test if permissive is reached on G3:** compare Enforcing vs
    Permissive for `ps -A`, `/proc` namespace visibility, `shmget(0xDA000000)`,
    `connect` to `@/duss/mb/*`, `reboot`, block write, `dmesg`/`/proc/kallsyms`/
-   `/proc/iomem`, ptrace. The repository calls this an LSM wall but also notes
-   a possible PID-namespace explanation; permissive disables SELinux only, so
-   the claim that it "would likely break" the wall is **HYPOTHESIS** until this
-   comparison isolates SELinux from namespace/DAC/other LSM behavior.
+   `/proc/iomem`, ptrace. The Enforcing side now has stock G3 evidence
+   (`su` cannot `getattr` `dji_services` proc entries; `avc denied` permissive=0)
+   and `dji_services` could reboot through its `sys_boot` capability, but the
+   Permissive comparison has not been run because the G3 runtime-permissive
+   toggle was not enabled. The PID-namespace-vs-SELinux distinction remains open
+   under Permissive.
 
 ## 5. Storage and bootstrap alternatives
 
 | Option | Evidence / status | Use and limits |
 |---|---|---|
-| Inactive vendor slot 4 MiB slice at 124 MiB + dm-linear + `dmslice` in active `/vendor` | **LIVE** N3 `0900` PR #92 and Phase 2.2 hardened full flow (2026-12-22, stock Enforcing `dji_services`, active `mmcblk0p16`/inactive `mmcblk0p15`, slice zeroed/verified by restore); **STATIC** code; image labelled `n3_selinux`, modules `system_file`; ext4 has `EXT4_FS_SECURITY=1`; loop absent, DM core present | Current default. Requires `su` remount `/vendor` plus `dji_services` flat write (two-domain push), `dji_services` block-device open and device-mapper ioctls. Writes inactive vendor slot (persistent until `restore`) and leaves `dmslice` in active `/vendor` (persistent until `restore`; absent-dmslice restore temporarily reinstalls/removes it). LK is encrypted: whether a fallback boot checks the inactive vendor image is unknown; crash-counter slot fallback can swap active/inactive roles. Run `restore` before OTA/factory reset. |
-| G3 vendor 4 MiB slice at 124 MiB | **STATIC** G3 `1400` OTA `vendor.img` and older G3 `vendor_fixed.img` images: blocks 31744–32767 are bitmap-free and all-zero; G3 `1600` raw vendor image is unavailable offline and live slot state is unverified ([G3 storage/init offline](../firmware/g3-storage-init-offline.md)) | Same `dm-linear` geometry is plausible on the inspected G3 images, but needs a raw/live-slot check; `n3_selinux.py` live operations still refuse G3 until the read-only carrier audit, while the `sys_perf` transport and G3 build profiles are offline-prepared ([Phase 6 offline targets](phase6-offline-targets.md)). N3 `1000` OTA `vendor.img` also has a verified all-zero 124 MiB slice (`125bf541…`). |
+| Inactive vendor slot 4 MiB slice at 124 MiB + dm-linear + `dmslice` in active `/vendor` | **LIVE** N3 `0900` PR #92 and Phase 2.2 hardened full flow (2026-12-22, stock Enforcing `dji_services`, active `mmcblk0p16`/inactive `mmcblk0p15`, slice zeroed/verified by restore); **LIVE** G3 `1600` stock Enforcing carrier probe (2026-12-23, active `mmcblk0p15`/inactive `mmcblk0p16`, slice zeroed/verified and inactive raw SHA matched the backup; [Phase 6 §7](phase6-offline-targets.md)); **STATIC** code; image labelled `n3_selinux`, modules `system_file`; ext4 has `EXT4_FS_SECURITY=1`; loop absent, DM core present | Current default. Requires `su` remount `/vendor` plus `dji_services` flat write (two-domain push), `dji_services` block-device open and device-mapper ioctls. Writes inactive vendor slot (persistent until `restore`) and leaves `dmslice` in active `/vendor` (persistent until `restore`; absent-dmslice restore temporarily reinstalls/removes it). LK is encrypted: whether a fallback boot checks the inactive vendor image is unknown; crash-counter slot fallback can swap active/inactive roles. Run `restore` before OTA/factory reset. |
+| G3 vendor 4 MiB slice at 124 MiB | **LIVE read-only dumps** (2026-12-23, stock G3 `1600` slot 1 active): active `mmcblk0p15` 144 MiB ext4 SHA-256 `f561be42…` (`38460` vendor, free 21,715 blocks) and inactive `mmcblk0p16` SHA-256 `bc17ea35…` (`32055`/1400 vendor, free 22,552 blocks); both have a bitmap-free all-zero 4 MiB slice at 124 MiB (`bb9f8df6…`); `dmslice` mounted and loaded a G3 probe module from the inactive slice; **STATIC** G3 `1400` OTA `vendor.img` and older `vendor_fixed.img` images agree ([G3 storage/init offline](../firmware/g3-storage-init-offline.md)) | Same `dm-linear` geometry fits both live G3 `1600` slots; `n3_selinux.py` live operations still refuse G3 because live G3 lacks `dji.prop.external_version` and a G3 runtime-permissive toggle is untested, while the carrier write/dmslice/probe path itself is now live-validated ([Phase 6 offline targets §7](phase6-offline-targets.md)). Inactive slot here is an older `1400` vendor image despite slot 1 running `1600`. N3 `1000` OTA `vendor.img` also has a verified all-zero 124 MiB slice (`125bf541…`). |
 | Dedicated Linux-FS-GPT ext4 partition on microSD (`mmcblk1p*` on stock N3) | Raw ext4 image writes to SD partitions via `dji_services` were **LIVE** in the N3 SD-OS deployment (`N3BOOT`/`N3ROOT`/`N3VENDOR`, read-back hashes matched; 2026-12-18 [n3-sd-card-os](../firmware/n3-sd-card-os.md#bench-status-and-next-checks)). N3 vold does not recognize Linux-FS GUIDs (hybrid-card vold behavior needs a spare-card bench). A dedicated 4 MiB module-carrier partition + direct mount is **HYPOTHESIS** | No eMMC writes for the carrier; card can be removed/swapped; card must be present and partition unmounted. Direct mount without dm-linear still needs a live SELinux label/mount check: ext4 stores `security.selinux`, but mount permission/context and vold interactions under Enforcing are unverified. Card naming can change in an eMMC-less SD-OS boot (`mmcblk0` in the saved evaluation). Needs `CAP_SYS_ADMIN`/policy mount permission in the loading domain. |
 | `panic` partition (GPT p3, 16 MiB) | **STATIC** partition role: p3, 16 MiB (`ptn_panic=0x0002000000,0x0001000000` in stock cmdline; live restore record in [2026-12-12-to-15](../log/2026-12-12-to-15.md)); `REHEARSE_SAFE = {"panic"}` in [safe_restore.py](../../tools/safe-restore/safe_restore.py) line 93; kpanic/kexec crash-dump sink, not a boot-chain/A-B partition ([update-engine-repair](update-engine-repair.md#8-upgrade-panic-and-meta_raw-partitions-q6); [rescue-matrix](rescue-matrix.md) mode 10). Phase 3 (2026-12-22) live-tested `su` raw write under runtime Permissive and restored the partition byte-exact from a fresh 16 MiB backup ([audit](n3-runtime-permissive-live-audit.md#3-controlled-safetyinjection-tests-stock-permissive-unless-noted)). | Card-less eMMC fallback if avoiding the vendor slots. Writing a 4 MiB image overwrites crash dumps (`Image_k2`/kpanic data) and may conflict with the active kpanic sink; back it up with `safe_restore.py` and keep gates. Not a boot-chain brick vector in the inspected evidence, but not preferred over the inactive vendor slice. |
 | `/dev/ram0` (brd) | **DISPROVEN** as built-in on N3 `0900`/`1000` and G3 `1400`/`1600`: embedded `autoconf.h` has no `CONFIG_BLK_DEV_RAM`/`_MODULE` | Do not rely on `/dev/ram0`; no device evidence. |
-| `/dev/zram0` | N3 `0900`/`1000`: **DISPROVEN** (no `CONFIG_ZRAM`). G3 `1400`/`1600`: **STATIC** `CONFIG_ZRAM=1`; stock `product_config.sh` configures `/dev/block/zram0` as 150M lz4 swap (priority 100) and resets it on boot; live Enforcing `mkswap`/`swapon` and carrier reuse remain **HYPOTHESIS** ([G3 storage/init offline](../firmware/g3-storage-init-offline.md)) | Not a free carrier: stock init assigns it to swap and resets it each boot; live read-only check/separate reversible test needed. |
-| `tmpfs` or `/data/local/*` direct `insmod` after permissive | **HYPOTHESIS** (conditional); **LIVE** negative under Enforcing | Under stock Enforcing (2026-12-22), `dji_services` `insmod` of the GPL v2 no-op from `/tmp` (`u:object_r:dji_services_tmpfs:s0`) and `/data/local/odji` (`system_data_file`) failed with `avc: denied { module_load }` (`permissive=0`). Permissive may remove the SELinux `module_load`/read checks, so a subsequent `.ko` need not be on a `system_file`-labelled ext4 image **if** `CAP_SYS_MODULE` is effective, vermagic/struct ABI matches, the helper/path is executable/readable with DAC and no `modules_disabled`, and the module file is accessible. Still no capability/DAC bypass; `/data/local/tmp` is `su`-executable on N3, `/data/local/odji` is the G3 `system_data_file` path, and mount `noexec` flags still apply to the `insmod` helper. Not tested with a second module while Permissive; permissive still resets on reboot. |
+| `/dev/zram0` | N3 `0900`/`1000`: **DISPROVEN** (no `CONFIG_ZRAM`). G3 `1400`/`1600`: **STATIC** `CONFIG_ZRAM=1`; stock `product_config.sh` configures `/dev/block/zram0` as 150M lz4 swap (priority 100) and resets it on boot; **LIVE** stock G3 `1600` Enforcing confirmed active swap (`/proc/swaps` `partition` size 153596 KiB, used 93696 KiB, priority 100; `disksize=157286400`, `comp_algorithm=... [lz4]`, `size=307200`, `/dev/block/zram0` present; [Phase 6 §7](phase6-offline-targets.md)). Live Enforcing `mkswap`/`swapon` and carrier reuse remain untested | Not a free carrier: stock init assigns it to swap and resets it each boot; any reuse needs a separate reversible test plan. |
+| `tmpfs` or `/data/local/*` direct `insmod` after permissive | **HYPOTHESIS** (conditional); **LIVE** negative under Enforcing (N3 and G3) | Under stock N3 Enforcing (2026-12-22), `dji_services` `insmod` of the GPL v2 no-op from `/tmp` (`u:object_r:dji_services_tmpfs:s0`) and `/data/local/odji` (`system_data_file`) failed with `avc: denied { module_load }` (`permissive=0`); the same negative was confirmed on stock G3 `1600` Enforcing from `/data/local/odji` (2026-12-23; [Phase 6 §7](phase6-offline-targets.md)). Permissive may remove the SELinux `module_load`/read checks, so a subsequent `.ko` need not be on a `system_file`-labelled ext4 image **if** `CAP_SYS_MODULE` is effective, vermagic/struct ABI matches, the helper/path is executable/readable with DAC and no `modules_disabled`, and the module file is accessible. Still no capability/DAC bypass; `/data/local/tmp` is `su`-executable on N3, `/data/local/odji` is the G3 `system_data_file` path, and mount `noexec` flags still apply to the `insmod` helper. Not tested with a second module while Permissive; permissive still resets on reboot. |
 
 Direct mounting an ext4 image without `dm-linear` needs a live SELinux
 label/mount check; `dm-linear` over an already-mounted partition fails `EBUSY`
 ([selinux-and-injection](selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module)).
 `dmslice`'s fail-closed mounted-device refusal was live-tested as `dji_services`
-under stock Enforcing (2026-12-22) for both `/dev/block/mmcblk0p16` and its
-`/dev/block/by-name/vendor_2` alias. The inspected N3 `0900`/`1000` and G3
-`1400`/`1600` embedded configs have no
-`CONFIG_BLK_DEV_LOOP` or `CONFIG_BLK_DEV_RAM`; `CONFIG_ZRAM=1` is present only on
-G3 `1400`/`1600`. Storage config checks are therefore offline-resolved for those
-builds; G3 `1400` vendor images have a free all-zero 124 MiB slice while G3 `1600` raw images are unavailable offline, and G3 zram is configured for stock swap. The N3 inactive vendor-slot carrier is **LIVE** under stock Enforcing; spare-microSD direct mount, `panic`, raw-slot and G3 zram runtime behavior still need live tests.
+under stock Enforcing on N3 `0900` (2026-12-22, `/dev/block/mmcblk0p16` and its
+`vendor_2` alias) and on G3 `1600` (2026-12-23, `/dev/block/mmcblk0p15` and its
+`vendor` alias). The inspected N3 `0900`/`1000` and G3 `1400`/`1600` embedded
+configs have no `CONFIG_BLK_DEV_LOOP` or `CONFIG_BLK_DEV_RAM`; `CONFIG_ZRAM=1`
+is present only on G3 `1400`/`1600`. Storage config checks are therefore
+offline-resolved for those builds; live G3 `1600` raw reads confirm both slots
+have a free all-zero 124 MiB slice and zram is active swap. The inactive
+vendor-slot carrier is **LIVE** under stock Enforcing on N3 `0900` and G3
+`1600`; spare-microSD direct mount, `panic` and carrier reuse of zram still need
+live tests.
 
 ## 6. Safety, persistence and security limits
 
@@ -454,7 +486,7 @@ builds; G3 `1400` vendor images have a free all-zero 124 MiB slice while G3 `160
 | Verified boot / boot chain | Never write `/system` (`dm-verity restart_on_corruption`), `mmcblk0rpmb` (write-once), or `boot0`/`boot1`/`env` outside `safe_restore` gates. AP bootloader/kernel packages are PRAK RSA-3072/TBIE and inner efuse-keyed; no AP BootROM recovery exists. |
 | Secure world | AP SELinux permissive does not alter EL3/TrustZone/OP-TEE, TZASC, CryptoCell, efuse/OTP or RPMB. `/dev/mem` System-RAM reads remain blocked even under permissive, consistent with `CONFIG_DJI_STRICT_MEM=1` (and N3 `0900` `CONFIG_DEVMEM_ADDR_LIMIT=1`; `CONFIG_STRICT_DEVMEM`/`CONFIG_IO_STRICT_DEVMEM` absent); `/dev/fmem` is read-only, `/proc/kcore` is absent. The N3 SD-OS permissive evaluation (**LIVE**, 2026-12-20, not stock PR #92; [N3 SD-OS permissive evaluation](../firmware/n3-sd-os-selinux-permissive.md)) found no key material and unchanged TA behavior. |
 | Root shell exposure | `n3_selinux.py` starts `busybox nc -ll -p 4444 -e /system/bin/sh &` in `dji_services`: an unauthenticated uid-0 shell bound to all interfaces, not just USB/RNDIS. The N3 `0900` busybox v1.26.2 `nc` has no `-s <bind-address>` option; Phase 2.1 documents this residual exposure and hardens stop (`pkill -9 -f 'nc -ll -p 4444'; exit` + RCE fallback on N3 `0900`). On the N3 `1000` sys_perf transport, arming uses 16 `/blackbox/system/sys_perf/{0..3}` hook filenames through root ADB, the host reaches the listener via a loopback `adb forward`, exact hook paths are removed after use/on failure and stop has no RCE fallback. A host crash/interruption can still leave the listener running until reboot; treat TCP 4444 as an open root listener and stop it explicitly. |
-| Tool scope / cleanup | Tool profiles cover N3 `0900` (live RCE transport) and N3 `1000` (live sys_perf transport, awaiting live validation); G3 `1400`/`1600` are build/offline profiles only and live G3 commands are refused pending the carrier audit. Both built module `.modinfo` vermagics are checked against the selected profile for `enable`/`disable` before transport and again before load; modules and `dmslice` are build/hardware-specific. On sys_perf dmslice failure/MD5 mismatch the unverified helper is removed before the read-only remount; leaving a verified `dmslice` in `/vendor` still modifies the active partition until `restore`, and the listener, hook files and `/vendor` `rw` state should be checked after any failed run. |
+| Tool scope / cleanup | Tool profiles cover N3 `0900` (live RCE transport) and N3 `1000` (live sys_perf transport, awaiting live validation); G3 `1400`/`1600` are still build/offline profiles in `n3_selinux.py` and live G3 commands are refused. The stock G3 `1600` Enforcing carrier audit and probe module load are **LIVE** (2026-12-23, [Phase 6 §7](phase6-offline-targets.md)), but live G3 lacks `dji.prop.external_version` so profile detection fails closed and the G3 runtime-permissive toggle is untested. Both built module `.modinfo` vermagics are checked against the selected profile for `enable`/`disable` before transport and again before load; modules and `dmslice` are build/hardware-specific. On sys_perf dmslice failure/MD5 mismatch the unverified helper is removed before the read-only remount; leaving a verified `dmslice` in `/vendor` still modifies the active partition until `restore`, and the listener, hook files and `/vendor` `rw` state should be checked after any failed run. |
 
 ## 7. PR #92 code review follow-ups (static code check)
 
@@ -470,7 +502,7 @@ current status is in [n3_selinux hardening](n3-selinux-hardening.md).
 | `dmslice` compares `/proc/mounts` source strings instead of `st_rdev` | **Confirmed** (`STATIC`) | `strcmp(src, dev)` (`n3_selinux_dmslice.c:52-57`) misses symlink/canonical aliases and escaped paths. | Resolve device numbers via `stat` and compare `st_rdev` with mountinfo major:minor; still reject a mounted device. |
 | `dmslice` buffer alignment | **Confirmed potential issue** (`STATIC`) | `static char buf[BUFSZ]` (`n3_selinux_dmslice.c:26-27`) is cast to `struct dm_ioctl *` and `struct dm_target_spec *`; C only guarantees char alignment. | Align to `_Alignof(struct dm_ioctl)` (or use an aligned union) and assert offsets/alignment. |
 | `dmslice` `strtoull`/endptr/errno and range checks | **Confirmed** (`STATIC`) | `strtoull(argv[5], NULL, 0)` and `strtoull(argv[6], NULL, 0)` (`n3_selinux_dmslice.c:90`) ignore `endptr`/`errno`, accept negative/wrapped values and do not check `start + len` against device size. | Validate full numeric strings, reject negatives/overflow, query device size and reject out-of-range slices. |
-| `n3_selinux.py` `vendor_slot_inactive()` is loose | **Proposed / confirmed current looseness** (`STATIC`) | `vendor_slot_inactive()` (`n3_selinux.py:144-158`) matches mount source string to `readlink` outputs; does not require the active source to equal one slot, distinct slot targets, or a block device; fails closed in some alias cases but can be ambiguous. | Resolve active device by major:minor or canonical target, require exactly two distinct slot devices and one active match, validate block nodes; handle denied `/proc/mounts` explicitly (G3 1600 denies `su` read of `/proc/mounts` in CIL). |
+| `n3_selinux.py` `vendor_slot_inactive()` is loose | **Proposed / confirmed current looseness** (`STATIC`) | `vendor_slot_inactive()` (`n3_selinux.py:144-158`) matches mount source string to `readlink` outputs; does not require the active source to equal one slot, distinct slot targets, or a block device; fails closed in some alias cases but can be ambiguous. | Resolve active device by major:minor or canonical target, require exactly two distinct slot devices and one active match, validate block nodes; handle `/proc/mounts` denial/readability explicitly (static CIL has no direct `su` `proc_mounts` allow, but live stock G3 `1600` `su` read `/proc/mounts`/`self/mountinfo`; see [Phase 6 §7](phase6-offline-targets.md)). |
 | `dmslice_is_installed()` should use `test -x` | **Proposed / confirmed current behavior** (`STATIC`) | Checks substring `n3_selinux_dmslice` in `ls /vendor/n3_selinux_dmslice` (`n3_selinux.py:180-182`), not executable regular file. | Test `-x` (and `-f`) on the exact path; use failure to trigger reinstall/restore. |
 | `2>&1` over `nc -e` / remote stderr | **Confirmed** (`STATIC`) | `services_shell_start()` starts `nc ... -e /system/bin/sh` without putting the remote shell's stderr on the socket (`n3_selinux.py:61-82`); `services_shell_run()` returns only socket output, so command errors are not visible to the host. | Redirect remote stderr at the shell/command level (for example send `exec 2>&1` or wrap commands), not merely host-side; verify error output and timeouts. |
 | Warning if `remount,ro /vendor` fails | **Confirmed** (`STATIC`) | `mount_vendor_ro()` ignores `vp.shell` return/check (`n3_selinux.py:170-172`); cleanup swallows exceptions (`:383-391`). `vendor_push.py:262-263` warns in its own path, but the SELinux tool does not. | Check return and mount options; print a clear warning if `/vendor` is not `ro`, and avoid reporting success with `/vendor` left `rw`. |
@@ -492,10 +524,12 @@ The PR #92 implementation itself is unchanged by this review. Phase 2.1 applied 
    [DJI kernel subsystems](dji-kernel-subsystems.md) and
    [G3 storage/init offline](../firmware/g3-storage-init-offline.md) and
    [Phase 6 offline targets](phase6-offline-targets.md) (profiles, exact-vermagic
-   module builds, CIL/sys_perf/config checks). Remaining offline gaps: G3
-   `1400`/`1600` raw `vendor`/`vendor_2` live-slot check, G3 `1500`/`35808`
-   artifacts and N3 `1000` plaintext kernel/export table; live module load on
-   N3 `1000`/G3 remains pending.
+   module builds, CIL/sys_perf/config checks). The 2026-12-23 live stock G3
+   `1600` follow-up read both `vendor`/`vendor_2` slots read-only (both zero
+   124 MiB slices) and live-validated the G3 carrier/`module_load` path
+   ([Phase 6 §7](phase6-offline-targets.md)). Remaining gaps: G3 `1500`/`35808`
+   artifacts, N3 `1000` live module load/plaintext export table, and the G3
+   runtime-permissive toggle/LSM comparison.
 2. **LIVE N3 `0900` (owned/bench, backup + `safe_restore` + rescue armed):**
    Phase 2.2 (2026-12-22) completed the hardened `status`/`enable`/`disable`/
    `restore` flow, `dmslice` mountinfo/`BLKGETSIZE64`/mounted refusal, ext4
@@ -519,21 +553,22 @@ The PR #92 implementation itself is unchanged by this review. Phase 2.1 applied 
    transport, shell, slice carrier and module load on an approved sacrificial
    `1000` unit; keep `1100`/`1300` as separate `UFIE` profiles. Offline config
    matches `0900`, but no `1000` module load or export-table check has been done.
-4. **LIVE G3 `1400`/`1600` (stock Enforcing carrier audit still open):** Phase 6
-   prepared offline G3 build profiles (`ab32055`/`ab38460`) and the same
-   `sys_perf` transport scaffold ([Phase 6 offline targets](phase6-offline-targets.md)),
-   and live G3 is still refused by `n3_selinux.py`. On 2026-12-23 a G3
-   `1600`/38460 SD-OS (Permissive) boot was audited read-only and the harmless
-   `su`→`/blackbox/system/sys_perf` pivot was live-verified: the
-   `u:r:dji_services:s0` shell had full capabilities and wrote a marker/probe
-   with clean listener/hook/forward cleanup ([Phase 6 offline targets §6](phase6-offline-targets.md)).
-   That is not stock Enforcing evidence: still open are stock `su` read denials,
-   carrier write permission without Permissive, a G3-vermagic one-shot
-   `module_load` under Enforcing (then a GPL-compatible kprobe module if symbol
-   lookup is needed), vendor slice geometry, stock zram swap, and the LSM-wall
-   comparison (`ps`, shm `0xDA000000`, `@/duss/mb/*`, reboot/block/dmesg/ptrace)
-   under permissive. G3 module loading and stock permissive operation remain
-   untested.
+4. **LIVE G3 `1400`/`1600` (stock Enforcing carrier audit done; runtime
+   permissive / profile wiring open):** Phase 6 prepared offline G3 build
+   profiles (`ab32055`/`ab38460`) and the `sys_perf` transport scaffold
+   ([Phase 6 offline targets](phase6-offline-targets.md)), and live G3 still
+   refuses `n3_selinux.py` commands. On 2026-12-23 the G3 `1600`/38460 SD-OS
+   (Permissive) audit/pivot (§6) was followed by a stock **Enforcing** audit
+   (§7): root ADB via DUML `0x1b/0x07/0x64`, `su` read/write denials,
+   `dji_services` shell with `Enforcing`/`enforce=1`, harmless 16-hook pivot,
+   two-domain `/vendor` flat-file write, live raw vendor-slot reads (active p15
+   `38460`, inactive p16 `32055`; both zero 124 MiB slices), `dmslice` mapping,
+   G3-built GPL v2 `opendji_probe.ko` load/unload from the labelled ext4 image
+   (negative `system_data_file` load denied), stock zram active swap, and clean
+   return to `G3SDADB` SD OS. Still open: G3 runtime-permissive `n3_selinux_mod`
+   toggle (`enable`/`disable`), LSM-wall comparison under Permissive, separate
+   live G3 `1400` audit, G3 `1500`/`35808` artifacts, and profile detection
+   because `dji.prop.external_version` is absent on live G3 `1600`.
 5. **Storage checks (config resolved offline; runtime live tests remain):**
    the N3 inactive vendor-slot carrier is **LIVE** under stock Enforcing
    (2026-12-22). Validate a dedicated SD Linux-FS ext4 partition direct mount
@@ -561,9 +596,11 @@ GPL v2 no-op module loaded/unloaded cleanly from the `system_file`-labelled ext4
 carrier under Enforcing, while the same module was denied `module_load`
 (`permissive=0`) from tmpfs and `/data/local/odji`. Earlier partial smoke in the
 SD-card OS permissive `su:s0` context also loaded/unloaded the no-op from tmpfs
-and mapped a read-only slice. Spare-microSD dedicated partition, `panic`
-carrier, vold/USB tests, G3 module loading and the wider capability/kallsyms/
-ptrace/block-write surface remain pending ([n3_selinux
+and mapped a read-only slice. G3 `1600` stock Enforcing carrier audit and GPL v2
+probe module load/unload were completed live on 2026-12-23 ([Phase 6
+§7](phase6-offline-targets.md)); spare-microSD dedicated partition, `panic`
+carrier, vold/USB tests, the G3 runtime-permissive toggle and the wider
+capability/kallsyms/ptrace/block-write surface remain pending ([n3_selinux
 hardening](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22)).
 
 **Phase 3 stock full-surface audit (2026-12-22):** [N3 runtime-permissive live

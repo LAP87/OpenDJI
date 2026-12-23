@@ -11,8 +11,11 @@ Values are static offline checks unless marked otherwise in the findings:
   transport. Live module loading is still pending.
 * G3 ``1400``/``32055`` and ``1600``/``38460``: policy allows
   ``dji_domain -> system_file module_load`` and the G3 ``sys_perf_monitor`` has
-  the same unquoted tar sink, but the live carrier path and G3 module load have
-  not been validated. They are build/offline profiles only until that audit.
+  the same unquoted tar sink. A 2026-12-23 stock G3 ``1600`` Enforcing carrier
+  audit live-validated the carrier path and a GPL v2 probe module load/unload
+  (Phase 6 §7), but live G3 lacks ``dji.prop.external_version`` and the
+  runtime-permissive toggle is untested; they remain build/offline profiles in
+  the live tool.
 """
 from __future__ import annotations
 

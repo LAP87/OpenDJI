@@ -2,8 +2,10 @@
 """Switch SELinux between enforcing and permissive at runtime on Goggles N3/G3.
 
 Live-supported targets: N3 0900 (RCE transport) and N3 1000 (sys_perf transport;
-live module load pending). G3 1400/1600 are build/offline profiles until the G3
-read-only carrier audit. Owned hardware only.
+live module load pending). G3 1400/1600 are build/offline profiles: the stock
+G3 1600 Enforcing carrier audit completed 2026-12-23 (Phase 6 §7), but live G3
+lacks dji.prop.external_version and the runtime-permissive toggle is untested.
+Owned hardware only.
 
 How it works. The dji_services domain may load kernel modules from files labelled
 system_file. ext4 keeps that label on disk, so we build a small ext4 image on the
@@ -246,8 +248,9 @@ def check_target(serial=None, target=None):
     if not profile.live_selinux_tool:
         raise SystemExit(
             f"target {profile.name} is a build/offline profile; the live G3 "
-            "vendor-slice carrier path is not enabled pending the read-only "
-            "G3 carrier audit"
+            "vendor-slice carrier path is not enabled pending live G3 profile "
+            "detection (dji.prop.external_version is absent) and a runtime-"
+            "permissive toggle test"
         )
     ACTIVE_PROFILE = profile
     return profile
