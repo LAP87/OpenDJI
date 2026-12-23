@@ -159,7 +159,7 @@ Source: [n3_selinux_mod.c](../../tools/root/n3_selinux_mod.c), [n3_selinux_build
 | License / future symbols | The six symbols used here resolved on N3 `0900` with `license=MIT` (**LIVE**). Future modules cannot assume other symbols are non-GPL; a non-GPL module cannot normally resolve `EXPORT_SYMBOL_GPL` symbols, and symbol exports/CRCs must be checked per build. N3 `0900` export tables are verified in §3.2: 5,410 non-GPL and 4,707 GPL-only exports; `kallsyms_lookup_name` is not exported, while `register_kprobe`, USB and `pwm_request` examples are GPL-only. `kheaders.ko` does not ship `Module.symvers` or `.config`. | **STATIC**; future-symbol use **HYPOTHESIS** |
 | Credential cleanup | Phase 2.1 replaces the leak with inline usage decrement on verified offset 0 + `__put_cred()` only when usage reaches zero; `put_cred()` is `static inline`, only `__put_cred` is exported (non-GPL), and `__put_cred` is called only after correct refcount handling. `kernel_write`/`filp_close` errors are checked; success still returns `-ECANCELED`. | **STATIC/REPLAY** target headers + mock-kernel tests; **LIVE** load of the hardened one-shot modules on stock N3 Enforcing (`enable`/`disable`, no resident module, no crash) [hardening](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22) |
 | Persistent/resident modules | PR #92 is a one-shot toggle only. It returns an error and calls no exit cleanup; a resident module needs init returning success, a keep/load path, and a controlled unload/cleanup path. | **STATIC** `n3_selinux_mod.c:49-65`; **LIVE** resident GPL v2 no-op loaded from the labelled ext4 carrier under stock Enforcing (`/proc/modules` `Live`, then clean `rmmod`) [hardening](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22) |
-| Target scope | `target_profiles.py` defines N3 `0900`/`1000` and G3 `1400`/`1600` device/version/build/vermagic/transport profiles. `n3_selinux.py` auto-detects or accepts `--target`, validates all three device properties, checks both built module vermagics for `enable`/`disable` before transport and again before load, and uses the `19/31` RCE on N3 `0900` or the `sys_perf` hook transport on N3 `1000`; G3 profiles are refused for live commands until the G3 carrier audit. | **STATIC/REPLAY** [Phase 6 offline targets](phase6-offline-targets.md) |
+| Target scope | `target_profiles.py` defines N3 `0900`/`1000` and G3 `1400`/`1600` device/version/build/vermagic/transport profiles. `n3_selinux.py` auto-detects or accepts `--target`, validates all three device properties, checks both built module vermagics for `enable`/`disable` before transport and again before load, and uses the `19/31` RCE on N3 `0900` or the `sys_perf` hook transport on N3 `1000`; G3 profiles remain refused for live commands. A G3 `1600` SD-OS (Permissive) read-only audit and harmless `su`→`sys_perf` pivot succeeded live on 2026-12-23, but stock Enforcing G3 carrier/module load is still untested. | **STATIC/REPLAY** + **LIVE** G3 SD-OS audit/pivot [Phase 6 offline targets](phase6-offline-targets.md) |
 
 `n3_selinux_build.sh` packages both `.ko` files in a 4 MiB ext4 image labelled
 `n3_selinux`, with each `.ko` carrying on-disk `security.selinux =
@@ -519,15 +519,21 @@ The PR #92 implementation itself is unchanged by this review. Phase 2.1 applied 
    transport, shell, slice carrier and module load on an approved sacrificial
    `1000` unit; keep `1100`/`1300` as separate `UFIE` profiles. Offline config
    matches `0900`, but no `1000` module load or export-table check has been done.
-4. **LIVE G3 `1400`/`1600` (read-only first, then sacrificial):** Phase 6
+4. **LIVE G3 `1400`/`1600` (stock Enforcing carrier audit still open):** Phase 6
    prepared offline G3 build profiles (`ab32055`/`ab38460`) and the same
    `sys_perf` transport scaffold ([Phase 6 offline targets](phase6-offline-targets.md)),
-   but live G3 is refused by `n3_selinux.py`. Run the capability audit; harmless
-   `su` write + `sys_perf_monitor` execution test in `dji_services`; if the pivot
-   works, test a G3-vermagic one-shot module under Enforcing, then a
-   GPL-compatible kprobe module if symbol lookup is needed, and then the LSM-wall
+   and live G3 is still refused by `n3_selinux.py`. On 2026-12-23 a G3
+   `1600`/38460 SD-OS (Permissive) boot was audited read-only and the harmless
+   `su`→`/blackbox/system/sys_perf` pivot was live-verified: the
+   `u:r:dji_services:s0` shell had full capabilities and wrote a marker/probe
+   with clean listener/hook/forward cleanup ([Phase 6 offline targets §6](phase6-offline-targets.md)).
+   That is not stock Enforcing evidence: still open are stock `su` read denials,
+   carrier write permission without Permissive, a G3-vermagic one-shot
+   `module_load` under Enforcing (then a GPL-compatible kprobe module if symbol
+   lookup is needed), vendor slice geometry, stock zram swap, and the LSM-wall
    comparison (`ps`, shm `0xDA000000`, `@/duss/mb/*`, reboot/block/dmesg/ptrace)
-   under permissive. G3 module loading and permissive operation remain untested.
+   under permissive. G3 module loading and stock permissive operation remain
+   untested.
 5. **Storage checks (config resolved offline; runtime live tests remain):**
    the N3 inactive vendor-slot carrier is **LIVE** under stock Enforcing
    (2026-12-22). Validate a dedicated SD Linux-FS ext4 partition direct mount

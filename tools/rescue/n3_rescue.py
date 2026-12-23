@@ -37,6 +37,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
+import shlex
 import subprocess
 import sys
 import time
@@ -80,8 +82,10 @@ def run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
     """(rc, stdout, stderr) — stderr is NEVER merged into stdout: adb helpers
     parse stdout only, and desktop-app environments pollute stderr."""
     try:
+        # adb commands can return binary data (e.g. unrd int/binary items);
+        # decode with replacement instead of crashing on invalid UTF-8.
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                           env=ADB_ENV)
+                           env=ADB_ENV, encoding="utf-8", errors="replace")
         return p.returncode, p.stdout or "", p.stderr or ""
     except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
         return 124, "", f"({type(exc).__name__}: {exc})"
@@ -116,7 +120,7 @@ def usb_scan() -> tuple[list[str], dict]:
         import usb.core  # type: ignore
         import usb.util  # type: ignore
     except ImportError:
-        rc, out = run(["lsusb"])
+        rc, out, _err = run(["lsusb"])
         for line in out.splitlines():
             if "2ca3:" in line or "18d1:d00d" in line:
                 found.append(line.strip())
@@ -329,6 +333,27 @@ def backup_fresh(bdir: Path, max_age_h: float = 24.0) -> str | None:
 
 # -------------------------------------------------------------------- rearm
 
+def hook_filename(index: int) -> str:
+    return (f"ktop.log.999990{index:02d};x=${{PATH:0:1}};"
+            f"sh ${{x}}data${{x}}dji${{x}}boot-adb.sh")
+
+
+def hook_paths() -> list[str]:
+    return [f"{HOOK_BASE}/{d}/{hook_filename(i)}"
+            for d in HOOK_DIRS for i in range(1, HOOK_COUNT + 1)]
+
+
+def count_hooks() -> int:
+    """Count exact perma-root hook paths (not unrelated ktop.log files)."""
+    parts = [f"if [ -e {shlex.quote(path)} ]; then n=$((n+1)); fi"
+             for path in hook_paths()]
+    rc, out = adb_shell("n=0; " + "; ".join(parts) + '; echo "$n"')
+    if rc != 0:
+        return 0
+    value = out.strip()
+    return int(value) if value.isdigit() else 0
+
+
 def cmd_rearm(args) -> int:
     rc, out = adb_shell("id")
     if "uid=0" not in out:
@@ -364,17 +389,16 @@ def cmd_rearm(args) -> int:
         print(f"push {name}: {mark}")
 
     armed = 0
-    for d in HOOK_DIRS:
-        for i in range(1, HOOK_COUNT + 1):
-            fname = (f"ktop.log.999990{i:02d};x=${{PATH:0:1}};"
-                     f"sh ${{x}}data${{x}}dji${{x}}boot-adb.sh")
-            q = fname.replace(";", "\\;")
-            adb_shell(f"touch '{HOOK_BASE}/{d}/{q}' 2>/dev/null")
-            armed += 1
-    _, out = adb_shell(f"ls -1 {HOOK_BASE}/0 {HOOK_BASE}/1 {HOOK_BASE}/2 {HOOK_BASE}/3 "
-                       f"2>/dev/null | grep -c ktop.log")
-    print(f"hook files armed: {armed} pushed, {out.strip() or '?'} visible in /blackbox "
-          f"(compressor clears only the ACTIVE dir per boot)")
+    for path in hook_paths():
+        # Quote the whole path: inside single quotes ';' and '$' are literal;
+        # escaping ';' with a backslash would arm the wrong filename.
+        adb_shell(f"touch {shlex.quote(path)} 2>/dev/null")
+        armed += 1
+    visible = count_hooks()
+    print(f"hook files armed: {armed} pushed, {visible}/{len(hook_paths())} verified "
+          f"in /blackbox (compressor clears only the ACTIVE dir per boot)")
+    if visible < len(hook_paths()):
+        print("WARNING: not all exact hook paths are present after touch")
 
     _, out = adb_shell("tail -5 /data/dji/perma.log 2>/dev/null")
     if out.strip():
@@ -400,13 +424,11 @@ def cmd_verify(args) -> int:
         _, out = adb_shell(f"getprop init.svc.{svc}")
         if out.strip() != "running":
             problems.append(f"init.svc.{svc}={out.strip() or '?'}")
-    _, out = adb_shell(f"ls -1 {HOOK_BASE}/0 {HOOK_BASE}/1 {HOOK_BASE}/2 {HOOK_BASE}/3 "
-                       f"2>/dev/null | grep -c ktop.log")
-    n_hooks = int(out.strip() or 0)
+    n_hooks = count_hooks()
     if n_hooks == 0:
         problems.append("no sys_perf hook files armed (cold boot will not self-root)")
     else:
-        print(f"hook files visible: {n_hooks}")
+        print(f"hook files visible: {n_hooks}/{len(hook_paths())}")
     _, out = adb_shell("ls /data/dji/perma_off 2>/dev/null")
     if out.strip():
         problems.append("kill switch present: /data/dji/perma_off")
@@ -440,6 +462,16 @@ def unrd(op: str, timeout: int = 20) -> tuple[int, str]:
     return adb_shell(f"unrd {op}", timeout=timeout)
 
 
+# startup_counter is stored as int32; `unrd -g` (string) returns raw bytes.
+INT32_ENV_KEYS = {"startup_counter"}
+
+
+def unrd_get(key: str) -> str:
+    op = f"-i {key}" if key in INT32_ENV_KEYS else f"-g {key}"
+    _, val = unrd(op)
+    return val
+
+
 def cmd_slot_show(_args) -> int:
     rc, out = adb_shell("which unrd")
     if not out.strip():
@@ -447,7 +479,7 @@ def cmd_slot_show(_args) -> int:
               "see findings/root-and-security/lk-boot-and-slot-fallback.md §4.3")
         return 2
     for key in ENV_KEYS:
-        _, val = unrd(f"-g {key}")
+        val = unrd_get(key)
         v = val.strip()
         if "get_length failed" in val or not v:
             v = "(absent)"
@@ -463,42 +495,177 @@ def cmd_slot_show(_args) -> int:
 # slot -> default hw boot partition (the live bind table is identity;
 # lk-boot-and-slot-fallback.md §2.2: boot_partition{1,2}.slot)
 SLOT_HW = {"1": 1, "2": 2}
+SLOT_RC_MARKER = "/data/dji/.n3_rescue_slot_rc"
+SLOT_EXT_CSD = "/data/dji/.n3_rescue_extcsd.txt"
+
+
+def _root_tool(name: str):
+    root = str(REPO / "tools" / "root")
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    return __import__(name)
+
+
+def _rce_probe(vp) -> bool:
+    """True only when the N3 0900 19/31 handler answers a harmless `id`."""
+    try:
+        rc, out, _err = vp.rce_cmd("id", timeout=3)
+    except Exception:
+        return False
+    return rc == 0 and out == "\x00"
+
+
+def _rce_run_command(vp, cmd: str, timeout: int = 30) -> tuple[bool, str]:
+    """Run cmd as dji_services through the RCE and wait for its exit marker."""
+    adb_shell(f"rm -f {SLOT_RC_MARKER}")
+    full = f"{cmd}; echo $? > {SLOT_RC_MARKER}"
+    try:
+        rc, out, err = vp.rce_cmd(full, timeout=timeout)
+    except Exception as exc:  # noqa: BLE001
+        adb_shell(f"rm -f {SLOT_RC_MARKER}")
+        return False, str(exc)
+    if rc != 0 or out in ("\xe0", "\xd7"):
+        adb_shell(f"rm -f {SLOT_RC_MARKER}")
+        return False, err or f"RCE rc={rc} reply={out!r}"
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        _, val = adb_shell(f"cat {SLOT_RC_MARKER} 2>/dev/null")
+        val = val.strip()
+        if val:
+            adb_shell(f"rm -f {SLOT_RC_MARKER}")
+            return val == "0", f"exit={val}"
+        time.sleep(0.2)
+    adb_shell(f"rm -f {SLOT_RC_MARKER}")
+    return False, "completion marker timeout"
+
+
+def _sys_perf_run_commands(commands, optional=()) -> None:
+    sel = _root_tool("n3_selinux")
+    try:
+        sel.services_shell_start(transport="sys_perf")
+    except SystemExit as exc:
+        raise RuntimeError(f"cannot start dji_services sys_perf shell: {exc}") from exc
+    try:
+        for cmd in commands:
+            rc, out = sel.services_shell_checked(cmd, idle=30)
+            if rc != 0 and cmd not in optional:
+                detail = out.strip() or f"exit code {rc}"
+                raise RuntimeError(f"dji_services command failed: {cmd}: {detail}")
+    finally:
+        try:
+            sel.services_shell_stop(transport="sys_perf")
+        except Exception as exc:  # noqa: BLE001
+            print(f"WARNING: cannot stop dji_services sys_perf shell: {exc}",
+                  file=sys.stderr)
+
+
+def run_services_commands(commands, optional=()) -> str:
+    """Run env/mmc_utils commands as dji_services (not su, which cannot write
+    /dev/unrd/block devices under Enforcing). Uses RCE when available, else the
+    sys_perf hook shell."""
+    vp = None
+    try:
+        vp = _root_tool("vendor_push")
+    except Exception:
+        vp = None
+    if vp is not None and _rce_probe(vp):
+        for cmd in commands:
+            ok, detail = _rce_run_command(vp, cmd)
+            if not ok and cmd not in optional:
+                raise RuntimeError(f"dji_services RCE failed: {cmd}: {detail}")
+        return "rce"
+    _sys_perf_run_commands(commands, optional=optional)
+    return "sys_perf"
+
+
+def slot_switch_commands(slot: str) -> list[str]:
+    commands = [
+        "unrd -s boot.mode none",
+        "unrd -s crash_counter 0",
+        "unrd -s wipe_counter 0",
+        "unrd -s bootrom_change_num 0",
+        "unrd -d slot_switched",
+    ]
+    for s in ("1", "2"):
+        act = 1 if s == slot else 0
+        commands.extend([
+            f"unrd -s slot_{s}.status_active {act}",
+            f"unrd -s slot_{s}.status_bootable 1",
+            f"unrd -s slot_{s}.status_successful 1",
+        ])
+    commands.append(
+        f"mmc_utils bootpart enable {SLOT_HW[slot]} 1 /dev/block/mmcblk0")
+    commands.append(
+        f"(mmc_utils extcsd read /dev/block/mmcblk0 > {SLOT_EXT_CSD} 2>&1); "
+        f"rc=$?; chmod 644 {SLOT_EXT_CSD}; (exit $rc)")
+    return commands
 
 
 def cmd_slot_switch(args) -> int:
     slot = args.slot
+    commands = slot_switch_commands(slot)
+    optional = ("unrd -d slot_switched",)
     if not args.yes:
         print(f"DRY-RUN — slot switch to {slot} would (add --yes):")
-        print("  unrd -s boot.mode none; unrd -s crash_counter 0; "
-              "unrd -s bootrom_change_num 0; unrd -d slot_switched")
-        for s in ("1", "2"):
-            act = 1 if s == slot else 0
-            boot = 1 if s == slot else 0
-            print(f"  unrd -s slot_{s}.status_active {act}; "
-                  f"unrd -s slot_{s}.status_bootable {boot}; "
-                  f"unrd -s slot_{s}.status_successful {1 if s == slot else 0}")
-        print(f"  mmc_utils bootpart enable {SLOT_HW[slot]} 1 /dev/block/mmcblk0")
+        print("  transport: dji_services (RCE 19/31 when open, else sys_perf shell)")
+        for cmd in commands:
+            print("  " + cmd)
+        print("  verify: unrd -g readback + EXT_CSD PARTITION_CONFIG boot-partition bits")
         print("  reboot")
         return 1
     rc, out = adb_shell("id")
     if "uid=0" not in out:
         print("refusing: needs root adb")
         return 2
-    unrd("-s boot.mode none")
-    unrd("-s crash_counter 0")
-    unrd("-s wipe_counter 0")
-    unrd("-s bootrom_change_num 0")
-    unrd("-d slot_switched")
-    for s in ("1", "2"):
-        act = 1 if s == slot else 0
-        unrd(f"-s slot_{s}.status_active {act}")
-        unrd(f"-s slot_{s}.status_bootable {act}")
-        unrd(f"-s slot_{s}.status_successful {act}")
-    rc, out = adb_shell(f"mmc_utils bootpart enable {SLOT_HW[slot]} 1 /dev/block/mmcblk0")
-    print("mmc_utils:", out.strip() or "(no output)")
-    _, out = unrd("-g slot_1.status_active")
-    print(f"readback slot_1.status_active={out.strip()}")
-    print("state written — reboot the unit to boot the selected slot")
+    try:
+        transport = run_services_commands(commands, optional=optional)
+    except RuntimeError as exc:
+        print(f"slot switch failed: {exc}")
+        return 2
+    print(f"transport: {transport}")
+
+    expected = {
+        "boot.mode": "none",
+        "crash_counter": "0",
+        "wipe_counter": "0",
+        "bootrom_change_num": "0",
+        "slot_1.status_active": "1" if slot == "1" else "0",
+        "slot_2.status_active": "1" if slot == "2" else "0",
+        "slot_1.status_bootable": "1",
+        "slot_2.status_bootable": "1",
+        "slot_1.status_successful": "1",
+        "slot_2.status_successful": "1",
+    }
+    problems = []
+    for key, want in expected.items():
+        got = unrd_get(key).strip()
+        print(f"readback {key} = {got or '(empty)'}")
+        if got != want:
+            problems.append(f"{key}: expected {want!r}, got {got!r}")
+    sw = unrd_get("slot_switched")
+    print(f"readback slot_switched = {sw.strip() or '(absent)'}")
+    if sw.strip() and "get_length failed" not in sw.lower():
+        problems.append(f"slot_switched still present: {sw.strip()!r}")
+
+    rc, extcsd = adb_shell(f"cat {SLOT_EXT_CSD} 2>/dev/null")
+    adb_shell(f"rm -f {SLOT_EXT_CSD}")
+    m = re.search(r"PARTITION_CONFIG:\s*0x([0-9a-fA-F]+)", extcsd)
+    if not m:
+        problems.append("cannot parse EXT_CSD PARTITION_CONFIG from readback")
+    else:
+        part_conf = int(m.group(1), 16)
+        boot_bits = (part_conf >> 3) & 0x7
+        print(f"readback EXT_CSD PARTITION_CONFIG = 0x{part_conf:02x} "
+              f"(boot partition bits={boot_bits})")
+        if boot_bits != int(slot):
+            problems.append(
+                f"EXT_CSD boot partition bits {boot_bits}, expected {int(slot)}")
+    if problems:
+        print("FAILED readback:")
+        for problem in problems:
+            print("  -", problem)
+        return 2
+    print("state written and verified — reboot the unit to boot the selected slot")
     return 0
 
 

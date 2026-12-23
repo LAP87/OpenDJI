@@ -22,10 +22,16 @@ without the four rw-mounted data partitions.
 |---|---|---|
 | `detect` | no | USB enumeration + adb + DUML probes → state class + matched recipe |
 | `backup` | **no** (read-only streams) | wraps `tools/safe-restore/safe_restore.py backup`; `--all` = every GPT partition + boot0/boot1, `--skip-mounted` = stable boot-critical kit, `--snapshot-live` = best-effort rw data snapshots |
-| `rearm` | `/data/dji/*` + `/blackbox/system/sys_perf/*` only | push `assets/boot-adb.sh` + `assets/usb_adb.sh`, arm all 16 hook files (`--yes` required) |
-| `verify` | no | root adb, services, hook count, kill switch, backup freshness |
-| `slot show` | no | A/B slot env keys via on-device `unrd` (⚠️ CLI surface pending live confirmation) |
+| `rearm` | `/data/dji/*` + `/blackbox/system/sys_perf/*` only | push `assets/boot-adb.sh` + `assets/usb_adb.sh`, arm all 16 exact hook files (`--yes` required; quoted paths, no backslash escapes) and verify exact paths |
+| `verify` | no | root adb, services, exact hook count, kill switch, backup freshness |
+| `slot show` | no | A/B slot env keys via on-device `unrd` (`-i startup_counter`; binary-safe decode) |
+| `slot switch` | env + EXT_CSD via `dji_services` | writes slot/counter keys and `mmc_utils bootpart enable` through the `19/31` RCE when open or the `sys_perf` shell otherwise, then verifies env readback and EXT_CSD `PARTITION_CONFIG` boot bits (`--yes` required; dry-run by default); both slots stay bootable/successful |
 | `matrix` | no | the failure-mode table |
+
+`slot switch` requires a root ADB session for the readback/verification and uses
+`dji_services` for the writes because `su:s0` cannot flush `/dev/unrd` or open
+`/dev/block/mmcblk0` under Enforcing. Host-only regression tests: `python3 -m
+unittest discover -s tools/rescue -p 'test_*.py' -v`.
 
 ## Assets
 

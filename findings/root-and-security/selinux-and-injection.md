@@ -127,7 +127,10 @@ After a reboot the mode is Enforcing again. Run `enable` again (no new writes).
   before load. N3 `0900` is live-validated;
   N3 `1000` build and `sys_perf` transport are prepared offline; G3 `1400`/`1600`
   are build/offline profiles only and live G3 commands are refused pending the
-  carrier audit ([Phase 6 offline targets](phase6-offline-targets.md)). The bootloader is encrypted, so it is not known whether a fallback boot to the
+  carrier audit. A G3 `1600` SD-OS (Permissive) read-only audit and harmless
+  `su`→`sys_perf` pivot succeeded live on 2026-12-23, but stock Enforcing G3
+  carrier/module load remains untested ([Phase 6 offline targets](phase6-offline-targets.md)).
+  The bootloader is encrypted, so it is not known whether a fallback boot to the
   inactive slot checks the vendor image. Run `restore` before a firmware update or
   factory reset.
 

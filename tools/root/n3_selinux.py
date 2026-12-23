@@ -140,13 +140,13 @@ def services_shell_run(cmd: str, idle: float = 15.0) -> str:
     try:
         # nc -e connects only the shell's stdin/stdout to the socket. Merge stderr
         # into stdout first so remote errors come back in the returned text.
-        s.sendall(f"exec 2>&1\n{cmd}\n".encode())
-        # Closing our side tells the shell there is no more input, so it exits
-        # after the command and the read below ends.
-        s.shutdown(socket.SHUT_WR)
+        # Do not half-close after sending: busybox nc can close the connection
+        # before the shell replies. A marker ends the read instead.
+        s.sendall(spt._shell_command(cmd))
         s.settimeout(idle)
+        marker = spt.SHELL_DONE_MARKER.encode()
         out = b""
-        while True:
+        while marker not in out and len(out) < (1 << 20):
             try:
                 chunk = s.recv(4096)
             except socket.timeout:
@@ -154,7 +154,11 @@ def services_shell_run(cmd: str, idle: float = 15.0) -> str:
             if not chunk:
                 break
             out += chunk
-        return out.decode(errors="replace")
+        text = out.decode(errors="replace")
+        done = f"{spt.SHELL_DONE_MARKER}\n"
+        if done in text:
+            text = text[:text.index(done)]
+        return text
     finally:
         s.close()
 
