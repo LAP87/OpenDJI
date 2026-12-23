@@ -5,5 +5,5 @@
   "so": "mod_duss_probe.so",
   "type": "app",
   "default": false,
-  "note": "Inline-hooks duss_event_handle_one in libduml_frwk.so (forwarding trampoline) and dumps the 0x510003 WMS link-state payload to /data/local/tmp/odji/duss-0x510003.bin. Load into the receiving host (dji_sys via preload.dji_sys.list). MIT, original code."
+  "note": "Symbol-based inline hook of duss_event_handle_one/duss_event_send in libduml_frwk.so (16-byte forwarding trampoline) plus an LD_PRELOAD duss_event_send interposer; dumps the 0x510003 WMS link-state payload to <state>/duss-0x510003.bin (N3 /data/local/tmp/odji, G3 /data/local/odji). N3 target: dji_sys via preload.dji_sys.list. G3 target: root-su dji_glasses UI session (stock dji_services cannot map-exec system_data_file mods). MIT, original code."
 }

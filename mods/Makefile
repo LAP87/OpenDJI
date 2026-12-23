@@ -27,13 +27,15 @@ MODS    := $(BUILD)/mod_menu_inject.so \
            $(BUILD)/mod_sounds.so \
            $(BUILD)/mod_background.so \
            $(BUILD)/mod_clip_poll.so \
-           $(BUILD)/mod_resource_redirect.so
+           $(BUILD)/mod_resource_redirect.so \
+           $(BUILD)/mod_duss_probe.so
 
 BUILD_H := build_host
 
 .PHONY: all loader mods clean docker check-host test-host test-menu test-analog \
 	test-sdr-view test-g2-video0 test-input test-display-hook test-sounds \
-	test-background test-clip-poll test-resource-redirect test-health
+	test-background test-clip-poll test-resource-redirect test-duss-probe \
+	test-health
 
 all: loader mods
 
@@ -76,6 +78,9 @@ $(BUILD)/mod_clip_poll.so: mods/clip-poll/clip_poll.c api.h | $(BUILD)
 $(BUILD)/mod_resource_redirect.so: mods/resource-redirect/resource_redirect.c api.h | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
 
+$(BUILD)/mod_duss_probe.so: mods/duss-probe/duss_probe.c api.h hookkit.h | $(BUILD)
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
+
 # Host syntax check when no cross compiler is available:
 check-host:
 	$(HOSTCC) -fsyntax-only -I. loader/loader.c \
@@ -88,11 +93,13 @@ check-host:
 	    mods/sounds/sounds.c \
 	    mods/background/background.c \
 	    mods/clip-poll/clip_poll.c \
-	    mods/resource-redirect/resource_redirect.c
+	    mods/resource-redirect/resource_redirect.c \
+	    mods/duss-probe/duss_probe.c
 	@echo "host syntax OK"
 
 test-host: test-health test-menu test-analog test-sdr-view test-g2-video0 test-input \
-	   test-display-hook test-sounds test-background test-clip-poll test-resource-redirect
+	   test-display-hook test-sounds test-background test-clip-poll \
+	   test-resource-redirect test-duss-probe
 	python3 -m unittest discover -s host -p test_elf_validate.py -v
 
 # Standalone host test for the menu-inject mod (fake EW data source).
@@ -142,6 +149,12 @@ test-clip-poll:
 # resource-redirect: LD_PRELOAD open/fopen/access/stat/__open_2 rule test.
 test-resource-redirect:
 	sh mods/resource-redirect/test_host.sh
+
+# duss-probe: header parser host test + duss_capture/duss_link_table self-tests.
+test-duss-probe:
+	sh mods/duss-probe/test_host.sh
+	python3 host/duss_capture.py --self-test
+	python3 host/duss_link_table.py --self-test
 
 # render health: api.h signal/flag helpers + field_daemon frames parsing.
 test-health:

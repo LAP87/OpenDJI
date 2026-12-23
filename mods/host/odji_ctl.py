@@ -213,6 +213,7 @@ class Mod:
     log: str
     description: str
     target: str = "ui"
+    target_overrides: dict[str, str] = field(default_factory=dict)
     installable: bool = True
 
     @property
@@ -221,6 +222,9 @@ class Mod:
 
     def supports(self, model: str) -> bool:
         return model in self.devices
+
+    def target_for(self, model: str) -> str:
+        return self.target_overrides.get(model, self.target)
 
 
 @dataclass
@@ -297,6 +301,12 @@ def load_manifest(path: Path | str = DEFAULT_MANIFEST) -> Manifest:
             mid = str(raw.get("id", key))
             if mid != key:
                 raise ValueError(f"[mods.{key}] id={mid!r} does not match table key")
+            target_overrides = {
+                str(k)[len("target_"):]: str(v)
+                for k, v in raw.items()
+                if str(k).startswith("target_")
+                and str(k)[len("target_"):] in MODEL_IDS
+            }
             m = Mod(
                 id=mid,
                 name=str(raw.get("name", mid)),
@@ -313,6 +323,7 @@ def load_manifest(path: Path | str = DEFAULT_MANIFEST) -> Manifest:
                 log=str(raw.get("log", "")),
                 description=str(raw.get("description", "")),
                 target=str(raw.get("target", "ui")),
+                target_overrides=target_overrides,
                 installable=bool(raw.get("installable", True)),
             )
             if m.type not in VALID_TYPES:
@@ -323,6 +334,10 @@ def load_manifest(path: Path | str = DEFAULT_MANIFEST) -> Manifest:
                 raise ValueError(f"{mid}: devices must be a subset of {sorted(MODEL_IDS)}")
             if m.target not in ("ui", "dji_sys"):
                 raise ValueError(f"{mid}: target must be ui or dji_sys")
+            for omodel, otarget in m.target_overrides.items():
+                if otarget not in ("ui", "dji_sys"):
+                    raise ValueError(
+                        f"{mid}: target_{omodel} must be ui or dji_sys")
             if m.installable and (not m.so or not m.build):
                 raise ValueError(f"{mid}: installable mods need so + build")
             if m.host_helper and not (REPO / m.host_helper).exists():
@@ -597,14 +612,16 @@ def _marker(name: str) -> str:
 
 
 def _preload_line(manifest: Manifest, ids: Iterable[str],
-                  installed: set[str] | None = None) -> str:
+                  installed: set[str] | None = None,
+                  model: str | None = None) -> str:
     """Build LD_PRELOAD.  When install-state is known, only installed .so
     files are listed: desired defaults whose build artifact is missing must
     not become a broken LD_PRELOAD entry (agent preflight would roll back)."""
     parts = [manifest.loader]
     for mid in ids:
         m = manifest.mods.get(mid)
-        if not (m and m.preload and m.target == "ui"):
+        target = m.target_for(model) if (m and model) else (m.target if m else "")
+        if not (m and m.preload and target == "ui"):
             continue
         if installed is not None and m.so not in installed:
             continue
@@ -615,7 +632,8 @@ def _preload_line(manifest: Manifest, ids: Iterable[str],
 def _index_text(manifest: Manifest, model: str) -> str:
     lines = ["# id\tso\tpreload\ttarget\ttype"]
     for m in manifest.supported(model):
-        lines.append(f"{m.id}\t{m.so}\t{1 if m.preload else 0}\t{m.target}\t{m.type}")
+        lines.append(f"{m.id}\t{m.so}\t{1 if m.preload else 0}\t"
+                     f"{m.target_for(model)}\t{m.type}")
     return "\n".join(lines) + "\n"
 
 
@@ -650,9 +668,10 @@ def reconcile_plan(manifest: Manifest, model: str, desired: list[str],
                     "detail": "id -> device filename mapping for odji_agent.sh"})
     installed = set(state.installed) if state else None
     actions.append({"action": "write", "path": manifest.preload_file,
-                    "detail": _preload_line(manifest, desired, installed)})
+                    "detail": _preload_line(manifest, desired, installed,
+                                            model)})
     dji = [m for m in manifest.supported(model)
-           if m.id in desired and m.target == "dji_sys"]
+           if m.id in desired and m.target_for(model) == "dji_sys"]
     if dji:
         actions.append({"action": "write",
                         "path": f"{s}/preload.dji_sys.list",
@@ -698,9 +717,10 @@ def apply_state(manifest: Manifest, model: str, desired: list[str],
                   "\n".join(desired) + ("\n" if desired else ""), False)
     _write_remote(adb, manifest.index_file, _index_text(manifest, model), False)
     _write_remote(adb, manifest.preload_file,
-                  _preload_line(manifest, desired, installed) + "\n", False)
+                  _preload_line(manifest, desired, installed, model) + "\n",
+                  False)
     dji = [m for m in manifest.supported(model)
-           if m.id in desired and m.target == "dji_sys"]
+           if m.id in desired and m.target_for(model) == "dji_sys"]
     if dji:
         _write_remote(adb, f"{s}/preload.dji_sys.list",
                       "\n".join(m.so for m in dji) + "\n", False)

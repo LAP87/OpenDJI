@@ -419,15 +419,19 @@ path = "mods/mods/duss-probe"
 so = "mod_duss-probe.so"
 build = "mod_duss_probe.so"
 type = "hook"
-devices = ["n3"]
+devices = ["n3", "g3"]
 deps = []
 risk = "med"
 default = false
-needs_ui_restart = false
+needs_ui_restart = true
 target = "dji_sys"
+# G3 staged mods live in system_data_file (/data/local/odji), which the stock
+# dji_services domain cannot map-exec; the audited G3 injection path is the
+# root-su UI session (dji_glasses), which also links libduml_frwk.so.
+target_g3 = "ui"
 host_helper = "mods/host/duss_capture.py"
 log = "duss-probe.log"
-description = "Inline-hooks duss_event_handle_one in libduml_frwk.so and dumps the 0x510003 WMS link-state payload. Target process is dji_sys (preload.dji_sys.list), not the UI."
+description = "Symbol-based inline hook of duss_event_handle_one and duss_event_send in libduml_frwk.so (16-byte prologues verified non-PC-relative on G3 1400/1600) plus an LD_PRELOAD duss_event_send interposer; dumps the 0x510003 WMS link-state payload under the state dir. N3 target is dji_sys (preload.dji_sys.list); G3 target is the root-su dji_glasses UI session. Opt-in (default=false)."
 
 [mods.memfd-probe]
 id = "memfd-probe"

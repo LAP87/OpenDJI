@@ -306,7 +306,34 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(m.mods["menu-inject"].devices, ["n3"])
         # buzzer-mute: N3-only due to packed 8/12-byte thunks on G3 1600.
         self.assertEqual(m.mods["buzzer-mute"].devices, ["n3"])
+        # duss-probe: opt-in hook on N3 (dji_sys) and G3 1400/1600 (root-su UI).
+        self.assertEqual(m.mods["duss-probe"].devices, ["n3", "g3"])
+        self.assertFalse(m.mods["duss-probe"].default)
+        self.assertEqual(m.mods["duss-probe"].target_for("n3"), "dji_sys")
+        self.assertEqual(m.mods["duss-probe"].target_for("g3"), "ui")
         self.assertIn("38460", str(m.devices["g3"].get("firmware_seen", "")))
+
+    def test_duss_probe_per_model_target_in_index_and_plan(self):
+        mod = load_module()
+        m = mod.load_manifest(MANIFEST)
+        n3_line = next(line for line in mod._index_text(m, "n3").splitlines()
+                       if line.startswith("duss-probe\t"))
+        g3_line = next(line for line in mod._index_text(m, "g3").splitlines()
+                       if line.startswith("duss-probe\t"))
+        self.assertIn("\tdji_sys\t", n3_line)
+        self.assertIn("\tui\t", g3_line)
+        actions = mod.reconcile_plan(m.for_model("n3"), "n3",
+                                     ["duss-probe"], None)
+        dji = next(a for a in actions
+                   if a["path"].endswith("preload.dji_sys.list"))
+        self.assertIn("mod_duss-probe.so", dji["detail"])
+        actions = mod.reconcile_plan(m.for_model("g3"), "g3",
+                                     ["duss-probe"], None)
+        paths = [a["path"] for a in actions]
+        self.assertNotIn("/data/local/odji/preload.dji_sys.list", paths)
+        preload = next(a for a in actions
+                       if a["path"] == "/data/local/odji/preload.list")
+        self.assertNotIn("mod_duss-probe.so", preload["detail"])
 
     def test_g3_paths_override(self):
         mod = load_module()
@@ -539,6 +566,28 @@ class StateTests(unittest.TestCase):
         self.assertFalse(dev.exists("/data/local/tmp/odji/mods.enabled"))
         self.assertNotIn("SAME", out)
 
+    def test_g3_duss_probe_target_ui_no_dji_sys_list(self):
+        specs = [{"serial": "SAME", "state": "device", "product": "e3t_zv902",
+                  "firmware": "38460", "transport_id": "27", "usb": "3-2"}]
+        dev = FakeDevice(devices=(), specs=specs)
+        self.addCleanup(dev.close)
+        dev.file("/data/local/odji").mkdir(parents=True, exist_ok=True)
+        dev.file("/data/local/odji/mods.enabled").write_text("duss-probe\n")
+        (dev.file("/data/local/odji") / "mod_duss-probe.so").write_bytes(b"x")
+        rc, data, out, err = run(
+            ["apply", "--apply", "--json", "--allow-g3", "--transport", "27"],
+            dev.env)
+        self.assertEqual(rc, 0, out + err)
+        self.assertTrue(dev.exists(
+            "/data/local/odji/enabled/mod_duss-probe.so"))
+        self.assertFalse(dev.exists("/data/local/odji/preload.dji_sys.list"))
+        preload = dev.read("/data/local/odji/preload.list")
+        self.assertNotIn("mod_duss-probe.so", preload)
+        index = dev.read("/data/local/odji/mods.index")
+        line = next(x for x in index.splitlines()
+                    if x.startswith("duss-probe\t"))
+        self.assertIn("\tui\t", line)
+
     def test_disable_then_enable(self):
         self._apply()
         rc, data, out, err = run(["disable", "duml-probe", "--apply", "--json"],
@@ -636,6 +685,27 @@ class AgentTests(unittest.TestCase):
         self.assertIn("# <<< odji-mods persist END", text)
         self.assertIn("uninstall-persist", text)
         self.assertIn("DISABLED", text)
+
+    def test_agent_reconcile_duss_probe_g3_target_ui_no_dji_sys_list(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            state, mods = root / "state", root / "mods"
+            state.mkdir(); mods.mkdir()
+            (state / "mods.enabled").write_text("duss-probe\n")
+            (state / "mods.index").write_text(
+                "# id\tso\tpreload\ttarget\ttype\n"
+                "duss-probe\tmod_duss-probe.so\t0\tui\thook\n")
+            (mods / "mod_duss-probe.so").write_bytes(b"x")
+            env = dict(os.environ, ODJI_STATE_DIR=str(state),
+                       ODJI_MODS_DIR=str(mods),
+                       ODJI_LOADER=str(mods / "libodji_loader.so"))
+            r = subprocess.run(["sh", str(AGENT), "reconcile"], env=env,
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue((state / "enabled" / "mod_duss-probe.so").exists())
+            self.assertFalse((state / "preload.dji_sys.list").exists())
+            self.assertNotIn("mod_duss-probe.so",
+                             (state / "preload.list").read_text())
 
     def test_agent_reconcile_skips_missing_preload_entries(self):
         with tempfile.TemporaryDirectory() as td:

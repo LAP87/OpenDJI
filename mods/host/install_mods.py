@@ -32,10 +32,10 @@ G3 SELinux path:
 
 Manifest filtering:
   Only mods listed in mods/manifest.toml whose `devices` include the detected
-  model are planned/pushed (G3: 15 audited mods; N3: 25; directory/G2-only
-  mods such as g2-video0 and N3-only menu-inject/buzzer-mute/pc-display/
-  wms-*/duss-probe are never pushed to G3). --only for an unsupported mod
-  fails clearly.
+  model are planned/pushed (G3: 16 audited mods including opt-in duss-probe;
+  N3: 25; directory/G2-only mods such as g2-video0 and N3-only menu-inject/
+  buzzer-mute/pc-display/wms-*/hdvt-channel are never pushed to G3). --only
+  for an unsupported mod fails clearly.
 
 Injection mechanics (see findings/mods-and-ui/mod-framework-and-bionic.md):
   - LD_PRELOAD list = libodji_loader.so + every interposing mod supported by

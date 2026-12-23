@@ -60,6 +60,14 @@ static inline int odji_hk_patch_entry(void *target, void *hook)
     __builtin___clear_cache((char *)target, (char *)target + ODJI_HK_JUMP_LEN);
     return 0;
 }
+#else
+/* Host syntax-check fallbacks (not used on device). */
+static inline int odji_hk_patch_entry(void *target, void *hook)
+{
+    (void)target; (void)hook;
+    errno = ENOSYS;
+    return -1;
+}
 #endif
 
 /* Forwarding hook: save the first 16 bytes, build a trampoline that runs
@@ -91,6 +99,13 @@ static inline void *odji_hk_install_forward(void *target, void *hook)
         return NULL;
     }
     return tr;
+}
+#else
+static inline void *odji_hk_install_forward(void *target, void *hook)
+{
+    (void)target; (void)hook;
+    errno = ENOSYS;
+    return NULL;
 }
 #endif
 

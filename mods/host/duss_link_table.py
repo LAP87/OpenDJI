@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """duss_link_table.py — parse the WMS 0x510003 link-state payload.
 
-mod_duss_probe writes /data/local/tmp/odji/duss-0x510003.bin as a 20-byte
-DUSS header followed by the link-state payload. This tool prints the header,
+mod_duss_probe writes <state>/duss-0x510003.bin as a 20-byte DUSS header
+followed by the link-state payload (state dir: N3 /data/local/tmp/odji,
+G3 /data/local/odji or the isolated duss-probe-run/state). This tool prints
+the header,
 the known fixed fields (from _feature_wlm_support_link_state_report_task),
 the aggregate bitrate and a TLV tag scan for the per-port records.
 

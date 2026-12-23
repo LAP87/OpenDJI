@@ -8,8 +8,15 @@
  * This mod inline-hooks that function with a forwarding trampoline, logs the
  * header and dumps the payload for 0x510003, then calls the original.
  *
- * Load it into the receiving host process (dji_sys via preload.dji_sys.list,
- * or the UI) with ODJI_DUSS_AUTOSTART=1.
+ * Load it into the receiving host process with ODJI_DUSS_AUTOSTART=1:
+ *   - N3: dji_sys via preload.dji_sys.list (loader + mods in /vendor, state in
+ *     /data/local/tmp/odji).
+ *   - G3 1400/1600: dji_glasses in the audited root-su UI session (loader +
+ *     mod staged under /data/local/odji); stock dji_services cannot map-exec
+ *     system_data_file mods.
+ * Both symbols are exported by G3 libduml_frwk.so and their first 16 bytes are
+ * non-PC-relative stack/setup instructions, so the copied prologue trampoline
+ * is safe (symbol/offset independent; no hardcoded addresses).
  */
 #define _GNU_SOURCE
 #include <stdint.h>
@@ -63,7 +70,7 @@ int dp_is_link_state(const dp_msg_t *m)
 
 #ifndef ODJI_DUSS_TEST
 typedef int (*dp_handle_fn)(void *, void *);
-typedef unsigned long (*dp_send_fn)(void *, void *);
+typedef int (*dp_send_fn)(void *, void *);
 static dp_handle_fn g_tramp;
 static dp_send_fn g_send_tramp;
 static volatile unsigned long g_seen;
@@ -116,9 +123,9 @@ static void dp_capture(const char *where, void *msg)
 /* LD_PRELOAD interposer fallback: in the dji_sys/dji_network domains the
  * inline patch is EACCES, but those processes call duss_event_send through
  * their PLT. This export catches that call, logs, and forwards to the real
- * library symbol. */
+ * library symbol. The G3 1400/1600 ABI returns int (w0). */
 __attribute__((visibility("default")))
-unsigned long duss_event_send(void *client, void *msg)
+int duss_event_send(void *client, void *msg)
 {
     dp_capture("send", msg);
     if (g_send_tramp)
@@ -134,7 +141,7 @@ static int dp_hook(void *client, void *msg)
     return g_tramp ? g_tramp(client, msg) : 0;
 }
 
-static unsigned long dp_send_hook(void *client, void *msg)
+static int dp_send_hook(void *client, void *msg)
 {
     dp_capture("send", msg);
     return g_send_tramp ? g_send_tramp(client, msg) : 0;
@@ -143,9 +150,26 @@ static unsigned long dp_send_hook(void *client, void *msg)
 static void *dp_worker(void *arg)
 {
     (void)arg;
+    static void *lib;
     for (int i = 0; i < 200; i++) {
-        void *lib = odji_hk_resolve_lib("libduml_frwk.so",
-                                        "/system/lib64/libduml_frwk.so");
+        if (!lib) {
+            /* Only resolve/load libduml_frwk when it is already mapped in the
+             * host (dji_sys/dji_glasses); never pull the DUSS framework into
+             * an unrelated preload carrier such as sh/cat. Use the library
+             * handle (not RTLD_DEFAULT) so the preloaded interposer export
+             * does not shadow the real library symbol. */
+            FILE *mf = fopen("/proc/self/maps", "r");
+            int mapped = 0;
+            char line[512];
+            if (mf) {
+                while (fgets(line, sizeof line, mf))
+                    if (strstr(line, "libduml_frwk.so")) { mapped = 1; break; }
+                fclose(mf);
+            }
+            if (mapped)
+                lib = odji_hk_resolve_lib("libduml_frwk.so",
+                                          "/system/lib64/libduml_frwk.so");
+        }
         void *recv = lib ? odji_hk_resolve(lib, "duss_event_handle_one")
                          : NULL;
         void *send = lib ? odji_hk_resolve(lib, "duss_event_send") : NULL;
@@ -175,6 +199,7 @@ static void *dp_worker(void *arg)
         if (ok && !recv) break;   /* sender-only process */
         usleep(200 * 1000);
     }
+    if (!g_tramp && !g_send_tramp) return NULL; /* no libduml_frwk here */
     while (g_started) {
         dp_log("stats seen=%lu match=%lu", g_seen, g_match);
         sleep(5);

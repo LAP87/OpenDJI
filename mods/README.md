@@ -78,6 +78,7 @@ The table links to modules with individual guides.
 | [`overlay-panel`](mods/overlay-panel/README.md) | On-screen status window (N3/G3 1600) |
 | [`g2-video0`](mods/g2-video0/README.md) | Direct `VIDEO0` hardware-plane renderer for Goggles 2 (`ZV900`) |
 | [`sounds`](mods/sounds/README.md) | Mutable buzzer policy (off / UI-only / all) |
+| [`duss-probe`](mods/duss-probe/README.md) | Opt-in DUSS `0x510003` link-state capture (N3 `dji_sys`; G3 root-`su` `dji_glasses`; static/host-tested on G3, live capture unrun) |
 | [`buzzer-mute`](mods/buzzer-mute/README.md) | Silence the N3 PWM button beeps (N3-only; unsafe 16-byte inline patch on G3 1600 packed thunks) |
 | [`background`](mods/background/README.md) | Moddable home background & screensaver |
 | [`clip-poll`](mods/clip-poll/README.md) | Answers DJI's 1 Hz O4 background-clip query from cache in analog |
@@ -93,7 +94,7 @@ The table links to modules with individual guides.
 These entries describe repository coverage. Their inclusion does not establish
 device compatibility or test status.
 
-[`duml-probe`](mods/duml-probe/) · [`duss-probe`](mods/duss-probe/) · [`ftp-creds-watch`](mods/ftp-creds-watch/) · [`memfd-probe`](mods/memfd-probe/) · [`mount-test`](mods/mount-test/) · [`resource-redirect`](mods/resource-redirect/) · [`sdr-status`](mods/sdr-status/) · [`usb-adb-toggle`](mods/usb-adb-toggle/) · [`vendor-test`](mods/vendor-test/)
+[`duml-probe`](mods/duml-probe/) · [`ftp-creds-watch`](mods/ftp-creds-watch/) · [`memfd-probe`](mods/memfd-probe/) · [`mount-test`](mods/mount-test/) · [`resource-redirect`](mods/resource-redirect/) · [`sdr-status`](mods/sdr-status/) · [`usb-adb-toggle`](mods/usb-adb-toggle/) · [`vendor-test`](mods/vendor-test/)
 
 ### Host tools
 
@@ -207,10 +208,13 @@ injection); `dji_services` cannot map `system_data_file` `.so` files.
 
 G3 1600 mod support/limits are documented in
 [`../findings/mods-and-ui/g3-1600-mods-audit.md`](../findings/mods-and-ui/g3-1600-mods-audit.md)
-(`menu-inject` N3-only, `pc-display`/WMS tools N3-only, audited UI/SDR mods
-enabled for G3 1600 in the manifest). **Complete 2026-12-23 live runtime
-validation on G3 1600 SD OS**: explicit `--serial G3SDADB` staging + `odji_ctl`
-state apply, loader `mods loaded: 8`, display-hook/input-guard/clip-poll/
-sounds/background/resource-redirect runtime hooks, session-2 background home
-override, `mod_capture` 1920x1080 dmabuf capture and stock-UI restore all
-passed (evidence in the audit §7; `G3VIDEO` untouched by mods cleanup).
+(`menu-inject` N3-only, `buzzer-mute` N3-only, `pc-display`/WMS tools N3-only,
+audited UI/SDR mods enabled for G3 1600 in the manifest; opt-in
+`duss-probe` G3-enabled with `target_g3="ui"` for the root-`su` `dji_glasses`
+session, static/host-tested, G3 live capture not run). **Complete 2026-12-23
+live runtime validation on G3 1600 SD OS**: explicit `--serial G3SDADB`
+staging + `odji_ctl` state apply, loader `mods loaded: 8`,
+display-hook/input-guard/clip-poll/sounds/background/resource-redirect
+runtime hooks, session-2 background home override, `mod_capture` 1920x1080
+dmabuf capture and stock-UI restore all passed (evidence in the audit §7;
+`G3VIDEO` untouched by mods cleanup).

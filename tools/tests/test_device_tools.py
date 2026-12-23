@@ -205,8 +205,9 @@ class InstallModsTests(unittest.TestCase):
             build = Path(td)
             for name in ("libodji_loader.so", "mod_analog_menu.so",
                          "mod_display_hook.so", "mod_duml_probe.so",
-                         "mod_menu_inject.so", "mod_g2_video0.so",
-                         "mod_pc_display.so", "mod_wms_probe.so"):
+                         "mod_duss_probe.so", "mod_menu_inject.so",
+                         "mod_g2_video0.so", "mod_pc_display.so",
+                         "mod_wms_probe.so"):
                 (build / name).write_bytes(b"x")
             im.set_roots(im.G3_ROOT, im.G3_STATE)
             items, preloads = im.plan(str(build), only=["display-hook"],
@@ -221,19 +222,29 @@ class InstallModsTests(unittest.TestCase):
             self.assertIn("/data/local/odji/libodji_loader.so", preloads)
             self.assertIn("/data/local/odji/mod_display-hook.so", preloads)
 
-            # Full G3 plan must exclude N3/G2-only mods and unlisted dirs.
+            # Full G3 plan must include duss-probe (opt-in hook) and exclude
+            # N3/G2-only mods and unlisted dirs.
             items, preloads = im.plan(str(build), model="g3")
             notes = {note for _, _, note in items}
             self.assertIn("analog-menu", notes)
             self.assertIn("display-hook", notes)
             self.assertIn("duml-probe", notes)
+            self.assertIn("duss-probe", notes)
+            self.assertIn("/data/local/odji/mod_duss-probe.so",
+                          [dst for _, dst, _ in items])
             for banned in ("menu-inject", "pc-display", "wms-probe",
-                           "g2-video0", "duss-probe", "hdvt-channel",
+                           "g2-video0", "hdvt-channel",
                            "vendor-test", "mount-test", "memfd-probe"):
                 self.assertNotIn(banned, notes, banned)
             self.assertNotIn("/data/local/odji/mod_menu-inject.so", preloads)
             self.assertIn("/data/local/odji/mod_duml-probe.so", preloads)
             self.assertIn("/data/local/odji/mod_display-hook.so", preloads)
+            # duss-probe is a dlopen/inline hook, not an LD_PRELOAD entry.
+            self.assertNotIn("/data/local/odji/mod_duss-probe.so", preloads)
+            items, preloads = im.plan(str(build), only=["duss-probe"],
+                                      model="g3")
+            self.assertIn("duss-probe", {note for _, _, note in items})
+            self.assertNotIn("/data/local/odji/mod_duss-probe.so", preloads)
             # --only for an unsupported mod fails clearly.
             with self.assertRaises(SystemExit) as cm:
                 im.plan(str(build), only=["menu-inject"], model="g3")
@@ -285,14 +296,17 @@ class InstallModsTests(unittest.TestCase):
                 capture_output=True, text=True, timeout=30, env=env)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             for want in ("mod_analog-menu.json", "mod_display-hook.json",
-                         "mod_sounds.json", "mod_clip-poll.json"):
+                         "mod_sounds.json", "mod_clip-poll.json",
+                         "mod_duss-probe.json"):
                 self.assertIn(want, r.stdout)
             for banned in ("mod_menu-inject", "mod_pc-display",
                            "mod_wms-probe", "mod_wms-bitrate",
-                           "mod_duss-probe", "mod_hdvt-channel",
-                           "mod_g2_video0", "g2-video0", "mod_vendor-test",
-                           "mod_mount-test"):
+                           "mod_hdvt-channel", "mod_g2_video0", "g2-video0",
+                           "mod_vendor-test", "mod_mount-test"):
                 self.assertNotIn(banned, r.stdout)
+            preload_line = next(line for line in r.stdout.splitlines()
+                                if line.strip().startswith("LD_PRELOAD="))
+            self.assertNotIn("duss-probe", preload_line)
             # --only N3-only mod on G3 is refused before any push.
             r = subprocess.run(
                 [sys.executable, str(REPO / "mods" / "host" / "install_mods.py"),
