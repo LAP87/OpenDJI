@@ -66,8 +66,9 @@ struct fake_io {
     int sync_fail;
     int sync_zero_once;
     int active_slots;         /* kernel-owned URBs not yet reaped */
+    int submit_reuse;         /* SUBMITURB for a still-active slot */
     int fail_sync_if_active;  /* make sync BULK fail while async URBs are live */
-    int zero_first_actual;    /* first completion reports status=0, actual=0 */
+    int zero_actual_limit;    /* first N completions report status=0, actual=0 */
 };
 
 static ub_u8 pat(int off)
@@ -90,6 +91,10 @@ static long fake_ioctl(struct fake_io *f, unsigned long req, void *arg)
         if (f->submit_fail_at && f->submit_calls == f->submit_fail_at) return -5;
         slot = (int)(unsigned long long)(unsigned long)u->usercontext;
         if (slot < 0 || slot >= 40) return -5;
+        if (f->active[slot] || f->submitted[slot]) {
+            f->submit_reuse++;
+            return -5;
+        }
         f->urbs[slot] = *u;
         f->submitted[slot] = u; /* kernel writes completions into this address */
         len = u->buffer_length;
@@ -133,7 +138,7 @@ static long fake_ioctl(struct fake_io *f, unsigned long req, void *arg)
             actual = f->urbs[slot].buffer_length;
             if (f->total - f->delivered < actual) actual = f->total - f->delivered;
             if (actual < 0) actual = 0;
-            if (f->zero_first_actual && f->completion_count == 1) actual = 0;
+            if (f->completion_count <= f->zero_actual_limit) actual = 0;
             if (f->short_first_actual > 0 && f->completion_count == 1 && actual > f->short_first_actual)
                 actual = f->short_first_actual;
             if (actual > 0 && f->urbs[slot].buffer)
@@ -316,11 +321,12 @@ static void test_initial_submit_refusal(void)
     reset_fake(&f);
     f.total = total;
     f.submit_fail_at = 1;
+    f.sync_zero_once = 1;
     usb_async_config_init(&c); c.enabled = 1u; c.chunk = 1024u; c.depth = 4u;
     CHECK(usb_async_stream(4, &c, total, 1000u, &g_io, sink_cb, &s, &st) == 0, "initial refusal fallback rc");
     check_pattern(&s, total, "initial refusal pattern");
     CHECK(st.fallbacks == 1u && st.fallback_bytes == (ub_u32)total, "initial refusal fallback stats");
-    CHECK(st.high_water == 0u && f.bulk_calls >= 1, "initial refusal calls sync");
+    CHECK(st.high_water == 0u && f.bulk_calls >= 2, "initial refusal retries zero sync read");
 }
 
 static void test_mid_stream_refusal(void)
@@ -487,6 +493,7 @@ static void test_sync_after_async_has_no_pending_urbs(void)
     memset(&s, 0, sizeof(s));
     memset(&st, 0, sizeof(st));
     reset_fake(&f);
+    usb_async_reset();
     f.total = total + (int)sizeof(next);
     f.fill_on_reap = 0;
     f.reap_order = 2; /* out of order */
@@ -495,8 +502,9 @@ static void test_sync_after_async_has_no_pending_urbs(void)
     CHECK(usb_async_stream(4, &c, (ub_u32)total, 1000u, &g_io, sink_cb, &s, &st) == 0,
           "sync-after-async stream rc");
     check_pattern(&s, total, "sync-after-async stream pattern");
-    CHECK(f.active_slots == 0 && f.order_len == 0,
+    CHECK(f.active_slots == 0 && f.order_len == 0 && f.submit_reuse == 0,
           "all async URBs reaped before success");
+    CHECK(usb_async_poisoned() == 0, "successful stream not poisoned");
     CHECK(st.errors == 0u && st.fallbacks == 0u && st.bytes == (ub_u64)total,
           "sync-after-async stream stats");
 
@@ -555,6 +563,7 @@ static void test_live_shape_8192x8_async_then_sync(void)
     memset(&st, 0, sizeof(st));
     memset(&cs, 0, sizeof(cs));
     reset_fake(&f);
+    usb_async_reset();
     f.total = (int)total + (int)sizeof(next);
     f.fill_on_reap = 0;
     f.reap_order = 2;
@@ -566,7 +575,8 @@ static void test_live_shape_8192x8_async_then_sync(void)
     CHECK(cs.off == total && !cs.bad, "live 8192x8 byte order");
     CHECK(st.calls == 1u && st.bytes == (ub_u64)total && st.high_water == 8u &&
           st.errors == 0u && st.fallbacks == 0u, "live 8192x8 stats");
-    CHECK(f.active_slots == 0 && f.order_len == 0, "live 8192x8 drained");
+    CHECK(f.active_slots == 0 && f.order_len == 0 && f.submit_reuse == 0,
+          "live 8192x8 drained");
     n = bulk_cb(4, 0x8bu, next, (ub_u32)sizeof(next), 500u);
     CHECK(n == (long)sizeof(next) && next[0] == pat((int)total) &&
           next[15] == pat((int)total + 15), "live 8192x8 sync command after stream");
@@ -586,7 +596,7 @@ static void test_zero_length_completion_tops_up(void)
     f.total = total;
     f.fill_on_reap = 1;
     f.reap_order = 0;
-    f.zero_first_actual = 1;
+    f.zero_actual_limit = 1;
     usb_async_config_init(&c); c.enabled = 1u; c.chunk = 1024u; c.depth = 2u;
     CHECK(usb_async_stream(4, &c, (ub_u32)total, 1000u, &g_io, sink_cb, &s, &st) == 0,
           "zero-length completion rc");
@@ -594,6 +604,30 @@ static void test_zero_length_completion_tops_up(void)
     CHECK(st.errors == 0u && st.bytes == (ub_u64)total, "zero-length completion stats");
     CHECK(f.completion_count > total / 1024, "zero-length completion re-submitted");
     CHECK(f.active_slots == 0 && f.order_len == 0, "zero-length completion drained");
+}
+
+static void test_zero_only_completion_error(void)
+{
+    struct fake_io f;
+    struct usb_async_config c;
+    struct usb_async_stats st;
+    struct sink_buf s;
+    int total = 4096;
+
+    memset(&s, 0, sizeof(s));
+    memset(&st, 0, sizeof(st));
+    reset_fake(&f);
+    usb_async_reset();
+    f.total = total;
+    f.fill_on_reap = 1;
+    f.zero_actual_limit = 1000000;
+    usb_async_config_init(&c); c.enabled = 1u; c.chunk = 1024u; c.depth = 2u;
+    CHECK(usb_async_stream(4, &c, (ub_u32)total, 1000u, &g_io, sink_cb, &s, &st) == -9,
+          "persistent zero completion returns -9");
+    CHECK(s.len == 0u, "persistent zero completion delivers no bytes");
+    CHECK(st.errors == 1u && st.last_error == -9, "persistent zero completion stats");
+    CHECK(f.active_slots == 0 && f.order_len == 0, "persistent zero completion cancels/reaps");
+    CHECK(usb_async_poisoned() == 0, "complete cancel does not poison");
 }
 
 static void test_disabled_and_sync_fail(void)
@@ -628,6 +662,7 @@ int main(void)
     test_live_shape_8192x8_async_then_sync();
     test_consecutive_async_streams_cumulative_stats();
     test_zero_length_completion_tops_up();
+    test_zero_only_completion_error();
     test_disabled_and_sync_fail();
     if (failures) {
         printf("usb_async tests: %d FAILURE(S)\n", failures);

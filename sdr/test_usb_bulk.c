@@ -101,6 +101,7 @@ struct fake {
     ub_u32 nev;
 
     int cancel_called;
+    int sync_zero_reads;    /* return got=0 for this many sync reads first */
     ub_u8 syncbuf[4096];
 };
 
@@ -241,6 +242,12 @@ static int fake_sync_read(void *ctx, ub_u8 *dst, ub_u32 len, ub_u32 *got)
     struct fake *f = ctx;
     ub_u32 n = len;
 
+    if (f->sync_zero_reads > 0) {
+        f->sync_zero_reads--;
+        *got = 0u;
+        ev_push(f, EV_SYNC, 0u, 0u);
+        return 0;
+    }
     if (f->dev_pos + n > f->total) n = f->total - f->dev_pos;
     if (n > 0u) {
         memcpy(dst, f->ref + f->dev_pos, n);
@@ -259,14 +266,16 @@ static void fake_cancel(void *ctx)
     ev_push(f, EV_CANCEL, 0u, 0u);
 }
 
-static int run(struct usb_bulk *p, ub_u32 depth, ub_u32 nbuf, ub_u32 chunk,
-               ub_u32 total, int reap_mode, int submit_fail_at, int fail_at,
-               int short_every, int short_mod, ub_u32 short_by)
+static int run_ex(struct usb_bulk *p, ub_u32 depth, ub_u32 nbuf, ub_u32 chunk,
+                  ub_u32 total, int reap_mode, int submit_fail_at, int fail_at,
+                  int short_every, int short_mod, ub_u32 short_by,
+                  int sync_zero_reads)
 {
     struct usb_bulk_ops ops;
 
     fake_init(total, nbuf, reap_mode, submit_fail_at, fail_at,
               short_every, short_mod, short_by);
+    g_fake.sync_zero_reads = sync_zero_reads;
 
     if (usb_bulk_init(p, g_bufs, nbuf, depth, chunk, total) != 0) return -99;
 
@@ -280,6 +289,14 @@ static int run(struct usb_bulk *p, ub_u32 depth, ub_u32 nbuf, ub_u32 chunk,
     ops.sync_cap  = (ub_u32)sizeof(g_fake.syncbuf);
 
     return usb_bulk_stream(p, &ops, &g_fake);
+}
+
+static int run(struct usb_bulk *p, ub_u32 depth, ub_u32 nbuf, ub_u32 chunk,
+               ub_u32 total, int reap_mode, int submit_fail_at, int fail_at,
+               int short_every, int short_mod, ub_u32 short_by)
+{
+    return run_ex(p, depth, nbuf, chunk, total, reap_mode, submit_fail_at,
+                  fail_at, short_every, short_mod, short_by, 0);
 }
 
 static void check_stream(const char *what, ub_u32 total)
@@ -457,6 +474,32 @@ static void test_fallback_midstream(void)
           p.high_water);
 }
 
+static void test_fallback_zero_completion(void)
+{
+    struct usb_bulk p;
+    ub_u32 total = 12u * CHUNK;
+    int rc = run_ex(&p, 8u, 9u, CHUNK, total, REAP_FIFO, 0, -1, 0, 0, 0u, 1);
+
+    CHECK(rc == 0, "fallback zero completion: rc=%d", rc);
+    check_stream("fallback zero completion", total);
+    CHECK(p.fallback_used == 1u && p.fallback_bytes == total,
+          "fallback zero completion: stats fallback=%u bytes=%u",
+          p.fallback_used, p.fallback_bytes);
+    CHECK(g_fake.sync_zero_reads == 0, "fallback zero completion: zero read consumed");
+}
+
+static void test_fallback_zero_persistent(void)
+{
+    struct usb_bulk p;
+    ub_u32 total = 12u * CHUNK;
+    int rc = run_ex(&p, 8u, 9u, CHUNK, total, REAP_FIFO, 0, -1, 0, 0, 0u, 1000010);
+
+    CHECK(rc == -5, "fallback zero persistent: rc=%d, want -5", rc);
+    CHECK(g_fake.out_len == 0u, "fallback zero persistent: no bytes written");
+    CHECK(p.fallback_used == 1u && p.fallback_bytes == 0u,
+          "fallback zero persistent: fallback flag set, no bytes consumed");
+}
+
 static void test_no_spare_buffer(void)
 {
     struct usb_bulk p;
@@ -589,6 +632,8 @@ int main(void)
     test_failed_urb_out_of_order();
     test_fallback_initial();
     test_fallback_midstream();
+    test_fallback_zero_completion();
+    test_fallback_zero_persistent();
     test_no_spare_buffer();
     test_state_machine();
     test_state_machine_short();
