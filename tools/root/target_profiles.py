@@ -12,12 +12,15 @@ Values are static offline checks unless marked otherwise in the findings:
   transport/shell, dmslice install, permissive/enforcing module load and
   restore; runtime ``dji.prop.external_version`` was stale ``01.00.09.00`` on
   the live build, so identity is device + build.
-* G3 ``1400``/``32055`` and ``1600``/``38460``: policy allows
-  ``dji_domain -> system_file module_load`` and the G3 ``sys_perf_monitor`` has
-  the same unquoted tar sink. A 2026-12-23 stock G3 ``1600`` Enforcing carrier
-  audit live-validated the carrier path and a GPL v2 probe module load/unload
-  (Phase 6 §7), but the runtime-permissive toggle and LSM-wall comparison are
-  untested; they remain build/offline profiles in the live tool.
+* G3 ``1600``/``38460``: policy allows ``dji_domain -> system_file module_load``
+  and the G3 ``sys_perf_monitor`` has the same unquoted tar sink. The 2026-12-23
+  stock G3 ``1600`` Enforcing carrier audit live-validated the carrier path and
+  a GPL v2 probe module load/unload (Phase 6 §7); the runtime-permissive
+  ``status``/``enable``/``disable``/``restore`` toggle and the Enforcing vs
+  Permissive LSM-wall comparison were live-validated on 2026-12-24 (Phase 6 §9),
+  so ``g3-1600`` is live-enabled.
+* G3 ``1400``/``32055``: same offline policy and transport checks, but a separate
+  live ``1400`` audit is still pending; keep it build/offline-only.
 """
 from __future__ import annotations
 
@@ -80,7 +83,7 @@ PROFILES = {
         build="38460",
         vermagic="5.4.123-rt59-g4d0cc6697013-ab38460 SMP preempt_rt mod_unload aarch64",
         transport="sys_perf",
-        live_selinux_tool=False,
+        live_selinux_tool=True,
         sys_perf_monitor_sha256=(
             "c3a570ebd94bf75de9a61260c04fa0c6739057ca83d3d34075d990ca86573e35"
         ),
