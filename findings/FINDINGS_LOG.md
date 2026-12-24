@@ -8,6 +8,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 See [24 December 2026](log/2026-12-24.md).
 
+| Finding | Status | Source |
+|---|---|---|
+| **SDR Transmission 2 (`DT501` RX, build `35728`) reference:** `eagle4_dt501` identity, stock UVC ADB procedure (`2ca3:0023`, `uvc,uac1,adb`), SELinux domain boundaries (`su:s0`/`sel_domain`/`kernel`, `STRICT_DEVMEM`, `sig_enforce=Y`) and runtime-permissive chain (`dji_blackbox_v2` FIFO → `sel_services` `system()` → `core_pattern` → kernel usermodehelper → `selinux/enforce`), air-side DUML surface, interactive `/dev/ttyS3` LK (`P8J7L_LOCAL`, `gpio84`/`gpio6`/`gpio113=0`, `-B 1`), console dumps vs offline plaintext (9/9, 0 gaps), and slot A/B `IM*H` checksums. | LIVE + STATIC | [SDR 2 hardware](o4/sdr2-dt501-hardware.md) |
+| **O4 Air Unit (`ZA530_LITE`, build `29696`) reference:** `e3t_za530` inventory, unfiltered `19/31` `dji_blackbox` root entry and ADB activation (`service.adb.root=1` + `rndis,mass_storage,bulk,acm,adb`), `CONFIG_KALLSYMS_ALL=n` + `selinux_state` phys `0x11c5998`, byte-identical A/B slots, air-side DUML map, `07/6x` absent, output-only `/dev/ttyS5` LK (`P4DKF_LOCAL`), keyless `IM*H` copy door and populated KEK slot table (`0x611149a8`, AP containers keyed separately), `0xb10000` container hashes, and AU vs G3 modem diffs. | LIVE + STATIC | [O4 Air Unit hardware](o4/o4-air-unit-hardware.md) |
+| **O4 TDD numerology, baseband tables and cross-device matrix:** `122.88 MHz` TDD modes `0/1/2/4/8`, `E_DJI_BW 0..9` (`60/80/100 MHz`), 8-band `ch -> MHz`, CP policies, wire headers, and G3/N3/O4/SDR 2 matrix. | STATIC + LIVE | [O4 TDD and baseband](o4/o4-tdd-and-baseband.md) |
+
 ## 2026-12-23
 
 | Finding | Status | Source |

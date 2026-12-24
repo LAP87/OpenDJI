@@ -1,5 +1,17 @@
 # O4 Air Unit / O4 Air Unit Pro — root attack plan
 
+**Update (2026-12-24):** Live hardware and static firmware findings for `ZA530_LITE`
+(`e3t_za530`, fw `01.00.0400` / internal `10.00.17.07` / build `29696`) are now
+documented in [`../o4/o4-air-unit-hardware.md`](../o4/o4-air-unit-hardware.md) and
+[`../o4/o4-tdd-and-baseband.md`](../o4/o4-tdd-and-baseband.md): device identity and
+23-partition eMMC layout, air-side DUML host map (`network:0 = 0x07`, `blackbox:0 = 0x1D`),
+absence of `07/60..6F`, unfiltered `19/31` behavior on `src=0x0A -> dst=0x1D`, ADB
+activation (`service.adb.root=1` + `rndis,mass_storage,bulk,acm,adb`, `u:r:su:s0`),
+SELinux (`CONFIG_KALLSYMS_ALL=n`, `selinux_state` phys `0x11c5998` on build `29696`
+and `dji_sdrs_agent` ordering caveat), Sparrow2 wiring (`gpio1`/`gpio89`/`gpio2`,
+output-only LK on `/dev/ttyS5`), per-unit `0xb10000` `IM*H` containers, and `E_DJI_BW`
+codes `7` (`60 MHz`), `8` (`80 MHz`) and `9` (`100 MHz`).
+
 **External evidence, 18 December 2026.** A [ZA530 compatibility report](https://github.com/tinkerglass-org/tinkerglass/blob/54580352ef7a42bbf03ff796253b9d0e5a184f7e/docs/safety.md)
 covers firmware 01.00.0400, build 29696. It reports device identification
 and session access on hardware. The runtime lifecycle and platform planner
