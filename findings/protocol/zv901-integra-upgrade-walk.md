@@ -90,9 +90,8 @@ publishes status 5 to registered peers.
 
 ## Reproducing
 
-A self-contained walker (`integra_walk.py`, pyusb + libusb0 on Windows)
-was used for the live session; it is not part of this repository — ask
-in the PR discussion if you want it. The flow itself is short:
+A self-contained walker (tools/integra-walk/integra_walk.py, pyusb + libusb0 on Windows) drives the live session.
+The flow itself is short:
 `preflight` (passive RX census) then the walk above. Success is visible
 on-device in `/blackbox/system/upgrade.log` (`dji_fw_verify ... success`
 → parse → `UPGRADE SUCCESS!`); JSONL logs record every wire frame.
