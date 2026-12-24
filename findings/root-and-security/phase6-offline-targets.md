@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| Devices / builds | N3 `e3t_zv300` fw `01.00.0900`/`29024` and `01.00.1000`/`32056`; G3 `e3t_zv902` fw `01.00.1400`/`32055` and `01.00.1600`/`38460`; G3 `01.00.1500`/`35808` artifact absent |
+| Devices / builds | N3 `e3t_zv300` fw `01.00.0900`/`29024` and `01.00.1000`/`32056`; G3 `e3t_zv902` fw `01.00.1400`/`32055` and `01.00.1600`/`38460`; G3 `01.00.1500`/`35808` no public artifact (ODJI-sd-builder metadata only) |
 | Date | 2026-12-23 (offline, §6–§8); 2026-12-24 (§9–§10 live G3 `1600`/`1400` runtime-permissive/LSM) |
 | Method | Host-only offline extraction/read-only checks of archived firmware trees and `kheaders.ko`, compilation/ELF checks, source review and mocked unit tests; 2026-12-23 sessions ran a read-only audit and harmless `sys_perf` pivot on a G3 `1600` SD-OS boot (§6), then a stock **Enforcing** G3 `1600` carrier audit (DUML root ADB, read-only access matrix, harmless `sys_perf` pivot, two-domain `/vendor` write probe, raw vendor-slot reads, inactive-slice `dmslice` map and G3-built GPL v2 probe module load/unload, zram/cleanup; §7). On stock N3 `1000`/32056 Enforcing, root ADB was obtained through the DCS file-server tar path, fresh env/vendor backups were taken, and `n3_selinux.py --target n3-1000 status/enable/disable/restore` ran live with the `sys_perf` transport, dmslice, target slice and `ab32056` modules (§8). On 2026-12-24 a stock G3 `1600`/38460 Enforcing session (DUML `0x1b/0x07/0x64`, `/data/.g3_sd_boot_disabled` marker) ran the target-built `n3_selinux_mod` one-shot toggle through `n3_selinux.py` functions and live CLI `status` auto-detection, compared Enforcing vs Permissive LSM walls (ps/`/proc`, namespaces, SysV shm, DUSS abstract sockets, reboot/CAP_SYS_BOOT probe, proc/sysctl/dmesg/debugfs/zram, ptrace, backed-up `panic` write/restore), restored the slice/helper/marker and returned to `G3SDADB` SD OS (§9). After explicit user go-ahead for the 1400 audit, fresh slot-1 stock G3 `1600` backups (env, boot0/boot1, vendor p15/p16) were taken, `n3_rescue.py slot switch --slot 2` flipped env active slot + EXT_CSD boot bits, the unit booted stock **slot-2 1400/32055** with DUML root ADB and ran the full Enforcing audit + `ab32055` runtime-permissive toggle/LSM comparison + live CLI `status`, then `n3_rescue.py slot switch --slot 1`, marker removal and reboot restored/returned to `G3SDADB` SD OS (§10). No `/system`/normal/vendor/system partition or boot0/boot1 content was flashed or rewritten; only the documented env/EXT_CSD slot selection and inactive-slice/active-vendor temporary carrier were written and restored |
 | Evidence | **STATIC** / **REPLAY** artifact inspection and host tests; **LIVE** G3 `1600` SD-OS Permissive audit/pivot (§6), stock G3 `1600` Enforcing carrier audit/probe load (§7), stock N3 `1000` sys_perf/dmslice/module/restore validation (§8), stock G3 `1600` runtime-permissive toggle + Enforcing/Permissive LSM-wall comparison (§9), and stock G3 `1400` slot-2 live audit/runtime-permissive/LSM/return (§10) |
@@ -21,7 +21,8 @@
   device, build, kernel vermagic, `dji_services` entry transport and
   `sys_perf_monitor` SHA-256. Both G3 `1600` and G3 `1400` are now live-enabled
   after the 2026-12-24 runtime-permissive toggle and Enforcing/Permissive
-  LSM-wall comparisons (§9 and §10); G3 `1500` has no artifact/profile. The G3
+  LSM-wall comparisons (§9 and §10); G3 `1500` has no public artifact/profile (only an
+  `ODJI-sd-builder` metadata profile, no firmware included). The G3
   `1600` stock **Enforcing** carrier audit, `sys_perf` pivot, two-domain
   `/vendor` write, inactive-vendor-slice `dmslice` map and G3-built probe
   module load/unload are **LIVE** (§7), alongside the SD-OS Permissive audit
@@ -52,7 +53,7 @@
   runtime-permissive/LSM validations (§9/§10). The stock G3 `1600` carrier
   audit is live (§7), N3 `1000` validation is live (§8), the G3 `1600`/`1400`
   runtime toggle/LSM comparisons are live (§9/§10), and G3 `1500` has no
-  artifact/profile.
+  public artifact/profile (metadata only).
 - Offline module builds succeeded for all four targets with matching vermagic,
   `struct module` layout and seven intended undefined exports; the real
   `kheaders.ko` cred-layout test passed for all four targets. The original
@@ -61,7 +62,8 @@
   N3 `1000` sys_perf/dmslice/module validation (§8) with cleanup; the
   2026-12-24 sessions closed the G3 `1600` runtime-permissive/LSM comparison
   (§9) and the G3 `1400` live audit/runtime-permissive/LSM comparison (§10).
-  G3 `1500`/`35808` artifacts remain open.
+  G3 `1500`/`35808` has no public artifact/profile (only an `ODJI-sd-builder`
+  metadata profile, no firmware included).
 
 ## 1. Target identities, kheaders and module builds
 
@@ -91,9 +93,10 @@ build identifier: N3 `1000` live reported stale `01.00.09.00` while build
 `ro.product.device` + `ro.build.version.incremental` (unique across the four
 profiles) and warn when the runtime version differs. G3 `1600` and G3 `1400`
 are live-enabled after the 2026-12-24 runtime-permissive/LSM comparisons
-(§9/§10); G3 `1500`/`35808` has no firmware/rootfs/`kheaders.ko` artifact (only
-an `ODJI-sd-builder` metadata profile, rechecked 2026-12-24), so no build or
-profile was added.
+(§9/§10); G3 `1500`/`35808` has no public firmware/rootfs/`kheaders.ko` artifact;
+local/archive checks found only the existing `ODJI-sd-builder` metadata
+profile (no firmware included, rechecked 2026-12-24), so no build or profile
+was added.
 
 Header/config facts (the shared headers and `autoconf.h` agree within each
 N3/G3 family; `utsrelease.h` and the `kheaders.ko` file hashes differ per build):
@@ -210,7 +213,8 @@ swap (`/proc/swaps`), not a free carrier (§7).
   Unknown/mismatched targets fail before any transport or write. All four
   profiles (N3 `0900`/`1000`, G3 `1400`/`1600`) are live-enabled; the
   non-live refusal path remains covered by host tests and G3 `1500` has no
-  artifact/profile.
+  public artifact/profile (only an `ODJI-sd-builder` metadata profile, no
+  firmware included).
 - For `enable`/`disable`, before starting the transport and again inside the
   command, it verifies both `n3_selinux_permissive.ko` and
   `n3_selinux_enforcing.ko` exist and their `.modinfo` vermagic matches the
@@ -306,9 +310,11 @@ python3 -m unittest discover -s tools/root/tests -p 'test_n3_selinux*.py' -v
    write/restore), live CLI `status` auto-detected `g3-1400`, and cleanup +
    slot-1 return restored the SD OS. `g3-1400` is now live-enabled
    (`live_selinux_tool=True`).
-4. **G3 `1500`/`35808` (open):** no firmware, rootfs or `kheaders.ko` artifact;
-   a local archive recheck on 2026-12-24 found only the existing
-   `ODJI-sd-builder` metadata profile.
+4. **G3 `1500`/`35808` (no public artifact):** no public G3 firmware package
+   past `01.00.1400` is known; local archive checks (rechecked 2026-12-24)
+   found no firmware, rootfs or `kheaders.ko`, only the existing
+   `ODJI-sd-builder` metadata profile (`g3-35808.json`, no firmware included).
+   No profile was added.
 5. **G3 1600 policy caveat:** the extracted `full/system` tree lacks
    `plat_sepolicy.cil` (the report lists it as removed with the `159cd277…`
    hash). The `plat_pub_versioned.cil` and `vendor_sepolicy.cil` files that are
@@ -395,7 +401,8 @@ python3 tools/kernel/g3_storage_check.py <vendor.img> ...
   stock zram swap or LSM-wall comparison was performed in this SD-OS session;
   the stock Enforcing carrier audit/probe is separately recorded in §7, the
   runtime toggle/LSM comparisons in §9/§10. G3 `1600` raw `plat_sepolicy.cil`
-  and G3 `1500` remain absent offline.
+  is absent from the extracted tree; G3 `1500` has no public artifact (only the
+  `ODJI-sd-builder` metadata profile, no firmware included).
 - Host checks after these changes: `test_n3_selinux*.py` 139 tests (138 OK + 1
   optional `kheaders` skip), `tools/rescue` 9 tests (added to CI),
   `tools/field/tests` 21 tests, `tools/kernel` 78 tests (22 skipped) and
@@ -520,7 +527,8 @@ python3 tools/kernel/g3_storage_check.py <vendor.img> ...
 and the LSM-wall comparison under Permissive (ps/shm/connect/reboot/block/
 dmesg/ptrace) were closed live on 2026-12-24 (§9); G3 `1400` was not separately
 audited live (the inactive vendor slot is a `32055` build); G3 `1500`/`35808`
-still lacks artifacts. `dji.prop.external_version` is absent on live G3 `1600`
+has no public artifact (only an `ODJI-sd-builder` metadata profile, no
+firmware included). `dji.prop.external_version` is absent on live G3 `1600`
 stock and SD OS; target selection now keys device+build and warns on the absent
 runtime property, and `g3-1600` is live-enabled after §9 (2026-12-24). Host
 verification for this follow-up: G3 `opendji_probe.ko` built/verified with
@@ -669,7 +677,8 @@ entries were unchanged.
 
 **Limitations / still open:** single G3 `1600`/38460 unit; the G3 `1400` live
 audit that was open at this step was completed in §10; G3 `1500`/`35808`
-artifacts remain absent offline (local recheck 2026-12-24); actual `reboot`
+has no public artifact (local recheck 2026-12-24 found only the
+`ODJI-sd-builder` metadata profile, no firmware included); actual `reboot`
 under `su` was not executed (non-restart probe only); `/dev/mem` offset-0 read
 was already allowed under Enforcing and does not establish any new memory-write
 primitive; direct tmpfs/`system_data_file` `insmod` under G3 Permissive and a
@@ -770,8 +779,9 @@ returned `G3SDADB` SD OS (`/sdsvc.x`, Permissive, build `38460`, `/vendor` on
 boot/temporary helper (content/`build.prop`/17 entries unchanged); actual
 `su` reboot was not executed (non-restart probe only); `p3` first 512 B were
 already zero; direct tmpfs/`system_data_file` `insmod` under G3 Permissive and
-a passive GPL kprobe module were not tested; G3 `1500`/`35808` artifacts remain
-absent offline; G3 `1400` production kernel remains unavailable offline (only
+a passive GPL kprobe module were not tested; G3 `1500`/`35808` has no
+public artifact (only the `ODJI-sd-builder` metadata profile, no firmware
+included); G3 `1400` production kernel remains unavailable offline (only
 `kheaders.ko`/`Image_k2`). Host verification: `tools/root` 145 tests (144 OK +
 1 optional `kheaders` skip), `check_docs.py` and flow checks run after these
 edits; backups retained outside the repository.
