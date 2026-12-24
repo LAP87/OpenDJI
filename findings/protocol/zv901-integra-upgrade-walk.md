@@ -17,12 +17,12 @@ upgrade-service surface. See `tools/duml/` for the shared DUML framing code.
 
 The goggles expose two unauthenticated USB control surfaces:
 
-1. **FileTrans** (DUML cmd set `0x2A`, host `0xBC`) — a file-push channel
-   with no authentication, pairing or user interaction. Pushed files land
-   in `/blackbox/upgrade/<name>`.
-2. **Upgrade-service verbs** (host `0xBC`, cids `0x83`/`0x84`/`0x85`) —
-   enter / negotiate / finish controls for the built-in firmware-update
-   service (`dji_upgrade`).
+1. **FileTrans** (DUML `cmd_set 0x00, cmd_id 0x2A`, host `0xBC`) — a
+   file-push channel with no authentication, pairing or user
+   interaction. Pushed files land in `/blackbox/upgrade/<name>`.
+2. **Upgrade-service verbs** (host `0xBC`, `cmd_set 0x00`,
+   cids `0x83`/`0x84`/`0x85`) — enter / negotiate / finish controls for
+   the built-in firmware-update service (`dji_upgrade`).
 
 Combining them, a plain USB cable makes the device run its complete,
 genuine update ceremony on files the host placed: signature verify →
@@ -106,7 +106,12 @@ a goggle reboot; upgrade-state tags persist across reboots.
 
 ## Safety
 
-Research use on your own device only. The walk is read-only with
-respect to firmware: no flash writes, no `/system` writes, no
-eFuse/OTP access. Nothing is flashed when all module versions already
-match.
+Research use on your own device only. No firmware/partition flashing:
+no flash writes, no `/system` writes, no eFuse/OTP access, and nothing
+is flashed when all module versions already match. The walk does write
+files under `/blackbox/upgrade/` and drives the stock upgrade service;
+a verification failure triggers an automated cleanup that deletes files
+under `/data` (including settings databases and community root
+markers) — a targeted DoS primitive in its own right, and the reason a
+walker should verify the cfg version against the device build before
+entering.

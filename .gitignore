@@ -39,6 +39,9 @@ captures/*.bin
 captures/*.iq
 captures/*.iq16
 
+# Walker JSONL captures (frame metadata, may contain device-specific data)
+tools/integra-walk/logs/
+
 # Sensitive device/flight data (never commit)
 **/flight_record/
 **/*.DAT

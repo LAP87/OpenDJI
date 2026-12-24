@@ -17,9 +17,10 @@ Protocol essentials (all verified live):
   DUML frame: 55 | len_lo len_hi(0x04 flag) | crc8 | src dst seq_lo seq_hi
               ack cmd_set cmd_id | payload | crc16_lo crc16_hi
   crc8: poly 0x8C reflected, init 0x77 | crc16: poly 0x8408 reflected, init 0x3692
-  cmd_set 0x2A host 0xBC = FileTrans: op1 announce [01][size LE32][nlen][name]
-          [00][01][01]; op4 data [04][idx LE32][chunk]; op3 md5 [03][16B]
-  cmd_set 0xBC (dst 0xBC): 0x83 enter [action]; 0x84 negotiate; 0x85 finish
+  cmd_set 0x00, cmd_id 0x2A, dst 0xBC = FileTrans:
+          op1 announce [01][size LE32][nlen][name][00][01][01]
+          op4 data [04][idx LE32][chunk]; op3 md5 [03][16B]
+  cmd_set 0x00, dst 0xBC: 0x83 enter [action]; 0x84 negotiate; 0x85 finish
   Status pushes: src 0xBC cid 0x42 [stage][seq][cnt]...
   NEVER send 0x83 payload [04] to "check status" - on 01.11 it ENTERS the
   action-4 lane (payload byte = action selector).
@@ -219,11 +220,19 @@ class Link(object):
                     self.buf = self.buf[i:]
                 if len(self.buf) < 12:
                     break
-                p = parse_frame(self.buf)
-                if p is None:
+                whole = (self.buf[1] | (self.buf[2] << 8)) & 0x3FF
+                if whole < 12 or len(self.buf) < whole:
                     self.buf = self.buf[1:]
                     continue
-                self.buf = self.buf[p["whole"]:]
+                fr = self.buf[:whole]
+                if crc8(fr[0:3]) != fr[3]:
+                    self.buf = self.buf[whole:]
+                    continue          # header CRC8 failure: drop frame
+                p = parse_frame(fr)
+                if p is None or not p["crc_ok"]:
+                    self.buf = self.buf[1:]
+                    continue          # payload CRC16 failure: resync past it
+                self.buf = self.buf[whole:]
                 evs.append(p)
                 self.jlog.w({"phase": "rx", "src": "%02x" % p["src"],
                              "dst": "%02x" % p["dst"],
@@ -255,11 +264,14 @@ def push_file(link, name, data):
     time.sleep(0.6)
     link.send(0xBC, 0x2A, bytes([0x03]) + hashlib.md5(data).digest())
     evs = link.pump(2.5)
-    ck = next((("%02x" % p["payload"][0]) for p in evs
+    ck = next(((bytes(p["payload"]).hex(), "%02x" % p["payload"][0]) for p in evs
                if p["src"] == 0xBC and p["cid"] == 0x2A
-               and p["payload"]), "?")
-    log("  checksum: %s" % ck)
-    return ck
+               and p["payload"]), ("?", "?"))
+    log("  checksum: %s" % ck[1])
+    if ck[1] != "00":
+        raise Drop("push failed for %s: checksum reply %s (payload %s)"
+                   % (name, ck[1], ck[0]))
+    return ck[1]
 
 
 def oracle(link, path):
@@ -277,9 +289,12 @@ def oracle(link, path):
 def get_stock_cfg(offline=False):
     """Stock signed cfg: from a user-provided file, else via adb.
 
-    No DJI binary is redistributed with this tool. For the root-free
-    path put your own extracted zv901.cfg.sig (IM*H container from the
-    official DJI firmware package, module tar) at files/zv901.cfg.sig,
+    No DJI binary is redistributed with this tool. The goggle (2805)
+    module in DJI's downloadable packages is encrypted, so the cfg is
+    NOT extractable from there without the device keys. Sources:
+    (a) root-ADB pull of /blackbox/upgrade/part_b/zv901.cfg.sig, or
+    (b) reconstruct it from a USB capture of the device's own OTA push.
+    Put your own zv901.cfg.sig (IM*H container) at files/zv901.cfg.sig
     or pass --cfg. It must match your firmware version's config md5.
     """
     bundled = os.path.join(HERE, "files", "zv901.cfg.sig")
@@ -300,10 +315,13 @@ def get_stock_cfg(offline=False):
                            capture_output=True, text=True)
         if r.returncode == 0 and os.path.exists(out):
             b = open(out, "rb").read()
-            if b[:4] == b"IM*H" and len(b) == 3200:
-                log("stock cfg from %s (%d B, md5 %s)"
-                    % (src, len(b), hashlib.md5(b).hexdigest()))
-                return b
+            if b[:4] != b"IM*H" or len(b) != 3200:
+                log("adb-pulled %s is not a 3200 B IM*H cfg - skipping"
+                    % src)
+                continue
+            log("stock cfg from %s (%d B, md5 %s)"
+                % (src, len(b), hashlib.md5(b).hexdigest()))
+            return b
     log("adb fetch failed - falling back to the local cfg file")
     return get_stock_cfg(offline=True)
 
@@ -337,9 +355,55 @@ def cmd_preflight(args):
     print("PREFLIGHT DONE")
 
 
+def cfg_version(cfg):
+    """Firmware version the cfg targets: read from the IM*H CNFG XML region.
+
+    Layout (RUN-verified): 224 B header + 384 B RSA-3072 signature, XML
+    starts at offset 608 and is plaintext. Returns e.g. '01.11.0000'.
+    """
+    import re
+    m = re.search(rb'firmware formal="([0-9.]+)"', cfg[608:])
+    return m.group(1).decode() if m else None
+
+
+def device_cfg_md5():
+    """MD5 of the device's own stock cfg via adb (build-specific witness)."""
+    out = os.path.join(LOGDIR, "device_zv901.cfg.sig")
+    for src in ("/blackbox/upgrade/part_a/zv901.cfg.sig",
+                "/blackbox/upgrade/part_b/zv901.cfg.sig"):
+        r = subprocess.run(["adb", "pull", src, out],
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode == 0 and os.path.exists(out):
+            b = open(out, "rb").read()
+            if b[:4] == b"IM*H":
+                return hashlib.md5(b).hexdigest()
+    return None
+
+
 def cmd_walk(args):
     cfg = open(args.cfg, "rb").read() if args.cfg else get_stock_cfg()
-    assert cfg[:4] == b"IM*H", "cfg must be an IM*H container (signed)"
+    if cfg[:4] != b"IM*H":
+        sys.exit("ABORT: cfg is not an IM*H container (signed)")
+    if len(cfg) != 3200:
+        log("WARNING: cfg is %d B, stock zv901.cfg.sig is 3200 B" % len(cfg))
+    ver = cfg_version(cfg)
+    log("cfg targets firmware version: %s" % (ver or "unreadable - verify "
+                                              "manually before continuing"))
+    dev_md5 = device_cfg_md5() if _adb_ok() else None
+    if dev_md5 and dev_md5 != hashlib.md5(cfg).hexdigest():
+        sys.exit("ABORT: cfg md5 %s != device's own stock cfg md5 %s - "
+                 "wrong build (verify-failure path deletes /data files)"
+                 % (hashlib.md5(cfg).hexdigest(), dev_md5))
+    if not args.yes:
+        log("WALK will write to /blackbox/upgrade/, drive the stock "
+            "upgrade service, and a verification failure triggers the "
+            "/data janitor (deletes /data/enable_uvc - root ADB gone "
+            "at next boot on rooted units). No flash/partition writes.")
+        try:
+            if input("proceed? [y/N] ").strip().lower() != "y":
+                sys.exit("aborted by user")
+        except EOFError:
+            sys.exit("aborted (no tty; pass --yes to proceed)")
     zipb = make_zip([(b"zv901.cfg.sig", cfg),
                      (b"pad.bin", bytes(1024))])
     zip_md5 = hashlib.md5(zipb).digest()
@@ -421,6 +485,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     ap.add_argument("command", choices=["preflight", "walk"])
     ap.add_argument("--cfg", help="signed IM*H zv901.cfg.sig to push")
+    ap.add_argument("--yes", action="store_true",
+                    help="skip the walk confirmation prompt")
     args = ap.parse_args()
     {"preflight": cmd_preflight, "walk": cmd_walk}[args.command](args)
 
