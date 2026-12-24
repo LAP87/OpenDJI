@@ -133,9 +133,10 @@ trees (static; live 2026-12-23 stock G3 `1600` follow-up is below) show:
   2026-12-23 (below). See
   [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md).
   The N3 `1000` path uses the same `sys_perf` transport and does not need
-  `19/31`; G3 `1500`/`35808` has no offline artifact here (rechecked
-  2026-12-24: only the ODJI-sd-builder metadata profile), so its kernel release
-  and policy are unverified.
+  `19/31`; G3 `1500`/`35808` has no public firmware artifact (rechecked
+  2026-12-24: only the `ODJI-sd-builder` metadata profile, which includes no
+  firmware), so its kernel release and policy are unverified and no profile was
+  added.
 - On the 2026-12-23 stock G3 `1600` Enforcing boot, `su` was denied
   `dmesg`/`klogctl`, `/proc/iomem`, `/proc/kallsyms`, `/proc/uptime`,
   `/proc/version`, `/proc/modules`, `/proc/swaps` and selinuxfs reads
@@ -149,7 +150,7 @@ trees (static; live 2026-12-23 stock G3 `1600` follow-up is below) show:
   comparison were live-validated on 2026-12-24 ([Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24));
   the G3 `1400` slot-2 live audit, `ab32055` runtime toggle/LSM comparison and
   slot-1 return were also completed on 2026-12-24 ([Phase 6 §10](../root-and-security/phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24)).
-  G3 `1500`/`35808` artifacts remain open (§7/§9/§10 of
+  G3 `1500`/`35808` has no public artifact/profile (metadata only; §7/§9/§10 of
   [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md)).
   G3 `/vendor` is raw ext4 (`mmcblk0p16` on a slot-2 boot; the 2026-12-23 slot-1
   boot mounted `mmcblk0p15`) and `/system` is dm-verity (`dm-0`). The G3 `1400`
@@ -174,7 +175,7 @@ Breaking the profile circle therefore still needs one of:
    live-validated per-target module builds, `dji_services` carrier paths and
    runtime-permissive toggle/LSM-wall comparisons (2026-12-23/24, [Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24),
    [§10](../root-and-security/phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24)),
-   but G3 `1500`/`35808` artifacts remain open; or
+   while G3 `1500`/`35808` has no public artifact (metadata only); or
 3. the build's kernel image obtained from another source.
 
 Until a route from (1)–(3) is validated for the build, a `1400`/`1500`/`1600`

@@ -4,8 +4,9 @@
 Live-supported targets: N3 0900 (RCE transport), N3 1000 and G3 1400/1600
 (sys_perf transport). The G3 1600/1400 stock Enforcing carrier audits (Phase 6
 §7/§10) and runtime-permissive toggles / LSM-wall comparisons (Phase 6 §9/§10)
-were live-validated 2026-12-23/24; G3 1500 has no artifact/profile. Target
-identity uses the immutable
+were live-validated 2026-12-23/24; G3 1500 has no public artifact/profile (only
+the ODJI-sd-builder metadata profile, no firmware included). Target identity
+uses the immutable
 ``ro.product.device`` + ``ro.build.version.incremental`` pair; runtime
 ``dji.prop.external_version`` can be stale or absent and only warns on a
 mismatch. Owned hardware only.

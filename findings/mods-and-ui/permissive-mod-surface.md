@@ -57,7 +57,8 @@ and removes `dmslice`. It requires root ADB and the USB network/blackbox transpo
 The module matches one kernel build/vermagic; target profiles pin product,
 version, build and transport, both built module vermagics are checked, and both
 `g3-1600` and `g3-1400` are live-enabled after the 2026-12-24
-runtime-permissive/LSM-wall comparisons; `g3-1500` has no artifact/profile
+runtime-permissive/LSM-wall comparisons; `g3-1500` has no public
+artifact/profile (only `ODJI-sd-builder` metadata, no firmware included)
 ([Phase 6 offline targets](../root-and-security/phase6-offline-targets.md),
 [§9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24),
 [§10](../root-and-security/phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24)).

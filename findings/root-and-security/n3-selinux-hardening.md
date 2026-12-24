@@ -9,7 +9,7 @@ SELinux permissive tool (`tools/root/n3_selinux.py`, `n3_selinux_mod.c`,
 | Devices / builds | Target N3 `e3t_zv300`, fw `01.00.0900`, build `29024`; header/config cross-checks on N3 `1000` and G3 `1400`/`1600` `kheaders.ko` |
 | Date | 2026-12-22 |
 | Method | **STATIC/REPLAY** host-side source review, header extraction, AArch64 freestanding compile, ELF inspection and unit tests (mocked shell/socket/device boundaries); `qemu-arm`/strings inspection of the extracted N3 busybox binary; **LIVE** Phase 2.2 validation on stock N3 `0900`/29024 Enforcing `dji_services` (2026-12-22, after removing the persistent SD-OS autoboot; §6.2) and an earlier partial SD-OS permissive `su:s0` smoke test (§6.1). `/system` was not written and existing active-slot contents were not overwritten; `enable` adds a flat `/vendor/n3_selinux_dmslice` helper and writes the inactive vendor slot's free slice, both cleaned by `restore`. |
-| Limitations | The full hardened flow and ext4 `module_load` are live on stock N3 `0900` Enforcing; stock G3 `1600` and slot-2 G3 `1400` Enforcing carrier audits on 2026-12-23/24 validated `dmslice` mapping, probe/one-shot module loads and the target `ab38460`/`ab32055` runtime-permissive toggle/LSM-wall comparisons ([Phase 6 §7](phase6-offline-targets.md), [§9](phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24), [§10](phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24)); the spare-microSD Linux-FS partition/direct mount, `panic` carrier, vold/USB `attach_pc` and G3 `1500`/`35808` artifacts remain untested/open. The 4 MiB slice write and temporary `/vendor` helper persist until `restore`; the live sessions ended with both cleaned and verified. Android NDK `aarch64-linux-android28-clang` was not installed in the earlier hardening session; host-clang built the modules and a Zig `aarch64-linux-musl` wrapper built static dmslice (the 2026-12-24 G3 sessions built only dmslice with NDK r27c dynamic PIE because NDK r27c `-static` aborts on Android 9 with underaligned TLS; modules were host-clang). TCP 4444 remains an unauthenticated all-interface root listener while the tool runs because the target busybox `nc` lacks `-s` (see §4); it was verified closed after each live command. Live one-shot module loads leave taint `4097` until reboot. |
+| Limitations | The full hardened flow and ext4 `module_load` are live on stock N3 `0900` Enforcing; stock G3 `1600` and slot-2 G3 `1400` Enforcing carrier audits on 2026-12-23/24 validated `dmslice` mapping, probe/one-shot module loads and the target `ab38460`/`ab32055` runtime-permissive toggle/LSM-wall comparisons ([Phase 6 §7](phase6-offline-targets.md), [§9](phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24), [§10](phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24)); the spare-microSD Linux-FS partition/direct mount, `panic` carrier and vold/USB `attach_pc` remain untested/open, and G3 `1500`/`35808` has no public firmware artifact (only an `ODJI-sd-builder` metadata profile, no firmware included). The 4 MiB slice write and temporary `/vendor` helper persist until `restore`; the live sessions ended with both cleaned and verified. Android NDK `aarch64-linux-android28-clang` was not installed in the earlier hardening session; host-clang built the modules and a Zig `aarch64-linux-musl` wrapper built static dmslice (the 2026-12-24 G3 sessions built only dmslice with NDK r27c dynamic PIE because NDK r27c `-static` aborts on Android 9 with underaligned TLS; modules were host-clang). TCP 4444 remains an unauthenticated all-interface root listener while the tool runs because the target busybox `nc` lacks `-s` (see §4); it was verified closed after each live command. Live one-shot module loads leave taint `4097` until reboot. |
 | Sources | `tools/root/n3_selinux_mod.c`, `tools/root/n3_selinux_build.sh`, `tools/root/n3_selinux_dmslice.c`, `tools/root/n3_selinux_dmslice_lib.h`, `tools/root/n3_selinux.py`, `tools/root/vendor_push.py`; tests under `tools/root/tests/`; four archived `kheaders.ko` files; extracted N3 `0900` `root/xbin/busybox` (`2,033,320` B, SHA-256 `24c3ee12a59ce8688791accd51c6b745b14b86f3f7668a52e2f5a13c5e2af45d`). |
 
 Evidence labels follow [Reading the evidence](../README.md#reading-the-evidence).
@@ -160,8 +160,9 @@ resident GPL v2 no-op module load/unload from the labelled ext4 carrier, and
 negative `module_load` tests from tmpfs and `/data/local/odji` (§6.2).
 
 Remaining live checks: dedicated 4 MiB Linux-FS partition on a spare microSD
-(direct mount and vold behavior), `panic` carrier, vold/USB `attach_pc`, G3
-`1500`/`35808` artifacts, and the passive kprobe module/N3 extended surface;
+(direct mount and vold behavior), `panic` carrier, vold/USB `attach_pc` and the
+passive kprobe module/N3 extended surface (G3 `1500`/`35808` has no public
+artifact; metadata profile only);
 G3 `1600`/`1400` Enforcing probe/toggle module loads (2026-12-23/24,
 [Phase 6 §7](phase6-offline-targets.md)), the G3 `1600`/`1400`
 runtime-permissive toggles and Enforcing/Permissive LSM-wall comparisons
@@ -371,8 +372,9 @@ was live-verified by the fixed restore's temporary dmslice install.
 **Not tested / remaining at this Phase 2.2 step:** spare microSD dedicated
 Linux-FS-GPT partition and its direct-mount/vold behavior (no spare card/reader
 attached), `panic` partition carrier (not exercised; `restore`/backup gates
-remain), vold/USB `attach_pc`, passive kprobe/resident functional module and G3
-`1500`/`35808` artifacts. The earlier 2026-12-22 Phase 2.2 session did not test
+remain), vold/USB `attach_pc` and passive kprobe/resident functional module;
+G3 `1500`/`35808` has no public artifact (metadata profile only). The earlier
+2026-12-22 Phase 2.2 session did not test
 `su` raw block writes or `su` capabilities under the PR #92 toggle; those and
 the G3 `1600`/`1400` runtime toggles and LSM-wall comparisons were subsequently
 covered on G3 `1600`/`1400` 2026-12-24 ([Phase 6

@@ -1,8 +1,8 @@
 # Goggles 3 1400/1600 storage and init offline check
 
 Offline, read-only check of G3 `1400`/`1600` vendor-image free space at 124 MiB,
-zram init configuration, partition/mount clues, and G3 `1500`/N3 `1000`
-artifact availability.
+zram init configuration, partition/mount clues, and N3 `1000` artifact
+availability; G3 `1500` has no public package (metadata only).
 
 **Related:** [G3 build support requirements](g3-build-support-requirements.md)
 · [ZV902 firmware matrix](zv902-firmware-matrix.md)
@@ -14,11 +14,11 @@ artifact availability.
 
 | Field | Value |
 |---|---|
-| Device / builds | G3 `e3t_zv902`: fw `01.00.1400` / build `32055`; fw `01.00.1600` / build `38460`. Older G3 `01.00.0029`–`01.00.1300` checked as context. N3 `e3t_zv300` fw `01.00.1000` / build `32056` checked for artifact availability. G3 `01.00.1500` / build `35808`: no firmware artifact available. |
-| Date | 2026-12-22 (offline phase); 2026-12-23 live stock G3 follow-up (§6); 2026-12-24 G3 `1600`/`1400` runtime-permissive toggles and `1500` recheck |
+| Device / builds | G3 `e3t_zv902`: fw `01.00.1400` / build `32055`; fw `01.00.1600` / build `38460`. Older G3 `01.00.0029`–`01.00.1300` checked as context. N3 `e3t_zv300` fw `01.00.1000` / build `32056` checked for artifact availability. G3 `01.00.1500` / build `35808`: no public firmware artifact known; only an `ODJI-sd-builder` metadata profile (no firmware included). |
+| Date | 2026-12-22 (offline phase); 2026-12-23 live stock G3 follow-up (§6); 2026-12-24 G3 `1600`/`1400` runtime-permissive toggles and `1500` public/metadata recheck |
 | Method | **STATIC** host-side read-only inspection: SHA-256, ext4 superblock/group descriptor/block bitmap parsing, direct slice hashing, `debugfs`/`dumpe2fs`/`e2fsck -fn` read-only queries, text search of extracted init/config/SELinux files, and file inventories. Recorded logs are cited as **REPLAY**. The original offline phase used no ADB, USB, network, device state or artifact writes and mounted nothing. A 2026-12-23 live stock G3 `1600` Enforcing follow-up read both live vendor slots read-only and ran a backed-up inactive-slice `dmslice` + G3 `opendji_probe.ko` load/unload (§6, [Phase 6 §7](../root-and-security/phase6-offline-targets.md)). The 2026-12-24 stock G3 `1600` session ran `n3_selinux.py status`/`enable`/`disable`/`restore` on the inactive p16 slice + helper, restored the slice/raw hash, and returned to the SD OS ([Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24)); the 2026-12-24 slot-2 `1400` session repeated the audit/toggle on inactive p15 after a backed-up env/EXT_CSD slot switch and returned to slot 1 ([Phase 6 §10](../root-and-security/phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24)). |
 | Sources | `opendji-archive/artifacts/` (`fw-1400zv902`, older `fw-*zv902`, `firmware-archive/ddd-2026-12-07`, `fw-1000`, `g3-1400`), `~/.opendji-safe/` (`g3-1600-full`, `g3-1600-live`, `g3-sdos-live-20261220`, `zv300/gap_run`, `g3-stock-carrier-audit-20261223`), `ODJI-sd-builder`, `second-sight-38460`, `OpenDJI/references/repos/earlynerd/second-sight`, and `goggles-backup`. |
-| Limitations | The original offline phase had no G3 `1600` raw vendor/vendor_2 image; the 2026-12-23 live stock G3 read both slots read-only: active `mmcblk0p15` is build `38460` (`f561be42…`), inactive `mmcblk0p16` is the older build `32055`/`1400` (`bc17ea35…`), and both have a bitmap-free all-zero 124 MiB slice (§6). Stock zram active swap was confirmed read-only; carrier reuse remains untested. The G3 `1400` OTA file is 4096 B shorter than its superblock size (missing one free tail block). G3 `1500`/`35808` artifacts and N3 `1000` plaintext kernel/export tables were not found in the inspected locations. |
+| Limitations | The original offline phase had no G3 `1600` raw vendor/vendor_2 image; the 2026-12-23 live stock G3 read both slots read-only: active `mmcblk0p15` is build `38460` (`f561be42…`), inactive `mmcblk0p16` is the older build `32055`/`1400` (`bc17ea35…`), and both have a bitmap-free all-zero 124 MiB slice (§6). Stock zram active swap was confirmed read-only; carrier reuse remains untested. The G3 `1400` OTA file is 4096 B shorter than its superblock size (missing one free tail block). G3 `1500`/`35808` has no public firmware artifact (local checks found only the `ODJI-sd-builder` metadata profile, no firmware included), and N3 `1000` plaintext kernel/export tables were not found in the inspected locations. |
 | Helper | [`tools/kernel/g3_storage_check.py`](../../tools/kernel/g3_storage_check.py) and [`tools/kernel/test_g3_storage_check.py`](../../tools/kernel/test_g3_storage_check.py) reproduce the ext4/slice checks read-only. |
 
 Evidence labels follow [Reading the evidence](../README.md#reading-the-evidence).
@@ -255,7 +255,7 @@ performed here.
 
 ## 3. Offline artifact availability
 
-### 3.1 G3 1500 / 35808
+### 3.1 G3 1500 / 35808 (no public artifact)
 
 Searched `opendji-archive/artifacts/{firmware-archive,fw-*zv902,g3-*,ota-cache}`,
 `~/.opendji-safe` (modest depth), `ODJI-sd-builder`,
@@ -265,20 +265,25 @@ OpenDJI worktrees.
 
 | Item | Availability |
 |---|---|
-| OTA package `V01.00.1500_zv902_dji_system.bin` | Not found. `firmware-archive` has G3 `01.00.1400` plus the older `ddd-2026-12-07` set through `01.00.1300`; no `1500` package or extracted `fw-1500zv902` tree. |
-| `kheaders.ko` for build `ab35808` | Not found. All local `kheaders.ko` files are for other builds (N3 `ab29024`/`ab32056`, G3 `ab32055`/`ab38460`, etc.). |
-| G3 1500 vendor/vendor_2 or `system.img`/OTA image | Not found in the searched locations. |
+| OTA package `V01.00.1500_zv902_dji_system.bin` | Not present in the public G3 archive: the eight public G3 packages run through `01.00.1400` (live `1600` is build `38460`). `firmware-archive` has G3 `01.00.1400` plus the older `ddd-2026-12-07` set through `01.00.1300`; no `1500` package or extracted `fw-1500zv902` tree was found. |
+| `kheaders.ko` for build `ab35808` | Not found in public or local archives. All local `kheaders.ko` files are for other builds (N3 `ab29024`/`ab32056`, G3 `ab32055`/`ab38460`, etc.). |
+| G3 1500 vendor/vendor_2 or `system.img`/OTA image | Not present in the public G3 archive and not found in local searches. |
 | Reference metadata only | `ODJI-sd-builder/profiles/g3-35808.json` (SHA-256 `2bd9952fe451b5e573da692be98681c7134cae4e6a54a9cf14879dccd68d5c24`) records `firmware_version=01.00.1500`, `build_incremental=35808`, `kernel_release=5.4.123-rt59-g9f5c230d0af7-ab35808`, and states `"source": "earlynerd/second-sight (MIT) — build pins adapted as metadata; no firmware included"`. Its pinned `product_config_sha256` is `00de97f5…`, the same value as the G3 `1400` `product_config.sh`; this is a profile pin, not a local G3 `1500` binary. |
 
-**Rechecked 2026-12-24:** a local archive search again found no
-`01.00.1500`/`35808` OTA package, vendor/system image or `kheaders.ko`; only
-the existing `ODJI-sd-builder/profiles/g3-35808.json` metadata profile remains.
-No build/profile was invented from it.
+**Public release check / rechecked 2026-12-24:** no public G3
+`01.00.1500`/`35808` OTA package is known; the public G3 archive has eight
+packages through `01.00.1400` and the live `1600` capture is build `38460`. A
+local archive search again found no `1500` OTA package, vendor/system image or
+`kheaders.ko`; only the existing `ODJI-sd-builder/profiles/g3-35808.json`
+metadata profile remains. That profile includes no firmware and its
+`product_config_sha256` pin matches G3 `1400`, so no build/profile was invented
+from it.
 
 **Conclusion:** G3 `1500`/`35808` kernel vermagic/ABI, policy, init and vendor
-free-space checks cannot be verified from local firmware offline; obtaining
-its `kheaders.ko`, OTA/vendor image or a read-only live dump is still needed.
-This matches the existing [G3 build support
+free-space checks remain unverified because no public firmware artifact exists
+locally or is known; only the `ODJI-sd-builder` metadata profile exists. A
+public package, local firmware dump or read-only live check on a `1500` unit
+would be needed. This matches the existing [G3 build support
 requirements](g3-build-support-requirements.md#what-this-means-for-a-1400-or-1600-profile).
 
 ### 3.2 N3 1000 kernel/export artifacts
@@ -324,8 +329,9 @@ equivalent) or decryption of its OTA `normal.img`.
    93696 KiB, priority 100`; `/sys/block/zram0/disksize=157286400`,
    `comp_algorithm=... [lz4]`, `size=307200`, `/dev/block/zram0` present. It is
    active swap; do not reconfigure without a separate reversible test plan.
-4. **G3 1500/35808:** obtain `kheaders.ko`, vendor image or OTA package; only
-   reference pins exist locally.
+4. **G3 1500/35808:** no public firmware artifact is known; only the
+   `ODJI-sd-builder` metadata profile (reference pins, no firmware) exists
+   locally. A public package/live `1500` unit would be needed.
 5. **N3 1000 exports:** no plaintext kernel/export table offline; capture or
    decrypt separately if N3 `1000` symbol licensing/export data is needed.
 6. **dm-linear on G3 — RESOLVED live 2026-12-23 (§6):** `dmslice` mapped the
