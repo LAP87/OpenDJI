@@ -432,3 +432,83 @@ needs_ui_restart = true
 host_helper = ""
 log = "vendor-test.log"
 description = "Diagnostic only: mkdir/open probe for /vendor/odji from dji_sys. Not part of the Makefile MODS list; never install by default."
+
+[mods.sdr-view]
+id = "sdr-view"
+name = "SDR view — live RF spectrum / waterfall / FM video overlay"
+path = "mods/mods/sdr-view"
+so = "mod_sdr-view.so"
+build = "mod_sdr_view.so"
+type = "app"
+devices = ["n3", "g3"]
+deps = ["display-hook"]
+risk = "med"
+default = false
+needs_ui_restart = true
+host_helper = ""
+log = "sdr-view.log"
+description = "Live Sparrow2 5.8 GHz analog video / RF spectrum overlay (sticky video, no meter flashes) & long-press BACK analog-menu launcher. Blits sdr-canvas.bin 2x @ 1280x720. Target: dji_glasses."
+
+[mods.sounds]
+id = "sounds"
+name = "Mutable buzzer sounds"
+path = "mods/mods/sounds"
+so = "mod_sounds.so"
+build = "mod_sounds.so"
+type = "app"
+devices = ["n3", "g3"]
+deps = []
+risk = "low"
+default = false
+needs_ui_restart = true
+host_helper = ""
+log = "sounds.log"
+description = "Interposes buzzer_play/buzzer_stop and the libapp_util PWM sinks (gs_buzzer_playback/play_note/warning/pairing) so stock button sounds can be muted live. Modes off/ui/all from /data/local/tmp/odji/sounds.mode, written by analog-menu. No code patching, no /system writes."
+
+[mods.background]
+id = "background"
+name = "Moddable home background & screensaver"
+path = "mods/mods/background"
+so = "mod_background.so"
+build = "mod_background.so"
+type = "app"
+devices = ["n3", "g3"]
+deps = []
+risk = "low"
+default = false
+needs_ui_restart = true
+host_helper = "mods/host/background.py"
+log = "background.log"
+description = "Interposes open/openat in dji_glasses and serves a picture from /data/local/tmp/odji/bg for the stock home (background_disconnect_bright.jpg) and screensaver (screenprotector_1..3.jpg) paths. Config bg.conf; missing/unreadable replacement falls through to stock. /system never touched."
+
+[mods.g2-video0]
+id = "g2-video0"
+name = "G2 VIDEO0 (plane 4) hardware display renderer"
+path = "mods/mods/g2-video0"
+so = "mod_g2-video0.so"
+build = "mod_g2_video0.so"
+type = "hook"
+devices = ["n3"]
+deps = ["display-hook"]
+risk = "med"
+default = false
+needs_ui_restart = true
+host_helper = ""
+log = "g2-video0.log"
+description = "Route C direct VIDEO0 (plane 4) hardware display renderer for DJI Goggles 2 (ZV900, e3t_zv900). Requires display-hook."
+
+[mods.app-liveview-tap]
+id = "app-liveview-tap"
+name = "App-liveview H.264 tap (TCP 5571)"
+path = "mods/mods/app-liveview-tap"
+so = "mod_app_liveview_tap.so"
+build = "mod_app_liveview_tap.so"
+type = "app"
+devices = ["n3", "g3"]
+deps = []
+risk = "med"
+default = false
+needs_ui_restart = true
+host_helper = ""
+log = "app-liveview-tap.log"
+description = "Clean-room MIT read-only tap of zv900_app_liveview_chn via OMX.dji.video_reader.avc.mdc. Arm with /data/local/tmp/odji/app-liveview-tap-on; serve Annex-B H.264 on TCP 5571. Auto SPS/PPS: N3 40 B, G3 39 B (ro.product.name); optional header override file and in-band SPS/PPS capture."

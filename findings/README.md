@@ -34,6 +34,21 @@ Status badges: ✅ live-verified on hardware · ⚠️ static RE / host-verified
 | [`sdr/sparrow2-maskrom-and-bootrom.md`](sdr/sparrow2-maskrom-and-bootrom.md) | Mask-ROM reachability on `zv902`/`zv300`: `keymgr_get_rom*` proven to be efuse/OTP (`0x48043004/08/18`) + hardware AES, `0x00200000`/`0x08000000` shown to be a bitmask-table artifact, BootROM `2ca3:0040` download-only, live hard-fault matrix, AP DRAM (`00000000-3b9fffff`, 954 MiB) readable via `/dev/mem` | ✅ static + live |
 | [`sdr/sparrow2-g3-live-surface-scan.md`](sdr/sparrow2-g3-live-surface-scan.md) | Live census of a production G3: firmware rip vs offline corpus (byte-identical), on-unit `SDRH` blobs, host SoC and partition map, security posture, radio-die efuse window behaviour, LK console/fastboot surface | ✅ |
 | [`sdr/sparrow2-g3-1600-variants-and-selinux.md`](sdr/sparrow2-g3-1600-variants-and-selinux.md) | G3 `01.00.16.00` (`38460`) `za530_pro`/`wm1695` MD5s, verified `wm1695` AP+L1C symbols & Band 4 live tests, stock `plat_sepolicy.cil`/`vendor_sepolicy.cil` path matrix (`su:s0` vs `adbd` vs `dji_services`) | ✅ |
+| [`sdr/pigeon-x450-o4-phy.md`](sdr/pigeon-x450-o4-phy.md) | Pigeon X450/X451 = O4 ground-side PHY: offline decrypt + string/data-mine of `cp.img` from bench ZV900, `TBIE-2020-02` key via `tools/pigeon/pigeon_unpack.py`, `plain_cksum 0x8c8a192a` verified | ⚠️ offline static |
+| [`sdr/sparrow2-container-encryption.md`](sdr/sparrow2-container-encryption.md) | Sparrow2 `IM*H` v2 container encryption (TBIE family): format and verification for `ap/cp/dsp/l1c/scp.img` + variants across G3/N3 generations; self-authenticating containers | ✅ verified offline |
+| [`sdr/sparrow2-scp-firmware.md`](sdr/sparrow2-scp-firmware.md) | Sparrow2 SCP firmware (`scp.img` / `BLM0`, 46,188 B): first plaintext analysis, checksum-invariant across G3/N3 generations | ⚠️ static |
+| [`sdr/sdrs-agent-surface.md`](sdr/sdrs-agent-surface.md) | `dji_sdrs_agent` surface — boot control, relay, GPIO map & "Pigeon": static analysis of live G3 `fw 1400` binary (419,240 B, aarch64, stripped) + `/system/etc/dji.json` | ⚠️ static |
+| [`sdr/m7-usb-throughput.md`](sdr/m7-usb-throughput.md) | M7 → USB throughput: why the Sparrow2 link stops at 25 MB/s, host-side model + prototype code, what to try next | ⚠️ static RE + host model |
+| [`sdr/cpu-budget-and-fast-path.md`](sdr/cpu-budget-and-fast-path.md) | CPU budget and the analog fast path: where the 4× Cortex-A55 at 90–95% goes (~2.2 cores ours), what's been removed, what's left | ⚠️ host-measured + static |
+| [`sdr/fast-gain-in-radio.md`](sdr/fast-gain-in-radio.md) | Fast gain: the radio chips' own gain registers — why DJI's table+hold approach costs 3 video lines (~200 µs) and trips L1 asserts after 256–1598 changes | ⚠️ static + stress-run |
+| [`sdr/dump-engine-decimation.md`](sdr/dump-engine-decimation.md) | Sparse RX: sample timing, aligned snapshots and decimation — corrected TEST20, offline-reproducible | ⚠️ offline |
+| [`sdr/rx-timing.md`](sdr/rx-timing.md) | Sparse RX timing: what survives USB — source inspection + synthetic host replay; current IQ replies don't establish elapsed sample positions | ⚠️ source + synthetic |
+| [`sdr/rx-transients.md`](sdr/rx-transients.md) | Does sync survive a damaged picture? Offline PAL/NTSC transient experiment with `fm_cvbs_demod.c` host suite | ⚠️ offline |
+| [`sdr/clip-diversity.md`](sdr/clip-diversity.md) | Clipping-aware antenna diversity: offline synthetic I/Q test of the real daemon selector code (`rx_diversity.c`) | ⚠️ offline |
+| [`sdr/tinkerglass-4ant-20mhz.md`](sdr/tinkerglass-4ant-20mhz.md) | Tinkerglass analog: four antennas at 20 MHz — read-only analysis of `fork-MacieGx/feat/analog-20mhz-4ant` @ `e7a8eb09` (G3 fw `01.00.1600` only), what OpenDJI would need to change | ⚠️ static (their tree) |
+| [`sdr/custom-sdr-firmware-options.md`](sdr/custom-sdr-firmware-options.md) | Custom SDR firmware on Sparrow2: what it would unlock, what it would not — analysis of gains vs reachability without custom firmware | ⚠️ analysis |
+| [`sdr/third-party-sdr.md`](sdr/third-party-sdr.md) | Third-party SDR stacks: what is public, what is secondhand — Twotoz Raven (2026-12-13), kept separate from OpenDJI's own measurements | ⚠️ survey |
+| [`sdr/poc-backlog.md`](sdr/poc-backlog.md) | POC Backlog — prioritized experiment list for Sparrow2 radio work; transmit experiments in scope (2026-12-10), bench safety rules | ⚠️ standing queue |
 
 ## 2. Root, SELinux, Recovery & Crypto
 
@@ -55,6 +70,7 @@ Status badges: ✅ live-verified on hardware · ⚠️ static RE / host-verified
 | [`root-and-security/selinux-and-injection.md`](root-and-security/selinux-and-injection.md) | `su:s0` vs `dji_services` vs `init` boundaries, two-domain `/vendor` push, `unrd_flush` / `allowx` gating, `dcs_server` live behavior, reflective ELF64 loader | ✅ / ⚠️ |
 | [`root-and-security/bootchain-ab-and-recovery.md`](root-and-security/bootchain-ab-and-recovery.md) | GPT & `mmcblk0boot0/1`, `UNR0` dual-copy KV spec, `dji_update_engine` `unrd` + `MMC_IOC_CMD` slot flip, 9-gate `safe_restore` & BootROM rescue | ✅ / ⚠️ |
 | [`root-and-security/crypto-and-containers.md`](root-and-security/crypto-and-containers.md) | `IM*H` v2, `UFIE` encryption in `1100+`, `TBIE/TKIE` Sparrow2 containers, `flight_record` v14 XOR decode, `dji_ftpd` & keychain | ⚠️ |
+| [`root-and-security/zv900-goggles2-recon.md`](root-and-security/zv900-goggles2-recon.md) | ZV900 (Goggles 2) recon — public root vector: ✅ ROOTED on bench ZV900 (2026-12-16), device identified, vector executed (marker + reboot over DUML), ADB uid=0, mapped from public `Twotoz/GxVRX` source | ✅ live (bench) |
 
 ## 3. Mods, Display & Ecosystem
 
@@ -80,6 +96,9 @@ Status badges: ✅ live-verified on hardware · ⚠️ static RE / host-verified
 | [`firmware/zv300-firmware-matrix.md`](firmware/zv300-firmware-matrix.md) | ZV300 `0112`–`1300` SHA-256 catalog (`antirollback=0`), 12-dimension security audit (`otacerts` testkey, `/xbin/su`), `0900→1000` diff, downgrade routes | ✅ |
 | [`firmware/decompilation-map.md`](firmware/decompilation-map.md) | ZV300 `0900` 601-ELF inventory (`335,189` functions), subsystem map, `wlm_cfg.json` & `disp_agent` glue | ✅ |
 | [`firmware/o3-compat-on-goggles.md`](firmware/o3-compat-on-goggles.md) | Why G3 receives O3 and N3 does not: release dates, `UFIE` container delta, numeric `multi_type_compatibility` table, N3 read-only DUML probe, three-gate verdict, CRC correction | ⚠️ static + one probe |
+| [`protocol/g3-usb-duml-and-duss-shell.md`](protocol/g3-usb-duml-and-duss-shell.md) | G3 first live pass (2026-12-11): USB composition, DUML-on-MI1, on-device DUSS tooling — stock composition over PC USB + rooted ADB shell, no write commands sent | ✅ live (read-only) |
+| [`protocol/g3-mb-route-map.md`](protocol/g3-mb-route-map.md) | G3 MB route map from `/system/etc/dji.json` + `duss_shell` status: second live G3 pass (2026-12-11), found the host-id map that N3 lacked (every N3 address answered `status=255` on MI1) | ✅ live (read-only) |
+| [`mobile-otg-aoa.md`](mobile-otg-aoa.md) | Mobile OTG — Orange Pi 5 (RK3588S, Armbian) as OpenDJI field host (2026-12-09): AOA is the wrong protocol (host=host), what a portable Linux box can do on the go | ⚠️ plan |
 
 ## 5. O4 Air Side
 

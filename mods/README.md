@@ -1,7 +1,7 @@
 # odji-mods — On-Device Mod Framework for DJI Goggles N3 / Goggles 3
 
-> **Status:** Active MIT-licensed mod framework (`libodji_loader.so` + 7 UI/SDR
-> mods) built with Android NDK r27c (API 28, bionic). Zero DJI vendor code or
+> **Status:** Active MIT-licensed mod framework (`libodji_loader.so` + 28 mods)
+> built with Android NDK r27c (API 28, bionic). Zero DJI vendor code or
 > binaries are included or redistributed.
 >
 > Related findings:
@@ -73,7 +73,27 @@ mods/
 │   ├── input-guard/       Mutes EwBspKey/TouchEventProcess (PLT) while overlay is open
 │   ├── sounds/            Mutable buzzer policy (off / UI-only / all) via buzzer_* interposition
 │   ├── background/        Home background + screensaver from /data/local/tmp/odji/bg
-│   └── clip-poll/         Answers DJI's 1 Hz O4 background-clip query from cache in analog
+│   ├── clip-poll/         Answers DJI's 1 Hz O4 background-clip query from cache in analog
+│   ├── g2-video0/         G2 (ZV900) VIDEO0 plane 4 hardware display renderer
+│   ├── app-liveview-tap/  App-liveview H.264 tap (TCP 5571) via OMX.dji.video_reader.avc.mdc
+│   ├── neo2-rc-spoof/     Neo 2 / Bumblebee USB-HID RC spoof (observer-only unless armed)
+│   ├── buzzer-mute/       Button beep mute via buzzer_play/buzzer_stop interposition
+│   ├── capture/           Screen capture mod
+│   ├── compositor-hook/   Compositor hook for display pipeline
+│   ├── duml-probe/        DUML protocol probe
+│   ├── duss-probe/        DUSS 0x510003 link-state probe (inline hook in libduml_frwk.so)
+│   ├── ftp-creds-watch/   FTP credentials watch
+│   ├── hdvt-channel/      HDVT channel control
+│   ├── memfd-probe/       memfd/ELF-loader probe (syscall-only)
+│   ├── overlay-panel/     Overlay panel mod
+│   ├── pc-display/        PC display tunnel (1080p60 H.264 OMX)
+│   ├── resource-redirect/ Resource redirect (background/font/sounds)
+│   ├── sdr-status/        SDR status mod
+│   ├── usb-adb-toggle/    USB ADB toggle
+│   ├── wms-bitrate/       WMS air-link bitrate control
+│   ├── wms-probe/         Read-only air-link table probe
+│   ├── mount-test/        Bind-mount capability probe (diagnostic, not installable)
+│   └── vendor-test/       /vendor write capability probe (diagnostic, not installable)
 └── host/                  Host-side Python helpers
     ├── install_mods.py    Read-only --probe + guarded installer (--yes --i-own-this-device)
     ├── field_daemon.py    Host-side auto-injection, render watchdog, and --dim powersave

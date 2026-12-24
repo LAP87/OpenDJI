@@ -51,9 +51,9 @@ dji_glasses (libodji_loader.so → /data/local/tmp/odji/mods/)
 |---|---|
 | [`sdr/`](sdr/README.md) | Internal Sparrow2 SDR stack: Cortex-M7 hook, ARM64 `s2_sdr_daemon`, freestanding `fm_cvbs_demod`, `usbfs`-only `die_probe`, LK dumper, and one-command launcher |
 | [`apps/`](apps/README.md) | Application layer on the `odji-sensor-v1` API: live antenna heatmap, coarse direction finder, passive motion score and host-side black-box ring |
-| [`docs/`](docs/odji-sensor-api.md) | The `odji-sensor-v1` contract between the sensor core and applications |
-| [`mods/`](mods/README.md) | MIT `LD_PRELOAD` mod loader, crash guard, UI/SDR companion mods (`analog-menu`, `sdr-view`, `display-hook`, `menu-inject`, `input-guard`), and host tools |
-| [`tools/`](tools/README.md) | Lean host toolbox for DUML protocol (`tools/duml/`), N3/G3 ADB root & die status (`tools/root/`), and multi-gated partition backup/recovery (`tools/safe-restore/`) |
+| [`docs/`](docs/odji-sensor-api.md) | The `odji-sensor-v1` contract, G2 analog/media notes, G3 build requirements, G3-vs-N3 RF/GPIO comparison, Neo 2 RC spoof workplan, ELRS TX research, RC/motion USB, windows field notes |
+| [`mods/`](mods/README.md) | MIT `LD_PRELOAD` mod loader, crash guard, UI/SDR companion mods (`analog-menu`, `sdr-view`, `display-hook`, `menu-inject`, `input-guard`, `sounds`, `background`, `clip-poll`, `g2-video0`, `app-liveview-tap`, `neo2-rc-spoof`), and host tools |
+| [`tools/`](tools/README.md) | Lean host toolbox for DUML protocol (`tools/duml/`), N3/G3 ADB root & die status (`tools/root/`), partition backup/recovery (`tools/safe-restore/`), Pigeon offline tooling (`tools/pigeon/`), RC/HID controllers (`tools/controllers/`), Ghidra scripts (`tools/ghidra/`), head-tracking (`tools/headtrack/`), and web UI (`tools/opendji-web/`) |
 | [`findings/`](findings/README.md) | Synthesized, verified technical findings on Sparrow2 SDR, root/SELinux/bootchain, mods/display, DUML/DUSS, and firmware matrices |
 
 ---
