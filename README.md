@@ -2,7 +2,7 @@
 
 **Open-source research, ADB root tooling, on-device UI mod framework, and internal Sparrow2 5.8 GHz SDR stack for personally owned DJI Goggles N3 (`ZV300`) and Goggles 3 (`ZV902`).**
 
-> **Scope & Safety:** Strictly for **personally owned hardware**, **interoperability/repair**, and bench-contained RF development. The default hook build guards `TXDFE` writes; transmit-path experiments are opt-in via `ODJI_TX_ENABLE=1` (see [`findings/sdr/tx-path.md`](findings/sdr/tx-path.md)) with bench practice (lowest power, dummy load/attenuator, no shared-spectrum live runs). No DJI firmware binaries, proprietary tools, keys, or flight logs are included in this repository. See [`SECURITY.md`](SECURITY.md).
+> **Scope & Safety:** For **personally owned hardware**, **interoperability/repair**, and **full-stack RF research** of all hardware components — receive, transmit, and every path in between. The default hook build guards `TXDFE` writes; the transmit path is documented in [`findings/sdr/tx-path.md`](findings/sdr/tx-path.md) with the experiment queue in [`findings/sdr/poc-backlog.md`](findings/sdr/poc-backlog.md). No DJI firmware binaries, proprietary tools, keys, or flight logs are included in this repository. See [`SECURITY.md`](SECURITY.md).
 
 ---
 

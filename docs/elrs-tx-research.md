@@ -3,9 +3,10 @@
 **Scope & method.** Everything stated about the goggles hardware/firmware comes from this
 repository's findings (`findings/`, `sdr/`, `mods/`, `docs/`); each claim carries a path.
 Facts about ExpressLRS, CRSF, MSP, Betaflight and Semtech SX12xx silicon are **public
-protocol/datasheet knowledge, not repo findings**, and are marked **[external]**. Nothing was
-transmitted. The default hook build refuses TXDFE writes and `ODJI_TX_ENABLE=1` lifts that
-guard (`sdr/s2_ap_hook.c`); no transmit path has been shown to radiate.
+protocol/datasheet knowledge, not repo findings**, and are marked **[external]**. The
+transmit path is documented in [`findings/sdr/tx-path.md`](../findings/sdr/tx-path.md);
+the default hook build guards TXDFE writes and `ODJI_TX_ENABLE=1` lifts that
+guard (`sdr/s2_ap_hook.c`).
 
 ---
 

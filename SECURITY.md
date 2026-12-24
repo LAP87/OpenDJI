@@ -1,19 +1,17 @@
 # Security, Safety Rules & Recovery Policy
 
-OpenDJI operates strictly on **personally owned hardware** for interoperability, diagnostics, and repair. Follow these invariants whenever running or extending tools in this repository.
+OpenDJI operates on **personally owned hardware** for interoperability, diagnostics, repair, and full-stack research of all hardware components. Follow these invariants whenever running or extending tools in this repository.
 
 ---
 
 ## 1. Hard Safety Rules
 
 1. **Own hardware only.** Never run root, DUML, or flashing tools against equipment you do not own.
-2. **RF transmit is opt-in and bench-contained.** Transmit experiments are in scope only with bench practice: lowest power first, dummy load/attenuator between a TX and anything shared, and no shared-spectrum runs live (see [`findings/sdr/tx-path.md`](findings/sdr/tx-path.md)). No jamming or spoofing:
-   - The default hook build guards `TXDFE` writes (`0x52080000..0x5209ffff` → `0xe0000001`); `ODJI_TX_ENABLE=1` makes the `TXDFE` window writable. The `CP/TX-release` window (`0x50013150..0x5001315f`) stays guarded in both builds because releasing the TX core under a running CP corrupts the die.
-   - `CMD_TUNE_5G` restricts tuning strictly to valid 5 GHz bands.
+2. **RF transmit research is part of the project scope.** The transmit path (TXDFE, power tables, FEM enables) is documented in [`findings/sdr/tx-path.md`](findings/sdr/tx-path.md) and the experiment queue in [`findings/sdr/poc-backlog.md`](findings/sdr/poc-backlog.md). The default hook build guards `TXDFE` writes (`0x52080000..0x5209ffff` → `0xe0000001`); `ODJI_TX_ENABLE=1` makes the `TXDFE` window writable. The `CP/TX-release` window (`0x50013150..0x5001315f`) stays guarded in both builds because releasing the TX core under a running CP corrupts the die. `CMD_TUNE_5G` restricts tuning to valid 5 GHz bands.
 3. **Never write `/system`.** `/system` is protected by `dm-verity` (`restart_on_corruption`), and there is no public AP recovery path if a boot-critical partition is corrupted.
 4. **Never touch `mmcblk0rpmb` or OTP/efuses.** `safe_restore.py` unconditionally refuses `rpmb` (Gate G8).
 5. **Never leave `/vendor` mounted `rw` over a reboot.** When deploying `/vendor/*.so` mods via [`tools/root/vendor_push.py`](tools/root/vendor_push.py), always verify MD5 and remount `ro` immediately.
-6. **External analog routes rejected.** All analog SDR reception runs internally on the goggles' own Sparrow2 die + E3T SoC (see [`findings/sdr/rejected-external-routes.md`](findings/sdr/rejected-external-routes.md)).
+6. **All hardware paths are research targets.** Internal and external analog routes, digital video paths, and all radio components are documented in [`findings/README.md`](findings/README.md).
 
 ---
 

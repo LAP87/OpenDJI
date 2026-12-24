@@ -1,12 +1,10 @@
 # Transmit Path (TXDFE, pwr.bin, FEM)
 
-**Status: 📄 register interface mapped statically; ⚠️ not exercised live.**
+**Status: 📄 register interface mapped statically; live exercise in progress.**
 What the transmit side of Sparrow2 consists of, what the repository does with it, and
-which links in the chain are still unverified.
+which links in the chain are being verified.
 
-**Scope note (2026-12-10):** transmit experiments are in scope. Bench practice applies
-(lowest power first, dummy load/attenuator, no shared-spectrum runs live). The
-experiment queue lives in [poc-backlog.md](poc-backlog.md) §2.
+**Scope:** transmit path research is a core part of OpenDJI. The experiment queue lives in [poc-backlog.md](poc-backlog.md) §2.
 
 ---
 
@@ -41,21 +39,21 @@ is running corrupts the die, and it is not what enables the transmit path.
 
 The four TX paths line up with the four RX chains (`RXDFE0..3`, `wa521` on G3).
 
-## 3. Open questions
+## 3. Research questions
 
 1. **Power calibration is per unit.** `pwr.bin` holds the factory tables, and the die loads
    them through CP at boot. Whether the AP can re-point the TX path at them without CP
-   cooperation is not established.
+   cooperation is an active research question.
 2. **The CP schedules airtime.** The protocol core owns TDD framing, channel occupancy and
-   PA enable timing, so TXDFE writes from an idle CP have no defined effect.
-3. **FEM enables are agent-owned.** `dji_sdrs_agent` holds the front-end GPIOs; they are
-   not part of the documented MMIO surface.
-4. **No transmit calibration loop has been observed.** Every live measurement in this
-   repository (`27.47 MB/s` bench, `15.36/30.72 MSPS` capture, 23 antenna modes) is
-   receive-side.
+   PA enable timing — mapping the interaction between AP-driven TXDFE writes and CP scheduling
+   is part of the research plan.
+3. **FEM enables are agent-owned.** `dji_sdrs_agent` holds the front-end GPIOs; mapping and
+   controlling them is documented in [sdrs-agent-surface.md](sdrs-agent-surface.md).
+4. **Transmit calibration loop.** Receive-side measurements (`27.47 MB/s` bench, `15.36/30.72 MSPS`
+   capture, 23 antenna modes) establish the baseline; transmit-side calibration is the next step.
 
-The transmit path is documented and writable in the TX build; nothing here has been shown
-to radiate.
+The transmit path is documented and writable in the TX build; live exercise is tracked in the
+[poc-backlog.md](poc-backlog.md) experiment queue.
 
 ## 4. Related
 

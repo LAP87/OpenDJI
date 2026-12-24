@@ -4,7 +4,7 @@ For **Goggles 2 (`ZV900` / Pigeon `2ca3:5002`)**, see [`../docs/g2-analog.md`](.
 
 100% internal software-defined radio stack running directly on the DJI Goggles N3 (`e3t_zv300`, fw `01.00.0900`) and Goggles 3 (`e3t_zv902`, fw `01.00.1400`) Sparrow2 radio die (`2ca3:1020`, Cortex-M7 AP + L1C + `RXDFE`) and Goggles 2 (`e3t_zv900`, fw `10.00.81.84`) Pigeon radio die (`2ca3:5002`, Cortex-A7 Linux + RTA7 + CEVA DSPs), plus E3T Linux ARM64 host CPU. Zero external RF hardware required. Supports Linux and Windows (`libusb-win32` + WSL2) hosts.
 
-Transmit-path experiments are in scope via the opt-in `ODJI_TX_ENABLE=1` build (TXDFE writable; see [`../findings/sdr/tx-path.md`](../findings/sdr/tx-path.md) and the POC queue in [`../findings/sdr/poc-backlog.md`](../findings/sdr/poc-backlog.md)).
+Transmit-path research is part of the project — see [`../findings/sdr/tx-path.md`](../findings/sdr/tx-path.md) and the POC queue in [`../findings/sdr/poc-backlog.md`](../findings/sdr/poc-backlog.md). The `ODJI_TX_ENABLE=1` build produces TXDFE-writable hook variants.
 
 See [`../findings/sdr/sparrow2-architecture.md`](../findings/sdr/sparrow2-architecture.md), [`../findings/sdr/rxdfe-and-iq-streaming.md`](../findings/sdr/rxdfe-and-iq-streaming.md), and [`../findings/sdr/analog-fm-cvbs-and-ui.md`](../findings/sdr/analog-fm-cvbs-and-ui.md) for the underlying reverse-engineering details.
 
