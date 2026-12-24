@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import o4_common as c  # noqa: E402
 import o4_recon  # noqa: E402
+import o4_safe_restore as sr  # noqa: E402
 
 
 class TestO4Common(unittest.TestCase):
@@ -76,6 +77,38 @@ class TestO4Recon(unittest.TestCase):
         self.assertEqual(props["ro.product.device"], "e3t_za530")
         self.assertEqual(props["ro.build.fingerprint"], "Android/foo:9/bar")
         self.assertNotIn("ro.boot.serialno", o4_recon.PROP_KEYS)
+
+
+class TestO4SafeRestore(unittest.TestCase):
+    def test_o4_partition_profile(self):
+        self.assertEqual(len(sr.GPT_NAMES), 23)
+        self.assertEqual(len(set(sr.GPT_NAMES)), 23)
+        for name in ("reserve", "media", "cache", "vendor_2", "system_2"):
+            self.assertIn(name, sr.GPT_NAMES)
+        for name in ("meta_raw", "upgrade"):
+            self.assertNotIn(name, sr.GPT_NAMES)
+        self.assertEqual(sr.ALL_PARTS[:2], ["boot0", "boot1"])
+        self.assertIn("panic", sr.REHEARSE_SAFE)
+        self.assertEqual(sr.PROFILE, "o4-za530")
+
+    def test_device_and_build_guards(self):
+        self.assertTrue(sr.o4_profile_ok("e3t_za530"))
+        self.assertTrue(sr.o4_profile_ok("e3t_za530_pro"))
+        self.assertFalse(sr.o4_profile_ok("e3t_zv902"))
+        man = {"device": "e3t_za530", "incremental": "29696"}
+        self.assertEqual(sr.device_guard_errors(man, "e3t_za530", "29696"), [])
+        errs = sr.device_guard_errors(man, "e3t_za530_pro", "29696")
+        self.assertTrue(any("G10" in e for e in errs))
+        errs = sr.device_guard_errors(man, "e3t_zv902", "29696")
+        self.assertTrue(any("G10" in e for e in errs))
+        errs = sr.device_guard_errors(man, "e3t_za530", "32056")
+        self.assertTrue(any("G11" in e for e in errs))
+        self.assertEqual(sr.device_guard_errors(
+            man, "e3t_za530_pro", "32056",
+            allow_different_device=True, allow_build_mismatch=True), [])
+
+    def test_selftest(self):
+        self.assertEqual(sr.cmd_selftest(None), 0)
 
 
 if __name__ == "__main__":

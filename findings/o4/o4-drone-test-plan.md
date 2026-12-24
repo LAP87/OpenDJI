@@ -179,33 +179,38 @@ This captures selected properties, kernel/cmdline, `/proc/partitions`,
 and SHA-256s, and pulls `/system/etc/dji.json` and
 `/data/upgrade/device_info.json`.
 
-Before any later experiment, take a double-verified read-only partition
-backup. `safe_restore.py` was validated on the goggles and its `--all` list
-does **not** match the O4 23-partition table; use an explicit list after
-confirming names/sizes from the recon output:
+Use the O4-profile tool for the double-verified read-only backup. It knows the
+O4 23-partition table (`gpt`, `env`, `panic`, `factory`, `factory_raw`, `cali`,
+`cali_raw1`, `cali_raw2`, `scp*`, `tos*`, `normal*`, `system*`, `vendor*`,
+`userdata`, `blackbox`, `reserve`, `media`, `cache`) plus `boot0`/`boot1` when
+present, and does not assume the goggles table:
 
 ```sh
-python3 tools/safe-restore/safe_restore.py backup \
-  --out ~/o4-backup/lite-$(date +%Y%m%d) --snapshot-live \
-  --partitions gpt env panic factory factory_raw cali cali_raw1 cali_raw2 \
-  scp scp_2 tos tos_2 normal normal_2 system system_2 vendor vendor_2 \
-  userdata blackbox
+# Boot-critical kit: gpt/env/boot0/boot1/factory/cali/scp/tos/normal/panic
+python3 tools/o4/o4_safe_restore.py backup --out ~/o4-backup/lite-$(date +%Y%m%d)
+# Add the full system/vendor/normal pairs (and data with --with-data):
+python3 tools/o4/o4_safe_restore.py backup --out ~/o4-backup/lite-full --full
+# Full 25-target kit includes media (23.8 GiB) + reserve (3.5 GiB): check disk first
+python3 tools/o4/o4_safe_restore.py backup --out ~/o4-backup/lite-all --all
+python3 tools/o4/o4_safe_restore.py verify ~/o4-backup/lite-20261224 --complete
+python3 tools/o4/o4_safe_restore.py verify ~/o4-backup/lite-20261224 --live
 ```
 
-- Confirm `boot0`/`boot1` exist before adding them; the O4 summary lists the
-  23 GPT partitions but not the outside-GPT copies. Do not include `media`
-  (23.8 GiB) or `reserve` (3.5 GiB) in the first kit. `reserve` is all zero
-  per the merged findings; `media` is flight storage.
-- `su:s0` can read block devices but cannot write them under enforcing
-  SELinux. **Restore on O4 is not prepared here** (`vendor_push.py` targets
-  the goggles' `0x5D`); keep the backup read-only until a restore path is
-  separately validated.
-- Verify the kit with `safe_restore.py verify <dir> --complete` (note
-  `--complete` checks all expected goggles partitions and will not match this
-  explicit O4 kit; check the manifest and per-file hashes instead).
+- The tool probes direct `su:s0` block-device writes and falls back to the
+  air-side `19/31` RCE (`--auto`, dst `0x1D`, src `0x0A`, chunked through
+  `/data/local/tmp` capped for O4's 64 MiB `/data`). It refuses a kit/device
+  or build mismatch (G10/G11), active-slot restores (G5), and unguarded
+  `boot0`/`boot1`/`env` writes (G6/G7).
+- First restore validation is deliberately idempotent: `rehearse` writes the
+  backed-up `panic` bytes back and verifies the readback. `panic` is 16 MiB
+  all-zero on O4.
+- Do not restore `media`/`reserve` during the first pass; they are data-class.
+  `reserve` is all-zero; `media` is flight storage. `--all` is for an offline
+  bench/archival kit, not the field kit.
 
-Phase 3 pass: `dji.json`, `device_info.json`, partition sizes, modem hashes
-and the backup manifest are stored locally; no device writes.
+Phase 3 pass: `dji.json`, `device_info.json`, partition sizes, modem hashes,
+the O4 backup manifest, and the `panic` write-path rehearsal are verified; no
+`/system`/`/vendor`/`env` writes.
 
 ### Phase 4 — SELinux permissive and Sparrow2 modem bring-up (advanced, bench only)
 
@@ -299,7 +304,7 @@ Do not put an experimental RF configuration on a flying drone.
 | T0 | `o4_identify.py` read-only | none | `iProduct O4-*`, known host replies, beacon | wrong product → fix selection |
 | T1 | `19/31` probe at `dst 0x1D`, `src 0x0A` | none | `e8`/`00` | `e0`/`d6`/`d7` → stop, record build |
 | T2 | `o4_adb_enable.py --send --yes` | `/data/dji/boot-adb.sh` (runtime) | `adb shell id` = uid 0 `su:s0`, `sys.usb.state` has `adb` | gadget stuck → power-cycle |
-| T3 | `o4_recon.py` + explicit backup | none (read-only) | manifest + hashes of configs and boot-critical partitions | any write/read error → stop |
+| T3 | `o4_recon.py` + `o4_safe_restore.py backup` | none (read-only) | manifest + hashes of configs and boot-critical partitions | any write/read error → stop |
 | T4 | SELinux/modem bench (optional) | runtime `devmem` byte / agent stop | shape `0x01000100`, permissive verified, modem BootROM/LK responds | wrong shape/address → no write; power-cycle |
 | T5 | Drone-mounted link + FC capture (props off) | none | video/link/OSD healthy; Lite/Pro recon differ as recorded | link drop / unexpected behavior → power-cycle, restore stock |
 | T6 | RF/TDD/analog bench (later) | bench-only | separate plan; dummy load, lowest power | never on flying drone |
@@ -328,8 +333,8 @@ Do not put an experimental RF configuration on a flying drone.
   script verification, unexpected `sys.usb.config` behavior, USB/gadget stuck
   after ~20 s, SELinux write without verified shape, or any boot/link failure.
 - Rollback for the session root path is a **power cycle** (stock composition
-  returns). Do not attempt partition restore on O4 with the goggles
-  `vendor_push.py` target; it is hard-coded to `0x5D`.
+  returns). Use `o4_safe_restore.py` for O4 partition work; do not use the
+  goggles `vendor_push.py` target (hard-coded to `0x5D`).
 - There is no exposed interactive LK console on the Lite (`/dev/ttyS5`
   output-only). Treat bootloader/flash experiments as high risk; have a
   BootROM/die rescue plan and a verified backup first.

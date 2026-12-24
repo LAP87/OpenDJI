@@ -17,6 +17,7 @@ serial with goggles / SDR units.
 | `o4_identify.py` | no | USB enumeration, `00/01` version sweep on the air-side host map, optional `00/4F` identity XML pull, optional beacon listen |
 | `o4_adb_enable.py` | `/data/dji/boot-adb.sh` (session only, opt-in) | Guarded `dji_blackbox` `19/31` root probe + ADB composition activation |
 | `o4_recon.py` | no | Read-only root-ADB capture of props, cmdline, partitions, SELinux, modem hashes and small config files |
+| `o4_safe_restore.py` | partition writes only in `restore`/`rehearse` | O4-profile double-verified backup, verify, gated restore and rehearsal (23 GPT partitions + boot0/boot1, O4 19/31 RCE fallback) |
 | `o4_common.py` | — | Shared payload/injection helpers and USB discovery |
 | `test_o4_tools.py` | — | Offline unit tests (no pyusb/device) |
 
@@ -60,9 +61,42 @@ python3 tools/o4/o4_recon.py --out ~/o4-recon/lite-$(date +%Y%m%d)
 
 Requires session root ADB (`id -u` = 0) and `ro.product.device` starting
 `e3t_za530` unless `--force` is passed. The manifest records hashes and
-selected properties, not the serial number. For a partition backup use the
-explicit O4 partition list in the test plan; do not assume the goggles
-partition table.
+selected properties, not the serial number.
+
+## Verified backup / gated restore for O4
+
+`o4_safe_restore.py` is the O4 Air Unit / Pro profile (not the goggles
+partition list): 23 GPT partitions (`gpt`, `env`, `panic`, `factory`,
+`factory_raw`, `cali`, `cali_raw1`, `cali_raw2`, `scp*`, `tos*`, `normal*`,
+`system*`, `vendor*`, `userdata`, `blackbox`, `reserve`, `media`, `cache`) plus
+`boot0`/`boot1` when present. It probes direct `su` writes and falls back to
+the air-side `19/31` RCE (`--auto`; dst `0x1D`, src `0x0A`) on build 29696.
+
+```sh
+# Read-only boot-critical kit (double-verified; add --full for system/vendor/normal):
+python3 tools/o4/o4_safe_restore.py backup --out ~/o4-backup/lite-$(date +%Y%m%d)
+
+# Full 25-target kit (includes 23.8 GiB media + 3.5 GiB reserve; check disk first):
+python3 tools/o4/o4_safe_restore.py backup --out ~/o4-backup/lite-full --all
+
+python3 tools/o4/o4_safe_restore.py verify ~/o4-backup/lite-20261224
+python3 tools/o4/o4_safe_restore.py verify ~/o4-backup/lite-20261224 --complete --live
+
+# Prove the write path on panic (idempotent, gated):
+python3 tools/o4/o4_safe_restore.py rehearse ~/o4-backup/lite-20261224 --yes --auto
+
+# Restore an inactive-slot partition (dry-run first, then --write):
+python3 tools/o4/o4_safe_restore.py restore ~/o4-backup/lite-20261224 \
+    --partitions vendor --write --auto
+```
+
+Restore gates G1–G11 cover image hash/size, device/board and build matching,
+active-slot refusal, `boot0`/`boot1`, `env`, unknown targets and mounted-rw.
+The offline selftest exercises them with fake block devices:
+
+```sh
+python3 tools/o4/o4_safe_restore.py selftest
+```
 
 ## Offline tests
 

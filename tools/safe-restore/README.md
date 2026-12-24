@@ -1,5 +1,10 @@
 # safe-restore — Verified Backup & Recovery for DJI Goggles N3 / G3 (E3T)
 
+> **O4 Air Unit / O4 Air Unit Pro:** use the dedicated O4 profile
+> [`../o4/o4_safe_restore.py`](../o4/README.md) instead of this tool. The O4
+> unit has a 23-partition table (no `meta_raw`/`upgrade`; adds `reserve`) and
+> an air-side `19/31` RCE at dst `0x1D` rather than the goggles' `0x5D`.
+
 The goggles have **no recovery partition**, and the highest-risk brick vectors
 are `mmcblk0boot0`/`boot1` (LK+TOS, 4 MiB outside GPT), `env` (A/B slot state,
 UNR0-KV 16 MiB), and the `system`/`vendor` A/B slots (see
