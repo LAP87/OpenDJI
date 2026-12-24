@@ -20,6 +20,7 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 - `tools/o4/o4_identify.py` — read-only USB enumeration + `00/01` host sweep + optional `00/4F` identity XML and beacon listen; selects by `iProduct` prefix `O4`.
 - `tools/o4/o4_adb_enable.py` — dry-run by default; guarded `19/31` root probe + session `/data/dji/boot-adb.sh` + ADB composition switch (`--send --yes`).
 - `tools/o4/o4_recon.py` — read-only root-ADB capture of props, partitions, SELinux, modem hashes and small config files.
+- `tools/o4/o4_safe_restore.py` — O4-profile verified backup/verify/gated-restore/rehearse with the 23 GPT partition table + boot0/boot1, G1–G11 gates, and air-side `19/31` RCE fallback (`--auto`, dst `0x1D`); `selftest` works offline and is covered by `tools/o4/test_o4_tools.py`.
 
 ### `tools/root/` — ADB Enable, Auto-Root, Recon & `/vendor` Push
 - `tools/root/adb_enable.py` — guarded DUML `0x1b` (`07/60..6f`) session ADB root enabler (verified on Goggles 3 `fw 1400`).
