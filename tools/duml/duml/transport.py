@@ -59,6 +59,9 @@ class UsbTransport:
         ep_out: int = EP_OUT_DUML,
         ep_in: int = EP_IN_DUML,
         on_wire=None,
+        product_prefix: str | None = None,
+        bus: int | None = None,
+        address: int | None = None,
     ) -> "UsbTransport":
         """Find the goggles and claim the DUML interface, or raise.
 
@@ -66,6 +69,11 @@ class UsbTransport:
         with the USB mode they are in (we have seen 2ca3:0020 and 2ca3:0021 on
         our own units), while the DUML pipe is always MI4 with 0x04/0x85.
         Pass ``pid`` only to pin a specific mode.
+
+        Goggles, O4 air units and SDR receivers can share 2ca3:0020 and the
+        factory-default serial. Use ``product_prefix`` (for example ``"O4"``)
+        or ``bus``/``address`` to disambiguate when more than one DJI device
+        is attached.
 
         Raises TransportError with an actionable message when the device is
         absent or the interface cannot be claimed (permissions/udev).
@@ -82,9 +90,33 @@ class UsbTransport:
         devs = list(usb.core.find(find_all=True, idVendor=vid) or [])
         if pid is not None:
             devs = [d for d in devs if d.idProduct == pid]
+        if bus is not None:
+            devs = [d for d in devs if d.bus == bus]
+        if address is not None:
+            devs = [d for d in devs if d.address == address]
+        if product_prefix is not None:
+            matched = []
+            for d in devs:
+                try:
+                    product = d.product or ""
+                except Exception:  # noqa: BLE001
+                    product = ""
+                if product.startswith(product_prefix):
+                    matched.append(d)
+            devs = matched
         if not devs:
+            filters = []
+            if pid is not None:
+                filters.append(f"pid={pid:#06x}")
+            if product_prefix is not None:
+                filters.append(f"product prefix {product_prefix!r}")
+            if bus is not None:
+                filters.append(f"bus={bus}")
+            if address is not None:
+                filters.append(f"address={address}")
+            extra = f" with {' '.join(filters)}" if filters else ""
             raise TransportError(
-                f"no DJI device {vid:04x} on USB — connect in PC/OTG mode "
+                f"no DJI device {vid:04x}{extra} on USB — connect in PC/OTG mode "
                 "(Settings > About > OTG Wired Connection) and retry; on "
                 "Windows the DUML interface also needs WinUSB (Zadig)"
             )

@@ -8,6 +8,7 @@
 | What hardware, USB, DUML and modem firmware does the SDR 2 receiver run? | [SDR 2 (`DT501` RX) hardware](sdr2-dt501-hardware.md) | `LIVE` + `STATIC` (`eagle4_dt501`, build `35728`) |
 | What hardware, USB, DUML and modem firmware does the O4 Air Unit run? | [O4 Air Unit (`ZA530_LITE`) hardware](o4-air-unit-hardware.md) | `LIVE` + `STATIC` (`e3t_za530`, build `29696`) |
 | What are the O4 TDD numerology, bandwidth codes, framing and cross-device matrix? | [O4 TDD and baseband tables](o4-tdd-and-baseband.md) | `STATIC` + `LIVE` (G3 / N3 / O4 AU / SDR 2) |
+| How do we prepare owned O4 / O4 Pro bench and drone tests? | [O4 drill-down and drone test plan](o4-drone-test-plan.md) | Preparation (no new live O4 Pro run yet) |
 | What did third-party receivers observe? | [Video-link measurements](o4-link-phy.md) · [CSV](data/o4-phy.csv) | Aircraft IQ recordings |
 | Why might recorded motion jump? | [Gyro metadata](o4-gyro-telemetry.md) | External reports about air-side MP4 files |
 | Can other video reach the display? | [Digital video paths](../digital-video/README.md) | Receiver and display evidence by model |
