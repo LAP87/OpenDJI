@@ -817,7 +817,7 @@ class TargetCheck(unittest.TestCase):
         for name in ("n3-1000", "g3-1400", "g3-1600"):
             self.assertEqual(n3.tp.PROFILES[name].transport, "sys_perf")
         self.assertTrue(n3.tp.PROFILES["n3-1000"].live_selinux_tool)
-        self.assertFalse(n3.tp.PROFILES["g3-1400"].live_selinux_tool)
+        self.assertTrue(n3.tp.PROFILES["g3-1400"].live_selinux_tool)
         self.assertTrue(n3.tp.PROFILES["g3-1600"].live_selinux_tool)
         for name, profile in n3.tp.PROFILES.items():
             self.assertEqual(profile.name, name)
@@ -877,14 +877,27 @@ class TargetCheck(unittest.TestCase):
             profile = n3.check_target("SER")
         self.assertEqual(profile.name, "n3-0900")
 
-    def test_g3_1400_profile_is_rejected_for_live_selinux_tool(self):
-        with mock.patch.object(n3.vp, "shell",
-                               side_effect=self.props("e3t_zv902", "01.00.14.00", "32055")):
+    def test_non_live_profile_is_rejected(self):
+        from dataclasses import replace
+        profiles = dict(n3.tp.PROFILES)
+        profiles["g3-1400"] = replace(profiles["g3-1400"], live_selinux_tool=False)
+        with mock.patch.object(n3.tp, "PROFILES", profiles), \
+                mock.patch.object(n3.vp, "shell",
+                                  side_effect=self.props("e3t_zv902", "01.00.14.00", "32055")):
             with self.assertRaises(SystemExit) as cm:
                 n3.check_target("SER")
-        self.assertIn("build/offline profile", str(cm.exception))
-        self.assertIn("g3-1400", str(cm.exception))
+        self.assertIn("not enabled for live SELinux commands", str(cm.exception))
         self.assertIsNone(n3.ACTIVE_PROFILE)
+
+    def test_auto_selects_g3_1400_with_absent_runtime_version(self):
+        err = io.StringIO()
+        with mock.patch.object(n3.vp, "shell",
+                               side_effect=self.props("e3t_zv902", "", "32055")), \
+                contextlib.redirect_stderr(err):
+            profile = n3.check_target("SER")
+        self.assertEqual(profile.name, "g3-1400")
+        self.assertIs(n3.ACTIVE_PROFILE, profile)
+        self.assertIn("dji.prop.external_version=''", err.getvalue())
 
     def test_auto_selects_g3_1600_with_absent_runtime_version(self):
         err = io.StringIO()

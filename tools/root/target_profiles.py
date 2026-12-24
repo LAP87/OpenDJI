@@ -19,8 +19,10 @@ Values are static offline checks unless marked otherwise in the findings:
   ``status``/``enable``/``disable``/``restore`` toggle and the Enforcing vs
   Permissive LSM-wall comparison were live-validated on 2026-12-24 (Phase 6 §9),
   so ``g3-1600`` is live-enabled.
-* G3 ``1400``/``32055``: same offline policy and transport checks, but a separate
-  live ``1400`` audit is still pending; keep it build/offline-only.
+* G3 ``1400``/``32055``: policy and transport checks plus the stock ``1400``
+  live audit, runtime-permissive ``status``/``enable``/``disable``/``restore``
+  toggle and Enforcing vs Permissive LSM-wall comparison were live-validated on
+  2026-12-24 after a documented slot-2 boot/return (Phase 6 §10); live-enabled.
 """
 from __future__ import annotations
 
@@ -71,7 +73,7 @@ PROFILES = {
         build="32055",
         vermagic="5.4.123-rt59-g9f5c230d0af7-ab32055 SMP preempt_rt mod_unload aarch64",
         transport="sys_perf",
-        live_selinux_tool=False,
+        live_selinux_tool=True,
         sys_perf_monitor_sha256=(
             "c3a570ebd94bf75de9a61260c04fa0c6739057ca83d3d34075d990ca86573e35"
         ),

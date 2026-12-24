@@ -33,7 +33,7 @@ and [n3_selinux hardening §6.2](../root-and-security/n3-selinux-hardening.md#62
 | Module | `tools/root/n3_selinux_mod.c`; `license=MIT`, freestanding, no kernel headers, hard-coded `struct module` offsets for kernel `5.4.123-rt59` arm64, `import_ns=VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver` for `kernel_write`. |
 | Commands | `status`, `enable`, `disable`, `restore` work end to end on the tested unit; `restore` zeroes only a slice holding this tool's image and removes `dmslice` from active `/vendor` (when absent it temporarily installs the host helper from `--build` and removes it again). `/system` is not written. |
 | Persistence | Permissive state lives in RAM; after reboot the unit is Enforcing again. `enable` writes the image and `dmslice` to disk until `restore`. |
-| Prerequisites and limits | Profiles pin N3 `0900` (`e3t_zv300` / build `29024`) and N3 `1000` (`e3t_zv300` / build `32056`; live runtime `dji.prop.external_version` can be stale `01.00.09.00`), live G3 `1600` (`e3t_zv902` / build `38460`; runtime property absent, warning only), and offline-only G3 `1400`; N3 `1000` and G3 `1600` replace the closed `19/31` RCE with the stock `sys_perf` hook transport and loopback `adb forward`. Both built module vermagics are checked against the profile. `g3-1400` live commands are refused pending a separate live `1400` audit. N3 `1000` was live-validated 2026-12-23 ([Phase 6 §8](../root-and-security/phase6-offline-targets.md#8-n3-1000-live-validation-2026-12-23)); G3 `1600` runtime-permissive toggle and LSM-wall comparison were live-validated 2026-12-24 ([Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24)). |
+| Prerequisites and limits | Profiles pin N3 `0900` (`e3t_zv300` / build `29024`) and N3 `1000` (`e3t_zv300` / build `32056`; live runtime `dji.prop.external_version` can be stale `01.00.09.00`), live G3 `1600` (`e3t_zv902` / build `38460`) and G3 `1400` (`e3t_zv902` / build `32055`) (runtime property absent on both, warning only); N3 `1000` and G3 `1600`/`1400` replace the closed `19/31` RCE with the stock `sys_perf` hook transport and loopback `adb forward`. Both built module vermagics are checked against the profile. N3 `1000` was live-validated 2026-12-23 ([Phase 6 §8](../root-and-security/phase6-offline-targets.md#8-n3-1000-live-validation-2026-12-23)); G3 `1600` and G3 `1400` runtime-permissive toggles and LSM-wall comparisons were live-validated 2026-12-24 ([Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24), [§10](../root-and-security/phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24)). |
 
 **Limits:** runtime permissive changes SELinux enforcement only. It does not change kernel
 capabilities, module ABI/vermagic checks, the radio die, USB hardware/speed, CPU
@@ -355,8 +355,8 @@ not change the USB host-driver or M7-ceiling analysis above.
 - **Runtime permissive and module handling.** Permissive lasts until reboot; run
   `n3_selinux.py restore` before a firmware update or factory reset; the tool checks
   the exact device/version/build profile and both module vermagics, and writes only its
-  inactive vendor slice and `dmslice` (never `/system`); N3 `1000` and G3 `1600` use
-  the `sys_perf` transport (`g3-1400` remains offline pending a live `1400` audit). A resident
+  inactive vendor slice and `dmslice` (never `/system`); N3 `1000` and G3 `1600`/`1400` use
+  the `sys_perf` transport. A resident
   kernel module can panic/reboot the device; test on owned hardware with a recovery path
   (power cycle/full bring-up), keep modules matched to the exact kernel build/ABI and use
   a GPL-compatible license where GPL-only exports are needed, and restore the slice/tool
