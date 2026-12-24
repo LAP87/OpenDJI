@@ -96,10 +96,11 @@ SELinux turned permissive. The permissive route is no longer a hardcoded
 `selinux_state` patch: PR #92's N3 `0900` tool uses a one-shot kernel module
 that writes `/sys/fs/selinux/enforce` through exported credential/file symbols,
 loaded from a `system_file`-labelled ext4 image. It is live-verified on N3
-`0900`/`29024`, N3 `1000`/`32056` and G3 `1600`/`38460` (runtime-permissive
-toggle + LSM-wall comparison, 2026-12-24; [Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24));
-G3 `1400` remains untested. The module still depends on the target build's
-vermagic, `struct module` ABI and a `dji_services` module-load transport. See
+`0900`/`29024`, N3 `1000`/`32056`, G3 `1600`/`38460` and G3 `1400`/`32055`
+(runtime-permissive toggles + LSM-wall comparisons, 2026-12-24; [Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24),
+[§10](../root-and-security/phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24)).
+The module still depends on the target build's vermagic, `struct module` ABI
+and a `dji_services` module-load transport. See
 [Runtime SELinux permissive surface](../root-and-security/runtime-permissive-surface.md).
 
 Offline checks of extracted G3 `1400` (`32055`) and `1600` (`38460`) firmware
@@ -122,12 +123,14 @@ trees (static; live 2026-12-23 stock G3 `1600` follow-up is below) show:
   stock G3 `1600` on 2026-12-23 (below; [Phase 6 §7](../root-and-security/phase6-offline-targets.md)).
 - Phase 6 added offline build profiles and the sys_perf hook transport
   scaffold for G3 `1400`/`1600` (and N3 `1000`), plus exact vermagic builds for
-  all four targets. Live `n3_selinux.py` now live-enables `g3-1600` after the
-  2026-12-24 runtime-permissive toggle/LSM-wall validation ([Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24));
-  `g3-1400` remains refused pending a separate live `1400` audit. Target
-  identity uses device + build and absent runtime `dji.prop.external_version`
-  only warns; the stock G3 `1600` carrier path, `sys_perf` pivot and
-  `/proc/mounts` readability were live-validated on 2026-12-23 (below). See
+  all four targets. Live `n3_selinux.py` now live-enables both `g3-1600` and
+  `g3-1400` after the 2026-12-24 runtime-permissive toggle/LSM-wall
+  validations ([Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24),
+  [§10](../root-and-security/phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24)).
+  Target identity uses device + build and absent runtime
+  `dji.prop.external_version` only warns; the stock G3 `1600` carrier path,
+  `sys_perf` pivot and `/proc/mounts` readability were live-validated on
+  2026-12-23 (below). See
   [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md).
   The N3 `1000` path uses the same `sys_perf` transport and does not need
   `19/31`; G3 `1500`/`35808` has no offline artifact here (rechecked
@@ -144,7 +147,9 @@ trees (static; live 2026-12-23 stock G3 `1600` follow-up is below) show:
   `system_data_file` load denied). The G3 `1600` runtime-permissive toggle
   (`status`/`enable`/`disable`/`restore`) and Enforcing/Permissive LSM-wall
   comparison were live-validated on 2026-12-24 ([Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24));
-  G3 `1400` live audit and G3 `1500`/`35808` artifacts remain open (§7/§9 of
+  the G3 `1400` slot-2 live audit, `ab32055` runtime toggle/LSM comparison and
+  slot-1 return were also completed on 2026-12-24 ([Phase 6 §10](../root-and-security/phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24)).
+  G3 `1500`/`35808` artifacts remain open (§7/§9/§10 of
   [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md)).
   G3 `/vendor` is raw ext4 (`mmcblk0p16` on a slot-2 boot; the 2026-12-23 slot-1
   boot mounted `mmcblk0p15`) and `/system` is dm-verity (`dm-0`). The G3 `1400`
@@ -165,10 +170,11 @@ Breaking the profile circle therefore still needs one of:
 
 1. the TBIE key for the kernel container on that build, or
 2. a permissive/boot-state change on the unit that lifts the LSM confinement.
-   N3 `0900`/`1000` have a working module route; G3 `1600` has a live-validated
-   per-target probe module build, `dji_services` carrier path (2026-12-23) and
-   runtime-permissive toggle/LSM-wall comparison (2026-12-24, [Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24)),
-   but the live G3 `1400` audit and G3 `1500`/`35808` artifacts remain open; or
+   N3 `0900`/`1000` have a working module route; G3 `1600` and G3 `1400` have
+   live-validated per-target module builds, `dji_services` carrier paths and
+   runtime-permissive toggle/LSM-wall comparisons (2026-12-23/24, [Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24),
+   [§10](../root-and-security/phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24)),
+   but G3 `1500`/`35808` artifacts remain open; or
 3. the build's kernel image obtained from another source.
 
 Until a route from (1)–(3) is validated for the build, a `1400`/`1500`/`1600`

@@ -15,8 +15,8 @@ artifact availability.
 | Field | Value |
 |---|---|
 | Device / builds | G3 `e3t_zv902`: fw `01.00.1400` / build `32055`; fw `01.00.1600` / build `38460`. Older G3 `01.00.0029`–`01.00.1300` checked as context. N3 `e3t_zv300` fw `01.00.1000` / build `32056` checked for artifact availability. G3 `01.00.1500` / build `35808`: no firmware artifact available. |
-| Date | 2026-12-22 (offline phase); 2026-12-23 live stock G3 follow-up (§6); 2026-12-24 G3 `1600` runtime-permissive toggle and `1500` recheck |
-| Method | **STATIC** host-side read-only inspection: SHA-256, ext4 superblock/group descriptor/block bitmap parsing, direct slice hashing, `debugfs`/`dumpe2fs`/`e2fsck -fn` read-only queries, text search of extracted init/config/SELinux files, and file inventories. Recorded logs are cited as **REPLAY**. The original offline phase used no ADB, USB, network, device state or artifact writes and mounted nothing. A 2026-12-23 live stock G3 `1600` Enforcing follow-up read both live vendor slots read-only and ran a backed-up inactive-slice `dmslice` + G3 `opendji_probe.ko` load/unload (§6, [Phase 6 §7](../root-and-security/phase6-offline-targets.md)). The 2026-12-24 stock G3 `1600` session ran `n3_selinux.py status`/`enable`/`disable`/`restore` on the inactive p16 slice + helper, restored the slice/raw hash, and returned to the SD OS ([Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24)). |
+| Date | 2026-12-22 (offline phase); 2026-12-23 live stock G3 follow-up (§6); 2026-12-24 G3 `1600`/`1400` runtime-permissive toggles and `1500` recheck |
+| Method | **STATIC** host-side read-only inspection: SHA-256, ext4 superblock/group descriptor/block bitmap parsing, direct slice hashing, `debugfs`/`dumpe2fs`/`e2fsck -fn` read-only queries, text search of extracted init/config/SELinux files, and file inventories. Recorded logs are cited as **REPLAY**. The original offline phase used no ADB, USB, network, device state or artifact writes and mounted nothing. A 2026-12-23 live stock G3 `1600` Enforcing follow-up read both live vendor slots read-only and ran a backed-up inactive-slice `dmslice` + G3 `opendji_probe.ko` load/unload (§6, [Phase 6 §7](../root-and-security/phase6-offline-targets.md)). The 2026-12-24 stock G3 `1600` session ran `n3_selinux.py status`/`enable`/`disable`/`restore` on the inactive p16 slice + helper, restored the slice/raw hash, and returned to the SD OS ([Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24)); the 2026-12-24 slot-2 `1400` session repeated the audit/toggle on inactive p15 after a backed-up env/EXT_CSD slot switch and returned to slot 1 ([Phase 6 §10](../root-and-security/phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24)). |
 | Sources | `opendji-archive/artifacts/` (`fw-1400zv902`, older `fw-*zv902`, `firmware-archive/ddd-2026-12-07`, `fw-1000`, `g3-1400`), `~/.opendji-safe/` (`g3-1600-full`, `g3-1600-live`, `g3-sdos-live-20261220`, `zv300/gap_run`, `g3-stock-carrier-audit-20261223`), `ODJI-sd-builder`, `second-sight-38460`, `OpenDJI/references/repos/earlynerd/second-sight`, and `goggles-backup`. |
 | Limitations | The original offline phase had no G3 `1600` raw vendor/vendor_2 image; the 2026-12-23 live stock G3 read both slots read-only: active `mmcblk0p15` is build `38460` (`f561be42…`), inactive `mmcblk0p16` is the older build `32055`/`1400` (`bc17ea35…`), and both have a bitmap-free all-zero 124 MiB slice (§6). Stock zram active swap was confirmed read-only; carrier reuse remains untested. The G3 `1400` OTA file is 4096 B shorter than its superblock size (missing one free tail block). G3 `1500`/`35808` artifacts and N3 `1000` plaintext kernel/export tables were not found in the inspected locations. |
 | Helper | [`tools/kernel/g3_storage_check.py`](../../tools/kernel/g3_storage_check.py) and [`tools/kernel/test_g3_storage_check.py`](../../tools/kernel/test_g3_storage_check.py) reproduce the ext4/slice checks read-only. |
@@ -172,11 +172,11 @@ for the live inactive slot, the 2026-12-23 live stock G3 read-only follow-up
 verified the same free/all-zero slice on both active p15 (`38460`) and
 inactive p16 (`32055`) and mapped/loaded a G3 probe module from the inactive
 slice (§6). The tool has G3 build profiles and the `sys_perf` transport;
-`g3-1600` is live-enabled after the 2026-12-24 runtime-permissive/LSM-wall
-validation ([Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24)),
-while `g3-1400` remains refused pending a separate live `1400` audit (target
-identity uses device + build; absent runtime `dji.prop.external_version` only
-warns); `19/31` remains closed on G3 `1400`/`1600` (see
+`g3-1600` and `g3-1400` are live-enabled after the 2026-12-24 runtime-permissive/LSM-wall
+validations ([Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24),
+[§10](../root-and-security/phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24));
+target identity uses device + build and absent runtime `dji.prop.external_version`
+only warns; `19/31` remains closed on G3 `1400`/`1600` (see
 [runtime-permissive-surface §4](../root-and-security/runtime-permissive-surface.md#4-goggles-3-applicability)
 and [Phase 6 §7](../root-and-security/phase6-offline-targets.md)).
 
@@ -311,11 +311,14 @@ equivalent) or decryption of its OTA `normal.img`.
    runtime-permissive `status`/`enable`/`disable`/`restore` flow and LSM-wall
    comparison, restored the p16 slice/raw hash, and returned to the SD OS
    ([Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24)).
-   G3 `1400` was not separately audited live; `g3-1600` is now live-enabled in
-   `n3_selinux.py`, while `g3-1400` remains refused pending a separate live
-   `1400` audit; absent runtime `dji.prop.external_version` only warns and
-   identity uses device + build
-   ([Phase 6 offline targets §7](../root-and-security/phase6-offline-targets.md)).
+   The 2026-12-24 slot-2 `1400` audit then took fresh env/boot0/boot1/p15/p16
+   backups, switched env/EXT_CSD to slot 2, verified active p16 1400 vendor
+   and kernel `ab32055`, ran the Enforcing audit + `ab32055` runtime toggle/LSM
+   comparison + restore on inactive p15, switched back to slot 1 and returned to
+   the SD OS ([Phase 6 §10](../root-and-security/phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24));
+   `g3-1400` and `g3-1600` are both live-enabled in `n3_selinux.py`; absent
+   runtime `dji.prop.external_version` only warns and identity uses device +
+   build ([Phase 6 offline targets §7](../root-and-security/phase6-offline-targets.md)).
 3. **Zram runtime — RESOLVED read-only live 2026-12-23 (§6):** stock G3 `1600`
    Enforcing `/proc/swaps` showed `/dev/block/zram0 partition 153596 KiB, used
    93696 KiB, priority 100`; `/sys/block/zram0/disksize=157286400`,

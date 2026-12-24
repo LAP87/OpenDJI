@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Switch SELinux between enforcing and permissive at runtime on Goggles N3/G3.
 
-Live-supported targets: N3 0900 (RCE transport), N3 1000 and G3 1600 (sys_perf
-transport). G3 1400 is still a build/offline profile pending a separate live
-1400 audit; the G3 1600 stock Enforcing carrier audit (Phase 6 §7) and the
-runtime-permissive toggle / LSM-wall comparison (Phase 6 §9) were live-validated
-2026-12-23/24. Target identity uses the immutable
+Live-supported targets: N3 0900 (RCE transport), N3 1000 and G3 1400/1600
+(sys_perf transport). The G3 1600/1400 stock Enforcing carrier audits (Phase 6
+§7/§10) and runtime-permissive toggles / LSM-wall comparisons (Phase 6 §9/§10)
+were live-validated 2026-12-23/24; G3 1500 has no artifact/profile. Target
+identity uses the immutable
 ``ro.product.device`` + ``ro.build.version.incremental`` pair; runtime
 ``dji.prop.external_version`` can be stale or absent and only warns on a
 mismatch. Owned hardware only.
@@ -250,9 +250,7 @@ def check_target(serial=None, target=None):
             raise SystemExit(str(exc)) from exc
     if not profile.live_selinux_tool:
         raise SystemExit(
-            f"target {profile.name} is a build/offline profile; live G3 1600 "
-            "was validated 2026-12-24, but G3 1400 still needs a separate "
-            "live 1400 audit"
+            f"target {profile.name} is not enabled for live SELinux commands"
         )
     if ver != profile.firmware:
         print(
