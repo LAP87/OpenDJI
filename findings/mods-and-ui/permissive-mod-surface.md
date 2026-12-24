@@ -48,15 +48,18 @@ drivers are covered separately in the
 ## 2. Permissive SELinux: what changes and what does not
 
 The verified switch ([selinux-and-injection](../root-and-security/selinux-and-injection.md)
-§4, **LIVE** N3 `0900`/`29024`, 2026-12-21) loads a `system_file`-labelled kernel
+§4, **LIVE** N3 `0900`/`29024`, 2026-12-21; N3 `1000` 2026-12-23; G3 `1600`
+2026-12-24) loads a `system_file`-labelled kernel
 module from a read-only ext4 image mapped with `dm-linear`; the module writes `0` or
 `1` to `/sys/fs/selinux/enforce` with kernel credentials and returns `-ECANCELED` so
 nothing remains loaded. Permissive lasts until reboot; `restore` zeroes the slice
 and removes `dmslice`. It requires root ADB and the USB network/blackbox transport.
 The module matches one kernel build/vermagic; target profiles pin product,
-version, build and transport, both built module vermagics are checked, and G3
-profiles are build/offline-only while live G3 is refused
-([Phase 6 offline targets](../root-and-security/phase6-offline-targets.md)).
+version, build and transport, both built module vermagics are checked, and
+`g3-1600` is live-enabled after the 2026-12-24 runtime-permissive/LSM-wall
+comparison while `g3-1400` remains build/offline-only pending a separate live
+`1400` audit ([Phase 6 offline targets](../root-and-security/phase6-offline-targets.md),
+[§9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24)).
 
 **What permissive changes:** SELinux policy denials become audit-only. Labeled
 access checks that failed under Enforcing — `dji_services` execute/map on
@@ -257,9 +260,10 @@ zero-copy-dmabuf questions.
 Run only on owned hardware with the recovery kit and `n3_selinux.py restore`
 available. Prefer the `dji_services` shell transport from
 [`tools/root/n3_selinux.py`](../../tools/root/n3_selinux.py) (blackbox `19/31` on
-`0900`; `sys_perf` hook transport on N3 `1000` (live-validated 2026-12-23);
-G3 live refused pending the
-audit, see [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md));
+`0900`; `sys_perf` hook transport on N3 `1000` (live-validated 2026-12-23) and
+G3 `1600` (live-validated 2026-12-24, [Phase 6 §9](../root-and-security/phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24));
+G3 `1400` remains a build/offline profile pending a separate live `1400` audit,
+see [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md));
 do not stop or freeze `dji_sys` during exploratory tests, and keep a
 power-cycle recovery path. Record device, build, date, commands and raw output.
 
