@@ -90,7 +90,7 @@ publishes status 5 to registered peers.
 
 ## Reproducing
 
-A self-contained walker (tools/integra-walk/integra_walk.py, pyusb + libusb0 on Windows) drives the live session.
+A self-contained walker ([`tools/integra-walk/integra_walk.py`](../../tools/integra-walk/integra_walk.py), pyusb + libusb0 on Windows) drives the live session.
 The flow itself is short:
 `preflight` (passive RX census) then the walk above. Success is visible
 on-device in `/blackbox/system/upgrade.log` (`dji_fw_verify ... success`
