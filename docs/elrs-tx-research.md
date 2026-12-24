@@ -53,7 +53,7 @@ by `dji_sdrs_agent` (`findings/sdr/tx-path.md`).
 
 1. **A custom GFSK protocol between two goggles**, using the two 1403 modules. Both ends
    already have a 2.4 GHz PA/FEM/antenna (DJI uses this link for RC). Caveats: TX/DTM
-   functions are never exercised in this repo, the framing is DJI's, so this is a
+   functions are mapped in the repo, the framing is DJI's, so this is a
    from-scratch protocol effort, not ELRS; and the 1403's documented
    interface is framed SPI commands + DTM — whether it exposes raw PA/baseband control is
    unverified.
