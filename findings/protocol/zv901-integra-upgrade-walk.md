@@ -115,3 +115,47 @@ under `/data` (including settings databases and community root
 markers) — a targeted DoS primitive in its own right, and the reason a
 walker should verify the cfg version against the device build before
 entering.
+
+## Failure-janitor scope and extraction bounds (live-measured, 2026-12-24)
+
+Both bounds were measured on a rooted unit in two walk cycles (verify-fail
+cycle with a single-bit-flipped cfg; legal success cycle with a marker
+zip), read-only apart from the walk itself:
+
+### The verify-failure janitor (`upgrade_abnormal_handle_no_space`)
+
+Fires ~5 s after the cfg signature check fails, regardless of the
+specific failure code (observed on both `0xfffffff3` crypto and
+`0xffff0007` envelope classes). It is a **recursive, multi-pass walk of
+`/data`**: it re-lists the tree repeatedly (~5 s total, six-plus passes)
+and `rmfile`s files one by one, running as root (root-owned 0600 files
+such as `dcs.db` delete with SUCCESS — uid does not bound it).
+
+Measured delete set (38 distinct paths): settings databases
+(`ms_setting.json`, `media_file2_setting.json`,
+`media_storage_usr_setting_conf.json`, `volume.json`, `nfz.db`,
+`dcs.db`, `geo_sense_db.bin`), power-manager state
+(`dji_sdrs_agent_pm_{data,hash,recovery}.txt`,
+`sysmode_pm_{data,hash,recovery}.txt`), `persistent_properties`,
+`misc/logd/event-log-tags`, `anr`, `clear_log`, `export/*`,
+`image_loader`, `local/tmp`, `media`, `ota`, `sysmode`, `tee`, and
+**`/data/enable_uvc`** (explicit `rmfile ... SUCCESS`).
+
+Measured survivors: `/data/upgrade/*` (outside `unsignimgs`),
+`/data/dji/time_record`, `disp_fifo`, `history`, `us.db`/`us_uav.db` —
+the sweep stops with an implicit exemption shape rather than wiping the
+whole tree. The failure terminal writes terminal tags
+(`finish_failure`), so the next boot is clean; a single failed cycle
+does not reboot the device, leaving a window to re-touch
+`/data/enable_uvc` over ADB before any reboot (0 B suffices).
+
+### The extraction bound (zip-slip)
+
+The storage-path `busybox unzip -o <tmp> -d <base>/signimgs/` runs
+(cmd success logged), but the mv stage clears `signimgs/*` ~1 s later
+(the clear-order mechanism documented above), so extracted entries
+never survive to parse. Entry names containing `..` components are
+sanitized by busybox 1.26.2 — no `/data` escape appears at any census
+point, re-confirming on `01.11` that the traversal class is closed.
+Because the service deletes root-owned files elsewhere, the only bound
+on the write primitive is the busybox name sanitizer, not uid/SELinux.
