@@ -24,13 +24,27 @@ jobs:
           gcc -O2 -Wall test_video_state.c -o /tmp/t_vs && /tmp/t_vs
           gcc -O2 -Wall test_search_hold.c -o /tmp/t_sh && /tmp/t_sh
           gcc -O2 -Wall test_fm_s8_ap.c -lm -o /tmp/t_fm && /tmp/t_fm
+          gcc -O2 -Wall -Wextra -I. fm_atan2_lut.c test_fm_atan2_lut.c -lm -o /tmp/t_lut && /tmp/t_lut
           gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c rx_diversity.c test_fm_cvbs.c -lm -o /tmp/t_cvbs && /tmp/t_cvbs
+          ODJI_TEST_CVBS_BINARY=/tmp/t_cvbs python3 -IB test_analog_preview.py -v
           /tmp/t_cvbs --transients
           /tmp/t_cvbs --diversity
+      - name: offline application flow index
+        run: |
+          python3 -IB tools/flow-index/test_index.py -v
+          python3 -IB tools/flow-index/build.py --check
+      - name: offline recovery and file integrity
+        run: |
+          python3 -IB tools/safe-restore/test_backup_integrity.py -v
+          python3 -IB tools/safe-restore/safe_restore.py selftest
       - name: field tools tests
         run: |
           python3 tools/gate_stats.py --selftest
           python3 sdr/quiet_window_probe.py --selftest
+      - name: pigeon container reader tests
+        run: |
+          python3 -m pip install --quiet cryptography
+          python3 -m unittest discover -s tools/pigeon -p 'test_*.py' -v
       - name: application tests
         run: |
           python3 -m unittest discover -s apps/ant-heatmap -p 'test_*.py' -v

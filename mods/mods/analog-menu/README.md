@@ -28,9 +28,11 @@ wired through `s2_sdr_daemon` (`analog.cmd` / `analog.status`); the
 - **Stats page:** link, signal, die, temperature, frames, uptime, mode and a
   stage table (RF/DFE/DEMOD/DECODE/DISPLAY). When the SDR backend has not
   written `frames`/`uptime_s`, the page falls back to the live UI counters.
-- **DVR:** source, quality, reception log, record and gallery actions; the
-  RECORD row reads `recording` from `analog.status` and shows START/STOP, with
-  a `REC` marker in the signal strip while recording.
+- The **DVR** tab sends requests to a backend. The REC indicator depends on
+  a backend reporting `recording=1` in `analog.status`. An explicit zero means
+  idle. A missing or malformed report shows UNKNOWN in the statistics and
+  TOGGLE on the recording row. The current SDR daemon
+  has no record or gallery handler. A request does not create a movie.
 - **Screenshot:** `GOGGLE → SYSTEM → SCREENSHOT` dumps the composed frame to
   `/data/local/tmp/odji/analog-shot.ppm` (same path as the host trigger).
 - **Pending-value editing:** left/right changes the value, OK sends it, BACK
@@ -43,7 +45,7 @@ wired through `s2_sdr_daemon` (`analog.cmd` / `analog.status`); the
   battery, overheat and pairing tones.
 - **BACKGROUND / SCREENSAVER:** cycle the pictures in
   `/data/local/tmp/odji/bg` and write `bg.conf` for `mod_background.so`.
-- **Settings** persisted as `key: value` in `/data/local/tmp/odji/analog.conf`.
+- **Settings** persisted as `key=value` in `/data/local/tmp/odji/analog.conf`.
 - Never suppresses a frame: the stock UI keeps drawing; `BACK` restores the
   exact pixels that were under the panel.
 - **Opt-in touch:** a tap selects, a second tap on the same row/tab/blade/cell
@@ -55,6 +57,19 @@ wired through `s2_sdr_daemon` (`analog.cmd` / `analog.status`); the
   rename), `analog.status` is merged so a mid-write read cannot clear `armed`,
   `analog.cmd` is bounded to 64 KiB, and only backend-relevant rows emit
   `set-*` actions.
+
+## Picture slots
+
+Choose **ANALOG → PICTURE → PRESET SLOT** and select 1, 2 or 3. SAVE PRESET
+stores brightness, contrast, saturation, aspect, mirror and flip. LOAD PRESET
+checks the version and values, then saves the merged settings to `analog.conf`
+before applying them in memory. An invalid or missing slot leaves the current
+settings intact. The menu handles both operations locally.
+
+The files live alongside `analog.conf`. A successful save means the temporary
+file was flushed, synced, closed and renamed. Retention across a device reboot
+and access to removable storage need separate tests. See the
+[N3 storage and recording evidence](../../../docs/n3-on-device-storage.md).
 
 ## Controls
 
@@ -119,6 +134,7 @@ a scrollbar on the right edge so the hidden rows are discoverable.
 | `/data/local/tmp/odji/overlay-on` | auto: panel open → `input-guard` mutes stock input |
 | `/data/local/tmp/odji/analog-touch` | opt-in touch input (remove to disable) |
 | `/data/local/tmp/odji/analog.conf` | persisted settings (`key=value`) |
+| `/data/local/tmp/odji/picture-{1,2,3}.conf` | versioned picture slots, one file per slot |
 | `/data/local/tmp/odji/sounds.mode` | `off` / `ui` / `all` for `mod_sounds.so` |
 | `/data/local/tmp/odji/bg.conf` | home/idle picture paths for `mod_background.so` |
 | `/data/local/tmp/odji/bg/*.jpg` | selectable home (`*.jpg`) and idle (`idle*.jpg`) pictures |
@@ -216,9 +232,8 @@ real switch, then writes `analog.status`. Actions:
 | `set-route 0..4` | HOST16 / HOST8 / AP8 / RAW / HOST16R |
 | `set-gain 0..10` | AUTO or fixed gain |
 | `search all` / `search common` | run the channel scan, fill `scan_mask` |
-| `record-toggle` | start/stop recording |
-| `open-gallery` | open the recording gallery |
-| `save-preset N` / `load-preset N` | picture presets |
+| `record-toggle` | request recording start/stop, requires a recorder backend |
+| `open-gallery` | request playback UI, requires a gallery backend |
 | `capture` | save 1 s of raw SDR data + state |
 | `bind` | bind the air unit |
 

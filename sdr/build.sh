@@ -247,6 +247,13 @@ if [ -f fm_cvbs_demod.c ] && [ -f test_fast_math.c ] && command -v gcc >/dev/nul
     rm -f "$BUILD_TMP"/test_fast_math_build
 fi
 
+# Divide-free int8 phase LUT for the Pigeon AP0 discriminator.
+if [ -f fm_atan2_lut.c ] && [ -f test_fm_atan2_lut.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra -I. fm_atan2_lut.c test_fm_atan2_lut.c -lm -o "$BUILD_TMP"/test_fm_atan2_lut_build
+    "$BUILD_TMP"/test_fm_atan2_lut_build
+    rm -f "$BUILD_TMP"/test_fm_atan2_lut_build
+fi
+
 if [ -f analog_offline.c ] && command -v gcc >/dev/null 2>&1; then
     gcc -O2 -Wall -Wextra analog_offline.c fm_cvbs_demod.c analog_routes.c -lm -o "$BUILD_TMP"/analog_offline_build
     gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c rx_diversity.c test_fm_cvbs.c -lm -o "$BUILD_TMP"/test_fm_cvbs_dump

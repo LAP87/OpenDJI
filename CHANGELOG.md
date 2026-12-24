@@ -2,6 +2,193 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 3 SDR Parity & Public Cleanup)
 
+- **Goggles 2 (`ZV900`) Pigeon SDR die mapped and its firmware decrypted offline.**
+  The ZV900 radio is not Sparrow2: it enumerates as `2ca3:5002` **`pigeon`**
+  (USB 3.0, 2 RNDIS + 9 vendor bulk interfaces), and the host boots it through
+  `gpio0` → BootROM `2ca3:0040` → `brload bootarea.img` → LK `18d1:d00d` →
+  seven fastboot partitions. `normal.img` / `cp.img` / `info.img` are `IM*H` v2
+  `PRAK`/`TBIE`; the public o-gs **`TBIE-2020-02`** key unwraps the content key,
+  and the single continuous AES-CTR v2 stream (32 B chunk padding) decrypts
+  `TZOS + KERN + LRFS + LDTB` (Pigeon Linux 4.9.130-rt125 ARMv7, 512 MB,
+  Android-6 initramfs) and `RTOS + M0IM + X164/X450/X451 + SHRI/PHYS/RFNV`
+  (the SDR cores). `plain_cksum` verifies 3/3 images. New read-only tool
+  [`tools/pigeon/pigeon_unpack.py`](tools/pigeon/pigeon_unpack.py) (keyless
+  `list`, keyed `extract`, `--extract-cpio`, synthetic `selftest`) and the full
+  map in [`findings/sdr/pigeon-zv900-architecture.md`](findings/sdr/pigeon-zv900-architecture.md).
+  The live owning surface is `dji_hdvt_gnd`'s `SDR_AP_CMD_SDR_DEBUG_READ/WRITE`
+  (processor source, data type, address, value) plus scan/select/role/analog
+  commands; ADB is off because `setup_usb.sh` sees `mp_state=production` and no
+  `secure_debug=0`. The Pigeon UART shell is on its own `ttyS0`; the host
+  `ttyS1` is the Pigeon `ttyS1` log link.
+
+- **Pigeon LK bringup is live, and the public `sys_perf` hook is dead on ZV900.**
+  With the host agent stopped, `gpio0` `0 → 1 s → 1` puts the die in BootROM
+  `2ca3:0040`; the raw-usbfs `sdr/die-usb/die_probe brload
+  /vendor/modem_firmware/pigeon/bootarea.img` completes the `enuflag`/`D`/`J`/`I`
+  handshake (`brload OK`), and LK `18d1:d00d` enumerates with
+  `fbgetvar` = `version:0.5`, `serialno:0x123456`, `kernel:lk`,
+  `product:eagle-fpga`; `oem` commands are `FAILunknown command` (same as
+  Sparrow2). The UART console did not answer on host
+  `ttyS1`/`ttyS0`/`ttyS2`/`ttyS4`. Recovery is the running agent's `gpio0`
+  re-run: `brload` + fastboot returns the die to `2ca3:5002` in ~10 s (verified
+  twice). The public N3/G3 `sys_perf` filename hook was armed in all five
+  `/blackbox/system/sys_perf/{0..4}` dirs, four hooks per dir, with a 10 MiB
+  trigger and a reboot — **no marker and no probe output**; it does not fire on
+  `10.00.81.84`. The new
+  [`findings/sdr/pigeon-sdr-command-map.md`](findings/sdr/pigeon-sdr-command-map.md)
+  structures the SDR surface: the `0xFEEDFACE` hdvt AP→CP frame, all 27
+  `SDR_AP_CMD_*` set/id values (debug read `3/0x06`, write `3/0x07`), the
+  `hdvt_sdr_debug_read/write` payloads, the DUSS route tables, the Pigeon
+  `dji_amt` `popen(cmdstr)` surface at `vt_gnd/2`, and the shared status block.
+
+- **Pigeon AMT is an arbitrary root exec, but gated; the N3 `0x54/0x30` sink is
+  absent on ZV900.** The Pigeon `dji_amt` `task_start` payload carries an
+  arbitrary `cmdstr` at `+0x222`; it is copied and run by `popen` as root
+  (`0x2d76`), with no command-string whitelist. Preconditions are **ENG/factory
+  state or `androidboot.secure_debug=1`**, a one-time auth blob, a non-zero
+  timeout and in-bounds lengths; file transfers additionally need CRC32. The
+  host `dji_amt` does not forward an arbitrary `cmdstr` — its only sends are
+  auth/unrd/onetime responses and the factory notify (`msg_id 0x00061a80`,
+  dst `vt_gnd/2`); the Pigeon AMT service is addressed independently. The N3
+  `(0x54,0x30)` md-upgrade sink is **not compiled into ZV900**:
+  `host_dji_sys` has no `md_upgrade` strings or `(0x54,0x30)` registration, and
+  `sys_platform_zv900_post_init` registers only `(3,0x43)` FC-OSD. See
+  [`findings/sdr/pigeon-sdr-command-map.md`](findings/sdr/pigeon-sdr-command-map.md) §6.3.
+
+- **Pigeon LK is fully readable offline; `dji_blackbox 19/31` is not exploitable
+  on ZV900.** `bootarea.img` is a 0x400 head blob + an `IM*H` v2 PRAK/TBIE
+  container; the public `TBIE-2020-02` key unwraps it and `PRAK-2020-01`
+  verifies the RSA-2048 signature, with no efuse/inner layer. Chunks: `BLLK`
+  (`0x600`, `0x259dc`, `0xFAB80000`), `BLFA` (`0x25fe0`, `0x80`, `0xFABAE000`),
+  `PL*I` (`0x2c000`), `boardinfo`/`BDIF` (`0x2d000`/`0x2d0c0`). LK verbs:
+  `flash:`, `erase:`, `boot` (stub), `continue`, `reboot`,
+  `reboot-bootloader`, `download:`, `getvar:`; no `oem`/`stage`/`get_staged`.
+  Partition gate: `boot_verify_init` (`0xFAB87C38`) mode 0 = checksum-only when
+  `se_lcs_get` fails; `flash:modem-pub_key` initialises the verifier and loads
+  the 0x400-byte pubkey. Separately, `dji_blackbox` `19/31`
+  (`bb_event_cb_log_export_ext` @ `0x1e5a0`) exists, but the N3
+  `busybox df | grep %s` template is absent and the client input is one byte;
+  the N3 0900 RCE is not reproducible. The residual second-order
+  filename→shell in `log_expo_generate_todo_list` (`/blackbox/info/*.json`
+  paths → `busybox tar -cf - %s | pv | pigz` via `sh -c`) is real but **gated
+  off on the AP**: the AP `dji.json` has no `log_export` (0 hits; `tools` is
+  only `log_alignment`), so `bb_log_export_init` never runs and `0x00/0xEB`
+  returns `0xFF`. The **Pigeon `dji.json` has 9 `log_export` entries**, so the
+  sink is latent on the die. See
+  [`findings/sdr/pigeon-zv900-architecture.md`](findings/sdr/pigeon-zv900-architecture.md) §2c/§7.F.
+  The offline reader now auto-detects the 0x400 `bootarea.img` wrapper
+  (`tools/pigeon/pigeon_unpack.py list/extract bootarea.img`) and a synthetic
+  wrapper test is in `tools/pigeon/test_pigeon_unpack.py`.
+
+- **All public ZV900 firmware packages downloaded and SHA-256 verified.** The
+  DDD web catalog exposes 11 Goggles 2 packages, `01.01.0000`–`01.13.0000`
+  (2.3 GiB total). All were fetched and verified; the manifest is
+  [`findings/firmware/zv900-firmware-matrix.md`](findings/firmware/zv900-firmware-matrix.md).
+  The binaries stay off-repo. No DJI Assistant/update was run against the
+  loaner unit.
+
+- **ZV900 downgrade is not package-blocked, but the RPMB gate is unproven.**
+  All 11 packages carry `antirollback="0"`/`enforce="0"` and the main `IM*H`
+  `anti_version=0`. The host `dji_update_engine` (1.88 MB) contains the same
+  `verify_package` + RPMB counter/MAC stack as N3/G3, and `unrd`/`boot_control`
+  show a healthy A/B state (active slot 2, both bootable/successful). The RPMB
+  anti-rollback TEE is the decider; do not attempt a downgrade on the loaner.
+  See [`findings/firmware/zv900-firmware-matrix.md`](findings/firmware/zv900-firmware-matrix.md).
+
+- **Divide-free, scale-invariant int8 phase LUT for the Pigeon AP0 discriminator.**
+  `fast_atan2_s8` was bound by `__aeabi_uidiv` (~195 ns/sample on a 60 ms
+  burst). New `sdr/fm_atan2_lut.c`/`.h` normalises both inputs by the exponent
+  of the larger one (`clz` + one shift), so the table is scale-invariant — a
+  plain `(y >> k, x >> k)` grid collapses to the origin at low amplitude and
+  measured up to 30 LSB error. Table: 127×127 int8 (16,129 B, L1), built once at
+  startup from a degree-11 `atan` (no libm). ARMv7 inner path: `clz` + two
+  shifts + `mul` + `ldrsb`, no libcalls (~20 cycles/sample). Host test
+  `sdr/test_fm_atan2_lut.c`: ≤2 LSB vs libm, mean 0.3–0.5 LSB across 8–120
+  amplitude, better than the divide-based `fm_s8_ap.h` (mean 0.9 LSB). Wired
+  into `.github/workflows/test.yml` and `sdr/build.sh`.
+
+- **The G2 OLED path is mapped from the unit's own files.** The display set
+  (`dji_glasses`, `libew_gls.so`, `libwlm.so`, `libduml_hal.so`,
+  `libdisp_eng.so`, `zv90x_gui_disp.json`, the four `*_lvpipe`/`lcdcwb` OMX
+  pipes, `recorder_cfg.json`) was pulled read-only with
+  [`tools/g2/pull_display.sh`](tools/g2/pull_display.sh) and analyzed offline.
+  The UI is 1920×1080 `ARGB8_I32` on **GRAP0** (`lcdc`, DSI2DSI, blend order 2);
+  the local liveview sink is `OMX.dji.iv_renderer.yuv.liveview` and the mdc
+  channels are `zv900_liveview_lcdc_chn` / `zv900_liveview_pigeon_chn`
+  (`local_mdc`, `ChlId 1`; `framerate 3932160` = 60.0 fps Q16.16). The HAL wraps
+  `/dev/dji_display`: `device_open` → `display_open(inst, vop)` →
+  `display_aquire_plane(inst, type 6, &plane)` → `display_push_frame(inst,
+  plane 0..8, frame)`; the per-frame caller is `EwAddons::DisplayEngine` in
+  `libdisp_eng.so`. Three render routes (UI-plane overlay, mdc liveview
+  injection, direct plane push) are in
+  [`findings/mods-and-ui/g2-display-and-liveview.md`](findings/mods-and-ui/g2-display-and-liveview.md).
+  The follow-up pull (`libduml_fb.so`, `libduml_media.so`,
+  `libewplatform_unity.so`) closed route C: plane ids 0–3 `OSD0`–`OSD3`,
+  **4 `VIDEO0`**, 5 `GRAP0`, 6 `GRAP1`, 7 `WRB`, 8 `NBLD`; format ids
+  `ARGB8_I32` = 20014, NV12 = 2; `duss_frame_buffer` layout (`+0x20` mem,
+  `+0x28` fmt, `+0x38/0x3c` w/h, `+0x40..+0x6c` planes, `+0x80` count);
+  `fb_mem_init/alloc/map/paddr/free` + `fb_generate_frame_info`; ioctls
+  `0xc4204460` (acquire) / `0xc4204462` (push), `_IOWR('D', 0x60/0x62, 0x420)`;
+  `display_aquire_plane(inst, type, &id)` type 6 = explicit id.
+  `libduml_media.so` is the record pipeline; the mdc liveview is the media data
+  centre stack (`libOmxMdcSource.so` = `OMX.dji.video_reader.mdc`,
+  `libOmxMdcSenderSink.so` = `iv_renderer.*.mdc_sender`, `libmdcclient/server/
+  buffer.so`), with the writer sequence `mdc_service_get_channel` →
+  `mdc_service_create_sender` → `mdc_sender_configure_channel` →
+  `mdc_buffer_create_from_dussfb` → `mdc_sender_send` (no serialized header; a
+  `duss_frame_buffer` handle + optional 0xa388 B liveview metadata). N3/G3
+  copies and decompilations are local; the G2 build still needs a pull.
+  Family cross-check: plane ids (`VIDEO0` = 4), `duss_frame_buffer` offsets
+  (`+0x20`/`+0x28`), ioctl numbers (`0xc4204460`/`0xc4204462`) and the `0x420`
+  request payload (`[0]`=vop, `[0x10]`=plane) are identical on G2/N3/G3; the
+  **pixel-format ids are not** (`ARGB8_I32` 20014 on G2 vs 20015 on N3/G3,
+  tiled 30021 vs 30023; NV12 = 2 everywhere). G2's HAL is a subset (988 vs
+  1224/1227 exports), so N3/G3 mods must not assume the newer calls exist.
+
+- **The ZV900 AP module is `PRAK`/`UFIE`, and no public key opens it.** The
+  package is a plain tar (`zv900.cfg.sig` + `2803` CPLD + `2805` `ZV900_E3T`);
+  the `2805` module is `IM*H` v2 with `enc=UFIE` (`01.05`: 221,856,288 B,
+  header `0xE0`, sig `0x180`). All six public UFIE keys fail the decrypted-chunk
+  checksum, and `01.13` is `UFIE` too. So the AP rootfs (`dji_glasses`,
+  `libew_gls.so`, `libdji_display.so`, `libwlm*`, `app_liveview_pipe.json`)
+  cannot be extracted offline — it must be read from the unit. New guarded
+  read-only puller [`tools/g2/pull_display.sh`](tools/g2/pull_display.sh) with a
+  `manifest.tsv` (size + SHA-256), `--dry-run`, and a hard guard that refuses to
+  run while the Pigeon die is under manual control
+  (`dji.sdrs_agent_service=0`, BootROM `2ca3:0040` or LK `18d1:d00d` present).
+  See [`findings/firmware/zv900-firmware-matrix.md`](findings/firmware/zv900-firmware-matrix.md).
+
+- **Pigeon is rooted live on the current build, and no host downgrade is needed.**
+  The radio die boots a repacked `normal.img` straight into DDR: `gpio0` →
+  BootROM `2ca3:0040` → `die_probe brload bootarea.img` → LK `18d1:d00d`, then
+  `/system/bin/fastboot` loads the six RAM-backed `modem-*` partitions while
+  **omitting `modem-pub_key`**, which leaves LK in verify mode 0 (flags `0x214`,
+  checksum-only, no RSA check). No OTP/efuse/RPMB is touched; the LK stages
+  the images and the stock agent re-flashes every `modem-*` partition from
+  `/vendor` at each boot, so `--restore` or a power cycle returns stock. Live: `uid=0(root)`,
+  `context=u:r:adbd:s0`, `Linux 4.9.130-rt125-gcc9451ceb armv7l` on
+  `10.00.81.84`. New offline/volatile tools:
+  [`tools/pigeon/pigeon_repack.py`](tools/pigeon/pigeon_repack.py) (lossless
+  in-stream `newc` cpio patch; 7/7 tests in the `tools/pigeon` suite), [`sdr/pigeon_bringup.py`](sdr/pigeon_bringup.py)
+  (volatile partition order with `modem-pub_key`/`efuse`/`bootloader`/`flyctrl`/
+  `m7fw`/`cmpu_kdr` denied) and [`sdr/pigeon_adb.c`](sdr/pigeon_adb.c)
+  (freestanding ARM64 raw-usbfs ADB client, Pigeon `ff/42/01` ep `0x06/0x87`).
+  The `01.05.0000` downgrade is therefore unnecessary for SDR work and remains
+  unproven against RPMB; do not flash the loaner.
+
+- **Full offline Ghidra pass over ZV900: 147 programs, 139,550 functions.**
+  All 9 host E3T binaries, all 132 unique Pigeon rootfs ELFs and the 6 ARM raw
+  images (`TZOS` `0x1F600000`, `vmlinux` `0xC0008000`, `RTOS` `0x10020000`,
+  `M0IM` `0x0FFFC000`, `BLLK` `0xFAB80000`, `BLFA` `0xFABAE000`) were imported
+  with Ghidra 12.2/JDK 21. The summaries independently confirm
+  `hdvt_sdr_debug_read/write`, `hdvt_send_cmd_to_cp`, `sys_run_cmd`/
+  `popen_run_cmd`, `duss_event_register_dynamic_command`,
+  `amt_alloc_and_run_task_thread`, `log_expo_generate_todo_list` and
+  `boot_verify_init`. The custom DSP images (`X164`, `X450`, `X451`) have no
+  Ghidra processor and stay a data-only target. Reusable script in
+  [`tools/ghidra/ExportSummary.java`](tools/ghidra/ExportSummary.java); coverage
+  in [`findings/firmware/zv900-ghidra-pass.md`](findings/firmware/zv900-ghidra-pass.md).
+
 - **The quiet window is confirmed on the N3: 0 changed bytes at `0x73340000`.**
   With the `za530_lite` AP hook loaded, `quiet_window_probe.py` sampled 30 times at
   100 ms: the 512 KiB window and the old-ring negative control never changed, while

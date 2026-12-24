@@ -1,6 +1,6 @@
 # sdr/ — Internal Sparrow2 5.8 GHz SDR Stack (N3 / G3)
 
-For **Goggles 2 (ZV900)**, see the [separate bench report and receiver-independent preview](../docs/g2-analog.md). A live G2 source has not been verified.
+For **Goggles 2 (ZV900)** the radio is the Pigeon die (`2ca3:5002`), not Sparrow2; the live NTSC path and the receiver-independent preview are in the [G2 bench report](../docs/g2-analog.md).
 
 100% internal, **receive-only** software-defined radio stack running directly on the DJI Goggles N3 (`e3t_zv300`, fw `01.00.0900`) and Goggles 3 (`e3t_zv902`, fw `01.00.1400`) Sparrow2 radio die (`2ca3:1020`, Cortex-M7 AP + L1C + `RXDFE`) and E3T Linux ARM64 host CPU. Zero external RF hardware required. Supports Linux and Windows (`libusb-win32` + WSL2) hosts.
 
@@ -17,6 +17,7 @@ See [`../findings/sdr/sparrow2-architecture.md`](../findings/sdr/sparrow2-archit
 | `s2_sdr_daemon.c` | E3T Linux (ARM64) | Freestanding `-nostdlib` daemon (`~168 KB`, links `fm_cvbs_demod.c` + `analog_routes.c` + `rx_diversity.c`): drives `usb0bulk10`, runs the selected `host16`/`host8`/`ap8`/`raw` route and `auto`/`ant2`/`ant3`/`rx0`/`rx1`/`mimo`/`div` antenna mode, renders live decoded NTSC/PAL video into `sdr-canvas.bin` when H-sync locks (or FFT/waterfall/Raceband fallback), runs the 47/67-ch scanner, handles `<100 ms` `DIGITAL ↔ ANALOG` switches, bridges IPC with `analog-menu` & `sdr-view`, and samples the receive cycle on demand (`gate-scan`) with a DMA-pointer stall watchdog (`stall`/`dma_ptr` in `analog.status`, `stall.flag` on an unrecovered stall). |
 | `fm_cvbs_demod.c` / `.h`, `test_fm_cvbs.c` | E3T Linux / Host | Freestanding NTSC/PAL FM-CVBS demodulator + synthetic 5.8 GHz FPV VTX host test suite (live-verified on real `5805 MHz` NTSC VTX); also hosts the `host8` int8 and `ap8` phase front-ends. NTSC and PAL chroma (PAL swinging burst), capture-gap staging (`fm_cvbs_reset_line()`), short-dropout repair and VBI blanking. Host suite: 16 tests. `ODJI_DUMP_CVBS` / `ODJI_DUMP_IQ16` write the NTSC composite / FM I/Q for an external TX; `ODJI_DUMP_PAL_CVBS` / `ODJI_DUMP_PAL_IQ16` write the same for the PAL 625i/50 test image. `ODJI_SWEEP_CSV=<path>` runs a 30..0 dB NTSC sweep and writes luma-PSNR / chroma-MAE / colour-lock / chroma-gain / `est_snr_db` per point. |
 | `fm_s8_ap.h` / `tools/gen_atan_lut.py` | Sparrow2 AP / Host | Clean-room fixed-point FM-S8 discriminator: 256-entry `atan` LUT, `127` codes ≈ π rad; generated table, host accuracy/antisymmetry test. |
+| `fm_atan2_lut.c` / `.h`, `test_fm_atan2_lut.c` | Pigeon AP0 / Host | **Divide-free, scale-invariant** int8 phase LUT for the Pigeon discriminator: the larger of `|cross|,|dot|` is normalised to a 6-bit mantissa (`clz` + shift) and both coordinates index a 127×127 table (16,129 B, L1-resident), removing the per-sample `__aeabi_uidiv`. Same contract as `fast_atan2_s8` (±127 ≈ π). Host test: ≤2 LSB vs libm, mean 0.3–0.5 LSB. |
 | `analog_routes.c` / `.h`, `test_analog_routes.c` | E3T Linux / Host | Antenna/route mapping for **all 23 modes** (AUTO, 4 singles, 6 pairs x MIMO/DIV/COMBINE; raw `0xNN`/`div:0xNN` specs), N3/G3 chain scan and pair tables, per-frame diversity selector, sign-aligned combiner, shared pair statistics. |
 | `rx_diversity.c` / `.h`, `test_rx_diversity.c` | E3T Linux / Host / M7 | Clipping-aware two-lane selection: per-block rail detector, lane vote with hysteresis, silent/both-clipped fallbacks. Integer-only, freestanding and libgcc-free; `set-diversity 1` wires it into the `host16`/`host16raw` MIMO/DIV path. Host suite covers clean input, one/both clipped lanes, a silent lane, threshold edges, hysteresis, odd block counts and phase continuity. |
 | `analog_offline.c` | Host PC | Offline decoder for `host16`/`host8`/`ap8` captures → PPM (companion to the RAW route and `s2_usb3_ctl`). |
@@ -29,6 +30,11 @@ See [`../findings/sdr/sparrow2-architecture.md`](../findings/sdr/sparrow2-archit
 | `odji_analog_start.sh` | Host PC | One-command bringup, deployment to `/data/local/tmp/odji/`, daemon launch, `--status`, and `--stop` stock restore. |
 | `iq_inspect.py` | Host PC | Offline spectrum / DC / PSD analyzer for captured `RXDFE` binary I/Q dumps. |
 | `die-usb/` | E3T Linux (ARM64) | Freestanding `usbfs`-only BootROM (`2ca3:0040`) & LK (`18d1:d00d`) loader (`die_probe.c`) — no `libusb` required. |
+| `pigeon_rta7_hook.c` / `.ld` | Pigeon RTA7 (Cortex-A7) | Volatile mailbox hook (`0x10230c00`, from `0x100786ac`): copies 1.5 ms IQ16 halves into a 128-slot IQ8 ring at `0x0F000000`, `PEEK32`/`CAP_184K`/`BURST`/`STREAM` commands, VBAR data-abort guard. |
+| `pigeon_iq_tx.c` | Pigeon AP0 (ARMv7) | On-die integer FM-S8 discriminator (127 ≈ π) reading the ring and streaming `/dev/usb-ffs/bulk10` (iface 10, ep `0x8b`) at 15.36 MB/s. |
+| `pigeon_sdr_daemon.c` | E3T Linux (ARM64) | Freestanding USB 3.0 `bulk10` reader; feeds `fm_cvbs_push_phase_i8()` straight into `fm_cvbs_demod.c` and publishes `sdr-canvas.shm` for `mod_sdr_view`. |
+| `pigeon_peek.c` / `pigeon_ddr_scan.c` / `pigeon_dmi_cmd.c` | Pigeon AP0 | Read-only `/dev/mem` peek, DDR scan and DMI command helpers for the volatile session. |
+| `pigeon_bringup.py` / `pigeon_adb.c` | Host / Pigeon | Volatile LK bring-up (six `modem-*` RAM partitions, **no** `modem-pub_key`) and a freestanding ARM64 raw-usbfs ADB client for the die. |
 
 ---
 
@@ -49,6 +55,24 @@ launcher environment.
 | `--target` | `n3`, `g3` | 2-chain (N3) or 4-chain (G3) AUTO scan |
 | `ant-scan` | action | probe the chains and update the AUTO choice |
 | `ant-survey` | action | probe every single chain + every pair, write `ant-survey.csv` |
+
+### Divide-free phase LUT (`fm_atan2_lut.c`)
+
+The Pigeon AP0 discriminator was bound by `__aeabi_uidiv` inside
+`fast_atan2_s8` (~195 ns/sample on a 60 ms burst). `fm_atan2_lut_s8()`
+normalises both inputs by the exponent of the larger one (`clz` + one shift), so
+the table is **scale-invariant**; a plain `(y >> k, x >> k)` grid collapses to
+the origin at low amplitude and loses up to 30 LSB (measured). The table is
+127×127 int8 (16,129 B), built once at startup from a degree-11 `atan` (no
+libm). The ARMv7 inner path is `clz` + two shifts + one `mul` + one `ldrsb`, no
+libcalls — roughly 20 cycles/sample in the common case.
+
+```sh
+cc -O2 -Isdr sdr/fm_atan2_lut.c sdr/test_fm_atan2_lut.c -lm -o /tmp/t_lut && /tmp/t_lut
+```
+
+`FM_ATAN2_LUT_BITS` selects the mantissa width (5 → 63×63, 6 → 127×127,
+7 → 255×255).
 
 ### Build knobs
 

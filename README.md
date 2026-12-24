@@ -75,13 +75,15 @@ dji_glasses (libodji_loader.so → /data/local/tmp/odji/mods/)
   python3 tools/root/adb_enable.py --send --yes
   ```
 
-### 2. Back Up Your Partitions First (Read-Only)
+### 2. Check backup coverage (read-only)
 
-Before modifying anything, take a double-verified SHA-256 backup of all partitions (see [`tools/safe-restore/README.md`](tools/safe-restore/README.md)):
+The default scope covers 15 targets. A recovery set covers 21. A full N3 kit covers 26, including five data areas. See the [backup guide](tools/safe-restore/README.md) for scope and exclusions. To check a saved full kit offline, point the verifier at its directory.
 
 ```sh
-python3 tools/safe-restore/safe_restore.py backup --out ~/goggles-backup
+python3 tools/safe-restore/safe_restore.py verify ~/goggles-backup --complete
 ```
+
+[What has been verified on N3](docs/n3-recovery-evidence.md) distinguishes local file integrity, USB storage and actual recovery from a failed boot.
 
 ### 3. Build & Launch the Internal Sparrow2 SDR Stack
 

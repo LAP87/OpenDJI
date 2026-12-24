@@ -421,6 +421,30 @@ static int send_cmd_hdr(int fd, u32 cmd, u32 a0, u32 a1, u32 a2, u32 a3,
     return 0;
 }
 
+/* Header + an inline payload in one OUT transfer (Raven CMD_SET_CFG). */
+static int send_cmd_data(int fd, u32 cmd, const u8 *data, u32 len,
+                         struct odji_rsp *rsp, u32 timeout_ms)
+{
+    u8 buf[sizeof(struct odji_req) + 256u];
+    if (len > 256u) return -1;
+    struct odji_req req = { ODJI_MAGIC, cmd, 0u, 0u, 0u, 0u };
+    u8 *p = buf;
+    const u8 *q = (const u8 *)&req;
+    for (u32 i = 0; i < sizeof(req); i++) p[i] = q[i];
+    for (u32 i = 0; i < len; i++) p[sizeof(req) + i] = data[i];
+    s64 n = bulk_xfer(fd, EP_OUT, buf, sizeof(req) + len, 2000);
+    if (n != (s64)(sizeof(req) + len)) {
+        err_str("ERROR: bulk OUT rc="); out_s64(n); err_str("\n");
+        return -1;
+    }
+    if (bulk_read_exact(fd, (u8 *)rsp, sizeof(*rsp), timeout_ms) != 0) return -1;
+    if (rsp->magic != ODJI_MAGIC || rsp->cmd != cmd) {
+        err_str("ERROR: bad rsp magic="); out_hex32(rsp->magic); err_str("\n");
+        return -1;
+    }
+    return 0;
+}
+
 static int write_file_all(const char *path, const u8 *buf, u32 len)
 {
     s64 fd = sys_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -829,6 +853,103 @@ int c_main(int argc, char **argv)
         out_str(" cfg=0x"); out_hex32(res[3]);
         out_str(" w0..3="); out_hex32(res[4]); out_str(" "); out_hex32(res[5]);
         out_str(" "); out_hex32(res[6]); out_str(" "); out_hex32(res[7]); out_str("\n");
+    } else if (streq(op, "setcfg") && argc >= 3) {
+        /* Raven CMD_SET_CFG (15): 60-byte struct rk_cfg, 120 hex chars. Lets this tool
+         * configure Raven's hook for a cross-check (the OpenDJI hook has no command 15). */
+        const char *h = argv[2];
+        if (slen(h) != 120u) { err_str("need 120 hex chars\n"); rc = 2; goto out; }
+        u8 cfg[60];
+        for (u32 i = 0; i < 60u; i++) {
+            u32 a = (u32)h[2u * i], b = (u32)h[2u * i + 1u];
+            a = (a >= '0' && a <= '9') ? a - '0' : ((a | 0x20u) - 'a' + 10u);
+            b = (b >= '0' && b <= '9') ? b - '0' : ((b | 0x20u) - 'a' + 10u);
+            cfg[i] = (u8)((a << 4) | b);
+        }
+        struct odji_rsp rsp;
+        u32 st = 0;
+        if (send_cmd_data(fd, 15u, cfg, 60u, &rsp, 3000) != 0 ||
+            bulk_read_exact(fd, (u8 *)&st, 4, 3000) != 0) { rc = 1; goto out; }
+        out_str("SET_CFG status=0x"); out_hex32(st);
+        out_str(" (layout="); out_u64(cfg[4]); out_str(")\n");
+        if (rsp.status != 0 || st != 1u) rc = 1;
+    } else if (streq(op, "streamblk") && argc >= 3) {
+        /* Raven CMD_IQ_STREAM_BLK (18): ant 3, FM_S8, IQ8X4 flag. Blocks are 32 KiB with a
+         * 32-byte header. On a layout refusal the hook returns 128 B of probe detail instead. */
+        u32 total = parse_hex(argv[2]);
+        const char *outp = (argc >= 4) ? argv[3] : "-";
+        u32 modes = (argc >= 5) ? parse_hex(argv[4]) : (1u << 20);
+        struct odji_rsp rsp;
+        if (send_cmd_hdr(fd, 18u, 3u, 5u, total, modes, &rsp, 8000) != 0) { rc = 1; goto out; }
+        out_str("STREAMBLK status=0x"); out_hex32(rsp.status);
+        out_str(" len="); out_u64(rsp.len); out_str("\n");
+        s64 ofd = -1;
+        if (!streq(outp, "-")) {
+            ofd = sys_open(outp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (ofd < 0) { err_str("ERROR: create outfile\n"); rc = 1; goto out; }
+        }
+        u32 left = rsp.len, got = 0;
+        while (left) {
+            u32 chunk = left > 65536u ? 65536u : left;
+            if (bulk_read_exact(fd, g_xfer_buf, chunk, 8000) != 0) { rc = 1; break; }
+            if (ofd >= 0) (void)sys_write((int)ofd, g_xfer_buf, chunk);
+            left -= chunk; got += chunk;
+        }
+        if (ofd >= 0) sys_close((int)ofd);
+        out_str("got="); out_u64(got); out_str("\n");
+        if (rsp.status != 0) rc = 1;
+    } else if (streq(op, "rhold") && argc >= 3) {
+        /* Raven CMD_SEARCH_HOLD (22): a0 = 1 hold, 0 release. Replies with g_search_held. */
+        u32 on = parse_dec(argv[2]) ? 1u : 0u;
+        struct odji_rsp rsp;
+        u8 rb = 0;
+        if (send_cmd_hdr(fd, 22u, on, 0, 0, 0, &rsp, 3000) != 0 ||
+            bulk_read_exact(fd, (u8 *)&rb, rsp.len ? rsp.len : 1u, 3000) != 0) { rc = 1; goto out; }
+        out_str("RHOLD on="); out_u64(on);
+        out_str(" status=0x"); out_hex32(rsp.status);
+        out_str(" held="); out_u64(rb); out_str("\n");
+        if (rsp.status != 0) rc = 1;
+    } else if (streq(op, "info")) {
+        /* Raven CMD_INFO (16): version, cfg state, layout|caps, tick, profile id. */
+        struct odji_rsp rsp;
+        u32 info[12] = {0};
+        if (send_cmd_hdr(fd, 16u, 0, 0, 0, 0, &rsp, 3000) != 0 ||
+            rsp.len > sizeof(info) ||
+            bulk_read_exact(fd, (u8 *)info, rsp.len, 3000) != 0) { rc = 1; goto out; }
+        out_str("INFO version=0x"); out_hex32(info[0]);
+        out_str(" cfg="); out_u64(info[1]);
+        out_str(" layout="); out_u64(info[2] & 0xffu);
+        out_str(" caps=0x"); out_hex32(info[2] >> 8);
+        out_str(" tick="); out_u64(info[3]);
+        out_str(" profile=");
+        {
+            const char *p = (const char *)&info[4];
+            for (u32 i = 0; i < 32u && p[i]; i++) sys_write(1, &p[i], 1);
+        }
+        out_str("\n");
+    } else if (streq(op, "rxdiag") && argc >= 3) {
+        /* Raven CMD_RX_DIAG (24): a0 = ms (<=2048). 8 words per ms: tick, DWT, dump ptr,
+         * nf|agc|held, RXDFE0..3 power. One request, 1 ms resolution. */
+        u32 nms = parse_dec(argv[2]);
+        const char *outp = (argc >= 4) ? argv[3] : "-";
+        struct odji_rsp rsp;
+        if (send_cmd_hdr(fd, 24u, nms, 0, 0, 0, &rsp, 8000) != 0) { rc = 1; goto out; }
+        out_str("RXDIAG status=0x"); out_hex32(rsp.status);
+        out_str(" bytes="); out_u64(rsp.len); out_str("\n");
+        s64 ofd = -1;
+        if (!streq(outp, "-")) {
+            ofd = sys_open(outp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (ofd < 0) { err_str("ERROR: create outfile\n"); rc = 1; goto out; }
+        }
+        u32 left = rsp.len, got = 0;
+        while (left) {
+            u32 chunk = left > 65536u ? 65536u : left;
+            if (bulk_read_exact(fd, g_xfer_buf, chunk, 8000) != 0) { rc = 1; break; }
+            if (ofd >= 0) (void)sys_write((int)ofd, g_xfer_buf, chunk);
+            left -= chunk; got += chunk;
+        }
+        if (ofd >= 0) sys_close((int)ofd);
+        out_str("got="); out_u64(got); out_str("\n");
+        if (rsp.status != 0) rc = 1;
     } else if (streq(op, "tune") && argc >= 3) {
         u32 nf = parse_hex(argv[2]);
         struct odji_rsp rsp;

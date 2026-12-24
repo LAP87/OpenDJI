@@ -1,8 +1,8 @@
 # Pigeon (ZV900 Goggles 2) — SDR Die Architecture, Boot Chain & Plaintext Firmware Map
 
-**Status: ✅ live identity, USB map and root ADB on the bench ZV900 (2026-12-12);
-✅ offline plaintext decryption of every Pigeon image; ⚠️ live Pigeon shell / ADB
-and live SDR debug read/write are not opened yet.**
+**Status: ✅ live identity, USB map and a volatile Pigeon root ADB shell on the
+bench ZV900 (`10.00.81.84`, 2026-12-13); ✅ offline plaintext decryption of every
+Pigeon image; ⚠️ live SDR debug read/write is not opened yet.**
 
 This is the Goggles 2 (`ZV900`) counterpart to
 [`sparrow2-architecture.md`](sparrow2-architecture.md). The radio die is **not**
@@ -24,7 +24,8 @@ methodology ports; the payloads, partitions and core layout do not.
 | What is the Goggles 2 radio die? | `2ca3:5002` **`pigeon`**, USB 3.0 `5000 Mbps`, 11 interfaces (2 RNDIS + 9 vendor bulk) |
 | Is it Sparrow2? | **No.** Sparrow2 is `2ca3:1020` (N3/G3). Pigeon is a separate Linux/ARMv7 SoC with AP0/AP1 + DSP0–2 + RTA7 + M0 |
 | What runs on it? | Linux `4.9.130-rt125` ARMv7 (Cortex-A7), 512 MB, Android-6-style initramfs, SELinux enforcing, `ro.debuggable=1` |
-| How is it booted? | Host `dji_sdrs_agent` pulses `gpio0` → BootROM `2ca3:0040` → `brload bootarea.img` → LK `18d1:d00d` → fastboot flashes 7 partitions |
+| How is it booted? | Host `dji_sdrs_agent` pulses `gpio0` → BootROM `2ca3:0040` → `brload bootarea.img` → LK `18d1:d00d` → fastboot loads 7 `modem-*` partitions into RAM |
+| Can it be rooted on the current build? | **Yes, volatile.** Omit `modem-pub_key` and LK stays in checksum-only mode (`0x214`), so a repacked `normal.img` boots from DDR (`uid=0`, `u:r:adbd:s0`); the staging partitions are re-flashed from `/vendor` at boot, so a power cycle restores stock |
 | Can the firmware be read offline? | **Yes.** `normal.img` / `cp.img` / `info.img` are `IM*H` v2 `PRAK`/`TBIE`; the public o-gs `TBIE-2020-02` key unwraps the content key, and `plain_cksum` verifies 3/3 images |
 | What is inside? | Pigeon Linux (`TZOS`, `KERN`, `LRFS`, `LDTB`) and the SDR cores (`RTOS`, `M0IM`, `X164`, `X450`, `X451`, `SHRI`, `PHYS`, `RFNV`) |
 | What is the SDR owning surface? | `dji_hdvt_gnd` exposes `hdvt_sdr_debug_read/write` and `SDR_AP_CMD_SDR_DEBUG_READ/WRITE` (processor source, data type, address, value) plus scan/select/role/analog commands |
@@ -166,7 +167,9 @@ fastboot command set is minimal: `getvar` works; `oem`, `stage`, `get_staged`
 are `FAILunknown command`. `fbdownload`/`fbflash` are the only image paths;
 there is no `stage`/`get_staged` RAM-dump path. `die_probe` requires
 `DIE_PROBE_ALLOW_SEND=1` for `brload`/`fbgetvar`/`fboem`/`fbraw`/`fbflash`.
-A modified image flash is option 3 and remains a bench plan.
+A modified image flash is option 3; the volatile staging variant of it is now
+verified in §2d (no persistent change: the stock agent re-flashes the staging
+partitions from `/vendor` at boot).
 
 ### 2c. Pigeon LK is fully readable offline (2026-12-13)
 
@@ -213,6 +216,45 @@ python3 tools/pigeon/pigeon_unpack.py extract bootarea.img   --ogs-path /path/to
 `console` @921600 while the cmdline says `console=ttyS0` (uart5); host `ttyS1`
 is Pigeon uart0. There is a candidate console UART outside the host's exposed
 set, but no evidence the LK console is reachable on host `ttyS0/1/2/4`.
+
+### 2d. Live volatile Pigeon boot into DDR (2026-12-13)
+
+The LK gate above is confirmed **in practice** on the current build
+(`10.00.81.84`): the die boots a repacked `normal.img` from DDR. The image is
+staged through the LK `flash:` path, but every `modem-*` partition is
+re-flashed from `/vendor` by the stock agent at each boot, so the change does
+not survive a power cycle.
+
+| Step | Detail |
+|---|---|
+| 1 | `gpio0` `0 → 1 s → 1` → BootROM `2ca3:0040` |
+| 2 | `die_probe brload bootarea.img` → LK `18d1:d00d` (`eagle-fpga`, `version:0.5`) |
+| 3 | `/system/bin/fastboot` writes the six `modem-*` staging partitions (the die executes from DDR): `modem-share_info`, `modem-rta7_nvram`, `modem-rf_nvram`, `modem-amt`, `modem-package` (`cp.img`), `modem-normal` (repacked `normal.img`) |
+| 4 | `modem-pub_key` is **deliberately omitted**, so `boot_verify_init` stays in mode 0 (`0x214`, checksum-only) and the unsigned/unencrypted `--plaintext` container is accepted |
+| 5 | Pigeon Linux boots from DDR; `uid=0(root)`, `context=u:r:adbd:s0`, `Linux 4.9.130-rt125-gcc9451ceb armv7l` |
+
+The ADB shell is reached **without RNDIS**: the patched `setup_usb.sh` selects
+the `adb` branch, and the Pigeon exposes interface `2-1:1.6` (`ff/42/01`,
+ep `0x06/0x87`), which the freestanding ARM64 raw-usbfs client
+[`sdr/pigeon_adb.c`](../../sdr/pigeon_adb.c) speaks directly.
+
+Tooling: [`tools/pigeon/pigeon_repack.py`](../../tools/pigeon/pigeon_repack.py)
+(`--patch-adb --plaintext`, lossless `newc` cpio patch) and
+[`sdr/pigeon_bringup.py`](../../sdr/pigeon_bringup.py) (the partition order with
+`modem-pub_key`, `efuse`, `bootloader{,2}`, `flyctrl{,2}`, `m7fw{,2}` and
+`cmpu_kdr` in a hard deny-set). **Recovery:** `--restore` or a power cycle
+returns 100 % stock, because the stock agent re-flashes every `modem-*`
+partition from `/vendor` at each boot.
+
+**Offline verification of the repacker (2026-12-13, no device):**
+
+| Check | Result |
+|---|---|
+| Identity repack of stock `normal.img` with `--keep-sig` | **byte-identical** to the 25,368,768 B stock container (`cmp` clean; `plain_cksum=0x762f4fb3`, `encr_cksum=0x45dfe8fc`) |
+| `--patch-adb --plaintext` output | `auth_alg=0`, `enc_alg=0`, `plain_cksum=0xfff504f0`; 4 chunks at the stock load addresses |
+| Chunk bytes vs the decrypted stock chunks | `TZOS`, `KERN`, `LDTB` **identical**; `LRFS` differs |
+| cpio diff inside `LRFS` | 335 entries, **same names**; exactly **one** changed entry: `system/bin/setup_usb.sh` (mode `0100755`, uid/gid 0 preserved), rewritten as `if false; then # OpenDJI volatile ADB enable` → the `rndis,mass_storage,bulk,acm,adb` branch |
+| Size delta | 25,368,768 → 25,313,600 B, entirely from the re-gzipped `LRFS` (19,206,322 → 19,151,161 B; cpio still 38,508,768 B) |
 
 ---
 
@@ -633,7 +675,8 @@ The Pigeon's `adbd` is only started when `sys.usb.config` contains `adb`.
    bind `rndis_host` to `2-1:1.0/1.1`, but `usb0` stays `DOWN` with no carrier
    even after `ip link set usb0 up` + `192.168.100.1/24`; the Pigeon-side
    RNDIS link did not come up. The RNDIS path is therefore not a shell by
-   itself, and ADB is still off on the Pigeon.
+   itself, and ADB stayed off on the Pigeon **on the stock rootfs** — the
+   verified route is the patched rootfs below.
 
 The `ac103_change_usb_debug_mode` function in `dji_sys` is the stock USB mode
 switch (`fcn.00049500` in the Pigeon binary: `usb1 control state to host`,
@@ -641,31 +684,42 @@ switch (`fcn.00049500` in the Pigeon binary: `usb1 control state to host`,
 the goggles UI uses for "USB debug"; its DUSS cmd_set/cmd_id is not extracted
 yet.
 
-### D. Modified `normal.img` via LK (bench plan)
+**Verified alternative (2026-12-13): skip RNDIS entirely.** Patch
+`system/bin/setup_usb.sh` in `LRFS` so the `adb` branch is taken
+(`pigeon_repack.py --patch-adb --plaintext`), load it through the volatile LK
+path (§2d), and speak ADB over the Pigeon's own `ff/42/01` interface
+`2-1:1.6` with `sdr/pigeon_adb.c`. Result: `uid=0(root)`,
+`context=u:r:adbd:s0`, `Linux 4.9.130-rt125-gcc9451ceb armv7l`.
+
+### D. Modified `normal.img` via LK — **verified, and it is RAM-only**
 
 The public Sparrow2 work (`ggurov/dji-goggles3-display-unit`
 `MODEM_LOAD_CHAIN.md`) established that the LK partition gate is **fail-open**
 when `modem-pub_key` is not flashed in the same session: unsigned/signature-
-zeroed `cp.img` loads OKAY until the pubkey is flashed. The Pigeon LK is now
-fully readable offline (§2c): `TBIE-2020-02` + `PRAK-2020-01`, no inner layer,
-`boot_verify_init` mode 0 = checksum-only when `se_lcs_get` fails, and
-`flash:modem-pub_key` initialises the verifier. If the Pigeon LK behaves the
-same, a patched `normal.img` can be flashed without the PRAK private key:
+zeroed `cp.img` loads OKAY until the pubkey is flashed. The Pigeon LK behaves
+the same, and the bench unit boots a patched `normal.img` this way (§2d). The
+original flash-based sketch is kept below for reference; the proven path uses
+the RAM-backed `fastboot` partition load instead of `fastboot flash`, so no
+write reaches eMMC.
+
+Original plan (superseded by §2d):
 
 1. Patch the `LRFS` cpio (e.g. force `setup_usb.sh` to the ADB branch, or add a
    startup script that starts a shell/ADB).
 2. Rebuild the `IM*H` v2 container: recompute `encr_cksum` (keyless) and
    `plain_cksum` (we know the plaintext), and re-encrypt with the content key
    (or generate a new content key and wrap it with `TBIE-2020-02`).
-3. Reset to BootROM, `brload bootarea.img`, and `fastboot flash modem-normal
-   normal_patched.img` **without** flashing `modem-pub_key`.
-4. Recover by re-flashing the stock `normal.img` (we have it) or by
-   power-cycling; the bootarea/LK is untouched.
+3. Reset to BootROM, `brload bootarea.img`, and load the repacked
+   `modem-normal` (and the other `modem-*` RAM partitions) **without**
+   `modem-pub_key`.
+4. Recover by re-loading the stock images, `--restore`, or power-cycling; the
+   bootarea/LK is untouched.
 
-This is the most reliable "own the OS" path, but it is a radio-flash operation:
-back up `/vendor/modem_firmware/pigeon/*` and `/cali/sdr/*` first, and do not
-flash `modem-pub_key` or any OTP/efuse. The Pigeon's `normal.img` is a ramdisk,
-so a bad patch does not touch the host's `/system`.
+**Verified in RAM, no flash:** the bench unit runs the patched `normal.img` from
+DDR with `modem-pub_key` omitted, so the gate never leaves checksum-only mode.
+Do not flash `modem-pub_key` or any OTP/efuse; the Pigeon `normal.img` is a
+ramdisk, so a bad patch cannot touch the host's `/system`, and `--restore` or a
+power cycle returns 100 % stock.
 
 ### E. UART console (not wired to the host)
 
@@ -866,16 +920,16 @@ not fire on `10.00.81.84`; do not rely on it here.
 **A.5 LK bringup is live.** The volatile path in §2b worked twice: BootROM
 `2ca3:0040` → `die_probe brload` → LK `18d1:d00d` → `fbgetvar` `eagle-fpga`
 `version:0.5`; recovery by the running agent's `gpio0` re-run returned the die
-to `2ca3:5002` in ~10 s. This is the current best "own the SDR die" primitive;
-it does not need a service-domain exec.
+to `2ca3:5002` in ~10 s.
 
-**A.6 Conclusion.** Option 1 (DUSS read-only) is still gated by the host's
-service-domain/LSM boundary (`-1007`), and option 2 (Pigeon ADB) needs a Pigeon
-command primitive. The LK bringup (§2b) is the working bootloader-level path;
-the next steps are `fbgetvar`/`fboem` mapping (read-only), then either a
-service-domain exec for `SDR_AP_CMD_SDR_DEBUG_READ` or the Pigeon `dji_amt`
-`popen` endpoint (`vt_gnd/2`). A modified image flash remains option 3 and is
-not part of this run.
+**A.6 Conclusion.** The LK path is now a full volatile root, not just a
+bootloader probe: with `modem-pub_key` omitted, a repacked `normal.img`
+(`--patch-adb --plaintext`) boots from DDR and yields `uid=0(root)`,
+`u:r:adbd:s0` (§2d). Nothing persistent is changed — the stock agent
+re-flashes the `modem-*` staging partitions from `/vendor` at every boot, so a
+power cycle restores stock, so the host `01.05.0000` downgrade is unnecessary for SDR work. The
+remaining gate is the SDR data path itself: `SDR_AP_CMD_SDR_DEBUG_READ/WRITE`
+from the Pigeon shell (read-only first), not the ability to own the die.
 
 ---
 

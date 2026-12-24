@@ -44,6 +44,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 
@@ -133,7 +134,7 @@ typedef struct {
 
 typedef struct {
     int  link, armed, signal_db, temp_c, frames, uptime_s;
-    int  recording;      /* DVR recording state, if the backend reports it */
+    int  recording;      /* -1 unknown, 0 idle, 1 recording */
     char die[32];
     char air_model[48], air_sw[32], air_hw[32];
     char scan_mask[32]; /* hex, 88 bits: 11 bands x 8 channels */
@@ -705,6 +706,7 @@ int am_settings_format(char *out, size_t n, const am_settings_t *s)
 void am_status_defaults(am_status_t *st)
 {
     memset(st, 0, sizeof *st);
+    st->recording = -1;
     st->signal_db = -90;
     snprintf(st->die, sizeof st->die, "-");
     snprintf(st->air_model, sizeof st->air_model, "-");
@@ -718,6 +720,11 @@ void am_status_parse(const char *text, am_status_t *st)
     /* Merge into the last known good status. A backend that truncates and
      * rewrites analog.status can be read mid-write; resetting to defaults
      * would briefly clear "armed" and defeat the interlock. */
+    /* Recording is a report from this snapshot. Absence is not "idle". */
+    const char *rec = am_find_key(text, "recording");
+    st->recording = rec && (*rec == '0' || *rec == '1') &&
+                    (!rec[1] || rec[1] == '\n' || rec[1] == '\r')
+                    ? *rec - '0' : -1;
     am_status_t n = *st;
     int any = 0;
     if (am_get_int(text, "link", &n.link) == 0) any = 1;
@@ -726,13 +733,12 @@ void am_status_parse(const char *text, am_status_t *st)
     if (am_get_int(text, "temp_c", &n.temp_c) == 0) any = 1;
     if (am_get_int(text, "frames", &n.frames) == 0) any = 1;
     if (am_get_int(text, "uptime_s", &n.uptime_s) == 0) any = 1;
-    if (am_get_int(text, "recording", &n.recording) == 0) any = 1;
     if (am_get_str(text, "die", n.die, sizeof n.die) == 0) any = 1;
     if (am_get_str(text, "air_model", n.air_model, sizeof n.air_model) == 0) any = 1;
     if (am_get_str(text, "air_sw", n.air_sw, sizeof n.air_sw) == 0) any = 1;
     if (am_get_str(text, "air_hw", n.air_hw, sizeof n.air_hw) == 0) any = 1;
     if (am_get_str(text, "scan_mask", n.scan_mask, sizeof n.scan_mask) == 0) any = 1;
-    if (!any) return;   /* empty or unreadable: keep the previous values */
+    if (!any) return;   /* keep other fields on a partial read */
     n.signal_db = am_clampi(n.signal_db, -120, 0);
     *st = n;
 }
@@ -988,11 +994,11 @@ static const int AM_TAB_GOGGLE[][9] = {
 };
 static const char *const AM_TAB_GOGGLE_NAMES[] = {"DISPLAY", "DVR", "SYSTEM"};
 
-static const int AM_TAB_ANALOG[][10] = {
+static const int AM_TAB_ANALOG[][11] = {
     {R_MODE, R_BAND, R_CHANNEL, R_FREQ, R_FINE, R_SEARCH, R_SEARCH_BANDS,
      R_STANDARD, -1},
     {R_BRIGHT, R_CONTRAST, R_SAT, R_ASPECT, R_MIRROR, R_FLIP, R_PRESET_SLOT,
-     R_PRESET_SAVE, R_PRESET_LOAD, R_RESET},
+     R_PRESET_SAVE, R_PRESET_LOAD, R_RESET, -1},
     {R_ANTENNA, R_ROUTE, R_GAIN, R_BANNER, R_SIGNAL_READOUT, R_WITHOUT,
      R_SIGNAL_DETAILS, -1},
     {R_BACK_DIGITAL, R_STARTUP, R_DIAG, -1},
@@ -1125,7 +1131,9 @@ static int am_row_value(int id, const am_settings_t *s, const am_status_t *st,
         snprintf(buf, n, "%s", v[s->dvr_log]);
         return 0;
     }
-    case R_DVR_RECORD: snprintf(buf, n, "%s", st->recording ? "STOP" : "START"); return 0;
+    case R_DVR_RECORD:
+        snprintf(buf, n, "%s", st->recording < 0 ? "TOGGLE" : st->recording ? "STOP" : "START");
+        return 0;
     case R_DVR_GALLERY: snprintf(buf, n, "OPEN"); return 0;
     case R_STARTUP: snprintf(buf, n, "%s", s->startup ? "REMEMBER" : "ALWAYS DIGITAL"); return 0;
     case R_ABOUT: snprintf(buf, n, "ODJI ANALOG " AM_VERSION); return 0;
@@ -1256,7 +1264,7 @@ static void am_draw_signal_strip(uint32_t *fb, int stride, const am_theme_t *t,
         snprintf(buf, sizeof buf, "LINK %s   SIGNAL %d DB   DIE %s   TEMP %d C",
                  st->link ? "UP" : "-", st->signal_db, st->die, st->temp_c);
     am_text(fb, stride, x + 4, y + 8, buf, 1, t->quiet);
-    if (st->recording)
+    if (st->recording == 1)
         am_text(fb, stride, x + w - 70 - am_text_w("REC", 1) - 14, y + 8,
                 "REC", 1, t->accent);
     if (s->signal_readout != 1)
@@ -1302,7 +1310,7 @@ static void am_draw_channel_panel(uint32_t *fb, int stride,
                 am_frame_rect(fb, stride, cr.x, cr.y, cr.w, cr.h, 2,
                               t->accent);
             }
-            char v[8];
+            char v[16];
             snprintf(v, sizeof v, "%d", c + 1);
             am_text(fb, stride, cr.x + (cr.w - am_text_w(v, sc)) / 2,
                     cr.y + 10, v, sc, sel ? t->text : t->data);
@@ -1356,7 +1364,10 @@ static void am_draw_stats(uint32_t *fb, int stride, const am_theme_t *t,
             break;
         }
         case 6: snprintf(buf, sizeof buf, "%s", s->mode ? "ANALOG" : "DIGITAL"); break;
-        default: snprintf(buf, sizeof buf, "%s", st->recording ? "REC" : "OFF"); break;
+        default:
+            snprintf(buf, sizeof buf, "%s", st->recording < 0 ? "UNKNOWN" :
+                     st->recording ? "REC" : "OFF");
+            break;
         }
         am_text(fb, stride, x + 40, ry, labels[i], sc, t->quiet);
         am_text(fb, stride, x + w - 40 - am_text_w(buf, sc), ry, buf, sc,
@@ -1692,7 +1703,113 @@ static void am_draw(uint32_t *fb, int stride, const am_theme_t *t,
 static void am_toast(am_ui_t *ui, const char *msg)
 {
     snprintf(ui->toast, sizeof ui->toast, "%s", msg);
-    ui->toast_until = (long)(time(NULL) * 1000) + 2500;
+    ui->toast_until = am_now_ms() + 2500;
+}
+
+/* Store preferences in the menu's own directory. Keep readers on the last
+ * complete file until the new contents have been flushed and closed. */
+static int am_write_text_atomic(const char *path, const char *text)
+{
+    char tmp[384];
+    struct stat st;
+    mode_t mode = 0666;  /* same umask as the previous fopen("w") */
+    if (lstat(path, &st) == 0) {
+        if (!S_ISREG(st.st_mode)) return -1;
+        mode = st.st_mode & 0666;
+    } else if (errno != ENOENT) return -1;
+    int fd = -1;
+    for (int i = 0; i < 16; ++i) {
+        int n = snprintf(tmp, sizeof tmp, "%s.tmp.%ld.%d", path, (long)getpid(), i);
+        if (n < 0 || (size_t)n >= sizeof tmp) return -1;
+        fd = open(tmp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, mode);
+        if (fd >= 0) break;
+        if (errno != EEXIST) return -1;
+    }
+    if (fd < 0) return -1;
+    FILE *f = fdopen(fd, "w");
+    if (!f) { close(fd); unlink(tmp); return -1; }
+    int ok = fputs(text, f) >= 0 && fflush(f) == 0 && fsync(fd) == 0;
+    if (fclose(f) != 0) ok = 0;
+    if (ok && rename(tmp, path) == 0) return 0;
+    unlink(tmp);
+    return -1;
+}
+
+static int am_write_conf(const char *dir, const am_settings_t *s)
+{
+    char path[320], buf[1024];
+    int n = snprintf(path, sizeof path, "%s/analog.conf", dir);
+    if (n < 0 || (size_t)n >= sizeof path) return -1;
+    n = am_settings_format(buf, sizeof buf, s);
+    if (n <= 0 || (size_t)n >= sizeof buf) return -1;
+    return am_write_text_atomic(path, buf);
+}
+
+enum { AM_SAVE_PICTURE = 4, AM_LOAD_PICTURE = 5 };
+
+/* Version 1 stores only the fields affected by RESET PICTURE. */
+static int am_picture_format(char *buf, size_t cap, const am_settings_t *s)
+{
+    if (s->brightness < -100 || s->brightness > 100 ||
+        s->contrast < 0 || s->contrast > 300 ||
+        s->saturation < 0 || s->saturation > 400 ||
+        s->aspect < 0 || s->aspect > 2 ||
+        s->mirror < 0 || s->mirror > 1 || s->flip < 0 || s->flip > 1)
+        return -1;
+    int n = snprintf(buf, cap, "picture=1\nbrightness=%d\ncontrast=%d\n"
+                     "saturation=%d\naspect=%d\nmirror=%d\nflip=%d\n",
+                     s->brightness, s->contrast, s->saturation,
+                     s->aspect, s->mirror, s->flip);
+    return n > 0 && (size_t)n < cap ? n : -1;
+}
+
+/* Parse into a copy. Require the exact version, all fields, and a final
+ * newline. This also rejects duplicate keys, trailing bytes and embedded NUL. */
+static int am_picture_read(const char *path, am_settings_t *candidate)
+{
+    char buf[192], expected[192];
+    struct stat st;
+    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) return -1;
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    size_t n = fread(buf, 1, sizeof buf, f);
+    int ok = feof(f) && !ferror(f);
+    if (fclose(f) != 0 || !ok || !n || n >= sizeof buf) return -1;
+    buf[n] = 0;
+    if (sscanf(buf, "picture=1\nbrightness=%4d\ncontrast=%4d\n"
+               "saturation=%4d\naspect=%4d\nmirror=%4d\nflip=%4d",
+               &candidate->brightness, &candidate->contrast, &candidate->saturation,
+               &candidate->aspect, &candidate->mirror, &candidate->flip) != 6)
+        return -1;
+    int len = am_picture_format(expected, sizeof expected, candidate);
+    return len == (int)n && !memcmp(buf, expected, n) ? 0 : -1;
+}
+
+static void am_picture_action(int action, const char *dir, am_ui_t *ui, am_settings_t *s)
+{
+    char path[320], buf[192];
+    if (s->preset_slot < 0 || s->preset_slot > 2) {
+        am_toast(ui, "INVALID SLOT");
+        return;
+    }
+    int n = snprintf(path, sizeof path, "%s/picture-%d.conf", dir, s->preset_slot + 1);
+    if (n < 0 || (size_t)n >= sizeof path) {
+        am_toast(ui, "INVALID PRESET PATH");
+    } else if (action == AM_SAVE_PICTURE) {
+        int ok = am_picture_format(buf, sizeof buf, s) > 0 &&
+                 am_write_text_atomic(path, buf) == 0;
+        am_toast(ui, ok ? "PRESET SAVED" : "PRESET NOT SAVED");
+    } else if (action == AM_LOAD_PICTURE) {
+        am_settings_t next = *s;
+        if (am_picture_read(path, &next) != 0) {
+            am_toast(ui, "PRESET MISSING OR INVALID");
+        } else if (am_write_conf(dir, &next) != 0) {
+            am_toast(ui, "SETTINGS NOT SAVED");
+        } else {
+            *s = next;
+            am_toast(ui, "PRESET LOADED");
+        }
+    }
 }
 
 /* ------------------------------------------------ background choices --- */
@@ -1794,7 +1911,8 @@ static int am_is_backend_row(int id)
     }
 }
 
-/* Returns: 0 continue, 1 close, 2 theme changed, 3 apply/save */
+/* Returns 0 to continue, 1 to close, 2 for theme, 3 to apply/save,
+ * or AM_SAVE_PICTURE / AM_LOAD_PICTURE for a local slot operation. */
 int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
              long now_ms, int theme_count)
 {
@@ -2039,16 +2157,8 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
                      s->scan_bands ? "common" : "all");
             am_toast(ui, "SEARCH RUNNING");
             return 3;
-        case R_PRESET_SAVE:
-            snprintf(ui->action, sizeof ui->action, "save-preset %d",
-                     s->preset_slot + 1);
-            am_toast(ui, "PRESET SAVED");
-            return 3;
-        case R_PRESET_LOAD:
-            snprintf(ui->action, sizeof ui->action, "load-preset %d",
-                     s->preset_slot + 1);
-            am_toast(ui, "PRESET LOADED");
-            return 3;
+        case R_PRESET_SAVE: return AM_SAVE_PICTURE;
+        case R_PRESET_LOAD: return AM_LOAD_PICTURE;
         case R_RESET:
             s->brightness = 0; s->contrast = 100; s->saturation = 100;
             s->aspect = 0; s->mirror = 0; s->flip = 0;
@@ -2058,11 +2168,12 @@ int am_input(am_ui_t *ui, am_settings_t *s, am_status_t *st, int key,
         case R_SIGNAL_DETAILS: ui->stats = 1; return 0;
         case R_DVR_RECORD:
             snprintf(ui->action, sizeof ui->action, "record-toggle");
-            am_toast(ui, "RECORD TOGGLE");
+            am_toast(ui, st->recording < 0 ? "DVR REQUESTED" :
+                     st->recording ? "STOP REQUESTED" : "REC REQUESTED");
             return 3;
         case R_DVR_GALLERY:
             snprintf(ui->action, sizeof ui->action, "open-gallery");
-            am_toast(ui, "OPEN GALLERY");
+            am_toast(ui, "GALLERY REQUESTED");
             return 3;
         case R_BACK_DIGITAL:
             if (st->armed) { am_toast(ui, "REFUSED: ARMED"); return 0; }
@@ -2401,26 +2512,6 @@ static int am_read_file(const char *path, char *buf, size_t n)
     return (int)got;
 }
 
-/* Write-then-rename: a kill mid-write must never leave a truncated file. */
-static void am_write_text_atomic(const char *path, const char *text)
-{
-    char tmp[256];
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE *f = fopen(tmp, "w");
-    if (!f) return;
-    int ok = fputs(text, f) >= 0 && fflush(f) == 0;
-    if (fclose(f) != 0) ok = 0;
-    if (!ok) { unlink(tmp); return; }
-    if (rename(tmp, path) != 0) unlink(tmp);
-}
-
-static void am_write_conf(void)
-{
-    char buf[1024];
-    am_settings_format(buf, sizeof buf, &g_set);
-    am_write_text_atomic(AM_CONF_FILE, buf);
-}
-
 /* Hardware backlight: 100% is the stock 1453 level, 0% is a visible 300 (never
  * a black screen). The write is best-effort; the row is READ ONLY when the
  * sysfs node is not writable in the current SELinux domain. */
@@ -2443,14 +2534,14 @@ static void am_apply_screen(void)
 }
 
 /* The sounds mod reads this file on every buzzer call; no restart needed. */
-static void am_write_sounds_mode(void)
+static int am_write_sounds_mode(void)
 {
     static const char *const mode[] = {"off\n", "ui\n", "all\n"};
-    am_write_text_atomic(AM_SND_MODE, mode[g_set.sounds]);
+    return am_write_text_atomic(AM_SND_MODE, mode[g_set.sounds]);
 }
 
 /* The background mod reads bg.conf when the UI opens a picture. */
-static void am_write_bg_conf(void)
+static int am_write_bg_conf(void)
 {
     char home[128], idle[128], buf[320];
     if (!strcmp(g_set.bg_home, "stock"))
@@ -2462,7 +2553,7 @@ static void am_write_bg_conf(void)
     else
         snprintf(idle, sizeof idle, "%s/%s", AM_BG_DIR, g_set.bg_idle);
     snprintf(buf, sizeof buf, "home=%s\nidle=%s\n", home, idle);
-    am_write_text_atomic(AM_BG_CONF, buf);
+    return am_write_text_atomic(AM_BG_CONF, buf);
 }
 
 static int am_cmp_name(const void *a, const void *b);
@@ -2548,7 +2639,7 @@ static void am_scan_bg(void)
           sizeof g_bg_idle_names[0], am_cmp_name);
 }
 
-static void am_append_cmd(const char *fmt, ...)
+static int am_append_cmd(const char *fmt, ...)
 {
     /* Bound the command queue: a backend that stops consuming must not let
      * analog.cmd grow without limit. Rotate once past 64 KiB. */
@@ -2559,13 +2650,14 @@ static void am_append_cmd(const char *fmt, ...)
         rename(AM_CMD_FILE, old);
     }
     FILE *f = fopen(AM_CMD_FILE, "a");
-    if (!f) return;
+    if (!f) return -1;
     va_list ap;
     va_start(ap, fmt);
-    vfprintf(f, fmt, ap);
+    int ok = vfprintf(f, fmt, ap) >= 0;
     va_end(ap);
-    fputc('\n', f);
-    fclose(f);
+    if (fputc('\n', f) == EOF) ok = 0;
+    if (fclose(f) != 0) ok = 0;
+    return ok ? 0 : -1;
 }
 
 static void am_apply_actions(void)
@@ -2676,8 +2768,11 @@ static void am_handle_result(int r)
     } else if (r == 2) {
         am_scan_themes();
         am_load_theme(g_set.theme_idx);
+    } else if (r == AM_SAVE_PICTURE || r == AM_LOAD_PICTURE) {
+        am_picture_action(r, AM_DIR, &g_ui, &g_set);
     } else if (r == 3) {
-        am_write_conf();
+        if (am_write_conf(AM_DIR, &g_set) != 0)
+            am_toast(&g_ui, "SETTINGS NOT SAVED");
         if (g_ui.theme_dirty) {
             am_scan_themes();
             am_load_theme(g_set.theme_idx);
@@ -2688,15 +2783,16 @@ static void am_handle_result(int r)
             g_ui.screen_dirty = 0;
         }
         if (g_ui.snd_dirty) {
-            am_write_sounds_mode();
+            if (am_write_sounds_mode() != 0) am_toast(&g_ui, "SETTINGS NOT SAVED");
             g_ui.snd_dirty = 0;
         }
         if (g_ui.bg_dirty) {
-            am_write_bg_conf();
+            if (am_write_bg_conf() != 0) am_toast(&g_ui, "SETTINGS NOT SAVED");
             g_ui.bg_dirty = 0;
         }
         if (g_ui.action[0]) {
-            am_append_cmd("%s", g_ui.action);
+            if (am_append_cmd("%s", g_ui.action) != 0)
+                am_toast(&g_ui, "REQUEST NOT SAVED");
             g_ui.action[0] = 0;
         }
         if (g_ui.backend_dirty) {
@@ -2896,6 +2992,7 @@ static void *am_worker(void *arg)
                 am_settings_parse(buf, &g_set);
             if (am_read_file(AM_STATUS, buf, sizeof buf) > 0)
                 am_status_parse(buf, &g_st);
+            else g_st.recording = -1;
             am_scan_themes();
             am_load_theme(g_set.theme_idx);
             am_scan_bg();
@@ -2914,6 +3011,7 @@ static void *am_worker(void *arg)
             char sbuf[2048];
             if (am_read_file(AM_STATUS, sbuf, sizeof sbuf) > 0)
                 am_status_parse(sbuf, &g_st);
+            else g_st.recording = -1;
             g_last_status = ms;
         }
         if (on && ms - g_last_theme > 2000) {
@@ -2932,9 +3030,9 @@ static void *am_worker(void *arg)
             g_ui.trial = 0;
             g_ui.editing = 0;
             g_ui.pending = 0;
-            am_write_conf();
+            int saved = am_write_conf(AM_DIR, &g_set) == 0;
             am_apply_actions();
-            am_toast(&g_ui, "TRIAL REVERTED");
+            am_toast(&g_ui, saved ? "TRIAL REVERTED" : "REVERTED, NOT SAVED");
             am_log("trial expired");
         }
         if (on && g_ui.scan_running && ms > g_ui.scan_start + 8000)

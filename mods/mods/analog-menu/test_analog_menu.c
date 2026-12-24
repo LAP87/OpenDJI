@@ -117,12 +117,126 @@ static void preview(int argc, char **argv)
            out, ui.blade, ui.tab[ui.blade], s.mode, page, t.name);
 }
 
+static void test_picture_store(void)
+{
+    char dir[] = "/tmp/odji-picture-XXXXXX";
+    if (!mkdtemp(dir)) { CHECK(0, "create picture test directory"); return; }
+    char path[256], conf[256], text[1024], old[1024];
+    snprintf(conf, sizeof conf, "%s/analog.conf", dir);
+    am_ui_t ui;
+    am_settings_t s, restored;
+    am_status_t st;
+    am_settings_defaults(&s);
+    am_status_defaults(&st);
+    s.mode = 1;
+    init_ui(&ui);
+    ui.blade = ui.tab[1] = 1;
+    int rows;
+    const int *items = am_tab_rows(1, 1, &rows);
+    CHECK(rows == 10 && items[9] == R_RESET, "picture tab ends after reset");
+    ui.row[1] = 7; /* SAVE PRESET */
+    for (int i = 0; i < 3; i++) {
+        s.preset_slot = i;
+        s.brightness = (i - 1) * 100;
+        s.contrast = 150 * i;
+        s.saturation = 200 * i;
+        s.aspect = i;
+        s.mirror = i == 1;
+        s.flip = i == 2;
+        ui.toast[0] = 0;
+        int r = am_input(&ui, &s, &st, 28, 1000, 6);
+        CHECK(r == AM_SAVE_PICTURE && !ui.action[0] && !ui.toast[0],
+              "save is local and pending until file write");
+        long start = am_now_ms();
+        am_picture_action(r, dir, &ui, &s);
+        CHECK(!strcmp(ui.toast, "PRESET SAVED") && ui.toast_until >= start + 2500 &&
+              ui.toast_until <= am_now_ms() + 2500, "save completes with a timed toast");
+    }
+    ui.row[1] = 8; /* LOAD PRESET */
+    for (int i = 0; i < 3; i++) {
+        am_settings_defaults(&s);
+        s.mode = 1;
+        s.channel = 7;
+        s.screen_bright = 77;
+        s.preset_slot = i;
+        int r = am_input(&ui, &s, &st, 28, 2000, 6);
+        CHECK(r == AM_LOAD_PICTURE && !ui.action[0], "load handled locally");
+        am_picture_action(r, dir, &ui, &s);
+        CHECK(!strcmp(ui.toast, "PRESET LOADED") &&
+              s.brightness == (i - 1) * 100 && s.contrast == 150 * i &&
+              s.saturation == 200 * i && s.aspect == i &&
+              s.mirror == (i == 1) && s.flip == (i == 2), "six picture values restored");
+        CHECK(s.mode == 1 && s.channel == 7 && s.screen_bright == 77 &&
+              s.preset_slot == i, "preserve non-picture settings and current slot");
+        FILE *f = fopen(conf, "rb");
+        CHECK(f != NULL, "config exists after loading a slot");
+        if (f) {
+            size_t n = fread(text, 1, sizeof text - 1, f);
+            text[n] = 0;
+            fclose(f);
+            am_settings_parse(text, &restored);
+            am_settings_format(old, sizeof old, &s);
+            am_settings_format(text, sizeof text, &restored);
+            CHECK(!strcmp(text, old), "fresh config read matches active settings");
+        }
+    }
+
+    /* A failed config replacement must leave memory and disk as they were. */
+    s.brightness = 32;
+    am_settings_format(old, sizeof old, &s);
+    snprintf(path, sizeof path, "%s/backup.conf", dir);
+    CHECK(rename(conf, path) == 0 && mkdir(conf, 0700) == 0, "block config destination");
+    am_picture_action(AM_LOAD_PICTURE, dir, &ui, &s);
+    am_settings_format(text, sizeof text, &s);
+    CHECK(!strcmp(text, old) && !strcmp(ui.toast, "SETTINGS NOT SAVED"),
+          "failed load commit keeps in-memory settings");
+    CHECK(rmdir(conf) == 0 && rename(path, conf) == 0, "restore test config");
+    snprintf(path, sizeof path, "%s/picture-3.conf", dir);
+    CHECK(unlink(path) == 0, "remove test slot");
+    const char *bad[] = {
+        NULL, "", "picture=1\nbrightness=12\n",
+        "picture=2\nbrightness=1\ncontrast=1\nsaturation=1\naspect=1\nmirror=1\nflip=1\n",
+        "picture=1\nbrightness=101\ncontrast=1\nsaturation=1\naspect=1\nmirror=1\nflip=1\n",
+        "picture=1\nbrightness=1\ncontrast=1\nsaturation=1\naspect=1\nmirror=1\nflip=1\nflip=0\n",
+        old /* full, oversized config */
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        if (bad[i]) CHECK(am_write_text_atomic(path, bad[i]) == 0, "stage invalid preset");
+        am_picture_action(AM_LOAD_PICTURE, dir, &ui, &s);
+        am_settings_format(text, sizeof text, &s);
+        CHECK(!strcmp(ui.toast, "PRESET MISSING OR INVALID") && !strcmp(text, old),
+              "reject invalid preset without changing settings");
+    }
+    FILE *f = fopen(conf, "rb");
+    CHECK(f != NULL, "config still exists");
+    if (f) {
+        size_t n = fread(text, 1, sizeof text - 1, f);
+        text[n] = 0;
+        fclose(f);
+        am_settings_parse(text, &restored);
+        CHECK(restored.brightness == 100, "bad loads leave last saved config intact");
+    }
+    am_picture_action(AM_SAVE_PICTURE, conf, &ui, &s);
+    CHECK(!strcmp(ui.toast, "PRESET NOT SAVED"), "failed save shows an error");
+    s.preset_slot = 3;
+    am_picture_action(AM_SAVE_PICTURE, dir, &ui, &s);
+    CHECK(!strcmp(ui.toast, "INVALID SLOT"), "reject nonexistent slot");
+    unlink(conf);
+    for (int i = 1; i <= 3; i++) {
+        snprintf(path, sizeof path, "%s/picture-%d.conf", dir, i);
+        unlink(path);
+    }
+    CHECK(rmdir(dir) == 0, "picture tests leave no staging files");
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--render")) {
         preview(argc, argv);
         return 0;
     }
+
+    test_picture_store();
 
     /* ---- theme: role keys + legacy fallbacks ---- */
     am_theme_t t;
@@ -430,7 +544,14 @@ int main(int argc, char **argv)
     st.recording = 1;
     am_row_value(R_DVR_RECORD, &s, &st, dv, sizeof dv);
     CHECK(!strcmp(dv, "STOP"), "record row reflects state");
-    st.recording = 0;
+    am_status_parse("link=1\n", &st);
+    am_row_value(R_DVR_RECORD, &s, &st, dv, sizeof dv);
+    CHECK(st.recording == -1 && !strcmp(dv, "TOGGLE"), "missing DVR report is unknown");
+    am_status_parse("recording=0oops\n", &st);
+    CHECK(st.recording == -1, "invalid DVR report is unknown");
+    am_status_parse("recording=0\n", &st);
+    am_row_value(R_DVR_RECORD, &s, &st, dv, sizeof dv);
+    CHECK(st.recording == 0 && !strcmp(dv, "START"), "explicit idle report");
 
     /* ---- maps parser: only full 1920x1080 dmabuf surfaces ---- */
     {

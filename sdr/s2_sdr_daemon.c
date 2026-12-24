@@ -328,6 +328,25 @@ static const u16 BAND_FREQ[11][8] = {
     {4990,5020,5050,5080,5110,5140,5170,5200}  /* 10: X */
 };
 
+
+/* Band/channel label for a frequency. The tables differ by as little as 1 MHz between bands
+ * (R5 = 5806, A4 = 5805), so an exact match must win before any nearest-channel search. */
+static int freq_label(u32 mhz, u32 *band, u32 *ch)
+{
+    int best = -1;
+    u32 best_d = 3u;
+    for (int b = 0; b < 11; b++) {
+        for (int c = 0; c < 8; c++) {
+            u32 f = BAND_FREQ[b][c];
+            if (f == mhz) { *band = (u32)b; *ch = (u32)c + 1u; return 1; }
+            u32 d = f > mhz ? f - mhz : mhz - f;
+            if (d < best_d) { best_d = d; best = b * 8 + c; }
+        }
+    }
+    if (best >= 0) { *band = (u32)(best / 8); *ch = (u32)(best % 8) + 1u; return 1; }
+    return 0;
+}
+
 /* Map frequency MHz -> Sparrow2 NF channel (returns 0 if outside calibrated N3 5 GHz ranges) */
 static u32 mhz_to_nf(u32 mhz)
 {
@@ -1156,6 +1175,24 @@ static int s2_r32(int fd, u32 addr, u32 *out)
     if (s2_cmd(fd, CMD_R32, addr, 1u, 0u, 0u, &rsp, &val, sizeof(val), 2000) != 0) return -1;
     *out = val;
     return 0;
+}
+
+
+/* ---- wait for the strong phase ---------------------------------------------------
+ * The stock scheduler runs STRONG -> WEAK -> DEAD -> STRONG on a 0.55-0.7 s cycle and mutes
+ * the RF gain in the last third (the tuning never moves). A capture that straddles an edge
+ * carries a step, which is the band tearing. 0x52043018 is the N3 RXDFE2 word (G3 uses
+ * 0x52041018); it is >= 0x20000 only in the strong phase. */
+static int wait_rx_strong(int fd, int timeout_ms)
+{
+    u32 addr = g_target_g3 ? 0x52041018u : 0x52043018u;
+    u64 t0 = now_us();
+    for (;;) {
+        u32 v = 0u;
+        if (s2_r32(fd, addr, &v) == 0 && v >= 0x00020000u) return 1;
+        if ((now_us() - t0) / 1000u >= (u64)timeout_ms) return 0;
+        sleep_ms(2);
+    }
 }
 
 /* ---- gate-scan: sample the receiver across the receive cycle --------------------
@@ -2122,9 +2159,12 @@ int c_main(int argc, char **argv)
         int force = (odji_ant_role_for(g_ant_mode) == ODJI_ANT_ROLE_DIV) ? -1 : 0;
         int comb  = (odji_ant_role_for(g_ant_mode) == ODJI_ANT_ROLE_COMBINE) ? 1 : 0;
         s32 dbm = -105; u32 hsync = 0; int cvbs_ok = 0;
+        u32 lbl_band = 4u, lbl_ch = 5u;   /* fallback: R5, the default channel */
+        (void)freq_label(test_freq, &lbl_band, &lbl_ch);
         for (u32 f = 1u; f <= test_frames; f++) {
             s32 f_dbm = -110;
             for (int tries = 0; tries < 3; tries++) {
+                (void)wait_rx_strong(fd, 900);   /* do not capture across a gain-mute edge */
                 if (s2_cmd(fd, CMD_IQ_CAPTURE, 0x00103100u, analog_iq_bytes(), g_ant_mask, 0xffffu,
                            &rsp, g_iq_buf, sizeof(g_iq_buf), 4000) == 0) {
                     u32 wrap_off = 0u;
@@ -2138,7 +2178,8 @@ int c_main(int argc, char **argv)
             }
             if (f_dbm > dbm || f == 1u) dbm = f_dbm;
             g_last_hsync = hsync; g_last_cvbs = (u32)cvbs_ok;
-            render_canvas(1u, test_freq, "A", 4u, dbm, (u32)g_ant_mode, hsync, f, cvbs_ok);
+            render_canvas(1u, test_freq, BAND_NAMES[lbl_band], lbl_ch, dbm, (u32)g_ant_mode,
+                          hsync, f, cvbs_ok);
         }
         if (ppm_out) save_canvas_ppm(ppm_out);
         write_analog_status(dbm > -80 ? 1 : 0, dbm, test_frames, (u32)((now_us() - t_start) / 1000000ULL));

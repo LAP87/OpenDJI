@@ -49,6 +49,26 @@ A completed kit contains `<partition>.img`, `manifest.json` (device identity,
 partition table, sizes, SHA-256, stability flags), `SHA256SUMS`, `RESTORE.md`
 (exact commands + residual risk), and `backup.log`.
 
+## Backup and verification results (v2.1)
+
+A successful backup covers the selected scope. The requested scope and the files actually present can differ.
+
+| Selection | Expected target count before exclusions |
+|---|---:|
+| Default | 15 |
+| Full recovery set, data excluded | 21 |
+| All targets | 26 |
+
+The host records the requested names, missing sources, explicit mounted-volume exclusions, failed copies and reused local files in `manifest.json` under `last_backup`. The status starts as `in_progress`. A partial run stays `incomplete` even if an earlier copy remains in the folder. An empty plan fails before updating the manifest, so the manifest from an earlier run may still be present. Always check the process exit code. Use a separate directory for each unit and backup set.
+
+- Exit 0 applies to the selected scope. Missing inputs, an empty plan or a failed transfer return 1. An explicitly empty partition list is a usage error (2).
+- `--skip-mounted` deliberately narrows the plan. `--resume` checks a saved file against the local manifest and source size. A source change that preserves size requires a separate content comparison. Reuse does not establish freshness.
+- `--no-reread` sets `stable` to `null` for ordinary images. A single read cannot establish stability.
+- Offline verification checks SHA-256 and length. `--complete` also requires the 26 target names. `--complete-recovery` requires the 21 non-data targets. Legacy manifests can still be checked. Historical run status is unknown for those manifests.
+- Requested comparison failures now return 1, including source read errors. Volatile mirrors and snapshots have documented exclusions. A successful check does not demonstrate a boot after recovery.
+
+[Evidence, tests and removable storage on N3](../../docs/n3-recovery-evidence.md)
+
 ## What `--all` covers
 
 24 GPT partitions (`gpt`, `env`, `panic`, `factory`, `cali`, `meta_raw`,
@@ -57,10 +77,11 @@ partition table, sizes, SHA-256, stability flags), `SHA256SUMS`, `RESTORE.md`
 `blackbox`, `userdata`, `upgrade`, `media`) **plus** `mmcblk0boot0` and
 `mmcblk0boot1`. `mmcblk0rpmb` is never read or written (write-once hardware).
 
-`--snapshot-live` makes the four rw-mounted data partitions (`cache`,
-`blackbox`, `userdata`, `upgrade`) single-read, best-effort snapshots and marks
-them `snapshot: true` in the manifest; `verify --live` skips those (they are not
-byte-consistent by nature). Boot-critical partitions are always double-read.
+With `--snapshot-live`, the five data areas (`cache`, `blackbox`, `userdata`,
+`upgrade` and `media`) use single-read snapshots regardless of mount state.
+The manifest marks these entries with `snapshot: true`. Source comparisons
+exclude them. Their saved file hashes can still be checked. The default mode
+re-reads ordinary sources unless the user opts out or reuses local images.
 
 ## Known live drift (N3 `fw 0900`)
 

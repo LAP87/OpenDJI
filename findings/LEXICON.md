@@ -1,5 +1,10 @@
 # OpenDJI Technical Lexicon
 
+For recording, storage, picture settings, status fields and backup evidence,
+open the [offline flow index](../docs/flow-index.html) locally. The
+[JSON export](../docs/flow-index.json) and [maintenance guide](../tools/flow-index/README.md)
+include source references and the scope of each check. The viewer is in Swedish.
+
 Compact reference of protocol terms, wire formats, addresses, hardware IDs, device paths, and scoped negative findings. Status key: ✅ live-verified on hardware · ⚠️ static / partial · ❌ disproven (with date and scope).
 
 ---
@@ -14,7 +19,9 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 | **host-id (`logiid`)** | 16-bit DUSS address: `(machine << 8) \| service_index` (e.g., `0x1c05`). |
 | **pack-id** | 8-bit DUML wire address: `((index & 7) << 5) \| (machine & 0x1f)`. |
 | **Sparrow2 ("C5")** | DJI's internal 5.8 GHz SDR/modem die (`2ca3:1020`, USB 3.0 `5000M`, 11 `ff/43/01` interfaces). |
-| **BootROM / LK** | Sparrow2 recovery/flash states: BootROM `2ca3:0040` (`brload`), Little Kernel `18d1:d00d` (`eagle-fpga`). |
+| **Pigeon (ZV900)** | Goggles 2 internal SDR/radio die (`2ca3:5002`, USB 3.0, 2 RNDIS + 9 bulk; ARMv7 Linux AP0/AP1 + DSP0–2 + RTA7 + M0). |
+| **BootROM / LK** | Recovery/flash states shared by Sparrow2 and Pigeon: BootROM `2ca3:0040` (`brload`), Little Kernel `18d1:d00d` (`eagle-fpga`). |
+| **Pigeon verify mode 0** | Omitting `flash:modem-pub_key` leaves LK `boot_verify_init` (`0xFAB87C38`) in checksum-only mode (flags `0x214`, no RSA), so a repacked `normal.img` boots into DDR; the staging partitions are re-flashed from `/vendor` at boot, so `--restore`/power cycle returns stock. |
 | **RXDFE2 / RXDFE3** | Active N3 receive front-end chains (`0x52043000` / `0x52044000`, `ANT2` / `ANT3`) feeding `0x50020000` Ch1 DMA → SHARERAM `0x731d8000`. |
 | **S2Whole** | Sparrow2 internal binary telemetry (`iface 7`, `s2_da`, magic `0x64f6`, 64 opcodes, no raw I/Q). |
 | **UNR0** | Ping-pong dual-copy KV format used on `env`, `factory_raw`, and `cali_raw1` (CRC-32, generation ordinal). |
@@ -119,4 +126,5 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 | `/sys/class/gpio/gpio0` | Sparrow2 `reset_pin` (`0 → 11 ms → 1` → BootROM) | ✅ |
 | `/sys/class/backlight/aw99703-bl/brightness` | Screen backlight (`0..2047`, default `1453`) | ✅ |
 | `/vendor/modem_firmware/sparrow2/` | Encrypted Sparrow2 images (`bootarea`, `ap`, `cp`, `dsp`, `l1c`, `scp`, `pwr`, `ipc`) | ✅ |
+| `/vendor/modem_firmware/pigeon/` | Pigeon images (`bootarea`, `normal`, `cp`, `info`, `amt`, `rf_nvram`, `rta7_nvram_r2`) — `IM*H` PRAK/TBIE; see [pigeon-zv900-architecture](sdr/pigeon-zv900-architecture.md) | ✅ |
 | `/dev/dji_display` / `/dev/unrd` | Display driver (51 `'D'` ioctls) / UNR0 driver (`10:120`, `u:object_r:device:s0`) | ✅ |

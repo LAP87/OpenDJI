@@ -63,7 +63,7 @@ import tempfile
 import time
 from pathlib import Path
 
-TOOL_VERSION = "2.0"
+TOOL_VERSION = "2.1"
 
 # by-name partition -> raw device node. boot0/boot1/rpmb are outside GPT.
 DEFAULT_DEVICE = "/dev/block/mmcblk0"
@@ -626,7 +626,7 @@ def human(n: int) -> str:
 
 def select_names(args) -> list[str]:
     if args.partitions:
-        return list(args.partitions)
+        return list(dict.fromkeys(args.partitions))
     if getattr(args, "all_parts", False):
         names = list(ALL_PARTS)
     else:
@@ -684,6 +684,8 @@ def write_restore_md(bdir: Path, manifest: dict) -> None:
         "",
         "## Contents",
         "",
+        f"Last backup status: {manifest.get('last_backup', {}).get('status', 'legacy (unknown scope)')}",
+        "",
         "| partition | size | sha256 | stable |",
         "|---|---:|---|---|",
     ]
@@ -691,6 +693,7 @@ def write_restore_md(bdir: Path, manifest: dict) -> None:
         e = parts[name]
         status = ("snapshot (rw)" if e.get("snapshot")
                   else "volatile mirror" if name in VOLATILE_PARTS
+                  else "not re-read" if e.get("stable", True) is None
                   else "yes" if e.get("stable", True) else "NO (unstable)")
         lines.append(f"| `{name}` | {human(e['size'])} | `{e['sha256'][:16]}…` | "
                      f"{status} |")
@@ -745,14 +748,21 @@ def cmd_backup(args) -> int:
 
     # Plan + free-space check before touching anything.
     plan: list[tuple[str, int]] = []
+    unavailable: list[str] = []
+    excluded: list[str] = []
     for name in names:
         if not m.exists(name):
-            print(f"  [skip] {name}: not present on device")
+            unavailable.append(name)
+            print(f"  [missing] {name}: not present on device")
             continue
         if getattr(args, "skip_mounted", False) and m.mounted_rw(name):
+            excluded.append(name)
             print(f"  [skip] {name}: mounted rw (--skip-mounted)")
             continue
         plan.append((name, m.size(name)))
+    if not plan:
+        print("BACKUP INCOMPLETE: no eligible sources. Existing files are unchanged.")
+        return 1
     total = sum(n for _, n in plan)
     if m.live:
         free = shutil.disk_usage(bdir).free
@@ -779,6 +789,13 @@ def cmd_backup(args) -> int:
     manifest["created"] = manifest.get("created") or time.strftime("%Y-%m-%dT%H:%M:%S%z")
     manifest["tool_version"] = TOOL_VERSION
     manifest["git_commit"] = git_commit()
+    # Persist the requested scope before copying. A prior image in this
+    # directory must not turn a failed or interrupted refresh into a pass.
+    reused: list[str] = []
+    run = {"status": "in_progress", "requested": names,
+           "excluded_mounted": excluded, "unavailable": unavailable,
+           "reused_local": reused, "failed": []}
+    manifest["last_backup"] = run
     save_manifest(bdir, manifest)
     if m.live:
         collect_metadata(m, bdir)
@@ -793,7 +810,8 @@ def cmd_backup(args) -> int:
                 and entry.get("size") == live_size):
             h, n = sha256_file(img)
             if h == entry.get("sha256") and n == live_size:
-                print(f"[{idx}/{len(plan)}] {name}: already backed up, verified")
+                reused.append(name)
+                print(f"[{idx}/{len(plan)}] {name}: local copy verified, source not compared")
                 continue
         print(f"[{idx}/{len(plan)}] {name} ({human(live_size)}) ...", flush=True)
         snapshot = bool(getattr(args, "snapshot_live", False)) and name in DATA_PARTS
@@ -819,7 +837,7 @@ def cmd_backup(args) -> int:
                                 f"live {live_size} B)")
                     part.unlink(missing_ok=True)
                     continue
-                stable = not snapshot
+                stable = False if snapshot else (None if args.no_reread else True)
                 if not args.no_reread and not snapshot:
                     h3, n3 = sha256_of(m.read_stream(name))
                     if h3 != h1 or n3 != n_stream:
@@ -860,16 +878,21 @@ def cmd_backup(args) -> int:
                 print(f"  [WARN] {name}: unstable live snapshot ({last_err}); "
                       f"not a boot-critical partition")
 
+    failed = failures + unstable
+    run["failed"] = failed
+    run["status"] = "incomplete" if failed or unavailable else "complete"
     write_sha256sums(bdir, manifest)
     write_restore_md(bdir, manifest)
+    save_manifest(bdir, manifest)
     dt = time.time() - t_all
-    print(f"done in {dt:.0f}s; manifest: {bdir / 'manifest.json'}")
-    if unstable:
-        print(f"UNSTABLE (live data snapshots): {unstable}")
-    if failures:
-        print(f"BACKUP INCOMPLETE (boot-critical): {failures}")
+    copied = len(plan) - len(failed) - len(reused)
+    print(f"done in {dt:.0f}s, manifest: {bdir / 'manifest.json'}")
+    print(f"requested={len(names)} copied={copied} reused_local={len(reused)} "
+          f"excluded_mounted={len(excluded)} unavailable={len(unavailable)} failed={len(failed)}")
+    if failed or unavailable:
+        print(f"BACKUP INCOMPLETE: {unavailable + failed}")
         return 1
-    print("backup complete + double-verified")
+    print("backup complete for selected scope, local SHA-256 checked")
     return 0
 
 
@@ -994,6 +1017,18 @@ def cmd_verify(args) -> int:
     man = load_manifest(bdir)
     m = Map(args.adb, args.map)
     rc = 0
+    if not man.get("partitions"):
+        print("[verify] INCOMPLETE: empty manifest")
+        return 1
+    run = man.get("last_backup")
+    if run is not None:
+        required = set(run["requested"]) - set(run["excluded_mounted"])
+        missing = required.difference(man["partitions"])
+        if run["status"] != "complete" or missing:
+            print(f"[verify] INCOMPLETE: last backup {run['status']}, "
+                  f"missing={sorted(missing)}, unavailable={run['unavailable']}, "
+                  f"failed={run['failed']}")
+            rc = 1
     for name, ent in sorted(man["partitions"].items()):
         img = bdir / f"{name}.img"
         if not img.exists():
@@ -1003,6 +1038,8 @@ def cmd_verify(args) -> int:
         line = f"[verify] {name}: image {'ok' if ok_img else 'CORRUPT'}"
         if ent.get("snapshot"):
             line += " (live data snapshot, not byte-consistent)"
+        elif ent.get("stable", True) is None:
+            line += " (source not re-read at backup)"
         elif not ent.get("stable", True):
             line += " (unstable live snapshot)"
         if args.live and name in VOLATILE_PARTS:
@@ -1017,6 +1054,7 @@ def cmd_verify(args) -> int:
                     rc = 1
             except Exception as e:
                 line += f" | device read failed: {e}"
+                rc = 1
         print(line)
         if not ok_img:
             rc = 1
@@ -1030,7 +1068,7 @@ def cmd_verify(args) -> int:
         if missing:
             print(f"[verify] INCOMPLETE — missing: {missing}")
             rc = 1
-        else:
+        elif rc == 0:
             print(f"[verify] complete: all {len(expected)} targets present")
     return rc
 
@@ -1161,7 +1199,7 @@ def main() -> int:
     par = parent()
 
     b = sub.add_parser("backup", parents=[par],
-                       help="read-only backup (double-verified)")
+                       help="read-only backup, local SHA-256 and default source re-read")
     b.add_argument("--out", required=True)
     b.add_argument("--full", action="store_true", help="add system/vendor/normal pairs")
     b.add_argument("--with-data", action="store_true",
@@ -1176,7 +1214,7 @@ def main() -> int:
                    help="single-read, best-effort snapshots for rw data partitions")
     b.add_argument("--resume", action="store_true",
                    help="keep partitions already backed up and verified")
-    b.add_argument("--partitions", nargs="*", default=None)
+    b.add_argument("--partitions", nargs="+", default=None)
 
     r = sub.add_parser("restore", parents=[par], help="WRITE a partition (multi-gated)")
     r.add_argument("backup", help="backup dir with manifest.json")
@@ -1207,7 +1245,7 @@ def main() -> int:
     v.add_argument("--complete", action="store_true",
                    help="assert all GPT partitions + boot0/boot1 are present")
     v.add_argument("--complete-recovery", action="store_true",
-                   help="assert the 22 boot-critical targets (data excluded)")
+                   help=f"assert the {len(BOOT_CRITICAL)} boot-critical targets (data excluded)")
 
     sub.add_parser("selftest", parents=[par], help="offline gate tests (no device)")
 

@@ -91,6 +91,32 @@ PROFILES = {
 }
 USB3_CTL = ROOT / "s2_usb3_ctl"
 LOCAL_DIE_PROBE = ROOT / "die-usb" / "die_probe"
+# Raven CP fusion: the CP's mailbox page (same on G3 and N3) and the stock Idle park word.
+# The Idle address is per firmware (--cp-idle); the image address is --cp-entry. The branch
+# word is computed from the actual patch site because Thumb-2 branches are PC+4 relative.
+CP_MAILBOX = 0x611FF000
+CP_IDLE_PARK = 0xE7FDE7FE
+
+
+def thumb_b_w(here: int, target: int) -> int:
+    """Encode a Thumb-2 32-bit `b.w` from `here` to `target` (PC+4 relative).
+
+    LK's `mw` only writes 4-aligned words, so a branch written into CP ITCM must fit in
+    one aligned store. This encoder lets the caller pick a site that does.
+    """
+    off = target - (here + 4)
+    if off & 1 or not -(1 << 24) <= off < (1 << 24):
+        raise ValueError(f"b.w offset 0x{off:x} out of range")
+    s = (off >> 24) & 1
+    i1 = (off >> 23) & 1
+    i2 = (off >> 22) & 1
+    imm10 = (off >> 12) & 0x3FF
+    imm11 = (off >> 1) & 0x7FF
+    j1 = 1 ^ (i1 ^ s)
+    j2 = 1 ^ (i2 ^ s)
+    hw1 = 0xF000 | (s << 10) | imm10
+    hw2 = 0x8000 | (j1 << 13) | (1 << 12) | (j2 << 11) | imm11
+    return (hw2 << 16) | hw1
 DEFAULT_STAGE_DIR = "/data/local/tmp"
 STAGE_DIR_RE = re.compile(r"^/[A-Za-z0-9_./-]+$")
 VENDOR_MODEM_ROOT = "/vendor/modem_firmware/sparrow2"
@@ -158,6 +184,24 @@ def stage_path(stages: list[tuple[str, str]], part: str) -> str:
         if stage_part == part:
             return path
     raise KeyError(f"Stage {part!r} not found")
+
+
+def parse_dw(text: str) -> dict[int, int]:
+    """Parse LK `dw <addr> <n>` output into {address: word}.
+
+    LK prints four words per line, e.g. ``0x00051000: b08ab510 5098f64e ...``. Console
+    chatter from the AP or LK does not start with ``<8 hex>:`` so it is ignored.
+    """
+    words: dict[int, int] = {}
+    for raw in text.splitlines():
+        m = re.match(r"^\s*(?:0x)?([0-9a-fA-F]{8}):\s*(.*)$", raw)
+        if not m:
+            continue
+        base = int(m.group(1), 16)
+        for i, tok in enumerate(m.group(2).split()):
+            if re.fullmatch(r"[0-9a-fA-F]{8}", tok):
+                words[base + 4 * i] = int(tok, 16)
+    return words
 
 
 def parse_image_meta(text: str) -> tuple[int | None, str | None]:
@@ -328,6 +372,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="On-device staging dir for helper binaries (e.g. /data/local/odji if /data/local/tmp is denied)",
     )
     ap.add_argument(
+        "--hook", default=None,
+        help="AP hook binary override (e.g. Raven's rk_s2_hook_<profile>_fm_quad.bin)",
+    )
+    ap.add_argument(
+        "--cp", default=None,
+        help="CP fusion image to load and start (e.g. Raven's rk_cp_fusion_<profile>.bin)",
+    )
+    ap.add_argument(
+        "--cp-entry", type=lambda v: int(v, 0), default=0x7006E500,
+        help="Global CP ITCM address the fusion image is loaded at (default 0x7006e500, G3/N3)",
+    )
+    ap.add_argument(
+        "--cp-idle", type=lambda v: int(v, 0), default=0x70003BC6,
+        help="Global CP address of the stock Idle `wfi; b .` (default 0x70003bc6, N3; G3 0x70004118)",
+    )
+    ap.add_argument(
         "--dry-run",
         action="store_true",
         help="Run device preflight checks and print stage paths without touching gpio0/BootROM",
@@ -364,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1
-    hook_bin: Path = prof["hook_bin"]
+    hook_bin: Path = Path(args.hook) if args.hook else prof["hook_bin"]
 
     print(f"[*] Target {prof['label']} detected at adb transport {transport}", flush=True)
 
@@ -441,6 +501,23 @@ def main(argv: list[str] | None = None) -> int:
             time.sleep(wait)
             return console.drain(0.2).decode("latin1", errors="replace").strip()
 
+        def lk_dw(addr: int, count: int, timeout: float = 1.2) -> dict[int, int]:
+            """Read `count` words with `dw`.
+
+            LK's `dw <addr> <n>` counts *bytes*, not words (n=16 prints four words), so the
+            word count is multiplied by four here. A single drain() can return only the first
+            line(s) of a multi-line dump; this keeps reading until every requested word is
+            present or the timeout expires.
+            """
+            console.send_cmd(f"dw 0x{addr:x} {count * 4}")
+            got: dict[int, int] = {}
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                got.update(parse_dw(console.drain(0.1).decode("latin1", errors="replace")))
+                if all((addr + 4 * i) in got for i in range(count)):
+                    break
+            return got
+
         # Prevent flash:modem-sparrow-ap from auto-jumping before we install the hook
         lk_cmd("mb 0x6110bcc9 0x57")
 
@@ -466,6 +543,90 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError(
                 f"Unexpected word at 0x{omc_slot:x} (expected {expected_omc}): {pre}"
             )
+
+        # Optional CP fusion image (Raven): load it into the CP ITCM window, park the stock
+        # Idle loop, then branch into it. Same sequence tinkerglass uses on the G3: load, verify
+        # the image in ITCM, zero the mailbox, park on `b .`, then write the 32-bit B.W while the
+        # CP spins there (writing the B.W in one store lets the CP run its second halfword on its
+        # own). The N3 defaults are 0x7006e500 / 0x70003bc6; the G3 Idle is 0x70004118.
+        if args.cp:
+            cp_path = Path(args.cp)
+            cp = cp_path.read_bytes()
+            cp_remote = stage_paths["hook_bin"] + ".cp"
+            push_device_file(transport, cp_path, cp_remote)
+            out = s2.run_adb(
+                transport,
+                f"DIE_PROBE_ALLOW_SEND=1 {shlex.quote(die_probe)} {shlex.quote(lk_node)} "
+                f"fbdownload {shlex.quote(cp_remote)}",
+                timeout=15.0,
+            )
+            if "OKAY" not in out:
+                raise RuntimeError(f"fbdownload CP image failed: {out}")
+            console.drain(0.15)
+            console.sync_prompt()
+            cp_entry = args.cp_entry
+            cp_idle = args.cp_idle
+            lk_cmd(f"mc 0x61128000 0x{cp_entry:x} 0x{len(cp):x}")
+
+            # Verify the image really landed: read back 32 words at a time (dw prints four per
+            # line). A silent mc failure would leave the stock CP in place and the CP code would
+            # never run, which looks exactly like a hung fusion kernel.
+            bad: int | None = None
+            got: dict[int, int] = {}
+            for off in range(0, len(cp), 0x20):
+                chunk = cp[off:off + 0x20]
+                want = (len(chunk) + 3) // 4
+                for attempt in range(3):
+                    got = lk_dw(cp_entry + off, want)
+                    if all(got.get(cp_entry + off + i) ==
+                           int.from_bytes(chunk[i:i + 4], "little")
+                           for i in range(0, len(chunk), 4)):
+                        break
+                for i in range(0, len(chunk), 4):
+                    if got.get(cp_entry + off + i) != int.from_bytes(chunk[i:i + 4], "little"):
+                        bad = off + i
+                        break
+                if bad is not None:
+                    break
+            if bad is not None:
+                raise RuntimeError(
+                    f"CP image readback mismatch at 0x{cp_entry + bad:x} "
+                    f"(wrote {cp[bad:bad + 4][::-1].hex()}, got "
+                    f"{(got.get(cp_entry + bad) or 0):08x})"
+                )
+            print(f"[*] CP image verified in ITCM at 0x{cp_entry:x} ({len(cp)} B)", flush=True)
+
+            # The CP's mailbox page: ready/request/done must start clean or the hook sees a
+            # stale RK_CP_READY from a previous session.
+            for off in range(0, 0x38, 4):
+                lk_cmd(f"mw 0x{CP_MAILBOX + off:x} 0", wait=0.04)
+
+            # The idle loop is `wfi; b.n` (G3 0x70004118, N3 0x70003bc6). LK's `mw` only writes
+            # 4-aligned words, so pick a site where the whole 32-bit B.W fits in one aligned
+            # store: the G3 idle address is 4-aligned; on N3 the `wfi` is 2-aligned and the
+            # following `b.n` (idle+2) is 4-aligned, so the B.W replaces the `b.n` and the CP
+            # falls through `wfi` into it. On G3, park on `b .` first and write the B.W while the
+            # CP spins there (a partial fetch would run the B.W's second halfword on its own).
+            if cp_idle % 4 == 0:
+                site, park = cp_idle, True
+            elif (cp_idle + 2) % 4 == 0:
+                site, park = cp_idle + 2, False
+            else:
+                raise RuntimeError(f"CP idle address 0x{cp_idle:x} has no aligned branch site")
+            branch = thumb_b_w(site, cp_entry)
+            if park:
+                lk_cmd(f"mw 0x{site:x} 0x{CP_IDLE_PARK:08x}")
+                time.sleep(0.02)
+            lk_cmd(f"mw 0x{site:x} 0x{branch:08x}")
+            idle_now = lk_dw(site, 1)
+            got_idle = idle_now.get(site)
+            if got_idle != branch:
+                seen = f"0x{got_idle:08x}" if got_idle is not None else "unreadable"
+                raise RuntimeError(
+                    f"CP idle branch did not stick at 0x{site:x}: {seen}"
+                )
+            print(f"[+] CP fusion image {cp_path.name} ({len(cp)} B) loaded at 0x{cp_entry:x}, "
+                  f"Idle 0x{cp_idle:x} branched via 0x{site:x}", flush=True)
 
         # Download s2_ap_hook.bin into LK fastboot buffer (0x61128000) -> AP ITCM 0x51000
         out = s2.run_adb(

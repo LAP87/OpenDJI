@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>OpenDJI · Flödesindex</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172e36;--muted:#526974;--line:#d7e1e3;--green:#066b60;--mint:#e1f4ee;--bg:#f4f7f7;--rust:#994214;--sand:#fff1df;--mono:ui-monospace,Consolas,"Liberation Mono",monospace}
+body{margin:0;color:var(--ink);background:var(--bg);font:15px/1.53 "Segoe UI",system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit}button,select{cursor:pointer}button{background:none;border:0;text-align:left}
+:focus-visible{outline:3px solid #159894;outline-offset:2px}
+h1,h2,h3,p{margin:0}button:hover,a:hover{color:#087967}code,.mono{font:13px/1.5 var(--mono);overflow-wrap:anywhere}
+header{background:#102e36;color:white}
+.wrap{max-width:1450px;margin:auto;padding:0 clamp(16px,3.8vw,60px)}
+.brand,.tools,.search,.row,.bar,nav,.top,.titlebar,.trail{display:flex;align-items:center;gap:12px}
+.brand{font-size:20px;letter-spacing:-.6px;font-weight:700}
+.brand svg{color:#78e3bf;width:41px;height:26px}
+.brand small{color:#c3d7d9;letter-spacing:0;font-size:15px;font-weight:400;border-left:1px solid #406068;padding-left:16px;margin-left:4px}
+.top{min-height:70px;justify-content:space-between}
+.tools{color:#c4d9da}.tools button{padding:7px 12px;border:1px solid #507178;border-radius:6px;color:white;font-size:13px}
+.tools button:hover{background:#20434a}
+.head{padding:26px 0 19px}
+.titlebar{align-items:flex-end;justify-content:space-between;flex-wrap:wrap}
+h1{font-size:clamp(25px,2.1vw,34px);line-height:1.21;letter-spacing:-1px;font-weight:650}
+#stats{color:var(--muted);font-size:14px}
+.bar{margin-top:19px;flex-wrap:wrap;gap:9px}
+.search,select,.clear,.flag{height:44px;background:white;border:1px solid #c9d6d9;border-radius:7px}
+.search{padding:0 12px;flex:1;min-width:250px;gap:9px}
+.search:focus-within{box-shadow:0 0 0 2px var(--green)}
+.search svg{width:19px;flex-shrink:0;color:var(--muted)}
+.search input{border:0;width:100%;outline:0;min-width:0}
+kbd{font:13px var(--mono);padding:3px 7px;border-radius:4px;border:1px solid var(--line);color:var(--muted)}
+select,.flag,.clear{padding:0 12px;font-size:14px}
+.flag{display:flex;align-items:center;gap:8px}.flag:before,.dot:before{content:'';display:inline-block;width:7px;height:7px;background:#d57634;border-radius:50%}
+.flag[aria-pressed=true]{background:var(--sand);color:var(--rust);border-color:#d98947}.clear{color:var(--green);font-weight:600}
+nav{flex-wrap:wrap;gap:7px;margin:15px 0 0}
+nav button,.related button{border-radius:5px;color:#405964;font-size:13px;font-weight:500;line-height:1.35;padding:7px 10px;background:#e6edef}
+nav button:hover,.related button:hover{background:#d6e8e5}
+nav button[aria-pressed=true]{background:#126960;color:#fff}
+nav span{margin-left:7px;font:12px var(--mono);opacity:.85}
+.grid{display:grid;grid-template-columns:clamp(305px,28vw,390px) minmax(0,1fr);gap:18px;align-items:start;padding-bottom:38px}
+aside,article{background:white;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+aside{position:sticky;top:14px}
+.barhead{padding:13px 17px;display:flex;justify-content:space-between;align-items:center;background:#f9fbfb;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
+#list{max-height:clamp(360px,calc(100vh - 343px),920px);overflow-y:auto;scrollbar-width:thin}
+.hit{width:100%;display:block;padding:13px 16px 14px 18px;border-bottom:1px solid #e8eded;overflow-wrap:anywhere}
+.hit:hover{background:#f4f9f8}.hit[aria-current=true]{background:var(--mint);box-shadow:inset 4px 0 var(--green)}
+.hit strong{display:block;font-size:15px;font-weight:600;line-height:1.35}
+.hit small{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin:0 0 4px}
+.dot{display:inline-flex;align-items:center;gap:5px;color:var(--rust)}
+article{padding:clamp(19px,2.3vw,34px);min-height:410px;overflow-wrap:anywhere}
+.row,.trail,.related{flex-wrap:wrap}
+.trail{font-size:13px;gap:9px;color:var(--muted)}
+.badge{color:var(--green);background:var(--mint);font-size:12px;padding:4px 9px;border-radius:5px;font-weight:600}
+.badge.test{background:#e8eefb;color:#294a87}
+h2{font-size:clamp(23px,2.1vw,32px);line-height:1.23;letter-spacing:-.7px;margin:11px 0}
+.lead{font-size:16px;max-width:79ch;color:#37505a}
+h3{font-size:14px;margin:22px 0 10px}
+.chain{display:flex;gap:7px;align-items:stretch;flex-wrap:wrap;list-style:none;padding:0;margin:0}
+.chain li{display:flex;align-items:center;gap:7px;max-width:100%}
+.chain li+li:before{content:"→";color:#6a828c;font-weight:600}
+.step{font:13px/1.45 var(--mono);padding:10px 12px;background:#f3f7f7;border:1px solid var(--line);border-radius:6px;max-width:100%}
+.step.missing{color:var(--rust);background:#fffaf2;border:1px dashed #cb8e55}
+.gap{background:#fff6e9;border-radius:6px;padding:14px 17px;margin-top:18px;color:#733b16;font-size:14px}
+.gap b{display:block;color:#894012;margin-bottom:3px}
+.related{display:flex;gap:7px}.related button{color:var(--green);font-weight:600;background:#eff6f5}
+details{border-top:1px solid var(--line);padding:10px 0}
+summary{cursor:pointer;color:#28505b;font:13px/1.6 var(--mono);overflow-wrap:anywhere}
+summary:hover{color:var(--green)}
+summary small{font:12px system-ui;color:var(--muted);padding:0 6px}
+pre{margin:7px 0;padding:12px 14px;background:#eff3f5;border-radius:5px;white-space:pre-wrap;word-break:break-word;font:13px/1.55 var(--mono)}
+a{color:var(--green)}details a{font-size:13px}.note{font-size:13px;color:var(--muted);margin-top:9px}
+#about{padding:19px;background:white;border-radius:7px;margin:12px 0 0;border:1px solid var(--line)}
+#about p+p{margin-top:9px}.empty{padding:20px;color:var(--muted)}.crumb{font-size:12px;color:var(--muted);padding:0;text-decoration:underline}
+@media(max-width:840px){
+.grid{display:block}aside{position:static;margin-bottom:13px}#list{max-height:215px}.head{padding-top:18px}
+.search{flex-basis:100%}.brand small,.tools .mono,kbd{display:none}.top{min-height:56px}
+nav{flex-wrap:nowrap;overflow-x:auto;padding:4px 1px 9px}nav button{white-space:nowrap}
+.bar{gap:7px}select,.flag,.clear{height:38px;flex:1;font-size:13px;padding:0 8px}article{scroll-margin:10px}
+.chain{display:grid}.chain li+li:before{content:"↓"}.chain li+li{flex-direction:column;align-items:start}.chain li+li:before{margin-left:12px}
+.tools button{font-size:12px;padding:6px 9px}.brand{gap:6px;font-size:18px}.tools{gap:6px}.row{gap:6px}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap top">
+<div class="brand"><svg viewBox="0 0 45 26" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"><path d="M2 5h41l-4 15H27l-5-6-5 6H6Z"/><path d="M9 10h8m11 0h8"/></svg>OpenDJI<small>Flödesindex</small></div>
+<div class="tools"><span id="snap" class="mono"></span><button id="info" aria-expanded="false" aria-controls="about">Om indexet</button><button id="json">JSON ↓</button></div>
+</div></header>
+<main class="wrap">
+<div class="head">
+<section id="about" hidden>
+<p><b>Så läser du indexet</b></p>
+<p>Kod anger vad en granskad implementation gör. Konfiguration visar avsedda lägen. Dokument bygger på tidigare anteckningar. Värdtest avser ett prov på en dator. Enhetsprov redovisar en observation på den anslutna enheten.</p>
+<p>Varje post har hänvisningar till filer och radnummer. Expandera en källa för att läsa ett utdrag. Klicka på en relaterad post för att följa nästa del av flödet. Webbplatsen fungerar offline och kontaktar inga enheter.</p>
+<p>Statusfält är ett urval ur skrivaren i s2_sdr_daemon.c och läsaren i analog_menu.c. Vissa nycklar beror på byggval. Testdata är exempel. Ett saknat fält eller en saknad mottagare gäller den granskade koden.</p>
+<p>OpenDJI omfattar gemensam projektkod utan bekräftad modell. G2, G3 och N3 avser modellspecifika uppgifter. Käll-ID är ett fingeravtryck av underlaget. Exporten innehåller hela indexet.</p>
+</section>
+<div class="titlebar"><h1>Från menyval till resultat</h1><p id="stats"></p></div>
+<div class="bar">
+<label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+<input type="search" id="q" placeholder="Sök på record-toggle, sdcard0, bildprofil …" aria-label="Sök i indexet" autocomplete="off"><kbd>/</kbd></label>
+<select id="model" aria-label="Modell"><option value="">Alla modeller</option></select>
+<select id="level" aria-label="Belägg"><option value="">Alla belägg</option></select>
+<button class="flag" id="gaps" aria-pressed="false">Öppna frågor</button>
+<button id="clear" class="clear">Rensa</button>
+</div>
+<nav id="areas" aria-label="Områden"></nav>
+</div>
+<div class="grid">
+<aside><div class="barhead"><strong id="count" aria-live="polite"></strong><button class="crumb" id="back" hidden>← Tillbaka</button></div><div id="list"></div></aside>
+<article id="detail" tabindex="-1" aria-live="polite"></article>
+</div>
+</main>
+<script type="application/json" id="data">__FLOW_DATA__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const db=JSON.parse($('data').textContent), records=db.records;
+const byID=new Map(records.map(r=>[r.id,r]));
+let area='', gaps=false, selected=byID.has(location.hash.slice(1))?location.hash.slice(1):'record';
+const stack=[];
+function el(tag,body,cls){
+ const node=document.createElement(tag);
+ if(body!==undefined) node.textContent=body;
+ if(cls) node.className=cls;
+ return node;
+}
+function btn(label,fn,cls){const node=el('button',label,cls);node.onclick=fn;return node}
+function norm(s){return s.normalize('NFD').toLowerCase().replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim()}
+const terms=records.map(r=>{
+ const title=norm(r.title), keys=norm([r.terms,...r.steps].join(' '));
+ const text=norm([title,keys,r.summary,r.model,r.version,r.area,r.gap,...r.sources.map(s=>s.file)].join(' '));
+ return {r,title,keys,text};
+});
+for(const key of ['model','level']){
+ for(const val of new Set(records.map(r=>r[key]))) $(key).add(new Option(val,val));
+}
+$('stats').textContent=[db.flows+' flöden',records.length+' poster',Object.keys(db.source_hashes).length+' källfiler'].join('   ·   ');
+$('snap').textContent='Käll-ID '+db.snapshot;
+$('info').onclick=()=>{$('about').hidden=!$('about').hidden;$('info').setAttribute('aria-expanded',!$('about').hidden)};
+$('json').onclick=()=>{
+ const link=el('a');link.download='opendji-flow-index.json';
+ link.href=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}));
+ link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
+function remember(){
+ stack.push({area,gaps,selected,q:$('q').value,model:$('model').value,level:$('level').value,scroll:$('list').scrollTop});
+}
+function reset(){
+ area='';gaps=false;$('q').value='';$('model').value='';$('level').value='';
+}
+function openRecord(id,related){
+ if(related){remember();reset()}
+ selected=id;render(true);
+ if(matchMedia('(max-width:840px)').matches) $('detail').scrollIntoView({block:'start'});
+}
+$('back').onclick=()=>{
+ const prev=stack.pop();if(!prev)return;
+ ({area,gaps,selected}=prev);for(const n of ['q','model','level'])$(n).value=prev[n];
+ render(true);$('list').scrollTop=prev.scroll;
+};
+function detail(r){
+ const box=$('detail');box.replaceChildren();
+ if(!r){
+  box.append(el('h2','Inga träffar'),el('p','Prova ett filnamn eller rensa filtren för att visa alla poster.','lead'));
+  return;
+ }
+ const bar=el('div',undefined,'trail');
+ bar.append(el('span',r.level,'badge'+(r.level.endsWith('prov')||r.level.endsWith('test')?' test':'')),el('span',r.area+'  /  '+r.model+(r.version?' · '+r.version:'')));
+ box.append(bar,el('h2',r.title),el('p',r.summary,'lead'),el('h3',r.field?'Fältets väg':'Flöde'));
+ const chain=el('ol',undefined,'chain');
+ for(const s of r.steps){
+  const node=el('li');node.append(el('span',s.replace(/^\?/,''),'step'+(s.startsWith('?')?' missing':'')));chain.append(node);
+ }
+ box.append(chain);
+ if(r.gap){const panel=el('div',undefined,'gap');panel.append(el('b','Återstår att verifiera'),el('p',r.gap));box.append(panel)}
+ if(r.related.length){
+  const links=el('div',undefined,'related');
+  for(const id of r.related){
+   const next=byID.get(id);
+   const prefix=next.model!==r.model && next.model!=='OpenDJI'?next.model+' · ':'';
+   links.append(btn(prefix+next.title+' ↗',()=>openRecord(id,true)));
+  }
+  box.append(el('h3','Följ sambandet'),links);
+ }
+ box.append(el('h3','Källor · '+r.sources.length));
+ for(const s of r.sources){
+  const entry=el('details'),summary=el('summary');
+  if(s.role) summary.append(el('small',s.role));
+  summary.append(document.createTextNode(s.file+'  L'+s.line));
+  entry.append(summary,el('pre',s.excerpt));
+  if(location.pathname.endsWith('/docs/flow-index.html')){
+   const a=el('a','Öppna källfil ↗');a.href='../'+s.file+'#L'+s.line;a.target='_blank';a.rel='noopener';entry.append(a);
+  }
+  entry.append(el('p','SHA-256 · '+db.source_hashes[s.file].slice(0,16)+'…','note mono'));
+  box.append(entry);
+ }
+ box.append(el('p','Klicka på en källrad för att visa utdraget. Radnumren gäller den indexerade versionen.','note'));
+}
+function render(keep=false){
+ const query=norm($('q').value), words=query.split(' '),model=$('model').value,level=$('level').value;
+ const subset=terms.filter(({r,text})=>(!gaps||r.gap)&&(!model||r.model===model)&&(!level||r.level===level)&&words.every(w=>text.includes(w)));
+ const areas=$('areas');areas.replaceChildren();
+ for(const a of ['',...new Set(records.map(r=>r.area))]){
+  const n=subset.filter(({r})=>!a||a===r.area).length;
+  const b=btn(a||'Alla',()=>{area=a;render()});
+  b.append(el('span',n));b.setAttribute('aria-pressed',area===a);areas.append(b);
+ }
+ const score=({title,keys})=>title===query?0:(' '+query+' ').includes(' '+title+' ')?1:
+       title.includes(query)?2:keys.includes(query)?3:4;
+ const results=subset.filter(({r})=>!area||area===r.area).sort((a,b)=>score(a)-score(b)).map(x=>x.r);
+ if(!keep||!results.some(r=>r.id===selected))selected=results[0]?.id||'';
+ $('gaps').setAttribute('aria-pressed',gaps);
+ $('back').hidden=stack.length===0;
+ $('count').textContent=results.length+' av '+records.length+' poster';
+ const list=$('list'),old=list.scrollTop;list.replaceChildren();
+ for(const r of results){
+  const b=btn('',()=>openRecord(r.id,false),'hit');
+  b.setAttribute('aria-current',r.id===selected);b.dataset.id=r.id;
+  const meta=el('small');meta.append(el('span',r.area+' · '+r.model));
+  if(r.gap)meta.append(el('span','Öppen','dot'));
+  b.append(meta,el('strong',r.title));list.append(b);
+ }
+ if(!results.length)list.append(el('p','Inga matchande poster.','empty'));
+ if(keep){
+  list.scrollTop=old;
+  const active=list.querySelector('[aria-current=true]');
+  if(active){
+   const b=active.getBoundingClientRect(),l=list.getBoundingClientRect();
+   if(b.top<l.top||b.bottom>l.bottom)list.scrollTop+=b.top-l.top;
+  }
+ }else list.scrollTop=0;
+ detail(byID.get(selected));
+ if(location.hash!=='#'+selected){
+  try{history.replaceState(null,'','#'+selected)}catch(e){/* Some local readers disable history. */}
+ }
+}
+$('q').oninput=()=>render();$('model').onchange=$('level').onchange=()=>render();
+$('clear').onclick=()=>{stack.length=0;reset();render();$('q').focus()};
+$('gaps').onclick=()=>{gaps=!gaps;render()};
+document.addEventListener('keydown',e=>{
+ if(e.key==='/'&&document.activeElement!==$('q')){e.preventDefault();$('q').focus()}
+ if(e.key==='Escape'&&document.activeElement===$('q')){$('q').value='';render()}
+});
+window.addEventListener('hashchange',()=>{const id=location.hash.slice(1);if(byID.has(id)){reset();selected=id;render(true)}});
+const initialModel=new URLSearchParams(location.search).get('model');
+if(records.some(r=>r.model===initialModel))$('model').value=initialModel;
+render(true);
+</script>
+</body>
+</html>

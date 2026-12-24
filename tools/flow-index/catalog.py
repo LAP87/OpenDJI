@@ -1,0 +1,330 @@
+"""Reviewed application flows. Keep source anchors literal, short and unique."""
+FILES = {
+    "menu": "mods/mods/analog-menu/analog_menu.c",
+    "menu_test": "mods/mods/analog-menu/test_analog_menu.c",
+    "menu_doc": "mods/mods/analog-menu/README.md",
+    "sdr": "sdr/s2_sdr_daemon.c",
+    "view": "mods/mods/sdr-view/sdr_view.c",
+    "background": "mods/mods/background/background.c",
+    "sound": "mods/mods/sounds/sounds.c",
+    "clip": "mods/mods/clip-poll/clip_poll.c",
+    "canvas": "sdr/canvas_shm.h",
+    "video": "sdr/video_state.h",
+    "media": "docs/n3-on-device-storage.md",
+    "g2doc": "docs/g2-media.md",
+    "g2analog": "docs/g2-analog.md",
+    "preview": "sdr/analog_preview.c",
+    "preview_test": "sdr/test_analog_preview.py",
+    "g2data": "docs/evidence/g2-19109.json",
+    "restore": "docs/n3-recovery-evidence.md",
+    "integrity": "tools/safe-restore/test_backup_integrity.py",
+    "roundtrip": "tools/safe-restore/media_roundtrip.py",
+    "compare": "tools/media/compare_media_settings.py",
+    "api": "docs/odji-sensor-api.md",
+    "common": "apps/odji_app_common.py",
+    "motion": "apps/rf-motion/rf_motion.py",
+    "viewer": "apps/blackbox-viewer/blackbox_viewer.py",
+    "heat": "apps/ant-heatmap/ant_heatmap.py",
+    "compass": "apps/ant-compass/ant_compass.py",
+    "fixture_n3": "apps/ant-heatmap/fixtures/status-n3.txt",
+    "fixture_g3": "apps/ant-heatmap/fixtures/status-g3.txt",
+}
+ROWS = []
+
+
+def item(key, area, title, level, summary, steps, sources, terms="", *,
+         related="", gap="", model="OpenDJI", version=""):
+    ROWS.append(dict(id=key, area=area, title=title, level=level, summary=summary,
+                     steps=steps.split(" > "), anchors=sources, terms=terms,
+                     related=related.split(), gap=gap, model=model, version=version))
+
+
+def n3(key, title, level, summary, steps, sources, terms="", **kw):
+    item(key, "DJI Media", title, level, summary, steps, sources, terms,
+         model="N3", version="ZV300 · 01.00.0900 · 29024", **kw)
+
+
+item("record", "Inspelning", "Från REC till videofil", "Kod",
+     "Menyn lägger record-toggle i analog.cmd. SDR-processen läser kön men har ingen gren för begäran. En tryckning bekräftar varken inspelning eller en färdig fil.",
+     "REC i menyn > record-toggle > analog.cmd > ?Mottagare saknas i SDR-processen",
+     [("menu", '"record-toggle"'), ("menu", 'if (am_append_cmd("%s", g_ui.action)'),
+      ("sdr", "Check analog.cmd for new lines"), ("sdr", "cmd_pos = (size_t)cn;"),
+      ("media", "| Record / gallery |")],
+     "DVR start stop film flight video flygfilm MP4 record-toggle",
+     gap="Vilken komponent tar emot begäran, skriver videon och bekräftar att filen är stängd och spelbar?",
+     related="feedback dvr-settings normal card playback")
+item("feedback", "Inspelning", "Vem bekräftar inspelning?", "Kod",
+     "Menyn tolkar recording=1 som aktiv och 0 som inaktiv. Om värdet saknas eller är ogiltigt visas UNKNOWN och TOGGLE. En gammal men giltig fil kan fortfarande visa en tidigare status.",
+     "write_analog_status > ?Fältet recording saknas > analog.status > am_status_parse",
+     [("sdr", "static void write_analog_status("), ("sdr", 'odji_write_atomic("analog.status.tmp"'),
+      ("menu", 'am_find_key(text, "recording")'), ("menu_test", "missing DVR report is unknown")],
+     "recording status DVR återkoppling REC",
+     gap="SDR-processen rapporterar ingen inspelningsstatus. Vilken källa kan ge ett aktuellt besked?",
+     related="record status status-recording")
+item("playback", "Inspelning", "Öppna galleriet", "Kod",
+     "Menyn köar open-gallery. DJI:s stöd för lokal uppspelning säger inget om huruvida OpenDJI kan öppna den spelaren.",
+     "GALLERY > open-gallery > analog.cmd > ?Gallerimottagare",
+     [("menu", '"open-gallery"'), ("sdr", "Check analog.cmd for new lines"),
+      ("media", "| Record / gallery |")], "galleri uppspelning open-gallery gallery",
+     gap="Ingen motsvarande gren hittades i SDR-processen. Ett test måste visa att rätt klipp öppnas.",
+     related="record dcf modes")
+item("dvr-settings", "Inspelning", "Tre DVR-val utan bekräftad effekt", "Kod",
+     "Menyn väljer bildkälla, kvalitet och mottagningslogg. Alla tre värdena sparas i analog.conf. Ingen läsare av dessa nycklar har identifierats i SDR-processen.",
+     "SCREEN / FPV > dvr_source · dvr_quality · dvr_log > analog.conf > ?Inspelare",
+     [("menu", 'return (am_rowdesc_t){"DVR SOURCE"'), ("menu", 'return (am_rowdesc_t){"DVR QUALITY"'),
+      ("menu", 'return (am_rowdesc_t){"RECEPTION LOG"'), ("menu", "int am_settings_format(")],
+     "bitrate videokvalitet bildkälla mottagningslogg CSV DVR",
+     gap="Verifiera filens faktiska bildkälla, bithastighet och eventuell logg innan ett val räknas som tillämpat.",
+     related="record settings conf-dvr_quality")
+item("queue", "Inspelning", "Kommandokön vid start", "Kod",
+     "Menyn lägger till rader i analog.cmd. När SDR-processen startar väljer den slutet som läsposition. En gammal rad i filen är inget mottagningskvitto.",
+     "am_append_cmd > analog.cmd > SDR-processens läsposition",
+     [("menu", "static int am_append_cmd("), ("sdr", "Initialize cmd_pos to current end"),
+      ("sdr", "Check analog.cmd for new lines")], "analog.cmd kö beständighet",
+     related="record feedback playback")
+item("settings", "Inställningar", "Så sparas analog.conf", "Kod",
+     "Menyn formaterar inställningarna, skriver och synkar en temporär fil och byter sedan namn. Menyn läser även in filen vid öppning. Lagringen tillhör OpenDJI.",
+     "am_settings_format > am_write_conf > analog.conf > am_settings_parse",
+     [("menu", "#define AM_CONF_FILE"), ("menu", "static int am_write_conf("),
+      ("menu", "static int am_write_text_atomic("), ("menu", "void am_settings_parse("),
+      ("clip", "the \"mode\" value in an analog.conf body")],
+     "settings config /data/local/tmp/odji/analog.conf fsync rename",
+     gap="Skrivning från menyn på en fysisk N3 och bevarande efter strömavbrott är oprövade.",
+     related="presets dvr-settings sound background")
+item("presets", "Inställningar", "Spara och ladda bildprofil", "Värdtest",
+     "Tre lokala platser sparar ljusstyrka, kontrast, mättnad, bildformat, spegling och vändning. Vid laddning kontrolleras filen innan analog.conf ersätts och minnet uppdateras.",
+     "SAVE PRESET > am_picture_action > picture-1.conf … picture-3.conf > LOAD PRESET > analog.conf",
+     [("menu", "case R_PRESET_SAVE: return AM_SAVE_PICTURE"), ("menu", "static void am_picture_action("),
+      ("menu", "static int am_picture_read("), ("menu_test", "static void test_picture_store("),
+      ("menu_test", "bad loads leave last saved config intact"), ("media", "**Host menu tests**")],
+     "bildprofil förval preset picture-1.conf picture-2.conf picture-3.conf am_picture_action",
+     gap="Samma sparning och återläsning i glasögonen återstår att bekräfta.",
+     related="settings conf-preset_slot conf-brightness")
+item("sound", "Inställningar", "Ljudvalet har en egen läsare", "Kod",
+     "Menyn skriver det valda ljudläget separat. Ljudmodulen läser och tolkar innehållet i sounds.mode.",
+     "am_write_sounds_mode > sounds.mode > snd_read_mode > snd_parse_mode",
+     [("menu", "return am_write_text_atomic(AM_SND_MODE"), ("sound", "static int snd_read_mode("),
+      ("sound", "int snd_parse_mode(")], "ljud sounds.mode", related="settings conf-sounds")
+item("background", "Inställningar", "Bakgrund och skärmsläckare", "Kod",
+     "Valen för hemskärm och viloläge sparas också i bg.conf. Bakgrundsmodulen har en egen läsare för filen.",
+     "am_write_bg_conf > bg.conf > bg_load_conf",
+     [("menu", "return am_write_text_atomic(AM_BG_CONF"), ("background", "static void bg_load_conf(")],
+     "bakgrund wallpaper skärmsläckare bg.conf", related="settings conf-bg_home conf-bg_idle")
+n3("card", "microSD är huvudmålet", "Konfiguration",
+   "I N3:s lagringskonfiguration motsvarar INTERNAL det fysiska SD-kortet. Huvudmålet är synligt och har hastighetskontroll. Namnet anger ett logiskt index.",
+   "storage_manager > INTERNAL · SDCARD0 > /mnt/media_rw/sdcard0",
+   [("media", "| Removable microSD |"), ("media", "The archived vendor"), ("compare", "def describe(")],
+   "INTERNAL sdcard0 minneskort microSD SD-kort storage_manager media_storage_conf.json master_device",
+   gap="Är det här den faktiska volymen för ett nytt klipp i den undersökta sessionen?",
+   related="mount emmc normal dcf g2-card")
+n3("emmc", "Inbyggt minne heter EXTERNAL0", "Konfiguration",
+   "EMMC-målet använder det logiska indexet EXTERNAL0. Det är markerat som dolt i mediekonfigurationen.",
+   "storage_manager > EXTERNAL0 · EMMC > /mnt/media_rw/emulated",
+   [("media", "| Built-in eMMC |"), ("media", "The archived vendor")],
+   "EXTERNAL0 internminne emulated media_storage_conf.json eMMC", related="card mount clips")
+n3("mount", "Vilken volym syntes i ADB?", "Enhetsprov",
+   "Den anslutna sessionen såg emulated på 139,75 MiB. Ingen montering syntes på sdcard0. En annan process eller ett annat kabeltillstånd kan ge ett annat resultat.",
+   "ADB-vy > emulated · 143 104 KiB > ?SD-kortets vy i medieprocessen",
+   [("media", "In the attached ADB shell"), ("media", "The connected N3 reported")],
+   "ADB SD-kort montering sdcard0 emulated",
+   gap="Hur ser medieprocessens lagringsvy ut under vanlig inspelning utan USB-kabel?",
+   related="card emmc adb-test")
+n3("adb-test", "Testfilen gick att läsa tillbaka", "Enhetsprov",
+   "En profil på 56 byte och ett syntetiskt MP4-klipp på 179 644 byte matchade sina kontrollsummor vid återläsning. Datorn avkodade alla 60 bildrutorna. Provet använde en befintlig privilegierad ADB-session och en intern testmapp.",
+   "Testdata > intern testmapp > SHA-256 > 60 bildrutor på värddatorn",
+   [("media", "**ADB file service**"), ("media", "The connected N3 reported")],
+   "filtest H.264 ADB MP4 RW",
+   gap="Appens egna skrivrättigheter till microSD provades inte.", related="mount presets card")
+n3("normal", "DJI:s normala inspelningskedja", "Konfiguration",
+   "NormalRecord beskriver en videokälla, YUV-delning, AVC-kodning och MP4 som standardbehållare. Konfigurationen anger en separat JPEG-miniatyr. En faktisk session kan välja en annan profil.",
+   "Livebild > YUV > H.264 / AVC > MP4 > ?Avslutad videofil",
+   [("media", "| Normal DVR |"), ("media", "**Stock DVR reference**"), ("media", "The connected N3 reported")],
+   "NormalRecord media_recorder recorder_cfg.json liveview DVR JPEG video Record With flygfilm",
+   gap="En ny inspelning behöver kopplas till en fil med verifierad längd och fungerande uppspelning.",
+   related="card dcf clips stream record")
+n3("clips", "Bakgrundsklipp på emulated", "Dokument",
+   "En tidigare kodgenomgång beskriver hur RecordManager i dji_glasses frågar medieservern efter MOV-klipp på emulated. Det belägger en sökning efter klipp. Platsen för nya normala inspelningar är en separat fråga.",
+   "dji_glasses > RecordManager > dji_media_server > MOV på emulated",
+   [("media", "| Background recorder |"), ("media", "The archive declares")],
+   "BackgroundRecord ldremux MOV bakgrund videoklipp", related="normal emmc")
+n3("stream", "Strömutgång och 3D-läge", "Konfiguration",
+   "RecordStreamSink delar videokedja med NormalRecord. 3DVideoRecord är avstängt i N3-arkivet. En aktiverad utgång visar ingen väg för externa bildkällor att lämna bildrutor till inspelaren.",
+   "NormalRecord > RecordStreamSink", [("media", "| Stream output |")],
+   "record stream sink 3DVideoRecord recorder_cfg.json", related="normal g3")
+n3("dcf", "Filnamn och DCF-mappar", "Konfiguration",
+   "DCF-regeln innehåller mappnummer 100–999, ändelsen MEDIA och filprefix DJI_. MP4 och MOV känns igen. 100MEDIA är ett möjligt namn. Aktiv mapp har inte observerats.",
+   "media_file > DCF > 100MEDIA … 999MEDIA > DJI_…",
+   [("media", "| File naming |")], "media_file2.json media_file2_setting.json 100MEDIA DCF MOV MP4 DJI_",
+   related="card normal playback")
+n3("modes", "Uppspelning och livebild", "Konfiguration",
+   "I 0900 anges liveview som standardläge. Både lokal uppspelning och fjärruppspelning är markerade som stödda. Deklarationerna visar inte att processerna kördes i den uppmätta sessionen.",
+   "dji_media_service.json > liveview · local_playback · remote_playback",
+   [("media", "The default mode is"), ("media", "The archive declares")],
+   "dji_media_player media_player dji_media_server vold dji_glasses", related="versions playback normal")
+item("versions", "DJI Media", "Åtta N3-versioner jämförda", "Konfiguration",
+     "Av fem filer för lagring, inspelning, filnamn och medietjänst ändras bara stödet för fjärruppspelning. Det är avstängt i de sex tidigaste arkiven och aktiverat i 0900 och 1000.",
+     "0112 · 0200 · 0300 · 0400 · 0500 · 0600 > 0900 · 1000",
+     [("media", "Eight archived ZV300"), ("media", "remote_playback.supportable"),
+      ("compare", "def compare(")], "firmware version jämförelse remote_playback",
+     model="N3", version="ZV300 · 01.00.0112–01.00.1000", related="g3 modes card g2-comparison")
+item("g3", "DJI Media", "Goggles 3 har andra inspelningslägen", "Konfiguration",
+     "G3-arkivet delar konfiguration för lagring och namn med N3. Här är 3DVideoRecord aktiverat och RecordStreamSink avstängt. Det här är en arkivjämförelse.",
+     "Goggles 3 > 3DVideoRecord på · RecordStreamSink av",
+     [("media", "The archived Goggles 3"), ("compare", "def describe(")],
+     "G3 ZV902 recorder_cfg.json", model="G3", version="ZV902 · 1400", related="stream versions")
+item("still", "Bild & signal", "Skärmbild av en enda bildruta", "Kod",
+     "Menyvalet aktiverar en begäran om en stillbild. Bildskrivaren öppnar analog-shot.ppm. En sådan bild mäter varken filmens längd eller inspelningsstatus.",
+     "SCREENSHOT > am_shot_if_requested > analog-shot.ppm",
+     [("menu", "#define AM_SHOT_FILE"), ("menu", "static void am_shot_if_requested("),
+      ("menu", "fopen(AM_SHOT_FILE")], "skärmbild screenshot PPM", related="canvas record")
+item("canvas", "Bild & signal", "Förhandsvisning i delat minne", "Kod",
+     "SDR-processen publicerar bildrutor. sdr-view kan läsa delat minne och har en separat filväg som reserv. Bufferten innehåller bildpunkter.",
+     "SDR-process > sdr-canvas.shm eller sdr-canvas.bin > sdr-view",
+     [("sdr", "odji_canvas_shm_publish(g_canvas_shm"), ("canvas", "int odji_canvas_shm_read("),
+      ("view", "odji_canvas_shm_read(g_shm_canvas"), ("view", "open(SV_CANVAS_PATH"),
+      ("media", "| Preview / capture |")],
+     "preview live ARGB bildbuffert", related="sticky still record")
+item("sticky", "Bild & signal", "Varför bilden kan ligga kvar", "Kod",
+     "Efter att videoläget låst kan den senaste bilden ligga kvar under ett kort avbrott. I videoläget publiceras en ny bild först när ett nytt fält är färdigt.",
+     "Nytt videofält > odji_video_render_now > visningsbuffert",
+     [("video", "int odji_video_use_video("), ("video", "int odji_video_render_now("),
+      ("sdr", "if (odji_video_render_now(")], "sticky video_live video_sticky frusen bild", related="canvas status")
+item("status", "Bild & signal", "Från statusfil till meny", "Kod",
+     "SDR-processen skriver analog.status via en temporär fil. Menyn tolkar ett urval av nycklarna. Sök på ett fältnamn för att jämföra skrivaren med menyläsaren och testdata.",
+     "write_analog_status > analog.status > am_status_parse",
+     [("sdr", 'odji_write_atomic("analog.status.tmp"'), ("menu", "void am_status_parse("),
+      ("common", "def parse_status(")], "analog.status telemetri statusfält", related="feedback motion heatmap")
+item("motion", "Bild & signal", "Förändringar i signalen", "Kod",
+     "rf-motion beräknar förändringsmått från återkommande läsningar av statusfilen. Namnet motion i denna app avser signalvariation.",
+     "analog.status > sample_from_status > compute_metrics",
+     [("motion", "def sample_from_status("), ("motion", "def compute_metrics("),
+      ("api", "| `apps/rf-motion`")], "rf-motion hsync cvbs signal_db", related="status heatmap")
+item("heatmap", "Bild & signal", "Antennrapport från status och CSV", "Kod",
+     "Rapporten sammanför statusdata och en tabell med mätvärden. Projektet har separata testfiler för N3 och G3.",
+     "analog.status + ant-survey.csv > build_report > render_text",
+     [("sdr", 'odji_write_atomic("ant-survey.tmp"'), ("heat", "def build_report("),
+      ("heat", "def render_text("), ("api", "| `apps/ant-heatmap`")],
+     "ant-heatmap N3 G3 CSV", related="status motion")
+item("snapshots", "Bild & signal", "Blackbox sparar separata sampel", "Kod",
+     "Blackbox-viewer hanterar en begränsad serie IQ-filer på värddatorn. Projektets sensorbeskrivning skiljer serien från förslaget om en kontinuerlig inspelning.",
+     "capture > IQ-data > snapshot_once > snap_*.iq",
+     [("sdr", "static void save_iq_capture("), ("viewer", "def snapshot_once("),
+      ("viewer", "def prune("), ("api", "| `apps/blackbox-viewer`")],
+     "blackbox viewer IQ capture", related="record compass")
+item("compass", "Bild & signal", "Kompassens rapport", "Kod",
+     "Kompassappen använder beräknade värden från sampel. Den föreslagna ant-aoa-funktionen i sensorbeskrivningen är inte ett krav för den befintliga rapporten.",
+     "IQ-data > pair_stats > build_report > render_compass",
+     [("common", "def pair_stats("), ("compass", "def build_report("),
+      ("compass", "def render_compass("), ("api", "| `apps/ant-compass`")],
+     "ant-compass", related="snapshots heatmap")
+item("backup", "Återställning", "26 sparade avbilder kontrollerade", "Värdtest",
+     "Två kontroller mot samma manifest verifierade storlek och SHA-256 för 26 filer, totalt 7 826 550 784 byte. Fem av dem är ögonblicksbilder av föränderlig data.",
+     "Sparat manifest > storlek och SHA-256 > 26 av 26",
+     [("restore", "| Can the saved N3 kit be read?"), ("restore", "| All | 26 |"),
+      ("integrity", "def test_local_and_source_divergence_are_distinct(")],
+     "återställning säkerhetskopia backup recovery manifest",
+     model="N3", version="ZV300 · 29024", related="recovery selection")
+item("recovery", "Återställning", "Vad krävs för ett återställningsbevis?", "Dokument",
+     "Projektets underlag saknar ett fullständigt fall där huvudsystemet först inte startar och samma exemplar därefter återgår till normal funktion.",
+     "Dokumenterat startfel > ?Bekräftad normal start > ?Funktionstest",
+     [("restore", "| Has an N3 with a failed application-processor"), ("restore", "## Record for future runs")],
+     "brick recovery återställning startfel", model="N3",
+     gap="Knyt en dokumenterad felbild till fungerande skärm, knappar och berörd funktion efter återställning.",
+     related="backup selection")
+item("selection", "Återställning", "Saknade filer i en säkerhetskopia", "Kod",
+     "Testfallen skiljer en ofullständig beställning från en lokalt intakt fil. En tom beställning eller en utebliven källa får inte räknas som en komplett kopia.",
+     "Begärt urval > tillgängliga filer > kontroll av täckning",
+     [("integrity", "def test_partial_selection_is_incomplete("),
+      ("integrity", "def test_explicit_empty_selection_is_invalid("),
+      ("integrity", "def test_lost_source_during_comparison(")],
+     "backup urval integritet", related="backup recovery")
+item("remount", "Återställning", "Tidigare prov på exporterad volym", "Enhetsprov",
+     "En separat mätning på datorn verifierade en profil och en datafil efter ommontering av ett exFAT-kort. Det försöket mätte en annan skrivare än menyn i N3.",
+     "Dator > exporterad volym > ommontering > återläsning",
+     [("restore", "| Can a desktop write ordinary files"), ("roundtrip", "def roundtrip(")],
+     "exFAT SD-kort USB", model="N3", version="Bygge ej fastställt", related="card mount adb-test")
+
+
+def g2(key, title, level, summary, steps, sources, terms="", **kw):
+    item("g2" + ("-" + key if key else ""), "DJI Media", title, level, summary,
+         steps, sources, "Goggles 2 ZV900 " + terms,
+         model="G2", version="ZV900 · Android 9 · bygge 19109", **kw)
+
+
+g2("", "Goggles 2 · ansluten enhet", "Enhetsprov",
+   "Den 12 december 2026 rapporterade glasögonen e3t_zv900, Android 9 och internt bygge 19109. Samtliga fem mediefiler matchade kontrollsummorna som beräknades på enheten. Versionsnumret i DJI:s meny är inte avläst.",
+   "Goggles 2 > e3t_zv900 > Android 9 > 19109",
+   [("g2doc", "On 12 December"), ("g2data", '"product":'), ("g2data", '"incremental":'),
+    ("g2data", '"sha256_verified_on_device":')], "modell produkt RCDS18 firmware",
+   related="g2-analog g2-card g2-mount g2-record g2-modes g2-comparison")
+g2("card", "G2 · microSD och inbyggt minne", "Konfiguration",
+   "Huvudmålet INTERNAL motsvarar microSD med hastighetskontroll. EXTERNAL0 motsvarar den inbyggda eMMC-volymen. N3 använder samma logiska namn.",
+   "storage_manager > INTERNAL · SDCARD0 > /mnt/media_rw/sdcard0",
+   [("g2doc", "| microSD |"), ("g2doc", "| Built-in eMMC |"),
+    ("g2data", '"index": "STORAGE_MGR_DEV_INDEX_INTERNAL"')],
+   "SD-kort minneskort sdcard0 EXTERNAL0 /mnt/media_rw/emulated media_storage_conf.json",
+   related="g2-mount g2-dcf g2-module-storage_manager card")
+g2("mount", "G2 · observerad lagringsvy", "Enhetsprov",
+   "I den anslutna ADB-sessionen syntes emulated med 294 656 KiB (287,75 MiB). Ingen exakt montering bekräftades vid sdcard0. Det avgör varken om ett kort sitter i eller vad medieservern ser.",
+   "ADB-vy > /mnt/media_rw/emulated > 287,75 MiB",
+   [("g2data", '"/mnt/media_rw/emulated":'), ("g2data", '"/mnt/media_rw/sdcard0":'),
+    ("g2doc", "The card path was not confirmed")], "microSD SD-kort exFAT montering",
+   gap="Vilken volym använder inspelaren under en vanlig inspelning utan USB-kabel?",
+   related="g2-card g2-record mount")
+g2("record", "G2 · från livebild till fil", "Konfiguration",
+   "Videokedjan är konfigurerad för H.264 med nominellt 50 bilder/s och 30 Mbit/s. Det förvalda namnet container_muxer.mp4 räcker inte för att avgöra vilken fil som faktiskt sparas. DJI anger MOV i produktspecifikationen.",
+   "Videobild > H.264 > container_muxer.mp4 > ?Färdig fil",
+   [("g2data", '"default_sink":'), ("g2data", '"nominal_bit_rate":'),
+    ("g2doc", "The configured video pipe"), ("g2doc", "DJI specifies MOV recording")],
+   "MP4 MOV DVR recorder_cfg.json inspelning flygfilm video",
+   gap="Vilken filändelse, behållare, kodek, längd och plats får ett nytt klipp som går att spela upp?",
+   related="g2-product g2-dcf g2-background g2-module-media_recorder normal")
+g2("product", "G2 · inspelning och uppspelning", "Dokument",
+   "DJI anger MOV för inspelning och stöd för MP4 och MOV vid uppspelning. Specifikationen anger microSD upp till 256 GB. Album i glasögonen är en kontroll av att ett sparat klipp går att spela upp.",
+   "Inspelning > microSD > Album > uppspelning",
+   [("g2doc", "DJI specifies MOV recording"), ("g2doc", "model RCDS18"),
+    ("g2doc", "user manual, pp.")], "DJI RCDS18 galleri MOV 256 GB MP4 Camera",
+   related="g2-record g2-card g2-module-media_player")
+g2("background", "G2 · bakgrundsinspelning", "Konfiguration",
+   "BackgroundRec har IsEnable satt till true. Duration är 30 utan angiven enhet. MediaRecorderList och RecStreamSink saknas i den lästa filen. Deras frånvaro berättar inte vilka funktioner som körs.",
+   "BackgroundRec > container_muxer.ldremux > Duration 30",
+   [("g2data", '"Name": "container_muxer.ldremux"'), ("g2data", '"Duration": 30'),
+    ("g2doc", "The absence of MediaRecorderList")], "recorder_cfg.json bakgrundsklipp stream",
+   related="g2-record g2-comparison clips")
+g2("dcf", "G2 · kataloger och filnamn", "Konfiguration",
+   "DCF-regeln startar vid 100, använder mappnummer 100–999, ändelsen MEDIA och filprefixet DJI_. Det aktuella mappnamnet har inte lästs från något kort.",
+   "media_file > DCF > 100MEDIA … 999MEDIA > DJI_…",
+   [("g2data", '"dcf_start":'), ("g2data", '"dir_postfix":'), ("g2data", '"file_prefix":'),
+    ("g2doc", "The DCF rule specifies")], "media_file2.json media_file2_setting.json 100MEDIA",
+   related="g2-card g2-record g2-module-media_file dcf")
+g2("modes", "G2 · medietjänstens lägen", "Konfiguration",
+   "Liveview är standard. Filen anger stöd för wifi_sink, local_playback, simulator och dmp. Remote_playback är uttryckligen avstängt. Tio moduler finns i konfigurationen. Sex är markerade som laddningsbara.",
+   "dji_media_service.json > liveview · local_playback · wifi_sink · simulator · dmp",
+   [("g2data", '"default_mode":'), ("g2data", '"remote_playback": false'),
+    ("g2doc", "The file contains ten module"), ("g2doc", "The default mode is liveview.")],
+   "lokal uppspelning fjärruppspelning", related="g2-module-media_player g2-module-media_recorder g2-comparison modes")
+g2("comparison", "G2 jämfört med N3", "Konfiguration",
+   "Endast media_file2_setting.json matchar N3 0900 byte för byte. Fyra filer skiljer sig. Bland annat är MemoryPoolSize 40 i G2 och 6 i N3. Två policyfält för filhantering saknas i G2. En saknad flagga har okänt värde.",
+   "G2 · 19109 > fem mediefiler > N3 · 29024",
+   [("g2doc", "| media_storage_conf.json |"), ("g2doc", "| recorder_cfg.json |"),
+    ("g2doc", "| media_file2.json |"), ("g2doc", "| media_file2_setting.json |"),
+    ("g2doc", "| dji_media_service.json |"), ("compare", "def differences(")],
+   "jämförelse versionsskillnader SHA-256", related="g2 g2-modes g2-record versions g3")
+
+
+item("g2-analog", "Bild & signal", "G2 · analog videomottagning", "Enhetsprov",
+     "Vid två kontroller saknades OpenDJI:s statusfil, bildbuffertar och IQ-filer i standardmappen. Kamerasändaren uppgavs vara igång. Ingen signalstyrka kunde mätas. Den befintliga mottagarkoden riktar sig till N3 och G3.",
+     "Egen analog kamera > ?G2 · IQ-källa saknas > ?Bild i glasögonen",
+     [("g2analog", "| Input from the actual G2 |"), ("g2analog", "The G2 uses Pigeon."),
+      ("common", "ODJI_DIR = "), ("g2analog", "The missing link is")],
+     "Goggles 2 SDR analog Pigeon IQ PAL NTSC CVBS 5,8 GHz",
+     model="G2", version="ZV900 · Android 9 · bygge 19109",
+     gap="Finns en tillgänglig källa för sammanhängande G2-sampel med känd samplingsfrekvens och känt format?",
+     related="analog-preview g2 canvas")
+item("analog-preview", "Bild & signal", "Analog bild från IQ-sampel", "Värdtest",
+     "Förhandsvisningen tar en kontinuerlig samplingsström och matar ut en bild per godkänt fält. Syntetisk PAL och NTSC gav färgbild på datorn. Korta referensklipp gav bara delbilder eller ingen bild.",
+     "IQ16 / IQ8 / fasdata > FM-CVBS > kontroll av bildsynk > PPM 640×480",
+     [("preview", "static int complete("), ("preview", "static int strip("),
+      ("preview_test", "def test_partial_is_opt_in("), ("g2analog", "| Decoder |"),
+      ("g2analog", "| Short reference captures |")],
+     "analog_preview PAL NTSC iq16 pair0 pair1 phase8", related="g2-analog canvas sticky")
