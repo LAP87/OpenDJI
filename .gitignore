@@ -32,3 +32,11 @@ bootarea_goggles_*
 **/flight_record/
 **/*.DAT
 **/DJIFlightRecord*
+
+# Compiled pigeon binaries (build artifacts)
+sdr/pigeon_adb
+sdr/pigeon_ddr_scan
+sdr/pigeon_dmi_cmd
+sdr/pigeon_iq_tx
+sdr/pigeon_peek
+sdr/pigeon_sdr_daemon
