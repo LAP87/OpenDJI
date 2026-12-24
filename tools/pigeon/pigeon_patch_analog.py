@@ -4,7 +4,7 @@
 
 Takes the user's own stock `/vendor/modem_firmware/pigeon/` containers
 (`normal.img`, `cp.img`, `info.img`), decrypts them with the public
-`TBIE-2020-02` key, applies strictly receive-only patches:
+`TBIE-2020-02` key, applies analog-RX patches:
 
   - `normal.img`: patches `system/bin/setup_usb.sh` in `LRFS` to enable ADB on
     Pigeon interface 6 (`normal_adb_plain.img`).

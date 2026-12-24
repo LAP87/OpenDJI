@@ -2,7 +2,9 @@
 
 For **Goggles 2 (`ZV900` / Pigeon `2ca3:5002`)**, see [`../docs/g2-analog.md`](../docs/g2-analog.md), [`../findings/sdr/pigeon-zv900-architecture.md`](../findings/sdr/pigeon-zv900-architecture.md), and the G2 pipeline (`pigeon_rta7_hook.c`, `pigeon_iq_tx.c`, `pigeon_sdr_daemon.c`, `pigeon_bringup.py`, `pigeon_adb.c`, `g2_analog_start.sh`, plus `mods/mods/g2-video0/`).
 
-100% internal, **receive-only** software-defined radio stack running directly on the DJI Goggles N3 (`e3t_zv300`, fw `01.00.0900`) and Goggles 3 (`e3t_zv902`, fw `01.00.1400`) Sparrow2 radio die (`2ca3:1020`, Cortex-M7 AP + L1C + `RXDFE`) and Goggles 2 (`e3t_zv900`, fw `10.00.81.84`) Pigeon radio die (`2ca3:5002`, Cortex-A7 Linux + RTA7 + CEVA DSPs), plus E3T Linux ARM64 host CPU. Zero external RF hardware required. Supports Linux and Windows (`libusb-win32` + WSL2) hosts.
+100% internal software-defined radio stack running directly on the DJI Goggles N3 (`e3t_zv300`, fw `01.00.0900`) and Goggles 3 (`e3t_zv902`, fw `01.00.1400`) Sparrow2 radio die (`2ca3:1020`, Cortex-M7 AP + L1C + `RXDFE`) and Goggles 2 (`e3t_zv900`, fw `10.00.81.84`) Pigeon radio die (`2ca3:5002`, Cortex-A7 Linux + RTA7 + CEVA DSPs), plus E3T Linux ARM64 host CPU. Zero external RF hardware required. Supports Linux and Windows (`libusb-win32` + WSL2) hosts.
+
+Transmit-path experiments are in scope via the opt-in `ODJI_TX_ENABLE=1` build (TXDFE writable; see [`../findings/sdr/tx-path.md`](../findings/sdr/tx-path.md) and the POC queue in [`../findings/sdr/poc-backlog.md`](../findings/sdr/poc-backlog.md)).
 
 See [`../findings/sdr/sparrow2-architecture.md`](../findings/sdr/sparrow2-architecture.md), [`../findings/sdr/rxdfe-and-iq-streaming.md`](../findings/sdr/rxdfe-and-iq-streaming.md), and [`../findings/sdr/analog-fm-cvbs-and-ui.md`](../findings/sdr/analog-fm-cvbs-and-ui.md) for the underlying reverse-engineering details.
 
@@ -12,7 +14,7 @@ See [`../findings/sdr/sparrow2-architecture.md`](../findings/sdr/sparrow2-archit
 
 | File | Target | Role |
 |---|---|---|
-| `s2_ap_hook.c` / `s2_ap_hook.ld` | Sparrow2 AP (Cortex-M7) | Volatile ITCM hook (`0x00051000`, builds `s2_ap_hook.bin` for N3 `0900` and `s2_ap_hook_g3.bin` via `-DTARGET_G3_1400` for G3 `1400`): opens `usb0bulk10` (`iface 10`), maps SHARERAM RW (`R12`), hard-blocks `TXDFE`, enforces `bw` in `{4, 5}` with a 35 ms post-lock RFIC settle delay, provides `CMD_TUNE_5G`, `CMD_SCAN_CH`, `CMD_IQ_CAPTURE`, `CMD_IQ_STREAM_I8`, `CMD_IQ_STREAM_RAW` (`25.52 MB/s` live on G3), `CMD_IQ_DEMOD_S8` (on-AP FM-S8), and target-agnostic `CMD_RESTORE_DIGITAL` (`cmd=14`). Streaming commands write the quiet ring at `0x73340000` (4 × 122,880 B subframes; `-DODJI_RING_QUIET=0` restores the old `0x731d8000`), while the one-shot `CMD_IQ_CAPTURE` snapshot stays at `0x731d8000` for its 16 ms window. `-DODJI_M7_DCACHE=1` (off by default) additionally lets `CMD_IQ_DEMOD_S8` a3 bit 25 run the packer through a write-back D-cache window in MPU `R13`; see [`findings/sdr/m7-dcache.md`](../findings/sdr/m7-dcache.md) and `m7_cache.h`, and `quiet_window_probe.py` for the bench step that checks the window is quiet. |
+| `s2_ap_hook.c` / `s2_ap_hook.ld` | Sparrow2 AP (Cortex-M7) | Volatile ITCM hook (`0x00051000`, builds `s2_ap_hook.bin` for N3 `0900` and `s2_ap_hook_g3.bin` via `-DTARGET_G3_1400` for G3 `1400`): opens `usb0bulk10` (`iface 10`), maps SHARERAM RW (`R12`), guards `TXDFE` by default (`ODJI_TX_ENABLE=1` builds the TXDFE-writable variant; see [`../findings/sdr/tx-path.md`](../findings/sdr/tx-path.md)), enforces `bw` in `{4, 5}` with a 35 ms post-lock RFIC settle delay, provides `CMD_TUNE_5G`, `CMD_SCAN_CH`, `CMD_IQ_CAPTURE`, `CMD_IQ_STREAM_I8`, `CMD_IQ_STREAM_RAW` (`25.52 MB/s` live on G3), `CMD_IQ_DEMOD_S8` (on-AP FM-S8), and target-agnostic `CMD_RESTORE_DIGITAL` (`cmd=14`). Streaming commands write the quiet ring at `0x73340000` (4 × 122,880 B subframes; `-DODJI_RING_QUIET=0` restores the old `0x731d8000`), while the one-shot `CMD_IQ_CAPTURE` snapshot stays at `0x731d8000` for its 16 ms window. `-DODJI_M7_DCACHE=1` (off by default) additionally lets `CMD_IQ_DEMOD_S8` a3 bit 25 run the packer through a write-back D-cache window in MPU `R13`; see [`findings/sdr/m7-dcache.md`](../findings/sdr/m7-dcache.md) and `m7_cache.h`, and `quiet_window_probe.py` for the bench step that checks the window is quiet. |
 | `s2_sdr_agent.c` / `s2_sdr.ld` | Sparrow2 AP (bare-metal) | Standalone LK-chainable probe agent for raw register & `RXDFE` inspection. |
 | `s2_sdr_daemon.c` | E3T Linux (ARM64) | Freestanding `-nostdlib` daemon (`~168 KB`, links `fm_cvbs_demod.c` + `analog_routes.c` + `rx_diversity.c`): drives `usb0bulk10`, runs the selected `host16`/`host8`/`ap8`/`raw` route and `auto`/`ant2`/`ant3`/`rx0`/`rx1`/`mimo`/`div` antenna mode, renders live decoded NTSC/PAL video into `sdr-canvas.bin` when H-sync locks (or FFT/waterfall/Raceband fallback), runs the 47/67-ch scanner, handles `<100 ms` `DIGITAL ↔ ANALOG` switches, bridges IPC with `analog-menu` & `sdr-view`, and samples the receive cycle on demand (`gate-scan`) with a DMA-pointer stall watchdog (`stall`/`dma_ptr` in `analog.status`, `stall.flag` on an unrecovered stall). |
 | `fm_cvbs_demod.c` / `.h`, `test_fm_cvbs.c` | E3T Linux / Host | Freestanding NTSC/PAL FM-CVBS demodulator + synthetic 5.8 GHz FPV VTX host test suite (live-verified on real `5805 MHz` NTSC VTX); also hosts the `host8` int8 and `ap8` phase front-ends. NTSC and PAL chroma (PAL swinging burst), capture-gap staging (`fm_cvbs_reset_line()`), short-dropout repair and VBI blanking. Host suite: 16 tests. `ODJI_DUMP_CVBS` / `ODJI_DUMP_IQ16` write the NTSC composite / FM I/Q for an external TX; `ODJI_DUMP_PAL_CVBS` / `ODJI_DUMP_PAL_IQ16` write the same for the PAL 625i/50 test image. `ODJI_SWEEP_CSV=<path>` runs a 30..0 dB NTSC sweep and writes luma-PSNR / chroma-MAE / colour-lock / chroma-gain / `est_snr_db` per point. |
@@ -53,9 +55,10 @@ launcher environment.
 ### Build knobs
 
 `ODJI_FAST_MATH=1` adds `-ffast-math` (host suite validates it), `ODJI_LTO=1`
-links with LTO (`-flto -fuse-ld=lld -Wl,-u,c_main`, ~238 KB), and
-`ODJI_PGO=<profdata>` applies a host-generated PGO profile to the demod. The
-default keeps strict IEEE, no LTO and no PGO.
+links with LTO (`-flto -fuse-ld=lld -Wl,-u,c_main`, ~238 KB), `ODJI_PGO=<profdata>`
+applies a host-generated PGO profile to the demod, and `ODJI_TX_ENABLE=1` builds
+the TXDFE-writable hook variants (`s2_ap_hook_tx.bin` / `s2_ap_hook_g3_tx.bin` /
+`s2_ap_hook_g3_wm1695_tx.bin`). The default keeps strict IEEE, no LTO and no PGO.
 
 ### Analog intake contract
 

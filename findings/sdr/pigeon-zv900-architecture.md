@@ -12,9 +12,9 @@ and carries a different firmware container set. The boot ROM / LK USB IDs are
 the same family (`2ca3:0040` → `18d1:d00d`), so the Sparrow2 volatile-bringup
 methodology ports; the payloads, partitions and core layout do not.
 
-> **Scope:** personally owned hardware, receive-only RF. Nothing here writes
-> flash or touches OTP/efuse. The live experiments in this document are
-> read-only unless explicitly marked as a bench plan.
+> **Scope:** personally owned hardware. Nothing here writes flash or touches
+> OTP/efuse. The live experiments in this document are read-only unless
+> explicitly marked as a bench plan.
 
 ---
 
@@ -732,8 +732,8 @@ The repository's own prior work is the other half of the map:
 
 ## 9. Safety and open items
 
-**Safety:** receive-only RF; no TXDFE/TX-release writes; no OTP/efuse/RPMB; no
-`/system` writes; back up `/vendor/modem_firmware/pigeon` and `/cali/sdr`
+**Safety:** this G2 path does not write TXDFE/TX-release registers; no
+OTP/efuse/RPMB; no `/system` writes; back up `/vendor/modem_firmware/pigeon` and `/cali/sdr`
 before any Pigeon flash. A Pigeon flash is a radio-flash operation, not an
 Android `/system` change; the host bootchain and the goggles UI are separate.
 

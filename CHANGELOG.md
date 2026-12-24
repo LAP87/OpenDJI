@@ -3,8 +3,8 @@
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
 - **Pigeon AMT continuous-RX tool (WIP) and IQ TX burst-mode tweaks.** Added
-  [`sdr/pigeon_amt_rx.c`](sdr/pigeon_amt_rx.c): a freestanding, strictly receive-only
-  ARMv7 tool to enter/exit Pigeon CP AMT continuous RX mode (`cp_state = 6`) through
+  [`sdr/pigeon_amt_rx.c`](sdr/pigeon_amt_rx.c): a freestanding ARMv7 tool to
+  enter/exit Pigeon CP AMT continuous RX mode (`cp_state = 6`) through
   `/dev/dmi_msg_amt_cmd` (`msg_id 0x0608`/`0x0602`, only RX modes 2/3 and exit mode 0
   can be emitted; TX antenna bitmap held off). `sdr/pigeon_iq_tx.c` gains a contiguous
   burst mode for `<=64`-half bursts waiting for RTA7 to finish and dropping empty/off-channel

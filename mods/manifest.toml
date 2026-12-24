@@ -383,6 +383,22 @@ host_helper = ""
 log = "odji_memfd_probe.log"
 description = "Syscall-only probe for memfd+dlopen/android_dlopen_ext, SELinux labels and the userspace ELF64 loader. Writes /data/dji/odji_memfd_probe.log. Diagnostic only."
 
+[mods.neo2-rc-spoof]
+id = "neo2-rc-spoof"
+name = "Neo 2 / Bumblebee USB-HID RC spoof (B1)"
+path = "mods/mods/neo2-rc-spoof"
+so = "mod_neo2-rc-spoof.so"
+build = "mod_neo2_rc_spoof.so"
+type = "hook"
+devices = ["n3"]
+deps = []
+risk = "high"
+default = false
+needs_ui_restart = true
+host_helper = ""
+log = "neo2-rc-spoof.log"
+description = "Reads Jumper Bumblebee evdev; observer-only unless /data/local/tmp/odji/neo2-rc-spoof-spoof exists. Spoof flag interposes RCProductTypeManager getRCType(6)/isRCTypeValid(1)/isStandardController(0), RCConnectionHandler::getRcLinkStatus(1), GfskManager::getGfskState(4) and injects 13-byte DUSS 0x01/0x02 into SpecialManager::specialRemoteControl. rc-kill disables spoof and sends neutral. Safety: props off for Gate 2/3."
+
 [mods.mount-test]
 id = "mount-test"
 name = "Bind-mount capability probe (diagnostic)"

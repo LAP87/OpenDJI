@@ -4,10 +4,9 @@
 What the transmit side of Sparrow2 consists of, what the repository does with it, and
 which links in the chain are still unverified.
 
-**Scope note (2026-12-10):** transmit experiments are in scope; the earlier RX-only
-framing is retired. Bench practice applies (lowest power first, dummy load/attenuator,
-no shared-spectrum runs live). The experiment queue lives in
-[poc-backlog.md](poc-backlog.md) §2.
+**Scope note (2026-12-10):** transmit experiments are in scope. Bench practice applies
+(lowest power first, dummy load/attenuator, no shared-spectrum runs live). The
+experiment queue lives in [poc-backlog.md](poc-backlog.md) §2.
 
 ---
 

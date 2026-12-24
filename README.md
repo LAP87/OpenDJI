@@ -2,7 +2,7 @@
 
 **Open-source research, ADB root tooling, on-device UI mod framework, and internal Sparrow2 5.8 GHz SDR stack for personally owned DJI Goggles N3 (`ZV300`) and Goggles 3 (`ZV902`).**
 
-> **Scope & Safety:** Strictly for **personally owned hardware**, **receive-only** RF operation (TXDFE register space is hard-blocked in software), and **interoperability/repair**. No DJI firmware binaries, proprietary tools, keys, or flight logs are included in this repository. See [`SECURITY.md`](SECURITY.md).
+> **Scope & Safety:** Strictly for **personally owned hardware**, **interoperability/repair**, and bench-contained RF development. The default hook build guards `TXDFE` writes; transmit-path experiments are opt-in via `ODJI_TX_ENABLE=1` (see [`findings/sdr/tx-path.md`](findings/sdr/tx-path.md)) with bench practice (lowest power, dummy load/attenuator, no shared-spectrum live runs). No DJI firmware binaries, proprietary tools, keys, or flight logs are included in this repository. See [`SECURITY.md`](SECURITY.md).
 
 ---
 
@@ -25,7 +25,7 @@
 Sparrow2 Die (Cortex-M7 AP + L1C + RXDFE2/3)
   │  Volatile LK bringup (sdr/s2_ap_bringup.py):
   │   - L1C Band 4 expanded 5470.5–5969.5 MHz (NF 0x08ec..0x0adf)
-  │   - s2_ap_hook.bin @ 0x00051000 (MPU R12 SHARERAM RW, TXDFE blocked)
+  │   - s2_ap_hook.bin @ 0x00051000 (MPU R12 SHARERAM RW, default TXDFE guard)
   │   - usb0bulk10 (2ca3:1020 iface 10, ep 0x0b/0x8b, USB 3.0 5000 Mbps)
   ▼
 E3T ARM64 Linux: /data/local/tmp/s2_sdr_daemon (-nostdlib)

@@ -196,7 +196,7 @@ observations, not universal rules.
 
 ## 5. Measured RF signature (independent bench)
 
-A separate receive-only project (`juanmicl/tacet`) measured the O4 **video** link, which is
+A separate passive-monitoring project (`juanmicl/tacet`) measured the O4 **video** link, which is
 useful as an energy signature even though it is not DroneID:
 
 | Metric | Value (5196 MHz, bench, 11.8 s) |

@@ -15,7 +15,7 @@
  *           and stock Mode A default cfg=0x00130001 (bit8=0)
  *  - F4: bounds CMD_BENCH_TX reads strictly within 0x1e8000 (no OOB past I/Q buffer)
  *  - F5: opens usb0bulk10 cleanly with stock pool settings (zero unverified struct pokes)
- *  - F6: receive-only write guard blocks TXDFE (0x52080000..0x5209ffff) and CP/TX release regs
+ *  - F6: default write guard blocks TXDFE (0x52080000..0x5209ffff; lifted with -DODJI_TX_ENABLE) and CP/TX release regs
  *  - F7: on-AP FM-S8 discriminator (CMD_IQ_DEMOD_S8) streams phase bytes; 127 codes == pi rad
  */
 
@@ -351,9 +351,9 @@ static void map_shareram_mpu_r12(void)
 
 /* Address write guard (adv25 F6).
  *
- * Default build: receive-only.  TXDFE and the CP/TX release registers are the
- * two places where a write makes the die radiate, so they are refused with
- * 0xe0000001 and nothing else is restricted.
+ * Default build: TXDFE and the CP/TX release registers are the two places
+ * where a write makes the die radiate, so they are refused with 0xe0000001
+ * and nothing else is restricted.
  *
  * Build with -DODJI_TX_ENABLE when the research target is the transmit path.
  * The guard then keeps only the CP/TX reset window (0x50013150..5f), because
@@ -382,7 +382,7 @@ static uint32_t get_live_dump_base(void)
     return base;
 }
 
-/* Receive-only 5 GHz NF band validator (5.13-5.249 GHz & expanded Band 4: 5.4705-5.9695 GHz) */
+/* RX 5 GHz NF band validator (5.13-5.249 GHz & expanded Band 4: 5.4705-5.9695 GHz) */
 static int is_valid_n3_5g_nf(uint32_t nf)
 {
     if (nf >= 0x0810u && nf <= 0x0887u) return 1; /* 5130.0 .. 5249.0 MHz */

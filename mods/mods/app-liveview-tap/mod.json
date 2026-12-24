@@ -1,0 +1,11 @@
+{
+  "id": "app-liveview-tap",
+  "name": "App-liveview H.264 tap (TCP 5571)",
+  "version": "0.1.0",
+  "so": "mod_app_liveview_tap.so",
+  "type": "app",
+  "default": false,
+  "devices": ["n3", "g3"],
+  "host_test": "test_host.sh",
+  "note": "Clean-room MIT read-only tap of zv900_app_liveview_chn via OMX.dji.video_reader.avc.mdc. Arm with /data/local/tmp/odji/app-liveview-tap-on; serve Annex-B H.264 on TCP 5571. Auto SPS/PPS: N3 40 B, G3 39 B (ro.product.name); optional header override file and in-band SPS/PPS capture."
+}

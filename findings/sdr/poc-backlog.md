@@ -1,7 +1,7 @@
 # POC Backlog — Prioritized Experiment List
 
 **Purpose:** the standing experiment queue for the Sparrow2 radio work. Scope decision
-(2026-12-10): transmit experiments are in scope; the earlier RX-only framing is retired.
+(2026-12-10): transmit experiments are in scope.
 The bench rule of thumb stays an engineering practice, not a policy: lowest power first,
 dummy load / attenuator between a TX and anything shared, and no shared-spectrum runs
 while a bench transmission is live.

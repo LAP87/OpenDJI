@@ -237,8 +237,11 @@ core commands above without changing the app-facing files.
 
 ## 8. Compatibility and safety
 
-- **Receive-only.**  The hook hard-blocks TXDFE.  Applications must not add
-  transmit paths.
+- **RF write guard.**  The default hook build refuses TXDFE writes
+  (`0xe0000001`); the opt-in `ODJI_TX_ENABLE=1` build makes the TXDFE window
+  writable (see [`../findings/sdr/tx-path.md`](../findings/sdr/tx-path.md)).
+  The `odji-sensor-v1` application layer is receive-side; transmit experiments
+  use the separate TX hook build.
 - **N3 vs G3.**  N3 has only `0x04`/`0x08` and the `0x0c` pair.  G3 adds
   `0x01`/`0x02` and the mixed pairs.  Clients should read `ant_mask` and the
   survey `target=` header rather than assuming four chains.

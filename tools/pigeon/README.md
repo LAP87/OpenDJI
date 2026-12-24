@@ -1,7 +1,7 @@
 # `tools/pigeon/` — Pigeon (`ZV900` Goggles 2) `IM*H` Reader, Repacker & Analog Patcher
 
 Offline parser/decryptor (`pigeon_unpack.py`), container repacker (`pigeon_repack.py`),
-and reproducible receive-only analog SDR patcher (`pigeon_patch_analog.py`) for the
+and reproducible analog-RX SDR patcher (`pigeon_patch_analog.py`) for the
 Goggles 2 **Pigeon** radio die firmware set (`/vendor/modem_firmware/pigeon/`).
 None of these tools talk to a device, write flash, or embed a vendor key.
 

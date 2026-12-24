@@ -1,19 +1,19 @@
 /*
- * pigeon_amt_rx.c — Freestanding ARMv7 (Pigeon Linux) STRICTLY RECEIVE-ONLY
- * tool to enter/exit Pigeon CP AMT continuous RX mode (cp_state = 6) via
+ * pigeon_amt_rx.c — Freestanding ARMv7 (Pigeon Linux) tool to enter/exit
+ * Pigeon CP AMT continuous RX mode (cp_state = 6) via
  * /dev/dmi_msg_amt_cmd (msg_id 0x0608 / 0x0602).
  *
  * Why:
  *   In stock OFDM SEARCH mode (cp_state = 7), Pigeon's X164/RXDFE drops
  *   198 samples (12.9 us) every 10,540 samples (0.700 ms = ~11 NTSC lines)
- *   and periodically sweeps RF band/AGC. AMT RX-only mode (cp_state = 6,
+ *   and periodically sweeps RF band/AGC. AMT continuous RX mode (cp_state = 6,
  *   msg_id 0x0608, mode = 2 or 3) sets u16_tx_ant_bitmap = 0x7fff (TX OFF),
  *   stops OFDM search scheduling, and locks continuous RX on the target NF.
  *
- * Safety:
- *   STRICTLY RECEIVE-ONLY. Only mode 2 (RX auto-AGC) and mode 3 (RX manual
- *   gain) are ever encoded for 0x0608; modes 0/1 (TX) are impossible to emit.
- *   0x0602 is only emitted with mode = 0 (clean exit AMT -> idle).
+ * Scope:
+ *   Only mode 2 (RX auto-AGC) and mode 3 (RX manual gain) are implemented for
+ *   0x0608; modes 0/1 (TX) are not implemented in this tool. 0x0602 is only
+ *   emitted with mode = 0 (clean exit AMT -> idle).
  *
  * Build:
  *   clang --target=armv7a-linux-gnueabihf -O2 -Wall \
@@ -67,7 +67,7 @@ typedef int            i32;
 #define AMT_MSG_MODE_REQ     0x0602U
 #define AMT_MSG_RF_RX_REQ    0x0608U
 
-/* Strictly RX-only mode values in cp_RTOS.bin FUN_1018d9dc() */
+/* AMT continuous-RX mode values in cp_RTOS.bin FUN_1018d9dc() */
 #define AMT_RX_MODE_AUTO_AGC 2U
 #define AMT_RX_MODE_MAN_GAIN 3U
 
@@ -203,8 +203,8 @@ static int send_amt_frame(u16 msg_id, const u8 *payload, u32 plen) {
 
     if (plen > sizeof(tx) - 8) return -1;
 
-    /* Hard runtime safety guard: never allow anything except RX-only 0x0608
-     * (mode 2 or 3) or clean-exit 0x0602 (mode 0). */
+    /* Hard runtime guard: only 0x0608 RX modes (2 or 3) or clean-exit 0x0602
+     * (mode 0) are allowed. */
     if (msg_id == AMT_MSG_RF_RX_REQ) {
         if (plen != 13) return -2;
         u8 mode = payload[1] & 0x0fU;
@@ -616,7 +616,7 @@ int c_main(int argc, char **argv) {
         p[12] = 0;
 
         i32 st0 = read_cp_state();
-        out_str("AMT RX-only: nf=0x");
+        out_str("AMT RX: nf=0x");
         out_hex16((u16)nf);
         out_str(" bw=");
         out_dec(bw);

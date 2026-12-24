@@ -1,0 +1,10 @@
+{
+  "id": "neo2-rc-spoof",
+  "name": "Neo 2 / Bumblebee RC spoof (observer Gate 1)",
+  "version": "0.2.0-b1",
+  "so": "mod_neo2_rc_spoof.so",
+  "type": "app",
+  "default": false,
+  "preload": true,
+  "note": "Gate 1 observe + B1 spoof: reads Bumblebee evdev, maps CH1-4, CH6 SB N/S/M, CH5 SF ARM; when flag /data/local/tmp/odji/neo2-rc-spoof-spoof exists, interposes RCProductTypeManager getRCType/isRCTypeValid/isStandardController, RCConnectionHandler getRcLinkStatus, GfskManager getGfskState and injects 13-byte 0x01/0x02 into SpecialManager::specialRemoteControl. rc-kill disables spoof and sends neutral. MIT, original code."
+}

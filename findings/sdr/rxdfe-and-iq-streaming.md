@@ -8,7 +8,7 @@
    - `tap=1` (post-filter), 10 MHz (`bw=4`): **15.36 MSPS/antenna** (`122,880 B/ms` for `ANT2+ANT3` — ideal for 8 MHz analog FPV video).
    - `tap=0` (raw ADC), 20 MHz: **61.44 MSPS/antenna** (`~491,520 B/ms`).
 4. **Expanded Band 4 (5470.5–5969.5 MHz, 500 MHz continuous):** Volatile LK ITCM patch expands L1C Band 4 (`NF 0x08ec..0x0adf`), allowing `CMD_TUNE_5G` to lock onto any 0.5 MHz raster frequency across all 48 analog FPV channels (including Raceband R1–R8 `5658..5917 MHz` and Boscam E4–E8 `5645..5945 MHz`) in 90–165 ms.
-5. **Hardware receive-only enforcement:** `is_write_forbidden()` in `s2_ap_hook.c` hard-blocks `TXDFE` (`0x52080000..0x5209ffff` → `0xe0000001`) and `CP/TX-release` (`0x50013150..0x5001315f`).
+5. **Default-build write guard:** `is_write_forbidden()` in `s2_ap_hook.c` refuses `TXDFE` (`0x52080000..0x5209ffff` → `0xe0000001`) and `CP/TX-release` (`0x50013150..0x5001315f`); the opt-in `ODJI_TX_ENABLE=1` build makes the `TXDFE` window writable while `CP/TX-release` stays guarded.
 6. **Zero-copy `CMD_IQ_STREAM_RAW` (`cmd=13`, live-verified):** Feeds 64 KiB SHARERAM windows directly to CherryUSB DWC3 DMA without Cortex-M7 AXI copying, achieving **`25.52 MB/s`** live (`8 MiB` in `313.5 ms` over synchronous 64 KiB `USBDEVFS_BULK` on G3).
 
 **Untested:** Live throughput scaling of `CMD_IQ_STREAM_RAW` (`cmd=13`) with pipelined async `USBDEVFS_SUBMITURB` (initial async attempt stopped at `256 KiB` / `18.08 MB/s` before sync `USBDEVFS_BULK` delivered `25.52 MB/s`); manual RX gain override via `g_link_ctx`. A full-field FM capture variant (candidate `cmd=16`; sync-aligned whole-field buffering before USB transfer, vs the per-sample phase streaming of `CMD_IQ_DEMOD_S8`, `cmd=15`) is scoped out until an on-device FPS/latency baseline exists for the live `fm_cvbs_demod` decode path (host reference: `25.02 dB` PSNR @ `242 fps`). Baseline method: `/proc/<pid>/stat` `utime+stime` delta over 10 s while the daemon is in analog mode (`frames` counts only `signal_db > -75` or `cvbs_ok` fields; `sdr-canvas.bin` = `921,664 B` = `640×360` ARGB + 64 B header, rewritten per loop). AP-hook command ids `1..15` are allocated in `s2_ap_hook.c`.
@@ -34,7 +34,7 @@
 
 ### Active Chains & Registers
 - **Active N3 RX chains (`za530_lite`):** `RXDFE2` (`0x52043000`, `ANT2`) and `RXDFE3` (`0x52044000`, `ANT3`), ticking at `1000 Hz` (descriptor rings `0x71213680`/`0x71214a80`, 32 × 160 B). `RXDFE0/1` stay idle (`+0xb8 == 0`).
-- **RXDFE/TXDFE DMA channel base:** `0x52081000 + ch * 0x3000` (stride `0x3000`, trigger `+0x64`; TXDFE range `0x52080000..0x5209ffff` is blocked in software).
+- **RXDFE/TXDFE DMA channel base:** `0x52081000 + ch * 0x3000` (stride `0x3000`, trigger `+0x64`; TXDFE range `0x52080000..0x5209ffff` is guarded in the default hook build and writable with `ODJI_TX_ENABLE=1`).
 - **Dump engine (`*(0x20001ddc)`, AP `0x71201ddc` → `0x50020000` Ch1):**
   - Clock/reset (`0x7301e358`): writes `0x40060` to `0x4000504c..0xb4` when `cfg` bit 8 = 0.
   - Release latched stop bit: `0x50020038 = 1 -> 0` (do **not** touch Ch0 `0x50013120/24`).

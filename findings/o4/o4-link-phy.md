@@ -85,7 +85,7 @@ Two traps worth recording:
 **Does not give us:**
 
 - Bit-exact framing, FEC, or payload decryption. Constellations are visual recoveries.
-- Any statement about the air unit's own TX chain (our side is receive-only).
+- Any statement about the air unit's own TX chain (not exercised in this repo).
 - A validated link between these video-link parameters and the goggles' L1C table.
 
 ## 6. Relation to our SDR work
