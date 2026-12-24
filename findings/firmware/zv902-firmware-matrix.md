@@ -65,7 +65,10 @@ hashes; 6,758 binaries / 4,153,305 functions total):
 
 The `01.00.1400` closure also includes a 14 ELF32 set, the live Sparrow2 radio cores + LK,
 `Image_k2` (crash kernel) and radio-variant payloads; see
-[`../reversing/FUNCTION_INDEX.md`](../reversing/FUNCTION_INDEX.md).
+[`../reversing/FUNCTION_INDEX.md`](../reversing/FUNCTION_INDEX.md). All eight
+public releases now have published per-release function indexes under
+`findings/reversing/index/fw-*zv902.csv.gz` (`01.00.1400`: 859 programs /
+548,065 functions / 521,347 named rows, including the 14 ARM32 tools).
 
 ---
 
@@ -82,6 +85,7 @@ read-only with root ADB; the package is not part of the public archive table abo
 | ELF files | 1,007 files / 840 unique SHA-256 |
 | Delta vs `1400` | 1,920 unchanged, 213 changed (133 ELF + 80 non-ELF), 23 new, 32 removed |
 | Changed/new ELF index | 135 programs, 136,274 functions, 0 failures/empty |
+| Full 1600 combined index | 840 unique ELF hashes (705 unchanged ELF hashes reused from `1400` + 135 changed/new); 536,400 functions / 510,018 named rows in [`../reversing/index/zv902-1600.csv.gz`](../reversing/index/zv902-1600.csv.gz) |
 | Crash kernel `Image_k2` | 5,212,168 B; 161 metadata-only changed bytes vs 1400, 0 function-body changes, 35,923 identical kallsyms symbols |
 | Sparrow2 tree | 122 files: 49 unchanged, 53 changed, 20 new (`universal/`, `wa030/`); root == `za530_pro` |
 | Kernel / build support | `5.4.123-rt59-g4d0cc6697013-ab38460`; see [build requirements](g3-build-support-requirements.md) and [Phase 6 offline targets](../root-and-security/phase6-offline-targets.md) |
@@ -98,6 +102,11 @@ read-only with root ADB; the package is not part of the public archive table abo
 | `01.00.1400` | 9 variants: `wa020`, `wa140`, `wa233`, `wa520`, `wa521`, `wa530`, `wm1695`, `za530_lite`, `za530_pro` |
 | `01.00.1600` | 11 variants: adds new `universal` and `wa030`; `wa530` is a changed build; all three add `L1C3` (`0x731D8000`) |
 
+- **Full 1600 function index:** `zv902-1600.csv.gz` combines the 705 unchanged ELF
+  hashes reused from the `1400` matrix with the 135 changed/new 1600 ELFs (136,274
+  functions) to cover all 840 unique ELF hashes in the canonical 1600 tree
+  (including the 14 unchanged ARM32 tools); 536,400 functions total / 510,018
+  named rows published.
 - **1600 radio closure:** all 60 IM\*H/TBIE containers across root + 11 variants were decrypted
   (86 chunks, both DJI checksums verified); 68 unique plaintexts, 17 new ARM/Thumb payloads +
   3 new DSP payloads (`universal`, `wa030`, `wa530`). `universal`/`wa030` are new; `wa530`

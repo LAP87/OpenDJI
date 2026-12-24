@@ -20,13 +20,30 @@ Searchable index of the AArch64 user-space binaries in the ZV300 (Goggles N3), Z
 | `fw-0500` | Goggles N3 (ZV300) 01.00.0500 | 587 | 379,534 | 365,538 | [`fw-0500.csv.gz`](index/fw-0500.csv.gz) |
 | `fw-0600` | Goggles N3 (ZV300) 01.00.0600 | 587 | 379,733 | 365,736 | [`fw-0600.csv.gz`](index/fw-0600.csv.gz) |
 | `fw-1000` | Goggles N3 (ZV300) 01.00.1000 | 588 | 384,881 | 370,880 | [`fw-1000.csv.gz`](index/fw-1000.csv.gz) |
-| `fw-1400zv902` | Goggles 3 (ZV902) 01.00.1400 | 845 | 529,974 | 509,400 | [`fw-1400zv902.csv.gz`](index/fw-1400zv902.csv.gz) |
+| `fw-0029zv902` | Goggles 3 (ZV902) 01.00.0029 | 835 | 506,792 | 481,029 | [`fw-0029zv902.csv.gz`](index/fw-0029zv902.csv.gz) |
+| `fw-0100zv902` | Goggles 3 (ZV902) 01.00.0100 | 835 | 506,804 | 481,046 | [`fw-0100zv902.csv.gz`](index/fw-0100zv902.csv.gz) |
+| `fw-0200zv902` | Goggles 3 (ZV902) 01.00.0200 | 836 | 507,742 | 481,962 | [`fw-0200zv902.csv.gz`](index/fw-0200zv902.csv.gz) |
+| `fw-0300zv902` | Goggles 3 (ZV902) 01.00.0300 | 845 | 513,874 | 487,820 | [`fw-0300zv902.csv.gz`](index/fw-0300zv902.csv.gz) |
+| `fw-0900zv902` | Goggles 3 (ZV902) 01.00.0900 | 849 | 521,566 | 495,021 | [`fw-0900zv902.csv.gz`](index/fw-0900zv902.csv.gz) |
+| `fw-1000zv902` | Goggles 3 (ZV902) 01.00.1000 | 849 | 521,787 | 495,235 | [`fw-1000zv902.csv.gz`](index/fw-1000zv902.csv.gz) |
+| `fw-1300zv902` | Goggles 3 (ZV902) 01.00.1300 | 850 | 526,675 | 500,121 | [`fw-1300zv902.csv.gz`](index/fw-1300zv902.csv.gz) |
+| `fw-1400zv902` | Goggles 3 (ZV902) 01.00.1400 | 859 | 548,065 | 521,347 | [`fw-1400zv902.csv.gz`](index/fw-1400zv902.csv.gz) |
+| `zv902-1600` | Goggles 3 (ZV902) 01.00.1600 / build 38460 | 840 | 536,400 | 510,018 | [`zv902-1600.csv.gz`](index/zv902-1600.csv.gz) |
 | `zv300-0900` | Goggles N3 (ZV300) 01.00.0900 | 587 | 381,547 | 367,738 | [`zv300-0900.csv.gz`](index/zv300-0900.csv.gz) |
 | `zv300-0900-plus` | Goggles N3 (ZV300) 01.00.0900 closeout coverage | 647 | 506,559 | 388,414 (incl. non-ELF/raw) | [`zv300-0900-plus.csv.gz`](index/zv300-0900-plus.csv.gz) |
 | `zv900-0105` | Goggles 2 (ZV900) 10.00.81.84 / incremental 19109 (historical file name) | 148 | 117,761 | 87,899 | [`zv900-0105.csv.gz`](index/zv900-0105.csv.gz) |
 
-The index covers **3,688,863 functions** in **5,690 binaries**.
-Across the N3 and G3 releases, **80,381** functions have matching normalized bodies.
+The index covers **7,848,594 functions** in **12,443 binaries**.
+Across the eight N3 and eight G3 releases, **88,078** normalized body hashes occur in both families.
+
+All eight public G3 releases (`fw-0029zv902`–`fw-1400zv902`) are published
+from the repaired G3 decompilation matrix; `fw-1400zv902` includes the 14
+ARM32 busybox/procps tools in addition to the AArch64 userland. `zv902-1600`
+is the full combined index for live build `38460`: **705 unchanged ELF hashes**
+reused from the `1400` matrix plus **135 changed/new ELFs** (136,274 functions)
+from the full 1600 pull, covering all **840 unique ELF hashes** (including the
+14 unchanged ARM32 tools): 536,400 functions total / 510,018 named rows
+published.
 
 The additive `zv300-0900-plus` tag for N3 `01.00.0900` is not double-counted in those totals. It adds 60 programs beyond the 587-binary baseline (16 legacy ELF:er, nested x86-64 busybox, `Image_k2`, production kernel, initramfs `/init` + `/sbin/init_part`, `gnssmodem`/`wcnmodem`, 36 unique Sparrow2 radio/LK programs and the `fw-1000` OTA `update-binary`). It contains 506,558 non-empty 64-hex SHA-256 body hashes and one documented non-code empty row (`.rodata` false positive in `usr/bin/busybox`); see the [N3 decompilation closeout](../firmware/zv300-decompilation-closeout.md) and [post-closeout deep dives](../firmware/zv300-post-closeout-deep-dives.md).
 
@@ -70,6 +87,8 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `binderDriverInterfaceTest` |  |
 | `binderLibTest` |  |
 | `blkid` |  |
+| `blkparse` |  |
+| `blktrace` |  |
 | `bluealsa` |  |
 | `bluetooth.ko` |  |
 | `bluetoothctl` |  |
@@ -82,12 +101,16 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `btmon` |  |
 | `btmon@xbin` |  |
 | `btproxy` |  |
+| `btt` |  |
+| `bulk` |  |
+| `busybox` |  |
 | `c2d_ut` |  |
 | `cam_dt_cmdline` |  |
 | `camecg_drv.ko` |  |
 | `cfg80211.ko` |  |
 | `check_secure_debug` |  |
 | `cmd` |  |
+| `cmd_dma_encoder.ko` |  |
 | `codec_cdma_e3t.ko` |  |
 | `codec_h264e_e3t.ko` |  |
 | `codec_h265e_e3t.ko` |  |
@@ -113,8 +136,10 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `dji_camera3` |  |
 | `dji_charger` |  |
 | `dji_cht` |  |
+| `dji_codec_pm.ko` |  |
 | `dji_config_store` |  |
 | `dji_cst` |  |
+| `dji_dsp_load` |  |
 | `dji_engpc` |  |
 | `dji_fcali_test` |  |
 | `dji_fd_test` |  |
@@ -129,6 +154,7 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `dji_gfsk_agent` |  |
 | `dji_glasses` | Goggles display/UI service |
 | `dji_hardlink_test` |  |
+| `dji_hevc_enc.ko` |  |
 | `dji_hms` |  |
 | `dji_kmemleak` |  |
 | `dji_kmsg` |  |
@@ -182,6 +208,7 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `gps_demo` |  |
 | `gs_vr_pointer_test` |  |
 | `gspca_main.ko` |  |
+| `h264_encoder.ko` |  |
 | `haltest` |  |
 | `hci_uart.ko` |  |
 | `hciattach` |  |
@@ -195,6 +222,10 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `hostapd_cli` |  |
 | `icc_chnl.ko` |  |
 | `idlestat` |  |
+| `interconnect_service` | G3 1600 interconnect service |
+| `interconnect_test` | G3 1600 interconnect test |
+| `iostat` |  |
+| `iotop` |  |
 | `ip` |  |
 | `ip6tables` |  |
 | `iperf3` |  |
@@ -284,6 +315,7 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `libWorkModeWifiBroadcast.so` |  |
 | `lib_cam_acc_base.so` |  |
 | `lib_eigen.so` |  |
+| `lib_eis.so` |  |
 | `lib_frog_e3t_zv902_native.so` |  |
 | `lib_frog_hal.so` |  |
 | `lib_gdc_creategrid.so` |  |
@@ -381,6 +413,7 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `libdcam_cs_topmode_common_video.so` |  |
 | `libdcam_cs_topmode_pano_still.so` |  |
 | `libdcam_cs_topmode_quickshot_video.so` |  |
+| `libdcam_cs_topmode_timelapse.so` |  |
 | `libdcam_cus_binder_client.so` |  |
 | `libdcam_ddr_trace.so` |  |
 | `libdcam_demuxer.so` |  |
@@ -636,6 +669,7 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `libnetlink.so` |  |
 | `libnetutils.so` |  |
 | `libnl.so` |  |
+| `libnn_framework.so` |  |
 | `libopencv_java3.so` |  |
 | `libpackagelistparser.so` |  |
 | `libpagemap.so` |  |
@@ -753,6 +787,7 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `mke2fs` |  |
 | `mkexfat` |  |
 | `mmc_utils` |  |
+| `mpstat` |  |
 | `ndc` |  |
 | `netd` |  |
 | `od_drv.ko` |  |
@@ -769,6 +804,7 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `omx_thumb_gen_test` |  |
 | `perf` |  |
 | `pg_tool` |  |
+| `pidstat` |  |
 | `pinctrl_tool` |  |
 | `ping` |  |
 | `ping6` |  |
@@ -776,10 +812,15 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `procmem` |  |
 | `procrank` |  |
 | `proresenc_mod.ko` |  |
+| `r2t_encoder.ko` |  |
 | `rctest` |  |
 | `reboot` |  |
 | `rfcomm` |  |
+| `sadc` |  |
+| `sadf` |  |
+| `sar` |  |
 | `schd-dbg` |  |
+| `schedtool` |  |
 | `sdptool` |  |
 | `secilc` |  |
 | `service` |  |
@@ -869,6 +910,7 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `tinypcminfo` |  |
 | `tinyplay` |  |
 | `tombstoned` |  |
+| `trace-cmd` |  |
 | `tree` |  |
 | `unicore_fw_load` |  |
 | `unrd` |  |
@@ -893,7 +935,6 @@ as `libc`, `libduml_*` and `libcrypto`.
 | `wms_ipc_dsock.so` |  |
 | `wpa_cli` |  |
 | `wpa_supplicant` |  |
-
 ## Symbols present in every release
 
 Named functions whose normalised body hash is identical in all 9 versions. Good starting points when looking for a hook or a behaviour that survived several OTAs; look up the per-version address in the CSV.
@@ -1007,7 +1048,6 @@ zcat findings/reversing/index/*.csv.gz | awk -F, 'NR>1{print $5","$6}' | sort -u
 
 ## Notes
 
-- The matrix covers the 16 Tier-A binaries per version (root/upgrade/ADB/DUML/security surface). The full image contains 600+ ELFs; see the firmware matrix for what is extracted.
-- The ZV900 row is the full extracted tree from the bench unit, all 148 programs decompiled end to end (117,761 functions, no per-program cap). It is not a Tier-A subset.
+- The N3 and G3 rows are full extracted `system`/`vendor` ELF trees (600–860 programs per build); the additive `zv300-0900-plus` tag adds legacy/raw/radio coverage, and the ZV900 row is the full 148-program tree from the reference build. Published CSVs omit Ghidra-generated placeholder names for large trees, so CSV row counts match the Named symbols column; the Functions column includes all decompiled functions in the source index.
 - Function bodies were decompiled, not executed; a matching hash means identical normalised decompiler output, which is strong but not cryptographic evidence of identical machine code.
 - Addresses shift between releases. Use the hash to follow a routine, then read the per-version address from the CSV.
