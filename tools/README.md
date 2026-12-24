@@ -15,6 +15,12 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 - `tools/duml/exp_blackbox_rce.py` — guarded N3 `fw 0900` `dji_blackbox` (`19/31`) root RCE client (`--probe` / `--marker` / `--cmd` / `--shell`, requires `--send --yes`).
 - `tools/duml/perma_root_fast.py` — arms the 4-directory `sys_perf` hook chain for session/restart root retention on N3 `fw 0900` (requires `--yes`).
 
+### `tools/o4/` — O4 Air Unit / O4 Air Unit Pro Bench Helpers
+- [`tools/o4/README.md`](o4/README.md) — read-only identification, guarded session root/ADB activation and recon capture for the air side; offline tests in `tools/o4/test_o4_tools.py`; plan in [O4 drill-down and drone test plan](../findings/o4/o4-drone-test-plan.md).
+- `tools/o4/o4_identify.py` — read-only USB enumeration + `00/01` host sweep + optional `00/4F` identity XML and beacon listen; selects by `iProduct` prefix `O4`.
+- `tools/o4/o4_adb_enable.py` — dry-run by default; guarded `19/31` root probe + session `/data/dji/boot-adb.sh` + ADB composition switch (`--send --yes`).
+- `tools/o4/o4_recon.py` — read-only root-ADB capture of props, partitions, SELinux, modem hashes and small config files.
+
 ### `tools/root/` — ADB Enable, Auto-Root, Recon & `/vendor` Push
 - `tools/root/adb_enable.py` — guarded DUML `0x1b` (`07/60..6f`) session ADB root enabler (verified on Goggles 3 `fw 1400`).
 - `tools/root/n3_auto_root.sh` — Linux host loop watching USB `2ca3:0020` for unrooted N3 (`fw 0900`) and triggering `exp_blackbox_rce.py` + `/data/dji/boot-adb.sh`.
