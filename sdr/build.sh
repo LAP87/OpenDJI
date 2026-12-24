@@ -309,7 +309,7 @@ if command -v clang >/dev/null 2>&1; then
         echo "Built pigeon_adb ($(stat -c%s pigeon_adb) bytes)"
     fi
     if [ -f pigeon_sdr_daemon.c ] && [ -f fm_cvbs_demod.c ]; then
-        clang $G2_AARCH64_FLAGS -I. pigeon_sdr_daemon.c fm_cvbs_demod.c -o pigeon_sdr_daemon
+        clang $G2_AARCH64_FLAGS -DODJI_CVBS_NEON -DODJI_CVBS_WORKER $LTO_FLAG -I. pigeon_sdr_daemon.c fm_cvbs_demod.c -o pigeon_sdr_daemon
         echo "Built pigeon_sdr_daemon ($(stat -c%s pigeon_sdr_daemon) bytes)"
     fi
 fi

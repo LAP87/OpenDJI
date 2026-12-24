@@ -44,6 +44,12 @@ typedef enum {
     CVBS_STD_PAL  = 2    /* 625i / 50.00 Hz, 15625.00 Hz H-rate, 4.433619 MHz chroma */
 } cvbs_std_t;
 
+typedef enum {
+    CVBS_PQ_SHARP  = 0,  /* legacy unfiltered notch + causal chroma (baseline) */
+    CVBS_PQ_AUTO   = 1,  /* adaptive PQ: detail recovery, zero-phase chroma, flywheel, steady black, declick, adaptive denoise */
+    CVBS_PQ_RESCUE = 2   /* max noise suppression + clean monochrome */
+} cvbs_pq_mode_t;
+
 typedef struct {
     /* Configuration */
     uint32_t sample_rate_hz;   /* e.g. 15360000 or 7680000 */
@@ -106,7 +112,62 @@ typedef struct {
 
     /* Current line scratch buffer (max 2048 samples @ 30.72 MSPS) */
     float    line_buf[2048];
+    float    raw_buf[2048];    /* un-filtered baseband for linear de-click & sync-tip noise meter */
     int      line_len;
+    int      line_has_raw;     /* 1 when process_baseband_sample populated raw_buf */
+    float    last_good_bb;
+    uint32_t pq_line_clicks;
+
+    /* Picture Quality engine configuration & adaptive state (clean-room MIT DSP) */
+    cvbs_pq_mode_t pq_mode;    /* CVBS_PQ_AUTO (default), SHARP, or RESCUE */
+    float    chroma_scale;     /* user chroma saturation multiplier (0.10 .. 2.00) */
+    int      ntsc_setup;       /* 1 = subtract 7.5 IRE NTSC setup, 0 = zero-setup FPV */
+    int      declick_on;       /* 1 = linear FM click suppression in AUTO/RESCUE */
+    float    pq_click_thr;     /* click threshold in rad/sample */
+
+    /* Sync-tip noise meter & asymmetric per-field PQ levels */
+    float    pq_noise_acc;
+    uint32_t pq_noise_lines;
+    uint32_t pq_field_clicks;
+    uint32_t pq_last_clicks;
+    float    pq_snr_db;
+    int      pq_level;         /* 0..256 (0 >= 34 dB clean, 256 <= 18 dB noisy) */
+    int      pq_col_fade;      /* 0..256 (0 >= 12 dB full color, 256 <= 5 dB mono) */
+    int      pq_seen_field;
+
+    /* Steady field-median black & video-span reference (reduces line brightness flicker) */
+    float    sb_blk_grp[5], sb_blk_med[64], sb_blk_held;
+    float    sb_spn_grp[5], sb_spn_med[64], sb_spn_held;
+    uint32_t sb_count;
+    int      sb_ready;
+
+    /* 2nd-order free-running subcarrier burst flywheel + PAL V-switch */
+    float    bf_mc[2], bf_ms[2], bf_turn;
+    uint64_t bf_mstart[2], bf_last_start;
+    int      bf_mvalid[2], bf_cls;
+    int      bf_vote, bf_bad, bf_locked;
+    int      bf_line_frame;    /* 0 = free-running subcarrier, 1 = H-sync-locked line frame */
+    float    bf_lmc[2], bf_lms[2];
+    int      bf_lmvalid[2], bf_lvote;
+    float    bf_amp_ema;
+    float    pal_prev_c, pal_prev_s;
+    uint64_t pal_prev_start;
+    int      pal_prev_valid, pal_sw;
+    uint64_t cur_line_start_pos;
+
+    /* Vertical 1-row state for edge-aware chroma & luma denoise (scalar path) */
+    float    pq_prev_u[CVBS_OUT_W], pq_prev_v[CVBS_OUT_W];
+    int      pq_prev_c_row;
+    uint32_t pq_prev_c_field;
+    float    pq_prev_y[CVBS_OUT_W];
+    int      pq_prev_y_row;
+    uint32_t pq_prev_y_field;
+
+    /* Interlaced field-parity stabilizer for sub-line vertical blit */
+    int      par_prev, par_alt_votes, par_const_votes, par_vshift;
+
+    /* Precomputed 7-tap Gaussian horizontal luma LPF (levels 1..8, symmetric 4 taps) */
+    float    pq_lpf_taps[9][4];
 
     /* Output framebuffer (ARGB8888, 640 x active_h) */
     uint32_t fb[CVBS_OUT_W * CVBS_OUT_H_MAX];
@@ -239,6 +300,15 @@ void fm_cvbs_set_std(fm_cvbs_demod_t *d, cvbs_std_t std);
 /* Select the FM discriminator: 0 = fast_atan2f (default), 1 = D32-R2
  * 32-sector quantized phase difference with click suppression. */
 void fm_cvbs_set_disc_mode(fm_cvbs_demod_t *d, int mode);
+
+/* Select the analog picture-quality engine mode (AUTO default / SHARP / RESCUE). */
+void fm_cvbs_set_pq_mode(fm_cvbs_demod_t *d, cvbs_pq_mode_t mode);
+
+/* Set user chroma saturation in percent (clamped to 10..200, default 100). */
+void fm_cvbs_set_chroma_pct(fm_cvbs_demod_t *d, uint32_t pct);
+
+/* Enable/disable 7.5 IRE NTSC black setup removal (default 0 for zero-setup FPV). */
+void fm_cvbs_set_ntsc_setup(fm_cvbs_demod_t *d, int on);
 
 /* Declare a discontinuity between capture windows (samples were not delivered).
  * Lines decoded after this call are staged and placed from the next V-sync instead

@@ -537,6 +537,7 @@ int c_main(int argc, char **argv) {
     struct timespec poll_ts = {0, 200000};
     u32 cur_nf = 0U, chunks = 0U, sent_halves = 0U, overruns = 0U;
     u32 acc_copy = 0U, acc_lut = 0U, acc_usb = 0U, last_wr_us = 0U;
+    u32 prev_ph = 0U; /* persist the FM phase reference across stream chunks */
     u32 win_t0 = now_us();
 
     for (;;) {
@@ -565,7 +566,6 @@ int c_main(int argc, char **argv) {
         __asm__ volatile("dsb sy" ::: "memory");
 
         u32 rd = 0U, batch_n = 0U, usb_slot = 0U;
-        u32 prev_ph = 0U;
         if (acquire_usb_slot(threaded, &usb_slot, &acc_usb) < 0) {
             mb[2] = 0U;
             stop_usb_writer(threaded);

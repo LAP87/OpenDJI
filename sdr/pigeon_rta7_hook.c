@@ -25,6 +25,9 @@
  *   mb[13..15]: MMU_INFO / PIN_GAIN results
  *   mb[16..17]: PIN_GAIN state magic (PINO/PIN1) + gain value; kept in the
  *               mailbox because the hook image has no writable .data/.bss
+ *   mb[20..24]: persistent STREAM state: magic 0x53545231 ("STR1"), saved
+ *               half0/half1 tail markers (AP writes mb[20]=0 before arming)
+ *   mb[25]:     STREAM halves-per-loop budget (0 = whole mb[4] in one call)
  *   0x0F801000..0x0F804FFF: PEEK32 output buffer
  */
 
@@ -46,7 +49,8 @@ typedef unsigned int u32;
 #define CMD_STREAM_7M68 6U       /* bounded continuous 2x-decimated 7.68 MSPS ring */
 #define CMD_MMU_INFO    7U       /* mb[3]=va -> mb[13]=TTBR0 mb[14]=TTBCR mb[15]=L1 desc mb[9]=TTBR1 */
 #define CMD_PIN_GAIN    8U       /* mb[3]=gain u16, mb[4]=1 on / 0 off: pin RX context gain fields */
-#define MAX_STREAM_HALVES 300U
+#define CMD_APPLY_CFG   9U       /* mb[3]=nf, mb[4]=bw, mb[18]=ant, mb[19]=gain: write puVar4 + send msg 0x1d */
+#define MAX_STREAM_HALVES 600U
 #define DEF_STREAM_HALVES 200U
 #define NF_MIN_58G   0x08ECU
 #define NF_MAX_58G   0x0ADFU
@@ -64,6 +68,24 @@ static inline void dcache_inv_line(u32 addr) {
 
 static inline void dsb_sy(void) {
     __asm__ volatile("dsb sy" ::: "memory");
+}
+
+/* Invalidate CP D-cache lines covering a 92,160-byte RXDFE half before CPU
+ * reads it, so DMA writes are not hidden behind stale cache lines. */
+__attribute__((naked))
+static void inv_dcache_half(u32 addr) {
+    (void)addr;
+    __asm__ volatile(
+        "mov  r3, r0\n"
+        "mov  r12, #1440\n"
+        "1:\n"
+        "mcr  p15, 0, r3, c7, c6, 1\n"
+        "add  r3, r3, #64\n"
+        "subs r12, r12, #1\n"
+        "bne  1b\n"
+        "dsb  sy\n"
+        "bx   lr\n"
+    );
 }
 
 __attribute__((naked))
@@ -167,91 +189,74 @@ static void safe_write16_asm(u32 addr, u32 val, u32 *faulted) {
 #endif
 
 /* NEON copy: vldmia 64 B (16 IQ16 samples) into q0-q3, shift each 16-bit lane
- * right by SH (logical, same as ubfx #SH,#8), vmovn.u16 narrows to 8 bytes per
- * q, then vstmia stores 32 B.  CPACR=0x00F00000 (cp10/cp11 full access) is
- * already set by the CP firmware; d0-d11 are saved/restored around the loop so
- * no CP register state is clobbered. */
-#define IQ8_NEON_SHIFT_0 ""
-#define IQ8_NEON_SHIFT_2 \
-        "vshr.u16 q0, q0, #2\n" "vshr.u16 q1, q1, #2\n" \
-        "vshr.u16 q2, q2, #2\n" "vshr.u16 q3, q3, #2\n"
-#define IQ8_NEON_SHIFT_4 \
-        "vshr.u16 q0, q0, #4\n" "vshr.u16 q1, q1, #4\n" \
-        "vshr.u16 q2, q2, #4\n" "vshr.u16 q3, q3, #4\n"
-#define IQ8_NEON_SHIFT_6 \
-        "vshr.u16 q0, q0, #6\n" "vshr.u16 q1, q1, #6\n" \
-        "vshr.u16 q2, q2, #6\n" "vshr.u16 q3, q3, #6\n"
-#define IQ8_NEON_SHIFT_8 \
-        "vshr.u16 q0, q0, #8\n" "vshr.u16 q1, q1, #8\n" \
-        "vshr.u16 q2, q2, #8\n" "vshr.u16 q3, q3, #8\n"
-
-#define DEFINE_COPY_IQ8_SHIFT(SH) \
-__attribute__((naked)) \
-static void copy_half_iq8_sh##SH(u32 src_addr, u32 dst_addr) { \
-    (void)src_addr; (void)dst_addr; \
-    __asm__ volatile( \
-        ".fpu neon\n" \
-        "push {lr}\n" \
-        "vpush {d0-d11}\n" \
-        "mov  r2, #1440\n" \
-        "1:\n" \
-        "vldmia r0!, {d0-d7}\n" \
-        IQ8_NEON_SHIFT_##SH \
-        "vmovn.u16 d8, q0\n" \
-        "vmovn.u16 d9, q1\n" \
-        "vmovn.u16 d10, q2\n" \
-        "vmovn.u16 d11, q3\n" \
-        "vstmia r1!, {d8-d11}\n" \
-        "subs r2, r2, #1\n" \
-        "bne  1b\n" \
-        "vpop {d0-d11}\n" \
-        "pop  {pc}\n" \
-    ); \
+ * right by SH using vshl.u16 with negative shift in q6 (logical right shift,
+ * identical to vshr.u16 / ubfx #SH,#8), vmovn.u16 narrows to 8 bytes per q,
+ * then vstmia stores 32 B.  CPACR=0x00F00000 (cp10/cp11 full access) is already
+ * set by the CP firmware; d0-d13 (including q6) are saved/restored around the
+ * loop so no CP register state is clobbered. */
+__attribute__((naked))
+static void copy_half_iq8_sh(u32 src_addr, u32 dst_addr, int neg_sh) {
+    (void)src_addr; (void)dst_addr; (void)neg_sh;
+    __asm__ volatile(
+        ".fpu neon\n"
+        "push {lr}\n"
+        "vpush {d0-d13}\n"
+        "vdup.16 q6, r2\n"
+        "mov  r2, #1440\n"
+        "1:\n"
+        "vldmia r0!, {d0-d7}\n"
+        "vshl.u16 q0, q0, q6\n"
+        "vshl.u16 q1, q1, q6\n"
+        "vshl.u16 q2, q2, q6\n"
+        "vshl.u16 q3, q3, q6\n"
+        "vmovn.u16 d8, q0\n"
+        "vmovn.u16 d9, q1\n"
+        "vmovn.u16 d10, q2\n"
+        "vmovn.u16 d11, q3\n"
+        "vstmia r1!, {d8-d11}\n"
+        "subs r2, r2, #1\n"
+        "bne  1b\n"
+        CLEAN_HALF_ASM
+        "vpop {d0-d13}\n"
+        "pop  {pc}\n"
+    );
 }
 
-/* 2x decimated 7.68 MSPS copy: takes even samples r4, r6, r8, r10 -> 8 B out per 32 B in */
-#define IQ8_NEON7M_SHIFT_0 ""
-#define IQ8_NEON7M_SHIFT_2 "vshr.u16 q0, q0, #2\n"
-#define IQ8_NEON7M_SHIFT_4 "vshr.u16 q0, q0, #4\n"
-#define IQ8_NEON7M_SHIFT_6 "vshr.u16 q0, q0, #6\n"
-#define IQ8_NEON7M_SHIFT_8 "vshr.u16 q0, q0, #8\n"
-
-/* 7.68 MSPS decimation: one VLD2.32 burst reads 8 complex IQ16 samples
- * (32 B), leaving the 4 even samples in q0; narrow to 8 IQ8 bytes and write.
- * Input 92,160 B -> output 23,040 B in 2880 iterations. */
-#define DEFINE_COPY_IQ8_7M_SHIFT(SH) \
-__attribute__((naked)) \
-static void copy_half_iq8_7m_sh##SH(u32 src_addr, u32 dst_addr) { \
-    (void)src_addr; (void)dst_addr; \
-    __asm__ volatile( \
-        ".fpu neon\n" \
-        "push {lr}\n" \
-        "vpush {d0-d3}\n" \
-        "mov  r2, #2880\n" \
-        "1:\n" \
-        "vld2.32 {q0, q1}, [r0]!\n" \
-        IQ8_NEON7M_SHIFT_##SH \
-        "vmovn.u16 d2, q0\n" \
-        "vst1.8 {d2}, [r1]!\n" \
-        "subs r2, r2, #1\n" \
-        "bne  1b\n" \
-        CLEAN_HALF_7M_ASM \
-        "vpop {d0-d3}\n" \
-        "pop  {pc}\n" \
-    ); \
+/* 2x decimated 7.68 MSPS copy: 2x-unrolled 64 B AXI reads -> 32 B DDR stores.
+ * 720 iterations * 128 B in = 92,160 B -> 720 * 32 B out = 23,040 B.
+ * vuzp.32 selects the even 32-bit complex IQ16 samples into q0 and q2. */
+__attribute__((naked))
+static void copy_half_iq8_7m_sh(u32 src_addr, u32 dst_addr, int neg_sh) {
+    (void)src_addr; (void)dst_addr; (void)neg_sh;
+    __asm__ volatile(
+        ".fpu neon\n"
+        "push {lr}\n"
+        "vpush {d0-d13}\n"
+        "vdup.16 q6, r2\n"
+        "mov  r2, #720\n"
+        "1:\n"
+        "vldmia r0!, {d0-d7}\n"
+        "vuzp.32 q0, q1\n"
+        "vuzp.32 q2, q3\n"
+        "vshl.u16 q0, q0, q6\n"
+        "vshl.u16 q2, q2, q6\n"
+        "vmovn.u16 d8, q0\n"
+        "vmovn.u16 d9, q2\n"
+        "vldmia r0!, {d0-d7}\n"
+        "vuzp.32 q0, q1\n"
+        "vuzp.32 q2, q3\n"
+        "vshl.u16 q0, q0, q6\n"
+        "vshl.u16 q2, q2, q6\n"
+        "vmovn.u16 d10, q0\n"
+        "vmovn.u16 d11, q2\n"
+        "vstmia r1!, {d8-d11}\n"
+        "subs r2, r2, #1\n"
+        "bne  1b\n"
+        CLEAN_HALF_7M_ASM
+        "vpop {d0-d13}\n"
+        "pop  {pc}\n"
+    );
 }
-
-DEFINE_COPY_IQ8_SHIFT(0)
-DEFINE_COPY_IQ8_SHIFT(2)
-DEFINE_COPY_IQ8_SHIFT(4)
-DEFINE_COPY_IQ8_SHIFT(6)
-DEFINE_COPY_IQ8_SHIFT(8)
-
-DEFINE_COPY_IQ8_7M_SHIFT(0)
-DEFINE_COPY_IQ8_7M_SHIFT(2)
-DEFINE_COPY_IQ8_7M_SHIFT(4)
-DEFINE_COPY_IQ8_7M_SHIFT(6)
-DEFINE_COPY_IQ8_7M_SHIFT(8)
 
 /* Pin state lives in reserved mailbox words (mb[16]/mb[17]) because the hook
  * image has no writable .bss/.data: CP maps the hook code region read-only, and
@@ -274,7 +279,7 @@ static u32 pin_gain_apply(u32 val) {
     return f ? 0U : 1U;
 }
 
-static u32 pick_iq_shift_tier(const volatile u32 *s, u32 *peak_out) {
+static int pick_iq_shift_tier(const volatile u32 *s, u32 *peak_out) {
     u32 peak = 0U;
     for (u32 i = 0U; i < 16U; i++) {
         u32 w = s[i * 1400U];
@@ -286,11 +291,21 @@ static u32 pick_iq_shift_tier(const volatile u32 *s, u32 *peak_out) {
         if (aq > peak) peak = aq;
     }
     *peak_out = peak;
-    if (peak <= 80U) return 0U;
-    if (peak <= 320U) return 2U;
-    if (peak <= 1280U) return 4U;
-    if (peak <= 5120U) return 6U;
-    return 8U;
+    /* Signed normalization: weak gain states need left shifts so the IQ8
+     * stream keeps ~6-7 bits of resolution instead of quantizing to 2-4 bits.
+     * Positive returns are right shifts, negative returns are left shifts; the
+     * NEON copy consumes -(shift) in vshl.u16. */
+    if (peak <= 7U) return -4;
+    if (peak <= 15U) return -3;
+    if (peak <= 31U) return -2;
+    if (peak <= 63U) return -1;
+    if (peak <= 127U) return 0;
+    if (peak <= 254U) return 1;
+    if (peak <= 508U) return 2;
+    if (peak <= 1016U) return 3;
+    if (peak <= 2032U) return 4;
+    if (peak <= 4064U) return 5;
+    return 6;
 }
 
 typedef struct {
@@ -376,12 +391,31 @@ void rta7_hook_body(void) {
         }
 
         const volatile u32 *s = (const volatile u32 *)src;
-        u32 h0_a = s[HALF_WORDS - 2U], h0_b = s[HALF_WORDS - 1U];
-        u32 h1_a = s[CAP_WORDS - 2U],  h1_b = s[CAP_WORDS - 1U];
-        u32 seq = 0U, total_wait = 0U, timeouts = 0U, zero_wait = 0U;
+        u32 h0_a, h0_b, h1_a, h1_b;
+        u32 seq, total_wait, timeouts, zero_wait;
+        if (is_stream && mb[20] == 0x53545231U) {
+            /* Resume a long stream across RTA7 message-loop iterations. */
+            h0_a = mb[21]; h0_b = mb[22];
+            h1_a = mb[23]; h1_b = mb[24];
+            seq = mb[8];
+            total_wait = mb[6];
+            timeouts = mb[7];
+            zero_wait = mb[12];
+        } else {
+            h0_a = s[HALF_WORDS - 2U]; h0_b = s[HALF_WORDS - 1U];
+            h1_a = s[CAP_WORDS - 2U];  h1_b = s[CAP_WORDS - 1U];
+            seq = 0U; total_wait = 0U; timeouts = 0U; zero_wait = 0U;
+            if (is_stream) mb[20] = 0x53545231U;
+        }
+        /* mb[25] caps the halves copied per RTA7 loop iteration, so short
+         * chunks keep serving channel-27 messages instead of starving them
+         * for seconds (0 = copy the whole limit in this call, old behaviour). */
+        u32 budget = is_stream ? mb[25] : 0U;
+        if (budget == 0U || budget > limit - seq) budget = limit - seq;
+        u32 force_sh = (mb[27] == 0x53484654U && mb[26] <= 8U) ? mb[26] : 0xFFFFFFFFU;
         u32 stride = is_7m68 ? HALF_IQ8_7M : HALF_IQ8_B;
 
-        for (u32 n = 0; n < limit; n++) {
+        for (u32 n = 0; n < budget; n++) {
             u32 half = n & 1U;
             u32 w = 0U;
             /* SEARCH mode ping-pongs both DMA halves; AMT continuous RX
@@ -411,22 +445,17 @@ void rta7_hook_body(void) {
             u32 slot = seq & (RING_SLOTS - 1U);
             u32 dst = RING_BASE + slot * stride;
             u32 half_addr = src + (half ? (HALF_WORDS * 4U) : 0U);
+            inv_dcache_half(half_addr);
             u32 peak = 0U;
-            u32 sh = pick_iq_shift_tier((const volatile u32 *)half_addr, &peak);
-            mb[10] = sh;
+            int sh = (force_sh != 0xFFFFFFFFU)
+                         ? (int)force_sh
+                         : pick_iq_shift_tier((const volatile u32 *)half_addr, &peak);
+            mb[10] = (u32)sh;
             mb[11] = peak;
             if (is_7m68) {
-                if (sh == 0U)      copy_half_iq8_7m_sh0(half_addr, dst);
-                else if (sh == 2U) copy_half_iq8_7m_sh2(half_addr, dst);
-                else if (sh == 4U) copy_half_iq8_7m_sh4(half_addr, dst);
-                else if (sh == 6U) copy_half_iq8_7m_sh6(half_addr, dst);
-                else               copy_half_iq8_7m_sh8(half_addr, dst);
+                copy_half_iq8_7m_sh(half_addr, dst, -sh);
             } else {
-                if (sh == 0U)      copy_half_iq8_sh0(half_addr, dst);
-                else if (sh == 2U) copy_half_iq8_sh2(half_addr, dst);
-                else if (sh == 4U) copy_half_iq8_sh4(half_addr, dst);
-                else if (sh == 6U) copy_half_iq8_sh6(half_addr, dst);
-                else               copy_half_iq8_sh8(half_addr, dst);
+                copy_half_iq8_sh(half_addr, dst, -sh);
             }
             seq++;
             mb[8] = seq;
@@ -447,7 +476,18 @@ void rta7_hook_body(void) {
         mb[6] = total_wait;
         mb[7] = timeouts;
         mb[12] = zero_wait;
-        mb[2] = 0U;
+        if (is_stream) {
+            if (seq >= limit || timeouts >= 4U || mb[2] != cmd) {
+                mb[2] = 0U;
+                mb[20] = 0U;
+            } else {
+                mb[20] = 0x53545231U;
+                mb[21] = h0_a; mb[22] = h0_b;
+                mb[23] = h1_a; mb[24] = h1_b;
+            }
+        } else {
+            mb[2] = 0U;
+        }
     } else if (cmd == CMD_MMU_INFO) {
         u32 ttbr0, ttbr1, ttbcr, mask;
         __asm__ volatile("mrc p15, 0, %0, c2, c0, 0" : "=r"(ttbr0));
@@ -488,6 +528,35 @@ void rta7_hook_body(void) {
             mb[13] = mode ? 1U : 0U;
         }
         mb[14] = val;
+        mb[2] = 0U;
+    } else if (cmd == CMD_APPLY_CFG) {
+        u32 f = 0U;
+        u32 ctx = safe_read32_asm(0x101D6A74U, &f);
+        mb[13] = 0U;
+        if (ctx != 0U && !(f & 0x80000000U)) {
+            u32 base = ctx + 0x20F1CU;
+            u32 cfg0 = safe_read32_asm(base, &f);
+            /* Only update an already-configured AMT RX context (field 0 == 1
+             * from the CP 0x12 parser); in SEARCH all fields are 0x7fff and a
+             * bare msg 0x1d send corrupts the state machine. */
+            if (!(f & 0x80000000U) && (cfg0 & 0xFFFFU) == 1U &&
+                mb[3] >= 0x0824U && mb[3] <= 0x0AB2U &&
+                mb[4] >= 3U && mb[4] <= 5U &&
+                mb[18] >= 1U && mb[18] <= 3U) {
+                safe_write16_asm(base + 0x00U, 1U, &f);
+                safe_write16_asm(base + 0x06U, 0x7FFFU, &f);
+                safe_write16_asm(base + 0x0CU, mb[19] & 0xFFFFU, &f);
+                safe_write16_asm(base + 0x0EU, mb[19] & 0xFFFFU, &f);
+                safe_write16_asm(base + 0x10U, mb[3] & 0xFFFFU, &f);
+                safe_write16_asm(base + 0x12U, mb[4] & 0xFFFFU, &f);
+                safe_write16_asm(base + 0x14U, mb[18] & 0xFFFFU, &f);
+                safe_write16_asm(base + 0x2EU, 0U, &f);
+                if (!f) {
+                    ((void (*)(u32))0x1019C2F8U)(base);
+                    mb[13] = 1U;
+                }
+            }
+        }
         mb[2] = 0U;
     } else if (cmd == CMD_SET_NF) {
         u32 nf = mb[3];

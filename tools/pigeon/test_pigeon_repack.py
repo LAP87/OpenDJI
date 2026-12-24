@@ -177,6 +177,49 @@ class TestPigeonRepack(unittest.TestCase):
         for off in pa.X164_EXTRA_NF_SLOTS:
             self.assertEqual(struct.unpack_from("<H", out_x164_all, off)[0], nf)
 
+    def test_patch_analog_lock_5g8_search(self) -> None:
+        rtos = bytearray(0x380000)
+        rtos[pa.RTOS_HOOK_CALL_OFF : pa.RTOS_HOOK_CALL_OFF + 3] = pa.RTOS_HOOK_CALL_ORIG
+        for off, orig, _ in pa.RTOS_BAND_MODE_PATCH:
+            rtos[off : off + len(orig)] = orig
+        for off, orig in pa.RTOS_INIT_MOVW_SITES:
+            rtos[off : off + len(orig)] = orig
+        struct.pack_into("<HH", rtos, 0x2BEF72, 0x0001, 0x0053)
+        hook = b"\x01\x02\x03\x04" * 16
+        nf = pa.freq_mhz_to_nf(5806)
+
+        out_rtos = pa.patch_cp_rtos(bytes(rtos), hook, nf, lock_5g8_search=True)
+        for off, _, patch in pa.RTOS_BAND_MODE_PATCH:
+            self.assertEqual(out_rtos[off : off + len(patch)], patch)
+        for off, _ in pa.RTOS_INIT_MOVW_SITES:
+            self.assertEqual(out_rtos[off : off + 4], struct.pack("<HH", nf, 0xE300))
+        for off in pa.RTOS_5G8_SEARCH_NF_SLOTS:
+            self.assertEqual(struct.unpack_from("<H", out_rtos, off)[0], nf)
+        self.assertEqual(struct.unpack_from("<HH", out_rtos, 0x2BEF72), (0x0001, 0x0053))
+
+        # Mismatch guard must raise ValueError.
+        bad_rtos = bytearray(rtos)
+        bad_rtos[0x16E310] ^= 0xFF
+        with self.assertRaises(ValueError):
+            pa.patch_cp_rtos(bytes(bad_rtos), hook, nf, lock_5g8_search=True)
+
+        x164 = bytearray(0x100000)
+        x164[pa.X164_BAND4_DESC_OFF : pa.X164_BAND4_DESC_OFF + 4] = pa.X164_BAND4_ORIG_PREFIX
+        struct.pack_into("<H", x164, 0x0E4CD4, 0x0020)
+        struct.pack_into("<H", x164, 0x0E4D1C, 0x0020)
+        struct.pack_into("<H", x164, 0x0E4D64, 0x0020)
+        struct.pack_into("<H", x164, 0x0E4DA6, 0x0303)
+        x164[0x0E8D44:0x0E8D48] = bytes.fromhex("08090a0b")
+
+        out_x164 = pa.patch_cp_x164(bytes(x164), nf, lock_5g8_search=True)
+        for off in pa.X164_5G8_SEARCH_NF_SLOTS:
+            self.assertEqual(struct.unpack_from("<H", out_x164, off)[0], nf)
+        self.assertEqual(struct.unpack_from("<H", out_x164, 0x0E4CD4)[0], 0x0020)
+        self.assertEqual(struct.unpack_from("<H", out_x164, 0x0E4D1C)[0], 0x0020)
+        self.assertEqual(struct.unpack_from("<H", out_x164, 0x0E4D64)[0], 0x0020)
+        self.assertEqual(struct.unpack_from("<H", out_x164, 0x0E4DA6)[0], 0x0303)
+        self.assertEqual(out_x164[0x0E8D44:0x0E8D48], bytes.fromhex("08090a0b"))
+
 
 if __name__ == "__main__":
     unittest.main()

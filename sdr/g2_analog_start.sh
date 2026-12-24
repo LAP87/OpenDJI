@@ -15,6 +15,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 ADB="${ADB:-adb}"
+SERIAL=""
 MODE="start"
 SKIP_BRINGUP=0
 FREQ_MHZ=5804
@@ -22,7 +23,9 @@ STD="ntsc"
 HALVES=120
 ROUTE="sdr-view"
 USE_7M68=0
+TX_CH_ARG=""
 LOCK_ALL_TABLES=0
+LOCK_5G8_SEARCH=0
 STAGE_DIR="${ODJI_STAGE_DIR:-/data/local/tmp}"
 ODJI_DIR="${ODJI_DIR:-$STAGE_DIR/odji}"
 VENDOR_DIR="${PIGEON_VENDOR_DIR:-}"
@@ -48,7 +51,10 @@ while [ $# -gt 0 ]; do
         --halves)       need_arg "$1" "${2:-}"; HALVES="$2"; shift 2 ;;
         --route)        need_arg "$1" "${2:-}"; ROUTE="$2"; shift 2 ;;
         --7m68)         USE_7M68=1; shift ;;
+        --ch1)          TX_CH_ARG="ch1"; shift ;;
+        --serial)       need_arg "$1" "${2:-}"; SERIAL="$2"; ADB="adb -s $SERIAL"; shift 2 ;;
         --lock-all-tables) LOCK_ALL_TABLES=1; shift ;;
+        --lock-5g8-search) LOCK_5G8_SEARCH=1; shift ;;
         --vendor-dir)   need_arg "$1" "${2:-}"; VENDOR_DIR="$2"; shift 2 ;;
         --ogs-path)     need_arg "$1" "${2:-}"; OGS_PATH="$2"; shift 2 ;;
         --key-hex)      need_arg "$1" "${2:-}"; KEY_HEX="$2"; shift 2 ;;
@@ -102,7 +108,9 @@ if [ "$MODE" = "stop" ]; then
     echo "[2/3] Stopping pigeon_sdr_daemon..."
     adb_sh "echo stop > $ODJI_DIR/analog.cmd 2>/dev/null || true; sleep 0.4; for p in \$(pidof pigeon_sdr_daemon 2>/dev/null); do kill -9 \$p 2>/dev/null || true; done"
     echo "[3/3] Restoring 100% stock Pigeon & stock dji_glasses..."
-    python3 "$SCRIPT_DIR/pigeon_bringup.py" --restore
+    bringup_serial_args=()
+    [ -n "$SERIAL" ] && bringup_serial_args=(-s "$SERIAL")
+    python3 "$SCRIPT_DIR/pigeon_bringup.py" --restore "${bringup_serial_args[@]}"
     adb_sh "stop dji_glasses 2>/dev/null || true; pkill -x dji_glasses 2>/dev/null || true; setprop dji.glasses_service 0; sleep 0.5; setprop dji.glasses_service 1; start dji_glasses 2>/dev/null || true"
     echo "Stock restore complete."
     exit 0
@@ -126,6 +134,9 @@ if [ "$SKIP_BRINGUP" -eq 0 ]; then
     if [ "$LOCK_ALL_TABLES" -eq 1 ]; then
         key_args+=(--lock-all-tables)
     fi
+    if [ "$LOCK_5G8_SEARCH" -eq 1 ]; then
+        key_args+=(--lock-5g8-search)
+    fi
     echo "[1/5] Building volatile plaintext Pigeon images (freq=${FREQ_MHZ} MHz)..."
     python3 "$REPO_ROOT/tools/pigeon/pigeon_patch_analog.py" \
         --vendor-dir "$VENDOR_DIR" \
@@ -136,7 +147,10 @@ if [ "$SKIP_BRINGUP" -eq 0 ]; then
 
     echo "[2/5] Booting volatile Pigeon via LK (--keepalive, NO modem-pub_key)..."
     adb_sh "for p in \$(pidof pigeon_sdr_daemon 2>/dev/null); do kill -9 \$p 2>/dev/null || true; done"
+    bringup_serial_args=()
+    [ -n "$SERIAL" ] && bringup_serial_args=(-s "$SERIAL")
     python3 "$SCRIPT_DIR/pigeon_bringup.py" \
+        "${bringup_serial_args[@]}" \
         --normal "$OUT_IMGS/normal_adb_plain.img" \
         --cp "$OUT_IMGS/cp_analog_plain.img" \
         --info "$OUT_IMGS/info_plain.img" \
@@ -183,25 +197,27 @@ if [ "$USE_7M68" -eq 1 ]; then
     TX_RATE_ARG="7m"
 fi
 
-echo "[4/5] Starting pigeon_sdr_daemon (-d --${STD} ${DAEMON_RATE_FLAG} --freq ${FREQ_MHZ}) and Pigeon pigeon_iq_tx ${HALVES} ${TX_RATE_ARG}..."
+echo "[4/5] Starting pigeon_sdr_daemon (-d --${STD} ${DAEMON_RATE_FLAG} --freq ${FREQ_MHZ}) and Pigeon pigeon_iq_tx ${HALVES} ${TX_RATE_ARG} ${TX_CH_ARG}..."
 adb_sh "for p in \$(pidof pigeon_sdr_daemon 2>/dev/null); do kill -9 \$p 2>/dev/null || true; done"
 adb_sh "$STAGE_DIR/pigeon_sdr_daemon -d --${STD} ${DAEMON_RATE_FLAG} --freq ${FREQ_MHZ} $DEV"
 
 B64="$(base64 -w0 "$SCRIPT_DIR/pigeon_iq_tx")"
-adb_sh "$STAGE_DIR/pigeon_adb $DEV 'touch /tmp/pigeon_stop; sleep 0.4; rm -f /tmp/tx.b64 /tmp/pigeon_iq_tx /tmp/pigeon_stop /tmp/iq_tx.log'"
+# Stop every previous stream sender: leaving old instances running gives
+# several processes competing for bulk10 and corrupts the phase stream.
+adb_sh "$STAGE_DIR/pigeon_adb $DEV 'touch /tmp/pigeon_stop; sleep 0.2; pkill -9 pigeon_iq_tx 2>/dev/null || true; sleep 0.2; rm -f /tmp/tx.b64 /tmp/pigeon_iq_tx /tmp/pigeon_stop /tmp/iq_tx.log; ps | grep \"[p]igeon_iq_tx\" || true'"
 pos=0; len=${#B64}
 while [ "$pos" -lt "$len" ]; do
     chunk="${B64:$pos:1600}"
     adb_sh "$STAGE_DIR/pigeon_adb $DEV 'printf %s $chunk >> /tmp/tx.b64'" >/dev/null
     pos=$((pos + 1600))
 done
-adb_sh "$STAGE_DIR/pigeon_adb $DEV 'busybox base64 -d /tmp/tx.b64 > /tmp/pigeon_iq_tx && chmod +x /tmp/pigeon_iq_tx && busybox nohup /tmp/pigeon_iq_tx $HALVES $TX_RATE_ARG >/tmp/iq_tx.log 2>&1 </dev/null &'"
+adb_sh "$STAGE_DIR/pigeon_adb $DEV 'busybox base64 -d /tmp/tx.b64 > /tmp/pigeon_iq_tx && chmod +x /tmp/pigeon_iq_tx && busybox nohup /tmp/pigeon_iq_tx $HALVES $TX_RATE_ARG $TX_CH_ARG >/tmp/iq_tx.log 2>&1 </dev/null &'"
 
 start_modded_glasses() {
     # init's stock dji_glasses service can win the race if we launch before
     # init.svc.dji_glasses has reached "stopped"; the manual LD_PRELOAD
     # instance then exits rc=1 with an empty glasses.log and no display.
-    adb_sh "setprop dji.glasses_service 0; stop dji_glasses 2>/dev/null || true; i=0; while [ \"\$(getprop init.svc.dji_glasses)\" != stopped ] && [ \$i -lt 25 ]; do sleep 0.2; i=\$((i+1)); done; pkill -x dji_glasses 2>/dev/null || true; sleep 0.5; rm -f $ODJI_DIR/g2-video0.log $ODJI_DIR/sdr-view.log $ODJI_DIR/display-hook.state $ODJI_DIR/glasses.log $ODJI_DIR/frames; setsid env LD_PRELOAD=$ODJI_DIR/libodji_loader.so:$ODJI_DIR/mods/mod_display_hook.so ODJI_MODS_DIR=$ODJI_DIR/mods /system/bin/dji_glasses -g -f </dev/null >$ODJI_DIR/glasses.log 2>&1 &"
+    adb_sh "setprop dji.glasses_service 0; stop dji_glasses 2>/dev/null || true; i=0; while [ \"\$(getprop init.svc.dji_glasses)\" != stopped ] && [ \$i -lt 25 ]; do sleep 0.2; i=\$((i+1)); done; pkill -x dji_glasses 2>/dev/null || true; sleep 0.5; rm -f $ODJI_DIR/g2-video0.log $ODJI_DIR/sdr-view.log $ODJI_DIR/display-hook.state $ODJI_DIR/glasses.log $ODJI_DIR/frames; setsid runcon u:r:dji_glasses:s0 env LD_PRELOAD=$ODJI_DIR/libodji_loader.so:$ODJI_DIR/mods/mod_display_hook.so ODJI_MODS_DIR=$ODJI_DIR/mods /system/bin/dji_glasses -g -f </dev/null >$ODJI_DIR/glasses.log 2>&1 &"
 }
 
 echo "[5/5] Restarting dji_glasses with volatile Route=${ROUTE}..."
@@ -212,4 +228,6 @@ if ! adb_sh "cat $ODJI_DIR/frames 2>/dev/null" | grep -q "health=1"; then
     start_modded_glasses
     sleep 4
 fi
-"$0" --status
+status_args=()
+[ -n "$SERIAL" ] && status_args=(--serial "$SERIAL")
+"$0" --status "${status_args[@]}"

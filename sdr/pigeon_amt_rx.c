@@ -380,7 +380,7 @@ static int cap_rxdfe(u32 src_addr, const char *out_path) {
  * With a static source the hook burns its 600000-spin wait four times, which
  * calibrates the wait-loop iteration cost; with the live RXDFE source it
  * reports the real copy+wait mix. */
-static int bench_stream(u32 src_addr, u32 n_halves) {
+static int bench_stream(u32 src_addr, u32 n_halves, int is7m) {
     i32 fd = sc3(SYS_open, (i32)"/dev/mem", O_RDWR | O_SYNC, 0);
     if (fd < 0) { out_str("open /dev/mem failed\n"); return -1; }
     i32 map = sc6(SYS_mmap2, 0, (i32)CAP_MAP_SIZE, PROT_READ | PROT_WRITE,
@@ -398,7 +398,9 @@ static int bench_stream(u32 src_addr, u32 n_halves) {
     sc3(SYS_clock_gettime, 1, (i32)&t0, 0);
     mb[3] = src_addr & ~3U;
     mb[4] = n_halves;
-    mb[2] = 4U; /* CMD_STREAM */
+    mb[20] = 0U;
+    mb[25] = 0U; /* whole limit in one hook call for bench */
+    mb[2] = is7m ? 6U : 4U; /* CMD_STREAM_7M68 / CMD_STREAM */
     int ok = 0;
     for (int i = 0; i < 60000; i++) {
         struct timespec ts = {0, 500000}; /* 0.5 ms */
@@ -486,6 +488,34 @@ static int pin_gain(u32 gain, u32 on) {
 }
 
 /* Read up to 64 words through the hook's VBAR-guarded CMD_PEEK32 path. */
+static int apply_cfg(u32 nf, u32 bw, u32 ant, u32 gain) {
+    i32 fd = sc3(SYS_open, (i32)"/dev/mem", O_RDWR | O_SYNC, 0);
+    if (fd < 0) { out_str("open /dev/mem failed\n"); return -1; }
+    i32 map = sc6(SYS_mmap2, 0, (i32)CAP_MAP_SIZE, PROT_READ | PROT_WRITE,
+                  MAP_SHARED, fd, (i32)(MB_PHYS >> 12));
+    sc3(SYS_close, fd, 0, 0);
+    if (map < 0 && map > -4096) { out_str("mmap2 failed\n"); return -2; }
+    volatile u32 *mb = (volatile u32 *)(u32)map;
+    if (mb[1] != 0x50494732U) { out_str("RTA7 hook magic missing\n"); return -3; }
+    mb[3] = nf & 0xFFFFU;
+    mb[4] = bw & 0xFFFFU;
+    mb[18] = ant & 0xFFFFU;
+    mb[19] = gain & 0xFFFFU;
+    mb[2] = 9U; /* CMD_APPLY_CFG */
+    int ok = 0;
+    for (int i = 0; i < 1000; i++) {
+        struct timespec ts = {0, 1000000};
+        sc3(SYS_nanosleep, (i32)&ts, 0, 0);
+        if (mb[2] == 0U) { ok = 1; break; }
+    }
+    out_str("CFG ok="); out_dec(ok);
+    out_str(" applied="); out_dec((i32)mb[13]);
+    out_str("\n");
+    if (!ok) mb[2] = 0U;
+    sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
+    return 0;
+}
+
 static int peek_words(u32 va, u32 count) {
     if (count == 0U || count > 64U) count = 16U;
     i32 fd = sc3(SYS_open, (i32)"/dev/mem", O_RDWR | O_SYNC, 0);
@@ -545,6 +575,16 @@ int c_main(int argc, char **argv) {
         return pin_gain(0U, 0U);
     }
 
+    if (argc >= 2 && xstreq(argv[1], "cfg")) {
+        u32 nf = 0x0A3AU;
+        i32 bw = 4, ant = 3, gain = -25;
+        if (argc >= 3 && parse_hex(argv[2], &nf) != 0) { out_str("bad nf_hex\n"); return 1; }
+        if (argc >= 4 && parse_int(argv[3], &bw) != 0) { out_str("bad bw\n"); return 1; }
+        if (argc >= 5 && parse_int(argv[4], &ant) != 0) { out_str("bad ant\n"); return 1; }
+        if (argc >= 6 && parse_int(argv[5], &gain) != 0) { out_str("bad gain\n"); return 1; }
+        return apply_cfg(nf, (u32)bw, (u32)ant, (u32)(u16)(i16)gain);
+    }
+
     if (argc >= 2 && xstreq(argv[1], "peek")) {
         u32 va = 0x110772D4U;
         u32 count = 16U;
@@ -571,6 +611,7 @@ int c_main(int argc, char **argv) {
     if (argc >= 2 && xstreq(argv[1], "bench")) {
         u32 src = 0xFAD40000U;
         u32 n = 8U;
+        int is7m = 0;
         if (argc >= 3 && parse_hex(argv[2], &src) != 0) {
             out_str("bad src_hex\n");
             return 1;
@@ -579,7 +620,8 @@ int c_main(int argc, char **argv) {
             out_str("bad n\n");
             return 1;
         }
-        return bench_stream(src, n);
+        if (argc >= 5 && xstreq(argv[4], "7m")) is7m = 1;
+        return bench_stream(src, n, is7m);
     }
 
     if (argc >= 2 && xstreq(argv[1], "cap")) {

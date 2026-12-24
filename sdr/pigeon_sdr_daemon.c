@@ -84,7 +84,7 @@ struct timespec { i64 tv_sec; i64 tv_nsec; };
 
 #define PIGEON_BULK_IFACE 10U   /* f10 -> ffs.bulk10 */
 #define PIGEON_BULK_EP_IN 0x8bU /* Bulk IN 1024 B SuperSpeed */
-#define USB_NBUFS         16U
+#define USB_NBUFS         32U
 #define USB_URB_SZ        15360U
 
 static inline i64 sc1(i64 n, i64 a0) {
@@ -146,13 +146,32 @@ static inline i64 sc6(i64 n, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
 
 void *memset(void *s, int c, size_t n) {
     u8 *p = (u8 *)s;
-    while (n--) *p++ = (u8)c;
+    u8 b = (u8)c;
+    while (n && (((uintptr_t)p & 7U) != 0U)) { *p++ = b; n--; }
+    if (n >= 8U) {
+        u64 w = b;
+        w |= w << 8;
+        w |= w << 16;
+        w |= w << 32;
+        u64 *p64 = (u64 *)p;
+        while (n >= 8U) { *p64++ = w; n -= 8U; }
+        p = (u8 *)p64;
+    }
+    while (n--) *p++ = b;
     return s;
 }
 
 void *memcpy(void *dst, const void *src, size_t n) {
     u8 *d = (u8 *)dst;
     const u8 *s = (const u8 *)src;
+    if ((((uintptr_t)d ^ (uintptr_t)s) & 7U) == 0U) {
+        while (n && (((uintptr_t)d & 7U) != 0U)) { *d++ = *s++; n--; }
+        u64 *d64 = (u64 *)d;
+        const u64 *s64 = (const u64 *)s;
+        while (n >= 8U) { *d64++ = *s64++; n -= 8U; }
+        d = (u8 *)d64;
+        s = (const u8 *)s64;
+    }
     while (n--) *d++ = *s++;
     return dst;
 }
@@ -222,10 +241,16 @@ static void path_join(char *out, u32 cap, const char *dir, const char *name) {
     *p = '\0';
 }
 
+static const char *pq_mode_str(cvbs_pq_mode_t m) {
+    if (m == CVBS_PQ_SHARP) return "sharp";
+    if (m == CVBS_PQ_RESCUE) return "rescue";
+    return "auto";
+}
+
 static void write_status_file(const char *dir, u32 freq_mhz, cvbs_std_t std,
                               u32 fps, u32 kbps, int color, u32 rows,
-                              i32 snr_db, int locked) {
-    char path[256], tmp[256], buf[384];
+                              i32 snr_db, int locked, const fm_cvbs_demod_t *demod) {
+    char path[256], tmp[256], buf[512];
     path_join(path, sizeof(path), dir, "analog.status");
     path_join(tmp, sizeof(tmp), dir, "analog.status.tmp");
     const char *std_s = (std == CVBS_STD_NTSC) ? "ntsc" : (std == CVBS_STD_PAL) ? "pal" : "auto";
@@ -248,6 +273,14 @@ static void write_status_file(const char *dir, u32 freq_mhz, cvbs_std_t std,
     p = append_i32(p, end, snr_db);
     p = append_str(p, end, "\nlocked=");
     p = append_u32(p, end, (u32)(locked ? 1 : 0));
+    p = append_str(p, end, "\npq=");
+    p = append_str(p, end, pq_mode_str(demod->pq_mode));
+    p = append_str(p, end, "\npq_level=");
+    p = append_u32(p, end, (u32)demod->pq_level);
+    p = append_str(p, end, "\npq_snr_db=");
+    p = append_i32(p, end, (i32)demod->pq_snr_db);
+    p = append_str(p, end, "\npq_clicks=");
+    p = append_u32(p, end, demod->pq_last_clicks);
     p = append_str(p, end, "\n");
     *p = '\0';
 
@@ -309,6 +342,22 @@ static void poll_cmd_file(const char *dir, fm_cvbs_demod_t *demod, u32 *freq_mhz
         u32 r = parse_u32(rp + 5);
         if (r >= 32U && r <= 240U) g_min_rows = r;
         log_str("[pigeon_sdr] cmd rows>="); log_u32(g_min_rows); log_str("\n");
+    }
+    if (find_substr(buf, "pq auto")) {
+        fm_cvbs_set_pq_mode(demod, CVBS_PQ_AUTO);
+        log_str("[pigeon_sdr] cmd pq=auto\n");
+    } else if (find_substr(buf, "pq sharp")) {
+        fm_cvbs_set_pq_mode(demod, CVBS_PQ_SHARP);
+        log_str("[pigeon_sdr] cmd pq=sharp\n");
+    } else if (find_substr(buf, "pq rescue")) {
+        fm_cvbs_set_pq_mode(demod, CVBS_PQ_RESCUE);
+        log_str("[pigeon_sdr] cmd pq=rescue\n");
+    }
+    const char *cp = find_substr(buf, "chroma ");
+    if (cp) {
+        u32 pct = parse_u32(cp + 7);
+        fm_cvbs_set_chroma_pct(demod, pct);
+        log_str("[pigeon_sdr] cmd chroma="); log_u32(pct); log_str("\n");
     }
     if (find_substr(buf, "stop")) {
         *stop_req = 1;
@@ -379,20 +428,90 @@ static void daemonize_self(const char *log_path) {
     }
 }
 
+static u8  g_bench_buf[USB_URB_SZ] __attribute__((aligned(4096)));
+static odji_canvas_shm_t g_bench_shm;
+
+static int run_bench_stdin(u32 freq_mhz, u32 sample_rate, int enable_color, cvbs_std_t std,
+                           cvbs_pq_mode_t pq_mode, u32 chroma_pct, int ntsc_setup) {
+    fm_cvbs_init(&g_demod, sample_rate, enable_color);
+    fm_cvbs_set_std(&g_demod, std);
+    fm_cvbs_set_pq_mode(&g_demod, pq_mode);
+    fm_cvbs_set_chroma_pct(&g_demod, chroma_pct);
+    fm_cvbs_set_ntsc_setup(&g_demod, ntsc_setup);
+#ifdef ODJI_CVBS_WORKER
+    int worker_ok = cvbs_start_worker();
+    log_str("[pigeon_sdr] bench-stdin worker=");
+    log_u32((u32)(worker_ok ? 1 : 0));
+    log_str("\n");
+#endif
+    struct timespec t0 = {0, 0}, t1 = {0, 0};
+    sc2(SYS_clock_gettime, CLOCK_MONOTONIC, (i64)&t0);
+    u32 demod_seq = 1U, pub_frames = 0U, last_completed = 0U;
+    u64 total_bytes = 0U;
+    for (;;) {
+        i64 n = sc3(SYS_read, 0, (i64)g_bench_buf, (i64)USB_URB_SZ);
+        if (n < 0) {
+            if (n == -EINTR_) continue;
+            break;
+        }
+        if (n == 0) break;
+        total_bytes += (u64)n;
+        fm_cvbs_push_phase_i8(&g_demod, (const i8 *)g_bench_buf, (u32)n, demod_seq++);
+        if (g_demod.frames_completed != last_completed) {
+            last_completed = g_demod.frames_completed;
+            if (g_demod.hsync_locked && g_demod.rows_last_field >= g_min_rows) {
+                fm_cvbs_blit_640x360(&g_demod, g_canvas_px, ODJI_CANVAS_W);
+                odji_canvas_shm_publish(&g_bench_shm, 1U, freq_mhz,
+                                        (odji_i32)g_demod.est_snr_db, 0U,
+                                        g_demod.color_locked ? 100U : 80U,
+                                        g_canvas_px);
+                pub_frames++;
+            }
+        }
+    }
+    sc2(SYS_clock_gettime, CLOCK_MONOTONIC, (i64)&t1);
+    i64 dt_ns = (t1.tv_sec - t0.tv_sec) * 1000000000LL + (t1.tv_nsec - t0.tv_nsec);
+    u32 dt_ms = (dt_ns > 1000000LL) ? (u32)(dt_ns / 1000000LL) : 1U;
+    u32 fps = (pub_frames * 1000U) / dt_ms;
+    log_str("[pigeon_sdr] fields="); log_u32(g_demod.frames_completed);
+    log_str(" pub="); log_u32(pub_frames);
+    log_str(" color="); log_u32((u32)(g_demod.color_locked ? 1 : 0));
+    log_str(" rows="); log_u32(g_demod.rows_last_field);
+    log_str(" lock="); log_u32((u32)(g_demod.hsync_locked ? 1 : 0));
+    log_str(" pq="); log_str(pq_mode_str(g_demod.pq_mode));
+    log_str(" pq_lvl="); log_u32((u32)g_demod.pq_level);
+    log_str(" pq_snr="); {
+        char tb[16]; char *te = append_i32(tb, tb + sizeof(tb), (i32)g_demod.pq_snr_db);
+        sc3(SYS_write, 2, (i64)tb, (i64)(te - tb));
+    }
+    log_str(" bytes="); log_u32((u32)total_bytes);
+    log_str(" ms="); log_u32(dt_ms);
+    log_str(" fps="); log_u32(fps);
+    log_str("\n");
+    return (pub_frames > 0U && g_demod.hsync_locked) ? 0 : 1;
+}
+
 int c_main(int argc, char **argv) {
     const char *usb_path = NULL;
     const char *odji_dir = "/data/local/tmp/odji";
     u32 freq_mhz = 5804U;
     u32 bench_sec = 0U;
     int do_daemon = 0;
+    int bench_stdin = 0;
     u32 sample_rate = 15360000U;
     int enable_color = 1;
+    int force_color = 0;
+    int ntsc_setup = 0;
+    u32 chroma_pct = 100U;
+    cvbs_pq_mode_t pq_mode = CVBS_PQ_AUTO;
     cvbs_std_t std = CVBS_STD_AUTO;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (xstreq(a, "-d") || xstreq(a, "--daemon")) {
             do_daemon = 1;
+        } else if (xstreq(a, "--bench-stdin")) {
+            bench_stdin = 1;
         } else if (xstreq(a, "--ntsc")) {
             std = CVBS_STD_NTSC;
         } else if (xstreq(a, "--pal")) {
@@ -402,6 +521,17 @@ int c_main(int argc, char **argv) {
         } else if (xstreq(a, "--7m68")) {
             sample_rate = 7680000U;
             enable_color = 0;
+        } else if (xstreq(a, "--color")) {
+            force_color = 1;
+        } else if (xstreq(a, "--ntsc-setup")) {
+            ntsc_setup = 1;
+        } else if (xstreq(a, "--pq") && i + 1 < argc) {
+            const char *m = argv[++i];
+            if (xstreq(m, "sharp")) pq_mode = CVBS_PQ_SHARP;
+            else if (xstreq(m, "rescue")) pq_mode = CVBS_PQ_RESCUE;
+            else pq_mode = CVBS_PQ_AUTO;
+        } else if (xstreq(a, "--chroma") && i + 1 < argc) {
+            chroma_pct = parse_u32(argv[++i]);
         } else if (xstreq(a, "--freq") && i + 1 < argc) {
             freq_mhz = parse_u32(argv[++i]);
         } else if (xstreq(a, "--bench") && i + 1 < argc) {
@@ -415,9 +545,14 @@ int c_main(int argc, char **argv) {
             if (v >= 5470U && v <= 5969U) freq_mhz = v;
         }
     }
+    if (force_color) enable_color = 1;
+
+    if (bench_stdin) {
+        return run_bench_stdin(freq_mhz, sample_rate, enable_color, std, pq_mode, chroma_pct, ntsc_setup);
+    }
 
     if (!usb_path) {
-        log_str("usage: pigeon_sdr_daemon [-d] [--ntsc|--pal|--auto] [--7m68] [--freq MHz] [--bench sec] [--dir path] <usb_devnode>\n");
+        log_str("usage: pigeon_sdr_daemon [-d] [--ntsc|--pal|--auto] [--7m68] [--color] [--pq auto|sharp|rescue] [--chroma pct] [--ntsc-setup] [--freq MHz] [--bench sec|--bench-stdin] [--dir path] <usb_devnode>\n");
         return 1;
     }
 
@@ -426,6 +561,13 @@ int c_main(int argc, char **argv) {
         path_join(logp, sizeof(logp), odji_dir, "pigeon-daemon.log");
         daemonize_self(logp);
     }
+
+#ifdef ODJI_CVBS_WORKER
+    int worker_ok = cvbs_start_worker();
+    log_str("[pigeon_sdr] neon_worker=");
+    log_u32((u32)(worker_ok ? 1 : 0));
+    log_str("\n");
+#endif
 
     char shmp[256];
     path_join(shmp, sizeof(shmp), odji_dir, "sdr-canvas.shm");
@@ -439,6 +581,9 @@ int c_main(int argc, char **argv) {
 
     fm_cvbs_init(&g_demod, sample_rate, enable_color);
     fm_cvbs_set_std(&g_demod, std);
+    fm_cvbs_set_pq_mode(&g_demod, pq_mode);
+    fm_cvbs_set_chroma_pct(&g_demod, chroma_pct);
+    fm_cvbs_set_ntsc_setup(&g_demod, ntsc_setup);
 
     int ufd = (int)sc4(SYS_openat, AT_FDCWD, (i64)usb_path, O_RDWR, 0);
     if (ufd < 0) { log_str("open usb devnode failed\n"); return 4; }
@@ -459,7 +604,7 @@ int c_main(int argc, char **argv) {
         }
     }
 
-    log_str("[pigeon_sdr] async USB3 bulk10 (16x15360 B, ep 0x8b) live -> sdr-canvas.shm\n");
+    log_str("[pigeon_sdr] async USB3 bulk10 (32x15360 B, ep 0x8b) live -> sdr-canvas.shm\n");
 
     struct timespec idle_ts = {0, 200000}; /* 0.2 ms */
     struct timespec t_start = {0, 0}, t_last = {0, 0};
@@ -567,7 +712,7 @@ int c_main(int argc, char **argv) {
             poll_cmd_file(odji_dir, &g_demod, &freq_mhz, &stop_req);
             write_status_file(odji_dir, freq_mhz, g_demod.detected_std, fps, kbps,
                               g_demod.color_locked, g_demod.rows_last_field,
-                              (i32)g_demod.est_snr_db, g_demod.hsync_locked);
+                              (i32)g_demod.est_snr_db, g_demod.hsync_locked, &g_demod);
 
             log_str("[pigeon_sdr] fps="); log_u32(fps);
             log_str(" total="); log_u32(pub_frames);

@@ -87,18 +87,36 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         return 0
 
-    _set_ssid(c, inject_touch, args.timeout)
-    time.sleep(0.5)
-    _set_ssid(c, inject_sync, args.timeout)
-    time.sleep(0.4)
-
-    _set_ssid(c, original, args.timeout)
-    time.sleep(0.2)
-    restored = _ssid(c, args.timeout)
-    if restored != original:
-        print(f"[!] SSID did not restore cleanly: {restored!r} — set it back manually")
+    error: BaseException | None = None
+    restored_ok = False
+    last: bytes | None = None
+    try:
+        _set_ssid(c, inject_touch, args.timeout)
+        time.sleep(0.5)
+        _set_ssid(c, inject_sync, args.timeout)
+        time.sleep(0.4)
+    except BaseException as exc:  # restore even on Ctrl-C / transport error
+        error = exc
+    finally:
+        for _ in range(5):
+            try:
+                _set_ssid(c, original, args.timeout)
+                time.sleep(0.25)
+                last = _ssid(c, args.timeout)
+                if last == original:
+                    restored_ok = True
+                    break
+            except BaseException:
+                pass
+            time.sleep(0.4)
+    if not restored_ok:
+        print(f"[!] SSID did not restore cleanly: {last!r} — set it back manually")
         return 1
-    print(f"[+] done: marker {MARKER} written, SSID restored to {original!r}")
+    print(f"[+] SSID restored and verified: {original!r}")
+    if error is not None:
+        print(f"[!] injection failed: {error!r}")
+        return 1
+    print(f"[+] done: marker {MARKER} written; power-cycle the goggles to enter diagnostic mode")
     return 0
 
 

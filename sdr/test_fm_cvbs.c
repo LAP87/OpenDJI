@@ -1929,6 +1929,7 @@ int main(int argc, char **argv)
             for (int mode = 0; mode < 2; mode++) {
                 fm_cvbs_demod_t d;
                 fm_cvbs_init(&d, cases[c].fs, cases[c].color);
+                fm_cvbs_set_pq_mode(&d, CVBS_PQ_SHARP);
                 fm_cvbs_set_disc_mode(&d, mode);
                 double t0 = now_ms();
                 fld[mode] = fm_cvbs_process_i16(&d, iq, nsamp);
@@ -1955,6 +1956,379 @@ int main(int argc, char **argv)
             }
             free(iq);
         }
+    }
+
+    /* Test 22: Analog Picture Quality Engine (AUTO / SHARP / RESCUE) —
+     * clean-room MIT checks for:
+     *   (1) luma detail recovery on a 2.5 MHz pattern,
+     *   (2) zero-phase chroma edge alignment (<= 0.7 px vs luma),
+     *   (3) noisy + FM-click PSNR/chroma MAE & RESCUE monochrome,
+     *   (4) burst flywheel immunity against 10% corrupted bursts,
+     *   (5) steady-black flicker suppression on alternating back-porch bias,
+     *   (6) Catmull-Rom cubic + stabilized field-parity blit. */
+    {
+        int pq_ok = 1;
+        printf("TEST22 PICTURE QUALITY ENGINE (AUTO vs SHARP vs RESCUE):\n");
+
+        /* (1) Luma detail sharpness on 2.5 MHz B&W bar pattern */
+        static uint32_t ref_2m5[640 * 240];
+        for (int y = 0; y < 240; y++) {
+            for (int x = 0; x < 640; x++) {
+                /* 2.5 MHz over 52.4 us = 131 cycles across 640 px */
+                double s = sin(TWO_PI * 131.0 * (double)x / 640.0);
+                int g = (int)(128.0 + 100.0 * s);
+                ref_2m5[y * 640 + x] = 0xff000000u | ((uint32_t)g << 16) |
+                                       ((uint32_t)g << 8) | (uint32_t)g;
+            }
+        }
+        uint32_t ns_2m5 = 0;
+        int16_t *iq_2m5 = synthesize_ntsc_fm_iq(ref_2m5, 15360000u, 3, 40.0f, 0.0f,
+                                                4000000.0f, 0, &ns_2m5);
+        double amp_2m5[2] = {0, 0}, cross_v[2] = {0, 0};
+        for (int m = 0; m < 2; m++) {
+            fm_cvbs_demod_t d;
+            fm_cvbs_init(&d, 15360000u, 1);
+            fm_cvbs_set_pq_mode(&d, m ? CVBS_PQ_AUTO : CVBS_PQ_SHARP);
+            fm_cvbs_process_i16(&d, iq_2m5, ns_2m5);
+            double acc = 0.0, vacc = 0.0;
+            for (int x = 100; x < 540; x++) {
+                uint32_t c = d.fb[120 * 640 + x];
+                double yv = (0.299 * ((c >> 16) & 0xff) +
+                             0.587 * ((c >>  8) & 0xff) +
+                             0.114 * ( c        & 0xff)) / 255.0;
+                double uu, vv;
+                pixel_uv(c, &uu, &vv);
+                acc += fabs(yv - 0.5);
+                vacc += fabs(vv);
+            }
+            amp_2m5[m] = acc / 440.0;
+            cross_v[m] = vacc / 440.0;
+        }
+        free(iq_2m5);
+        printf("  2.5MHz true_Y/cross_V: SHARP=%.3f/%.3f AUTO=%.3f/%.3f (ratio=%.2fx)\n",
+               amp_2m5[0], cross_v[0], amp_2m5[1], cross_v[1],
+               amp_2m5[0] > 1e-6 ? amp_2m5[1] / amp_2m5[0] : 0.0);
+        if (amp_2m5[1] < amp_2m5[0] * 1.5 || cross_v[1] >= cross_v[0] * 0.6) {
+            fprintf(stderr, "FAIL TEST22 sharpness ratio / cross_V\n");
+            pq_ok = 0;
+        }
+
+        /* (2) Zero-phase chroma edge alignment vs luma edge (non-clipping step,
+         * 8 phase-staggered edges, 50% crossing point averaged over 16 rows). */
+        static uint32_t ref_edge[640 * 240];
+        for (int y = 0; y < 240; y++) {
+            int x0 = 316 + (y & 7);
+            for (int x = 0; x < 640; x++)
+                ref_edge[y * 640 + x] = (x < x0) ? 0xff606060u : 0xffd06060u;
+        }
+        uint32_t ns_ed = 0;
+        int16_t *iq_ed = synthesize_ntsc_fm_iq(ref_edge, 15360000u, 3, 40.0f, 0.0f,
+                                               4000000.0f, 0, &ns_ed);
+        double lag_px[2] = {0, 0};
+        for (int m = 0; m < 2; m++) {
+            fm_cvbs_demod_t d;
+            fm_cvbs_init(&d, 15360000u, 1);
+            fm_cvbs_set_pq_mode(&d, m ? CVBS_PQ_AUTO : CVBS_PQ_SHARP);
+            fm_cvbs_process_i16(&d, iq_ed, ns_ed);
+            double lag_sum = 0.0;
+            int lag_cnt = 0;
+            for (int y = 112; y < 128; y++) {
+                int x0 = 316 + (y & 7);
+                double yl = 0.0, yr = 0.0, vl = 0.0, vr = 0.0;
+                for (int x = x0 - 30; x < x0 - 15; x++) {
+                    uint32_t p = d.fb[y * 640 + x];
+                    double u, v;
+                    pixel_uv(p, &u, &v);
+                    yl += ((p >> 16) & 0xff) * 0.299 + ((p >> 8) & 0xff) * 0.587 + (p & 0xff) * 0.114;
+                    vl += v;
+                }
+                for (int x = x0 + 15; x < x0 + 30; x++) {
+                    uint32_t p = d.fb[y * 640 + x];
+                    double u, v;
+                    pixel_uv(p, &u, &v);
+                    yr += ((p >> 16) & 0xff) * 0.299 + ((p >> 8) & 0xff) * 0.587 + (p & 0xff) * 0.114;
+                    vr += v;
+                }
+                double ym = 0.5 * (yl + yr) / 15.0;
+                double vm = 0.5 * (vl + vr) / 15.0;
+                double ly = (double)x0, lc = (double)x0;
+                for (int x = x0 - 20; x < x0 + 20; x++) {
+                    uint32_t p0 = d.fb[y * 640 + x], p1 = d.fb[y * 640 + x + 1];
+                    double y0 = ((p0 >> 16) & 0xff) * 0.299 + ((p0 >> 8) & 0xff) * 0.587 + (p0 & 0xff) * 0.114;
+                    double y1 = ((p1 >> 16) & 0xff) * 0.299 + ((p1 >> 8) & 0xff) * 0.587 + (p1 & 0xff) * 0.114;
+                    if (y0 <= ym && y1 >= ym && y1 > y0) {
+                        ly = (double)x + (ym - y0) / (y1 - y0);
+                        break;
+                    }
+                }
+                for (int x = x0 - 20; x < x0 + 20; x++) {
+                    double u0, v0, u1, v1;
+                    pixel_uv(d.fb[y * 640 + x], &u0, &v0);
+                    pixel_uv(d.fb[y * 640 + x + 1], &u1, &v1);
+                    if (v0 <= vm && v1 >= vm && v1 > v0) {
+                        lc = (double)x + (vm - v0) / (v1 - v0);
+                        break;
+                    }
+                }
+                lag_sum += (lc - ly);
+                lag_cnt++;
+            }
+            lag_px[m] = lag_cnt ? (lag_sum / (double)lag_cnt) : 0.0;
+        }
+        free(iq_ed);
+        printf("  chroma lag vs luma: SHARP=%+.2f px AUTO=%+.2f px\n", lag_px[0], lag_px[1]);
+        if (fabs(lag_px[1]) > 0.75 || fabs(lag_px[1]) >= fabs(lag_px[0]) * 0.5) {
+            fprintf(stderr, "FAIL TEST22 chroma lag %.2f px\n", lag_px[1]);
+            pq_ok = 0;
+        }
+
+        /* (3) Noisy (10 dB / 14 dB) + FM clicks (1e-3) + RESCUE mono */
+        const float snrs[2] = { 10.0f, 14.0f };
+        for (int s = 0; s < 2; s++) {
+            uint32_t ns_n = 0;
+            int16_t *iq_n = synthesize_ntsc_fm_iq(ref_img, 15360000u, 6, snrs[s], 0.0f,
+                                                  4000000.0f, 0, &ns_n);
+            uint32_t seed = 0x51A0u + (uint32_t)s * 97u;
+            for (uint32_t k = 0; k < ns_n; k++) {
+                seed = seed * 1664525u + 1013904223u;
+                if ((seed >> 8) % 1000u == 0u) {
+                    iq_n[2u * k]     = (int16_t)-iq_n[2u * k];
+                    iq_n[2u * k + 1] = (int16_t)-iq_n[2u * k + 1];
+                }
+            }
+            double ps[3], cm[3], ce[3];
+            for (int m = 0; m < 3; m++) {
+                fm_cvbs_demod_t d;
+                fm_cvbs_init(&d, 15360000u, 1);
+                fm_cvbs_set_pq_mode(&d, (cvbs_pq_mode_t)m);
+                fm_cvbs_process_i16(&d, iq_n, ns_n);
+                ps[m] = compute_luma_psnr(ref_img, d.fb);
+                cm[m] = compute_chroma_mae(ref_img, d.fb);
+                ce[m] = compute_chroma_energy(d.fb);
+            }
+            free(iq_n);
+            printf("  %2.0fdB+clicks: SHARP=%.2f/%.3f AUTO=%.2f/%.3f RESCUE=%.2f(ce=%.4f)\n",
+                   snrs[s], ps[0], cm[0], ps[1], cm[1], ps[2], ce[2]);
+            if (ps[1] <= ps[0] || cm[1] >= cm[0] || ce[2] >= 0.005 || ps[2] <= ps[0]) {
+                fprintf(stderr, "FAIL TEST22 noisy+clicks %.0fdB\n", snrs[s]);
+                pq_ok = 0;
+            }
+        }
+
+        /* (4) Burst flywheel immunity (10% corrupted back-porch burst windows) */
+        {
+            uint32_t ns_b = 0;
+            int16_t *iq_b = synthesize_ntsc_fm_iq(ref_img, 15360000u, 3, 28.0f, 0.0f,
+                                                  4000000.0f, 0, &ns_b);
+            const uint32_t ls = (uint32_t)(15360000.0 / 15734.2657);
+            uint32_t seed = 0xBEEFu;
+            for (uint32_t ln = 20; ln * ls + 140 < ns_b; ln++) {
+                if ((ln % 10u) == 5u) {
+                    uint32_t b0 = ln * ls + (uint32_t)(5.3 * 15.36);
+                    uint32_t b1 = ln * ls + (uint32_t)(7.8 * 15.36);
+                    for (uint32_t k = b0; k < b1 && k < ns_b; k++) {
+                        seed = seed * 1664525u + 1013904223u;
+                        double ang = (double)(seed & 0xffffu) * (TWO_PI / 65536.0);
+                        iq_b[2u * k]     = (int16_t)(9000.0 * cos(ang));
+                        iq_b[2u * k + 1] = (int16_t)(9000.0 * sin(ang));
+                    }
+                }
+            }
+            double bmae[2];
+            int block[2];
+            for (int m = 0; m < 2; m++) {
+                fm_cvbs_demod_t d;
+                fm_cvbs_init(&d, 15360000u, 1);
+                fm_cvbs_set_pq_mode(&d, m ? CVBS_PQ_AUTO : CVBS_PQ_SHARP);
+                fm_cvbs_process_i16(&d, iq_b, ns_b);
+                bmae[m] = compute_chroma_mae(ref_img, d.fb);
+                block[m] = d.color_locked;
+            }
+            free(iq_b);
+            printf("  burst-noise 10%%: SHARP=%.3f(lock=%d) AUTO=%.3f(lock=%d)\n",
+                   bmae[0], block[0], bmae[1], block[1]);
+            if (!block[1] || bmae[1] >= bmae[0]) {
+                fprintf(stderr, "FAIL TEST22 burst flywheel\n");
+                pq_ok = 0;
+            }
+
+            /* Continuous-subcarrier NTSC (real FPV camera 227.5 cycles/line) + 10% bad bursts */
+            {
+                const uint32_t fs_c = 15360000u;
+                const double line_dur = 1.0 / 15734.2657, fsc = 3579545.45;
+                const double sig_amp = 9000.0;
+                const double noise_sigma = sig_amp / pow(10.0, 28.0 / 20.0) * 0.70710678;
+                const uint32_t tot_c = (uint32_t)(3.0 * 262.0 * line_dur * fs_c) + 2048u;
+                int16_t *iq_c = (int16_t *)malloc((size_t)tot_c * 2u * sizeof(int16_t));
+                double phase = 0.0;
+                uint32_t nc = 0;
+                for (int fld = 0; fld < 3; fld++) {
+                    for (int line = 0; line < 262; line++) {
+                        double t0 = ((double)fld * 262.0 + (double)line) * line_dur;
+                        double t1 = ((double)fld * 262.0 + (double)line + 1.0) * line_dur;
+                        uint32_t s0 = (uint32_t)(t0 * fs_c), s1 = (uint32_t)(t1 * fs_c);
+                        if (s1 > tot_c) s1 = tot_c;
+                        int ay = line - 20;
+                        for (uint32_t s = s0; s < s1; s++) {
+                            double t_abs = (double)s / (double)fs_c;
+                            double t_us = (t_abs - t0) * 1e6;
+                            double cvbs = 0.286;
+                            if (line < 3) {
+                                double half = t_us < 31.778 ? t_us : (t_us - 31.778);
+                                cvbs = (half < 27.1) ? 0.0 : 0.286;
+                            } else if (line < 6) {
+                                double half = t_us < 31.778 ? t_us : (t_us - 31.778);
+                                cvbs = (half < 2.3) ? 0.0 : 0.286;
+                            } else if (t_us < 4.7) {
+                                cvbs = 0.0;
+                            } else if (t_us >= 5.3 && t_us < 7.8) {
+                                cvbs = 0.286 - 0.143 * cos(TWO_PI * fsc * t_abs);
+                            } else if (t_us >= 9.6 && t_us < 62.0 && ay >= 0 && ay < 240) {
+                                int px = (int)(((t_us - 9.6) / 52.4) * 640.0);
+                                if (px < 0) px = 0; else if (px >= 640) px = 639;
+                                uint32_t argb = ref_img[ay * 640 + px];
+                                double r = ((argb >> 16) & 0xff) / 255.0;
+                                double g = ((argb >>  8) & 0xff) / 255.0;
+                                double b = ((argb >>  0) & 0xff) / 255.0;
+                                double Y = 0.299 * r + 0.587 * g + 0.114 * b;
+                                double U = -0.14713 * r - 0.28886 * g + 0.436 * b;
+                                double V =  0.615 * r - 0.51499 * g - 0.10001 * b;
+                                double ph_c = TWO_PI * fsc * t_abs;
+                                cvbs = 0.286 + 0.714 * (Y + U * cos(ph_c) - V * sin(ph_c));
+                            }
+                            phase += TWO_PI * ((cvbs - 0.5) * 8000000.0) / (double)fs_c;
+                            if (phase > TWO_PI) phase -= TWO_PI;
+                            if (phase < -TWO_PI) phase += TWO_PI;
+                            double si = sig_amp * cos(phase) + noise_sigma * (double)rand_gauss();
+                            double sq = sig_amp * sin(phase) + noise_sigma * (double)rand_gauss();
+                            if (si > 32767.0) si = 32767.0; else if (si < -32768.0) si = -32768.0;
+                            if (sq > 32767.0) sq = 32767.0; else if (sq < -32768.0) sq = -32768.0;
+                            iq_c[2u * s] = (int16_t)si;
+                            iq_c[2u * s + 1u] = (int16_t)sq;
+                            nc = s + 1u;
+                        }
+                    }
+                }
+                uint32_t seed_c = 0xCAFEu;
+                for (uint32_t ln = 20; ln * ls + 140 < nc; ln++) {
+                    if ((ln % 10u) == 5u) {
+                        uint32_t b0 = ln * ls + (uint32_t)(5.3 * 15.36);
+                        uint32_t b1 = ln * ls + (uint32_t)(7.8 * 15.36);
+                        for (uint32_t k = b0; k < b1 && k < nc; k++) {
+                            seed_c = seed_c * 1664525u + 1013904223u;
+                            double ang = (double)(seed_c & 0xffffu) * (TWO_PI / 65536.0);
+                            iq_c[2u * k]     = (int16_t)(9000.0 * cos(ang));
+                            iq_c[2u * k + 1] = (int16_t)(9000.0 * sin(ang));
+                        }
+                    }
+                }
+                double bmae_c[2] = {0, 0};
+                int bf_lk = 0, bf_lf = -1;
+                for (int m = 0; m < 2; m++) {
+                    fm_cvbs_demod_t d;
+                    fm_cvbs_init(&d, fs_c, 1);
+                    fm_cvbs_set_pq_mode(&d, m ? CVBS_PQ_AUTO : CVBS_PQ_SHARP);
+                    fm_cvbs_process_i16(&d, iq_c, nc);
+                    bmae_c[m] = compute_chroma_mae(ref_img, d.fb);
+                    if (m == 1) { bf_lk = d.bf_locked; bf_lf = d.bf_line_frame; }
+                }
+                free(iq_c);
+                printf("  burst-noise 10%% (cont-sc): SHARP=%.3f AUTO=%.3f(bf_lock=%d lf=%d)\n",
+                       bmae_c[0], bmae_c[1], bf_lk, bf_lf);
+                if (!bf_lk || bf_lf != 0 || bmae_c[1] >= bmae_c[0]) {
+                    fprintf(stderr, "FAIL TEST22 cont-sc burst flywheel\n");
+                    pq_ok = 0;
+                }
+            }
+        }
+
+        /* (5) Steady-black flicker suppression on alternating back-porch bias noise */
+        {
+            double std_y[2] = {0, 0};
+            for (int m = 0; m < 2; m++) {
+                fm_cvbs_demod_t d;
+                fm_cvbs_init(&d, 15360000u, 0);
+                fm_cvbs_set_pq_mode(&d, m ? CVBS_PQ_AUTO : CVBS_PQ_SHARP);
+                d.detected_std = CVBS_STD_NTSC;
+                d.hsync_locked = 1;
+                d.line_has_raw = 1;
+                d.line_unplaced = 0;
+                const float us = 15.36f;
+                d.line_len = (int)(63.5f * us);
+                for (int row = 0; row < 120; row++) {
+                    float bp_bias = (row & 1) ? 0.12f : -0.04f;
+                    for (int i = 0; i < d.line_len; i++) {
+                        float t = (float)i / us;
+                        float v = (t < 4.7f) ? -1.0f : (t < 9.4f ? (-0.428f + bp_bias) : 0.25f);
+                        d.line_buf[i] = v;
+                        d.raw_buf[i] = v;
+                    }
+                    d.cur_line = 20 + row;
+                    d.sync_level = -1.0f;
+                    d.white_level = 1.0f;
+                    fm_cvbs_decode_line_test(&d);
+                }
+                fm_cvbs_finish_test(&d);
+                /* Second field measures steady held reference vs alternating bias */
+                for (int row = 0; row < 120; row++) {
+                    float bp_bias = (row & 1) ? 0.12f : -0.04f;
+                    for (int i = 0; i < d.line_len; i++) {
+                        float t = (float)i / us;
+                        float v = (t < 4.7f) ? -1.0f : (t < 9.4f ? (-0.428f + bp_bias) : 0.25f);
+                        d.line_buf[i] = v;
+                        d.raw_buf[i] = v;
+                    }
+                    d.cur_line = 20 + row;
+                    fm_cvbs_decode_line_test(&d);
+                }
+                double mean = 0.0, var = 0.0;
+                for (int row = 10; row < 110; row++)
+                    mean += (double)((d.fb[row * 640 + 320] >> 16) & 0xff);
+                mean /= 100.0;
+                for (int row = 10; row < 110; row++) {
+                    double dv = (double)((d.fb[row * 640 + 320] >> 16) & 0xff) - mean;
+                    var += dv * dv;
+                }
+                std_y[m] = sqrt(var / 100.0);
+            }
+            printf("  steady-black flicker std: SHARP=%.2f AUTO=%.2f\n", std_y[0], std_y[1]);
+            if (std_y[1] > std_y[0] * 0.5) {
+                fprintf(stderr, "FAIL TEST22 steady-black flicker\n");
+                pq_ok = 0;
+            }
+        }
+
+        /* (6) Catmull-Rom cubic + stabilized field-parity blit */
+        {
+            static uint32_t out_m1[640 * 360], out_p1[640 * 360];
+            fm_cvbs_demod_t d;
+            fm_cvbs_init(&d, 15360000u, 0);
+            d.out_h = 240;
+            for (int y = 0; y < 240; y++) {
+                uint32_t g = (uint32_t)((y * 255) / 239);
+                uint32_t p = 0xff000000u | (g << 16) | (g << 8) | g;
+                for (int x = 0; x < 640; x++) d.fb[y * 640 + x] = p;
+            }
+            d.par_vshift = -1;
+            fm_cvbs_blit_640x360(&d, out_m1, 640);
+            d.par_vshift = 1;
+            fm_cvbs_blit_640x360(&d, out_p1, 640);
+            int max_step = 0, shift_diff = 0;
+            for (int y = 10; y < 350; y++) {
+                int a = (int)((out_m1[y * 640 + 100] >> 16) & 0xff);
+                int b = (int)((out_m1[(y - 1) * 640 + 100] >> 16) & 0xff);
+                int c = (int)((out_p1[y * 640 + 100] >> 16) & 0xff);
+                if (abs(a - b) > max_step) max_step = abs(a - b);
+                shift_diff += abs(c - a);
+            }
+            printf("  cubic+parity blit: max_step=%d shift_diff=%d\n", max_step, shift_diff);
+            if (max_step > 2 || shift_diff == 0) {
+                fprintf(stderr, "FAIL TEST22 cubic+parity blit\n");
+                pq_ok = 0;
+            }
+        }
+
+        if (!pq_ok) failures++;
     }
 
     if (ppm_out) {
