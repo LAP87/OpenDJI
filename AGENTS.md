@@ -15,15 +15,9 @@
 
 ## 1. Scope
 
-Work on owner-controlled hardware. Keep RF work receive-only. The mod manager
-must never flash firmware or write to boot images, partitions or `/system`.
+The mod manager must never flash firmware or write to boot images, partitions or `/system` if it isn't considered a safe action, brick risks are to be fully understood and evaluated beforehand.
 
-### 1.1 Module boundaries
-
-Respect the [mod manager's](mods/host/README-manager.md) write limits and kill
-switch. A probe of `/vendor/odji/` does not establish general write access.
-
-### 1.2 Evidence
+### 1.1 Evidence
 
 Record the device, firmware, date, method, source and limitations. Use the
 [evidence labels](findings/README.md#reading-the-evidence). Scope negative

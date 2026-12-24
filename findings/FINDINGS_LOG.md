@@ -4,6 +4,16 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-20 (N3 offline verification and read-only capture)
+
+| Finding | Status | Source |
+|---|---|---|
+| Created a hardware-frozen sequential N3 workplan and completed an offline artifact audit. Hash matching ties the preserved shared libraries to both archived N3 builds, but separates build-specific `dji_amt`/`dji_sec` and TA containers. Preserved TA files match clean stock build 29024; build 32056 differs. Modified vendor and Pigeon material is explicitly excluded from unsupported comparisons. | ⚠️ STATIC / host-verified; no device contact | [workplan](root-and-security/n3-offline-workplan-2026-12-20.md), [artifact audit](root-and-security/n3-offline-artifact-audit-2026-12-20.md), [log](log/2026-12-20.md) |
+| Offline static caller analysis confirmed the known `dji_amt` certificate-parse path in both builds and mapped direct DJI API importers and wrapper behavior. Cmd 25 forwards `a/b`; cmd 48 has no normal-world derivation in its wrapper. TA-internal semantics and runtime reachability remain open. | ⚠️ STATIC / host-verified; no device contact | [static caller analysis](root-and-security/n3-offline-static-callers-2026-12-20.md), [log](log/2026-12-20.md) |
+| Offline recovery preflight verified all 26 preserved backup targets and the clean stock-vendor image; synthetic restore-gate selftest passed in a clean host environment. Live recovery and firmware-1000+ transport remain untested, with explicit test/abort cards prepared. | ⚠️ STATIC / host-verified; no device contact | [recovery preflight](root-and-security/n3-offline-recovery-preflight-2026-12-20.md), [log](log/2026-12-20.md) |
+| Final clean-environment host runs passed 19 `mods/tests`, 15 `mods/host`, 37 app, and 41 DUML tests; 3 DUML tests were skipped. Earlier environment and import-invocation failures were retained and excluded from the pass counts. The workplan now includes an explicit operator handoff; live work remains blocked pending hardware ownership. | ⚠️ HOST / REPLAY only; no device contact | [workplan item 4](root-and-security/n3-offline-workplan-2026-12-20.md#item-4-host-test-record), [log](log/2026-12-20.md) |
+| Limited LIVE read-only capture on N3 build 29024 confirmed a root `su:s0` shell, running adbd, and USB `CONFIGURED`. The captured SD-OS environment lacked the `env` by-name link; nine `unrd -g` queries failed rc=255 and slot remains unresolved. Active writers led to an operator quiet-window hold; RC-01 transport loss/re-entry was not executed and no writes or property changes were made. | ✅ LIVE read-only + ❌ scoped negative; ⚠️ RC-01 pending | [RC-01 read-only report](root-and-security/n3-rc01-readonly-2026-12-20.md), [log](log/2026-12-20.md) |
+
 ## 2026-12-19 (live session)
 
 | Finding | Status | Source |
@@ -44,6 +54,7 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ## Earlier observations
 
+- [20 December 2026](log/2026-12-20.md)
 - [19 December 2026](log/2026-12-19.md)
 - [16–18 December 2026](log/2026-12-16-to-18.md)
 - [12–15 December 2026](log/2026-12-12-to-15.md)
