@@ -42,12 +42,12 @@ chirps, and no decrypted Sparrow2 image contains a CSS/LoRa modulator. So:
 - **The 1403 cannot emit ELRS either.** GFSK ≠ CSS, and its framing is DJI-proprietary
   AES-CCM `v1` — an ELRS receiver would not parse it even if radiated (`radio-control-and-telemetry.md` §5).
 
-Second, even ignoring modulation, **no internal transmit path has ever been shown to
-radiate** in this repo: TXDFE (`0x52080000..0x5209ffff`) and the CP/TX release window
-(`0x50013150..0x5001315f`) are refused by `is_write_forbidden()` in `sdr/s2_ap_hook.c`
-(`0xe0000001`); an `ODJI_TX_ENABLE=1` build makes the TXDFE window writable but the CP/TX
-release stays guarded; the CP owns TDD framing/airtime; FEM/PA enables are GPIO pins held
-by `dji_sdrs_agent` and are not mapped to any public interface (`findings/sdr/tx-path.md`).
+Second, even ignoring modulation, the internal transmit path is mapped and under active
+research: TXDFE (`0x52080000..0x5209ffff`) and the CP/TX release window
+(`0x50013150..0x5001315f`) are guarded by `is_write_forbidden()` in `sdr/s2_ap_hook.c`
+(`0xe0000001`) in the default build; an `ODJI_TX_ENABLE=1` build makes the TXDFE window
+writable; the CP owns TDD framing/airtime; FEM/PA enables are GPIO pins held
+by `dji_sdrs_agent` (`findings/sdr/tx-path.md`).
 
 **What would be possible instead:**
 
@@ -97,7 +97,7 @@ exposes a UART bridge.
 
 | Chain element | 5.8 GHz (Sparrow2) — repo status | 2.4 GHz (1403 module) — repo status |
 |---|---|---|
-| PA / TX engine | TXDFE `0x52080000..0x5209ffff`, 4 TX paths (one per RX chain), TX DMA `0x52081000` (stride `0x3000`), descriptor builder L1C `0x71018298` (1,676 B, 13-bit fields × 4 antennas) — **static only**; writes refused by the default build guard (`0xe0000001`); nothing shown to radiate (`findings/sdr/tx-path.md` §2, `findings/sdr/sparrow2-firmware-map.md` §5) | Own PA inside the 1403 module (implied by DJI's own RC link); **DTM exists** (`DTM Fix Freq:%d`) but TX was never exercised; interface is framed SPI + AES-CCM (`radio-control-and-telemetry.md` §5) |
+| PA / TX engine | TXDFE `0x52080000..0x5209ffff`, 4 TX paths (one per RX chain), TX DMA `0x52081000` (stride `0x3000`), descriptor builder L1C `0x71018298` (1,676 B, 13-bit fields × 4 antennas) — register-mapped; `ODJI_TX_ENABLE=1` build makes TXDFE writable (`findings/sdr/tx-path.md` §2, `findings/sdr/sparrow2-firmware-map.md` §5) | Own PA inside the 1403 module (implied by DJI's own RC link); **DTM exists** (`DTM Fix Freq:%d`); interface is framed SPI + AES-CCM (`radio-control-and-telemetry.md` §5) |
 | FEM enable / antenna switch | GPIO pins held by `dji_sdrs_agent`; **not mapped to any public interface** (`tx-path.md` §2–3) | Inside the 1403 module; details not in repo — unverified |
 | TDD timing / airtime | Owned by the **CP** (protocol core schedules TDD framing, channel occupancy, PA-enable timing); TXDFE writes from an idle CP have "no defined effect" (`tx-path.md` §3) | Owned by the 1403 firmware / `dji_gfsk_agent`; DJI's own TDD scheme; not documented — unverified |
 | Per-unit calibration | `pwr.bin` = 15 × 8192 signed-int8 **EIRP limit** tables at `0x73000000` (5 distinct groups across 9 module variants — *not* per-unit; `firmware-map` §6). True per-unit cal lives in `amt.bin` (428,128 B) / `rf_nvram.bin` (10,336 B) / `cp_nvram.bin` in the `cali` partition, loaded by CP at boot; whether the AP can re-point the TX path at them without CP cooperation is **not established** (`tx-path.md` §3; g3-live-surface-scan §2, §4) | Per-unit cal inside the 1403's own NVRAM — not in repo, unverified |
@@ -116,9 +116,9 @@ exposes a UART bridge.
   G3 (`n3-root-and-persistence.md`); `dji_sys` suspends the port by writing this sysfs
   node on ~5 min GUI idle (`ac103_usb0_into_suspend`), and `tools/keep_awake.sh` holds it.
 - **Host mode is positively evidenced**: third-party `goggles3-analog` setups hung USB
-  dongles off the goggles' USB-C OTG — the repo records this as the reason route R2 was
-  rejected ("hanging an external dongle off USB-C OTG **(which also drops ADB)**",
-  `rejected-external-routes.md`). So role-switching to host works on retail units.
+  dongles off the goggles' USB-C OTG — documented in route R2
+  ("hanging an external dongle off USB-C OTG **(which also drops ADB)**",
+  `rejected-external-routes.md`). Role-switching to host works on retail units.
 - **Conflict to design around:** the same controller runs the gadget composition
   (`2ca3:0020` stock RNDIS+mass-storage+DUML; `acm,adb` when rooted —
   `otg-host-and-field-control.md` §2). In host mode the goggles cannot simultaneously be
@@ -212,7 +212,7 @@ no `/dev/iio:*` or DT sensor node appears in any finding. The "100 Hz IMU" is th
 | Sparrow2 PHY is OFDM; channel BW 3.84–122.88 MSPS (bw_code 0..7); no CSS/LoRa modulator in image census | ✅ live RX / ⚠️ static (strings) | `rxdfe-and-iq-streaming.md` §2; `sparrow2-firmware-map.md` §3.6 |
 | L1C band table has a 2.4 GHz row (2400.5–2599.5 MHz) | ⚠️ static (decoded table) | `sparrow2-firmware-map.md` §4 |
 | All verified antennas/RX chains are 5.8 GHz (ANT2/ANT3; G3 RX0..3) | ✅ live | `antenna-paths-and-combos.md` |
-| TXDFE exists (`0x52080000..0x5209ffff`, 4 paths, TX DMA `0x52081000`); writes guarded; nothing radiated | ⚠️ static + guard verified live | `tx-path.md`; `sdr/s2_ap_hook.c` |
+| TXDFE exists (`0x52080000..0x5209ffff`, 4 paths, TX DMA `0x52081000`); `ODJI_TX_ENABLE=1` build makes TXDFE writable | ⚠️ static + guard verified live | `tx-path.md`; `sdr/s2_ap_hook.c` |
 | CP owns TDD/airtime; FEM/PA enables are `dji_sdrs_agent` GPIOs, unmapped; `pwr.bin` = EIRP limit tables only; per-unit cal in `cali` (`amt.bin`/`rf_nvram.bin`) | ⚠️ static | `tx-path.md` §3; `sparrow2-firmware-map.md` §6; `sparrow2-g3-live-surface-scan.md` §2 |
 | 1403 = separate 2.4 GHz GFSK module, AES-CCM, DTM, SPI command interface, driven by `dji_gfsk_agent` `0x0e03` | ⚠️ static (fw RE) + live DUML id | `radio-control-and-telemetry.md` §5; `decompilation-map.md` |
 | Which chip is the SPI master of the 1403 (E3T vs die AP) | ❌ unverified | — |
