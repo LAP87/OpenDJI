@@ -8,6 +8,8 @@ treat every Pro address, pin, partition and firmware claim as a test question,
 not a fact. See also [`o4-tdd-and-baseband.md`](o4-tdd-and-baseband.md),
 [`sdr2-dt501-hardware.md`](sdr2-dt501-hardware.md) and the older
 [`../root-and-security/o4-airunit-attack-plan.md`](../root-and-security/o4-airunit-attack-plan.md).
+Extended scope (Motion 3 / RC-N3, G3 non-binding aircraft, O4+/Avata 360):
+[`scope-additions.md`](scope-additions.md).
 
 Tools: [`tools/o4/`](../../tools/o4/README.md) (`o4_identify.py`,
 `o4_adb_enable.py`, `o4_recon.py`) and the existing

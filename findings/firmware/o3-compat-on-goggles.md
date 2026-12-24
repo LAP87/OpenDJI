@@ -32,3 +32,7 @@ incompatibility nor a software-only solution has been demonstrated.
 For a new observation, record the exact headset and Air Unit builds, product
 selection, pairing outcome, sustained live image and recording result separately.
 Compare against the [N3 firmware matrix](zv300-firmware-matrix.md).
+
+The G3 non-binding aircraft scope (Mini 3 Pro O3, Mini 5 Pro O4+, Lito) and
+the O4+/Avata 360 radio-firmware comparison are tracked in
+[`../o4/scope-additions.md`](../o4/scope-additions.md).
