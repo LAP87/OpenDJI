@@ -5,9 +5,9 @@
 | Field | Value |
 |---|---|
 | Device / firmware | N3 `ZV300` (`0900`, `1000`); G3 `ZV902` (`1400`, `1600`) |
-| Date | 2026-12-22 |
-| Method | Host-only offline extraction, compilation and ELF verification of the recorded `kheaders.ko` artifacts; live N3 `0900` no-op load/unload is cited from [n3_selinux hardening](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22) |
-| Evidence | **REPLAY/STATIC** host build from recorded firmware artifacts; **LIVE** N3 `0900` GPL v2 no-op load/unload from a `system_file`-labelled ext4 carrier (2026-12-22); G3 live load **HYPOTHESIS** |
+| Date | 2026-12-22 (offline/host); 2026-12-23 (G3 `1600` probe load update) |
+| Method | Host-only offline extraction, compilation and ELF verification of the recorded `kheaders.ko` artifacts; live N3 `0900` no-op load/unload is cited from [n3_selinux hardening](n3-selinux-hardening.md#62-stock-n3-0900-enforcing-validation-2026-12-22), and the G3 `1600` probe/one-shot load evidence from [Phase 6 §7/§9](phase6-offline-targets.md) |
+| Evidence | **REPLAY/STATIC** host build from recorded firmware artifacts; **LIVE** N3 `0900` GPL v2 no-op load/unload (2026-12-22), G3 `1600` GPL v2 `opendji_probe.ko` load/unload (2026-12-23, [Phase 6 §7](phase6-offline-targets.md)) and G3 `1600` one-shot toggle module load (2026-12-24, [Phase 6 §9](phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24)); G3 `1400` live load **HYPOTHESIS** |
 | Tools | Python 3.14.9 stdlib; clang 23.1.7 (`--target=aarch64-linux-gnu`); ld.lld 23.1.7; llvm-readelf and GNU readelf 2.47 |
 
 ## Summary
@@ -30,8 +30,12 @@
   cleanly as `dji_services` under stock Enforcing from a `system_file`-labelled
   ext4 image mapped via `dmslice` (`/proc/modules` `Live`, then clean `rmmod`);
   loading the same file from tmpfs or `/data/local/odji` was denied
-  `module_load` with `permissive=0`. G3 live load and non-trivial symbol/API use
-  remain untested.
+  `module_load` with `permissive=0`. On G3 `1600` the real-header GPL v2
+  `opendji_probe.ko` loaded/unloaded from a `system_file`-labelled ext4 carrier
+  under stock Enforcing on 2026-12-23 ([Phase 6 §7](phase6-offline-targets.md)),
+  and the target `ab38460` one-shot modules loaded on 2026-12-24 ([Phase 6
+  §9](phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24));
+  G3 `1400` live load and non-trivial symbol/API use remain untested.
 
 ## Extracted headers and target facts
 
