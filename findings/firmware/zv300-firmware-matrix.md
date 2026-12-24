@@ -16,8 +16,8 @@ Comprehensive comparison of DJI Goggles N3 (`ZV300`) firmware releases `01.00.01
 | `01.00.0600` | `V01.00.0600_zv300_dji_system.bin` | 212,264,960 | `2B6091F730F9E002E5DCABB92DEA8B2E3A79AD867DA6352DED72E3BA94C668EF` | 600 | Plaintext ZIP | 114 changed files |
 | **`01.00.0900`** | `V01.00.0900_zv300_dji_system.bin` | 222,156,800 | `21E352920CECD774B3CF4D7CB9D62E9C6B3148B8613E76A0BA6D71EACD3D59E0` | 601 | Plaintext ZIP | **Target root build (`19/31` RCE active)** |
 | `01.00.1000` | `V01.00.1000_zv300_dji_system.bin` | 222,412,800 | `BCECE3F22A24EF3D0D1EB2FBC57FA8687C3A176458E6250ADE26EE46B631040B` | 601 | Plaintext ZIP | `19/31` sanitized; `sys_perf` hooks survive OTA |
-| `01.00.1100` | `zv300_2805_v10.00.62.25_...sig` | 223,251,040 | `a4ee4c17...89cb8` | — | **`UFIE` encrypted** | `antirollback=0`, `md5_unsign` `db240754...` |
-| `01.00.1300` | `zv300_2805_v10.00.67.15_...sig` | 295,949,920 | `8ab88840...872c` | — | **`UFIE` encrypted** | `antirollback=0`, `md5_unsign` `c98c86ef...` |
+| `01.00.1100` | `V01.00.1100_zv300_dji_system.bin` | 223,354,880 | `E9D556DEF80F65EEB90D6B935A53019E0FDE1DA7DAF27F9A14E01C347E89218C` | 601 | **`UFIE`; live-decrypted on N3** | `antirollback=0`; plaintext OTA 223,250,405 B, MD5 `db2407541af51501c5704a9d31290174`; 88 changed system files vs `1000`, 42 changed vendor files |
+| `01.00.1300` | `V01.00.1300_zv300_dji_system.bin` | 296,048,640 | `B4A78AEDBAD4C68ACA01ABDB78E0E6463D2D0B29A1033B05DA60811992570075` | 607 | **`UFIE`; live-decrypted on N3** | `antirollback=0`; plaintext OTA 295,949,302 B, MD5 `c98c86efdfee4925e632cef4846cabaa`; 11 added system files and 124 changed vs `1100` |
 
 ---
 
@@ -33,6 +33,46 @@ Comprehensive comparison of DJI Goggles N3 (`ZV300`) firmware releases `01.00.01
 
 ---
 
+## 2a. `01.00.1100` and `01.00.1300` plaintext trees (2026-12-24)
+
+Both `UFIE`-sealed `2805` modules were decrypted on-device and unpacked into
+`system` and `vendor` trees; full hashes, counts and per-file deltas are in
+[ZV300 `1100`/`1300` plaintext trees](zv300-1100-1300-plaintext.md).
+
+- **File counts:** `1100` has 1,266 system files (601 ELF) + 180 vendor files
+  (5 ELF), the same file set as `1000`; `1300` has 1,277 system files (607
+  ELF) + 200 vendor files (5 ELF). `1300` adds 11 system files (6 ELF:
+  `dji_glasses_ic`, `interconnect_service`, `interconnect_test`,
+  `libapp_util_ic.so`, `libew_gls_ic.so`, `libew_gls_res.so`) and 20 vendor
+  files (new Sparrow2 `universal` and `wa030` radio sets).
+- **`1000` → `1100`:** 88 changed system files (82 ELF) and 42 changed vendor
+  files (0 ELF); vendor changes include both TA blobs, all Sparrow2 radio
+  images and DSP firmware. `etc/upgrade.json` changes the FTP fallback from
+  `192.0.2.2` to `192.168.60.2`.
+- **`1100` → `1300`:** 124 changed system files (115 ELF) plus 11 added and 46
+  changed vendor files (0 ELF), including the vendor SELinux policy files and
+  both TA blobs. The new root `dji_glasses_ic` service is gated by
+  `/data/interconnect` through `product_config.sh`; `interconnect_service`
+  adds a new service-ID configuration.
+- **Unchanged verification baseline:** `dji_fw_verify`, `libfw_util.so`,
+  `libfw_util_ca.so`, `libteec.so`, `check_secure_debug`, `adbd`,
+  `dji_upgrade` and `dji_network` are byte-identical across `1000`, `1100`
+  and `1300`; `/xbin/su`, `/xbin/procmem` and `test-keys` remain present.
+  `dji_blackbox` changed in each build; its live `19/31` behavior on
+  `1100`/`1300` was not tested.
+- **Plaintext identity:** `1100` OTA 223,250,405 B / MD5
+  `db2407541af51501c5704a9d31290174`; `1300` OTA 295,949,302 B / MD5
+  `c98c86efdfee4925e632cef4846cabaa`; both match their `zv300.cfg.sig`
+  `md5_unsign` values.
+- **Ghidra coverage:** 1,212 per-build ELF entries deduplicated to 724 unique
+  ELF hashes (505 exact-SHA reused from earlier N3 decompilation + 219 newly
+  indexed, 48 batches, 0 failures); 564,246 canonical function rows across
+  724 CSVs. Per build: `1100` 603 unique ELF / 399,787 rows; `1300` 609 unique
+  ELF / 452,725 rows. Details and key-program counts are in
+  [ZV300 `1100`/`1300` plaintext trees](zv300-1100-1300-plaintext.md#5-ghidra-coverage).
+
+---
+
 ## 2b. Static decompilation coverage (2026-12-17 closeout)
 
 - Merged N3 `01.00.0900` tag: [`reversing/index/zv300-0900-plus.csv.gz`](../reversing/index/zv300-0900-plus.csv.gz) — **647 programs, 506,559 function rows, 506,558 non-empty 64-hex hashes, 1 documented non-code empty row** (`.rodata` false positive in `usr/bin/busybox`; `out/p9_allowed_failures.tsv`; closeout report [`zv300-decompilation-closeout.md`](zv300-decompilation-closeout.md), deep dives [`zv300-post-closeout-deep-dives.md`](zv300-post-closeout-deep-dives.md)).
@@ -43,3 +83,5 @@ Comprehensive comparison of DJI Goggles N3 (`ZV300`) firmware releases `01.00.01
 ## 3. Downgrading to `01.00.0900`
 
 Because `antirollback="0"` and `enforce="0"` remain set even in `01.00.1300`, downgrading an unrooted N3 to `01.00.0900` is supported via **DJI Assistant 2 (Consumer Drones Series)** under **GOGGLES → Firmware Update** (select `01.00.0900` and flash; verify SHA-256 first if archiving offline). Note: `enable_storage_upgrading` is disabled in `/system/etc/upgrade.json`.
+
+**On-device `UFIE` unlock (live-verified 2026-12-24).** The `01.00.1100` and `01.00.1300` `2805` modules are `UFIE`-sealed offline, and none of the public historical `UFIE` keys decrypt them. On rooted N3, stock `/system/bin/dji_fw_verify -n 2805 -c 2805 -o <out> <sig>` decrypted both without flashing or partition changes: `01.00.1100` produced a 223,250,405 B plaintext signed OTA ZIP with MD5 `db2407541af51501c5704a9d31290174` (N3 `01.00.1000`, build `32056`, slot 1), and `01.00.1300` produced a 295,949,302 B plaintext signed OTA ZIP with MD5 `c98c86efdfee4925e632cef4846cabaa` (N3 `01.00.0900`, build `29024`, slot 2). Both match their `zv300.cfg.sig` `md5_unsign` values and pass `unzip -t`; the CLI is separate from the updater and recovery (see [update-engine-repair.md](../root-and-security/update-engine-repair.md), [on-device-fw-verify-oracle.md](../root-and-security/on-device-fw-verify-oracle.md) and [plaintext trees](zv300-1100-1300-plaintext.md)).

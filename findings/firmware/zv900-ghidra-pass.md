@@ -149,9 +149,44 @@ Published as
 [`findings/reversing/index/zv900-0105.csv.gz`](../reversing/index/zv900-0105.csv.gz)
 with the coverage table in [`findings/reversing/FUNCTION_INDEX.md`](../reversing/FUNCTION_INDEX.md).
 
-**Scope warning:** this index covers **one release tree**, the build on the
-bench unit (V01.05 / 10.00.70.96). It is not a per-release matrix: the public
-packages are `UFIE`-sealed and contain no plaintext ELF at all (see
-[`zv900-firmware-matrix.md`](zv900-firmware-matrix.md#catalog-wide-payload-scan--no-version-is-extractable-2026-12-13)),
-so versions other than the one on the unit cannot be indexed without the key.
+**Scope warning:** the published `zv900-0105.csv.gz` index covers **one
+release tree**, the bench AP-slot-2 build `10.00.81.84` / incremental `19109`
+(the file keeps its historical name). The public packages are `UFIE`-sealed and
+contain no plaintext ELF at all (see
+[`zv900-firmware-matrix.md`](zv900-firmware-matrix.md#catalog-wide-payload-scan--no-version-is-extractable)).
+A rooted ZV900 can decrypt the official `2805` modules in place with the stock
+`dji_fw_verify` fw_verify-TA oracle without flashing (see
+[`on-device-fw-verify-oracle.md`](../root-and-security/on-device-fw-verify-oracle.md)),
+which made a complete 15-build plaintext and Ghidra sweep possible from the
+device.
+
+## 6. All 15 public builds (2026-12-23/24)
+
+All 15 official ZV900 `2805` modules (`01.01.0000`–`01.15.0000`) were
+decrypted in place on the rooted G2 with stock `dji_fw_verify`; every output
+size and MD5 matched its cfg `md5_unsign`. Each plaintext OTA was unpacked to
+`system` + `vendor` trees and Pigeon rootfs/raw images, then indexed with
+Ghidra 12.2 (`ExportIndex.java`: every function decompiled, comments and
+whitespace normalized, SHA-256 body hash).
+
+- **ELF coverage:** 9,768 per-build ELF entries deduplicated to **2,270 unique
+  ELF hashes**. 1,169 canonical hashes were reused from completed earlier
+  passes and 1,101 newly indexed in 48 balanced batches (4 workers; 0 task
+  failures). Canonical CSV rows: **2,158,445** functions, **2,158,321**
+  non-empty hashes, 124 empty/failed rows.
+- **Raw Pigeon coverage:** 100 per-build raw entries deduplicated to **54
+  unique raw variants** (`TZOS`, decompressed `vmlinux`, `RTOS`, `M0IM`,
+  `BLLK`, `BLFA`; ARM:LE:32:v7), with **389,714** function rows.
+- **Per-build footprint:** 637–664 ELF entries and 6–7 raw images per build;
+  416,132–427,874 ELF function rows and 31,784–38,392 raw rows per build;
+  451,430–466,265 total rows per build. The full per-build table is in
+  [`zv900-firmware-matrix.md`](zv900-firmware-matrix.md#full-15-build-plaintext-trees-and-ghidra-index-2026-12-2324).
+- **Outputs:** per-build CSVs with `binary,addr,addr_hex,size,hash,name`
+  live locally under each build's extracted tree; no vendor binaries or full
+  index CSVs are committed. The original single-build `zv900-0105.csv.gz`
+  remains the published reference; per-release comparisons across all 15
+  builds are now possible locally from the shared canonical hash index.
+- **Scope:** this is static decompiler coverage of the plaintext 15-build
+  sweep; live hardware root/SELinux/UI/Pigeon behavior was only directly
+  exercised on the live builds noted in the firmware matrix.
 
