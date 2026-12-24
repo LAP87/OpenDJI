@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Switch SELinux between enforcing and permissive at runtime on Goggles N3/G3.
 
-Live-supported targets: N3 0900 (RCE transport) and N3 1000 (sys_perf transport).
+Live-validated targets: N3 0900 (RCE transport) and N3 1000/1300 (sys_perf transport); N3 1100 (sys_perf, ab35808) is prepared and pending live validation.
 G3 1400/1600 are build/offline profiles: the stock G3 1600 Enforcing carrier
 audit completed 2026-12-23 (Phase 6 §7), but the live G3 runtime-permissive
 toggle and LSM-wall comparison are untested. Target identity uses the immutable

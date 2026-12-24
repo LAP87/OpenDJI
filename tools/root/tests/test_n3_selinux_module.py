@@ -68,6 +68,10 @@ KHEADERS_ENV = {
         "5.4.123-rt59-g9f5c230d0af7-ab29024 SMP preempt_rt mod_unload aarch64",
     "OPENDJI_KHEADERS_N3_1000":
         "5.4.123-rt59-g9f5c230d0af7-ab32056 SMP preempt_rt mod_unload aarch64",
+    "OPENDJI_KHEADERS_N3_1100":
+        "5.4.123-rt59-g9f5c230d0af7-ab35808 SMP preempt_rt mod_unload aarch64",
+    "OPENDJI_KHEADERS_N3_1300":
+        "5.4.123-rt59-g4d0cc6697013-ab38448 SMP preempt_rt mod_unload aarch64",
     "OPENDJI_KHEADERS_G3_1400":
         "5.4.123-rt59-g9f5c230d0af7-ab32055 SMP preempt_rt mod_unload aarch64",
     "OPENDJI_KHEADERS_G3_1600":
@@ -740,7 +744,7 @@ class TargetCredHeaderTest(unittest.TestCase):
             targets.append(("OPENDJI_KHEADERS", generic, None))
         if not targets:
             self.skipTest(
-                "set OPENDJI_KHEADERS_N3_0900/N3_1000/G3_1400/G3_1600 "
+                "set OPENDJI_KHEADERS_N3_0900/N3_1000/N3_1100/N3_1300/G3_1400/G3_1600 "
                 "(or OPENDJI_KHEADERS) to run real kheaders cred layout checks"
             )
 

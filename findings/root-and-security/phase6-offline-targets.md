@@ -8,7 +8,7 @@
 
 | Field | Value |
 |---|---|
-| Devices / builds | N3 `e3t_zv300` fw `01.00.0900`/`29024` and `01.00.1000`/`32056`; G3 `e3t_zv902` fw `01.00.1400`/`32055` and `01.00.1600`/`38460`; G3 `01.00.1500`/`35808` artifact absent |
+| Devices / builds | N3 `e3t_zv300` fw `01.00.0900`/`29024`, `01.00.1000`/`32056`, `01.00.1100`/`35808` and `01.00.1300`/`38448`; G3 `e3t_zv902` fw `01.00.1400`/`32055` and `01.00.1600`/`38460`; G3 `01.00.1500`/`35808` artifact absent |
 | Date | 2026-12-23 |
 | Method | Host-only offline extraction/read-only checks of archived firmware trees and `kheaders.ko`, compilation/ELF checks, source review and mocked unit tests; 2026-12-23 sessions ran a read-only audit and harmless `sys_perf` pivot on a G3 `1600` SD-OS boot (§6), then a stock **Enforcing** G3 `1600` carrier audit (DUML root ADB, read-only access matrix, harmless `sys_perf` pivot, two-domain `/vendor` write probe, raw vendor-slot reads, inactive-slice `dmslice` map and G3-built GPL v2 probe module load/unload, zram/cleanup; §7). On stock N3 `1000`/32056 Enforcing, root ADB was obtained through the DCS file-server tar path, fresh env/vendor backups were taken, and `n3_selinux.py --target n3-1000 status/enable/disable/restore` ran live with the `sys_perf` transport, dmslice, target slice and `ab32056` modules (§8). No G3 runtime-permissive toggle/LSM comparison was run |
 | Evidence | **STATIC** / **REPLAY** artifact inspection and host tests; **LIVE** G3 `1600` SD-OS Permissive audit/pivot (§6), stock G3 `1600` Enforcing carrier audit/probe load (§7), and stock N3 `1000` sys_perf/dmslice/module/restore validation (§8) |
@@ -16,7 +16,7 @@
 
 ## Summary
 
-- Added target profiles for N3 `0900`/`1000` and G3 `1400`/`1600`
+- Added target profiles for N3 `0900`/`1000`/`1100`/`1300` and G3 `1400`/`1600`
   ([`target_profiles.py`](../../tools/root/target_profiles.py)) pinning
   device, build, kernel vermagic, `dji_services` entry transport and
   `sys_perf_monitor` SHA-256. G3 profiles are still build/offline-only in
@@ -26,7 +26,7 @@
   load/unload are now **LIVE** (§7), alongside the earlier SD-OS Permissive
   audit (§6).
 - [`n3_selinux_build.sh`](../../tools/root/n3_selinux_build.sh) now accepts
-  `--target n3-0900|n3-1000|g3-1400|g3-1600` (vermagic from the verified
+  `--target n3-0900|n3-1000|n3-1100|n3-1300|g3-1400|g3-1600` (vermagic from the verified
   `kheaders.ko` table), rejects conflicting `--vermagic`/`--stock-ko`, checks
   the emitted `.modinfo` vermagic when `readelf` is available, and offers
   `--modules-only` for offline module ABI builds without the dmslice binary or
@@ -65,6 +65,8 @@ Archived raw `kheaders.ko` files (SHA-256):
 |---|---|---|---:|---|---|
 | N3 `0900` | `e3t_zv300` / `29024` | `opendji-archive/artifacts/zv300-0900/root/lib/modules/kheaders.ko` | 3,912,808 | `e9bf59546c4cbdb1277d5154aa0647fa546c8df4eaa2c3960c04885e30c2ba6b` | `5.4.123-rt59-g9f5c230d0af7-ab29024 SMP preempt_rt mod_unload aarch64` |
 | N3 `1000` | `e3t_zv300` / `32056` | `opendji-archive/artifacts/fw-1000/root/lib/modules/kheaders.ko` (duplicate under `fw-1000/ota/artifacts/fw-1000/`) | 3,912,424 | `497bb991e6d818fb4b0ef4169328950cd068f65a75c19d0af4dfec2827476efd` | `5.4.123-rt59-g9f5c230d0af7-ab32056 SMP preempt_rt mod_unload aarch64` |
+| N3 `1100` | `e3t_zv300` / `35808` | `~/.opendji-safe/zv300/plaintext/01.00.1100/extracted/slot2/system/lib/modules/kheaders.ko` (from decrypted 1100 OTA) | 3,912,936 | `fcfc81ac3ca514024c86d72d689697aae54e91a5b1d01fc07750e55623189f4e` | `5.4.123-rt59-g9f5c230d0af7-ab35808 SMP preempt_rt mod_unload aarch64` |
+| N3 `1300` | `e3t_zv300` / `38448` | `~/.hermes/cache/scratch/opencode/n3-1300-tee/extract1300/root/lib/modules/kheaders.ko` (from decrypted 1300 OTA) | 3,913,640 | `17bbf60d5d5975a66eb529c35c5d1db6928288757a973c20066c8ea427e9a481` | `5.4.123-rt59-g4d0cc6697013-ab38448 SMP preempt_rt mod_unload aarch64` |
 | G3 `1400` | `e3t_zv902` / `32055` | `opendji-archive/artifacts/fw-1400zv902/root/lib/modules/kheaders.ko` | 3,912,920 | `8fb017b3d4775ed086400c4a84ce27c731e79a4f67e446ae18b4c3ad085451ce` | `5.4.123-rt59-g9f5c230d0af7-ab32055 SMP preempt_rt mod_unload aarch64` |
 | G3 `1600` | `e3t_zv902` / `38460` | `~/.opendji-safe/g3-1600-full/full/system/lib/modules/kheaders.ko` (identical copy at `.opendji-safe/g3-1600-full/system/lib/modules/kheaders.ko`) | 3,913,176 | `e0904337bc60b07ed22261394cd2a5c873d407137591373d2238aca70e5085a7` | `5.4.123-rt59-g4d0cc6697013-ab38460 SMP preempt_rt mod_unload aarch64` |
 
@@ -74,6 +76,7 @@ Build identities from `build.prop` and `vendor/default.prop`:
 |---|---|---|---|---|
 | N3 `0900` | `e3t_zv300` | `29024` | `10.00.59.41` | `01.00.09.00` (live inventory) |
 | N3 `1000` | `e3t_zv300` | `32056` | `10.00.62.24` | live 2026-12-23: `01.00.09.00` (stale runtime property; profile nominal `01.00.10.00`) |
+| N3 `1100` | `e3t_zv300` | `35808` | `10.00.62.25` | pending live 1100 (runtime property expected stale/ignored) |
 | G3 `1400` | `e3t_zv902` | `32055` | `10.00.62.24` | `01.00.14.00` (documented live baseline) |
 | G3 `1600` | `e3t_zv902` | `38460` | `10.00.67.17` | **absent** on live stock and SD-OS (2026-12-23, §6/§7); profile expects `01.00.16.00` for offline identity |
 
@@ -115,6 +118,7 @@ static dmslice build) and optional `readelf` vermagic assertion:
 |---|---|---|
 | N3 `0900` | `379bdee6a1655b78b30c2c9c10633bb66ec75de481cfdcb7427d1ef20b1b9fc2` | `d8b838605e7255cfe5467722647a86a76d0cf1d6b289864b6fdf936f2e54639f` |
 | N3 `1000` | `0cc819a749ec0792ccfd71b3b8465520989f0726f51ee3cf07e3af034b39493c` | `da2fc5bfdae6a7b97b36fd5459c235c8896e3b39d5bac96b9594a4aab5390a7e` |
+| N3 `1100` | `82114b5db4ba1a9f54942c35b72c56bf95283c002ce4427902f72a8cd5606724` | `4f6efb9e79901e6afd6d976560005c451e9366505618c07efbb22d73c5c36041` |
 | G3 `1400` | `2fd73289130d7ad20fdbdd88b331198711a4553102f02471ab94e9fb87a24b02` | `b4125c5675e82e3dbe0085a7c3ec83ab0b45c01d1e29184caa06d178373d2c89` |
 | G3 `1600` | `031f0266edce86c10cb4c1490e425135fdf1af41a0427e617af9a7d055c83663` | `c7c35d944f86ef6c159e4419bdcceee42f56c22f7b0767ea879e9ed0e4a38181` |
 
@@ -591,3 +595,79 @@ index 0 when the active dir held 8 logs; the rollback used a single hook with
 a `#.5` sort comment (live-verified), and `sys_perf_transport.py` gained a
 `#.9999` tail (host-tested). Details and evidence:
 [N3 SDR baseline §11](../sdr/n3-sdr-baseline.md#11-n3-1000--0900-rollback-and-sys_perf-hook-ordering-2026-12-23).
+
+
+---
+
+## 9. N3 1300 live validation: A/B flash, DCS root, permissive toggle (LIVE, 2026-12-24)
+
+| Field | Value |
+|---|---|
+| Device / build | N3 `e3t_zv300`, 1300 OTA build `38448`, active slot 2, kernel `5.4.123-rt59-g4d0cc6697013-ab38448`, Enforcing |
+| Evidence | `/home/lenny/.hermes/cache/scratch/opencode/n3-1300-tee/` logs `35-44`, pre-flash backups under `23-pre1300-backup/` |
+
+**Flash (LIVE):** the 1300 2805 OTAZIP was decrypted/verified with the slot-1
+1000 TA (`dji_fw_verify`), copied to `/data/odji_1300_ota.zip`, and verified
+again by `dji_update_engine` (AOSP whole-file signature against `/res/keys`,
+anti-rollback pass). `dji_update_engine` then failed at
+`Can't run /tmp/update-binary (Permission denied)` because the extracted file
+inherits `u:object_r:dji_services_tmpfs:s0` and `dji_services` has no
+`execute` on that label (AVC denial confirmed; `boot.mode=recovery` reboot had
+not started recovery either). Workaround: a host-built 8 MiB ext4 image
+holding the OTA `update-binary` labelled `system_file` was written to the
+backed-up `panic` partition, mounted read-only at `/dev/odji_mnt` as
+`dji_services`, and run as `update-binary 3 <fd> /data/odji_1300_ota.zip`.
+The updater wrote `system_2`/`vendor_2`/`normal_2`/`tos_2`/`scp_2` and
+`bootarea.img` (boot2), verified all ranges, and saved the 1300 `slot_2`
+hashes. The engine's post-success steps were replicated (`setBootForceRo`,
+`slot_2.status_active/bootable=1`, `slot_1.status_active=0`,
+`mmc_utils bootpart enable 2 1`); `PARTITION_CONFIG=0x50`. `panic` was
+restored byte-identical (`b1dcfe03…`). After reboot: build `38448`, slot 2
+active/bootable/successful `1/1/1`, slot 1 `0/1/1` fallback intact, root ADB
+`u:r:su:s0` restored through DCS `odji1300a.tar` + sys_perf hooks (a reused
+filename `odji1000.tar` returned `0xf2` on block upload; fresh name worked).
+
+**Permissive (LIVE):** added `n3-1300` to `target_profiles.py` and
+`n3_selinux_build.sh` with vermagic `...g4d0cc6697013-ab38448`; built both
+modules with host clang and a labelled 4 MiB image (the 42,584 B Zig/musl
+dmslice was reused; NDK r27 `-static` dmslice had `PT_TLS p_align=8` and was
+rejected by Android 9 Bionic as underaligned). `n3_selinux.py status` ->
+`Enforcing`/`dmslice absent`; `enable --yes` -> `SELinux: Permissive`,
+`/sys/fs/selinux/enforce=0` readable from `su`; `disable --yes` ->
+`SELinux: Enforcing`; `restore --yes` -> slice zeroed/verified, dmslice removed,
+`/vendor` `ro` (`mmcblk0p16`, 14 entries). `test_n3_selinux.py` 94 tests OK;
+`test_n3_selinux_module.py` 20 OK (1 optional kheaders skip). Runtime
+`dji.prop.external_version` remains stale `01.00.09.00` (warned only).
+
+
+---
+
+## 10. N3 1100 preparation (offline, 2026-12-24; live pending charge)
+
+| Field | Value |
+|---|---|
+| Build / kernel | `e3t_zv300` build `35808`, `ro.dji.build.version=10.00.62.25`, kernel `5.4.123-rt59-g9f5c230d0af7-ab35808` |
+| Artifacts | `/home/lenny/.hermes/cache/scratch/opencode/n3-1100-prep/README-1100-prep.md` |
+
+The 1100 OTAZIP (223,250,405 B, MD5 `db2407541af51501c5704a9d31290174`,
+SHA-256 `c40895cfe999b4a621c7891a46b322f4226d8eb83e546899131076480ef4640d`)
+was already decrypted through the 1000-TA (`dji_fw_verify`) into
+`~/.opendji-safe/zv300/plaintext/01.00.1100/`. Offline checks show
+`dji_config_store` and `sys_perf_monitor` are byte-identical to
+0900/1000/1300, and `plat_sepolicy.cil`, `plat_pub_versioned.cil`,
+`vendor_sepolicy.cil`, `vendor_file_contexts` and `precompiled_sepolicy` are
+byte-identical to 1000, so the DCS root and runtime-permissive paths should
+carry over. `dji_sys`, `dji_blackbox` and 88 system/42 vendor files differ
+from 1000; `n3-1100` profile + `ab35808` modules were added/built offline
+(permissive `.ko` SHA-256 `82114b5d…`, enforcing `4f6efb9e…`), the 8 MiB
+`system_file`-labelled update-binary ext4 image (`3b15dbca…`) and DCS/slot
+switch/update scripts are staged in `n3-1100-prep/`. `manualupdate1100.sh`
+auto-detects the current slot and first checks whether
+`/dev/block/mirror/system_2` resolves to the other slot's system partition
+(`p13` from slot2 or `p14` from slot1); if the mirror alias is dynamic it can
+flash 1100 directly from slot2/1300 to inactive slot1 (keeping 1300 as
+fallback), otherwise it refuses and the fallback path switches to slot1/1000
+and flashes slot2 (preserving 1000 fallback). After reboot to 35808 the plan
+is to verify DCS root and `n3_selinux.py` `status/enable/disable/restore`.
+Live validation awaits N3 charge; no device writes were made during
+preparation.
