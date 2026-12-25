@@ -56,6 +56,9 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 - `tools/rescue/n3_rescue.py` — state classification (`detect`), pre-flight `backup` (wraps `safe_restore`), `rearm` (boot-hook re-arming from root adb), `verify`, `slot show|switch` (writes via `dji_services` RCE or `sys_perf` shell with readback), `recovery`, `lk-logs`, `matrix` — companion to `findings/root-and-security/rescue-matrix.md`; offline host tests in `tools/rescue/test_n3_rescue.py`.
 - `tools/rescue/assets/boot-adb.sh`, `assets/usb_adb.sh` — v2 persistence scripts (restored from the archived `artifacts/permaroot/` after the repo cleanup).
 
+### `tools/dsp/` — CEVA-X Static Coverage Helpers
+- [`tools/dsp/README.md`](dsp/README.md) — offline-only CEVA-X rule helpers, audit CLI and host tests; requires an external E420Z SDK checkout for decoding (AGPL-3.0, not vendored); see [CEVA-X static coverage audit](../findings/dsp/static-coverage-audit.md).
+
 ### `tools/field/`
 - [`tools/field/README.md`](field/README.md) — field controller and N3 USB census.
 - `tools/field/n3_usb_census.py` — read-only N3 USB/OTG/role/driver census over root ADB (`--live`, `--selftest`, JSON output); tests in `tools/field/tests/test_n3_usb_census.py`; see [N3 USB host/OTG baseline](../findings/digital-video/n3-usb-host-otg-baseline.md).

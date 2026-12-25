@@ -250,6 +250,33 @@ Evidence: `out/p6_deep2_report.md`, `out/p6_retry2/p6_retry2_summary.tsv`,
 `out/p6_deep_report.md`, `out/p6_retry/`, `listings/cevax_retry/`,
 `scripts/p6_deep_analyze.py`.
 
+### 4.1 2026-12-25 static audit addendum
+
+A bounded offline audit re-checked the 56 candidates previously excluded from
+the bit-14 `parallel_form` rule and the newer upstream SDK checkout:
+
+- **Audit extension (STATIC/HYPOTHESIS):** 56 `parallel_vector_form` entries
+  (8 per variant / 112 cells) in the `VB.*`/`LS0.vstdw` 3-cell extension
+  families, where the following cell is not the documented extension cell
+  (`0x3808` / `0x3E00..0x3E03`). This removes 7 non-slot-start SDK operand
+  artefacts and takes recognized instruction coverage to **146,894 entries /
+  248,232 cells**, leaving **333,449 `.cells`** (-105 vs 333,554; 56.26 % of
+  code cells). Metadata remains 11,007; all 452 lost SDK entries are
+  non-slot-start cells inside extended entries; 0 alignment violations; mid-entry
+  refs (83), out-of-image refs (1,151), vector checks and prior 19 aggregate QA
+  checks remain unchanged.
+- **Upstream SDK check:** newer checkout `71dff17` adds generalized CPM forms
+  covering exactly the existing 112 `SC.in`/`SC.out` entries (142,441→142,553
+  pure-SDK entries; 240,077→240,301 cells); no additional N3 coverage.
+- **Pigeon:** local `X164`/`X450`/`X451` listings/images were audited; active
+  three baseline 16,316,000-cell / 42-image inventory confirmed and the three
+  active images extended to 711,448 recognized entries / 768,100 cells,
+  379,325 unknown `.cells`; shared missing-form blockers remain.
+
+Details and exact evidence paths: [`../dsp/static-coverage-audit.md`](../dsp/static-coverage-audit.md),
+[`../dsp/tooling.md`](../dsp/tooling.md) §8,
+[`tools/dsp/`](../../tools/dsp/README.md).
+
 ---
 
 ## 5. Open blockers after deep dives
@@ -263,8 +290,10 @@ Evidence: `out/p6_deep2_report.md`, `out/p6_retry2/p6_retry2_summary.tsv`,
 4. **P5 checksum:** resolved 2026-12-18 by clean kickoff-skip capture; all 35/35
    containers and 48/48 chunks now match `plain_cksum` (earlier runtime-modified dumps
    preserved as historical evidence).
-5. **CEVA-X:** 333,554 `.cells` remain after conservative extensions and metadata
-   classification (344,561 instruction-unrecognized cells); TRACE32/licence blocked.
+5. **CEVA-X:** 333,554 `.cells` remained after the 2026-12-18 extensions
+   (344,561 instruction-unrecognized cells); the 2026-12-25 static audit adds 56
+   `parallel_vector_form` entries (112 cells) and leaves **333,449 `.cells`**;
+   TRACE32/licence blocked (see [`../dsp/static-coverage-audit.md`](../dsp/static-coverage-audit.md)).
 6. **Frida/dynamic:** out of scope; no N3 Frida artifacts.
 
 A 2026-12-20 LIVE evaluation of the permissive SD-card OS (`androidboot.selinux=permissive`,

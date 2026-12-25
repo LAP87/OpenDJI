@@ -24,6 +24,7 @@ Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / p
 | [`tooling.md`](tooling.md) | Source syntax, line/pack layouts, CLI, encoder coverage, Python API, simulator semantics and coverage | ⚠️ third-party |
 | [`examples.md`](examples.md) | All 35 device-verified example programs, grouped by property, with their checks | ⚠️ device |
 | [`n3-live-verification.md`](n3-live-verification.md) | Our live N3 `dsp.img` pull, container/plaintext hashes, N3↔G3 image comparison, disassembly coverage and what was not executed | ✅ live (read-only) |
+| [`static-coverage-audit.md`](static-coverage-audit.md) | 2026-12-25 offline decoder/form audit across 7 N3 variants and Pigeon X164/X450/X451: baseline, new `parallel_vector_form` tier, remaining `.cells` families and exact static/hardware blockers | ⚠️ static + host tests |
 
 Data tables:
 
@@ -36,6 +37,10 @@ Data tables:
 | [`data/ceva-x-vps0.csv`](data/ceva-x-vps0.csv) | `vps0` → `VA.vmpyxp` right-shift table (0..16) |
 | [`data/ceva-x-core-regs.csv`](data/ceva-x-core-regs.csv) | CPM core registers, reset values, busy bits and DMA controls |
 | [`data/ceva-x-examples.csv`](data/ceva-x-examples.csv) | The 35 example files with area, layout, property and headline result |
+
+Static decoder coverage helpers live in
+[`tools/dsp/`](../../tools/dsp/README.md); the external SDK remains a
+separately licensed checkout and is not reproduced here.
 
 ---
 
@@ -73,6 +78,10 @@ shows code/constants across the whole `0x3BC40` payload, see
 - [`../firmware/zv900-ghidra-pass.md`](../firmware/zv900-ghidra-pass.md) records that
   Ghidra has no processor for the DSP images. This ISA reference gives the encoding layer
   needed to build one.
+- [`static-coverage-audit.md`](static-coverage-audit.md) records the 2026-12-25
+  seven-variant N3 decoder/form audit, the conservative `parallel_vector_form`
+  extension, Pigeon `X164`/`X450`/`X451` static coverage, and the remaining
+  unknown-family and live-DSP blockers.
 
 ## What is and is not available
 
