@@ -53,6 +53,96 @@ separate. Before changing the daemon, verify channel availability, units,
 sample age and missing-data behavior per build. Preserve an explicit
 unknown state through the status file and UI.
 
+### Static battery and `omc-v1` rail mapping (2026-12-25, **STATIC/OFFLINE**)
+
+Source review of N3 `0900`/`1100`/`1300` `dji_charger`, the `0900` decompiled
+userspace (`libapp_util.so`, `libewplatform_unity.so`), the production kernel's
+`drivers/hwmon/dji_omc_v1.c`, and the live N3 DTS; no device run or telemetry
+write was performed for this section.
+
+- **`dji_charger` identity and transport.** The binary is byte-identical across
+  `0900`/`1100`/`1300` (SHA-256 `2f5d34c5…`) and links `libduml_frwk`,
+  `libduml_util`, `libduml_hal`, `libduml_osal`, `libsysmode_util`,
+  `libduml_fastrtps` and `libdji_secure`. It polls DUSS peer `0x1902` (M7)
+  every 1 s with msg `0x0d/0x1a`, payload `00`, sync timeout 1 s, and reads
+  `/system/etc/battery_info.json` (`target_type` 25, `target_idx` 2, `cmd_set`
+  13, `cmd_id` 26, `data` `00`; SHA-256 `6076569f…`, identical on `0900` and
+  `1300`). `/dev/fg_pm` is only refcounted/open-tracked by `dji_charger`; the
+  M7 is the pack-telemetry source, not a Linux I2C fuel gauge.
+- **Raw M7 `0x0d/0x1a` response (`0x2b` bytes).** `+0x00 u8 real_soc` (%),
+  `+0x01 u16 cur_vol` (mV), `+0x05 u16 full_capacity` (raw; unit not
+  established statically), `+0x08 u16 battery_cycle_time` (raw; unit not
+  established statically), `+0x0e i16 current` (mA, signed), `+0x20 u16
+  temperature` (0.1 °C signed; `libapp_util` thresholds `> 0x243` = 57.9 °C
+  and `< -0x4f` = -7.9 °C), `+0x27 u8 bat_in_pos`, `+0x28 u16 authen_state`,
+  `+0x2a flags` (`bits[1:0]` `bat_on_charge`, bit 5 protection, bit 6
+  `pg_state`).
+- **Combined dynamic struct (`0x22` bytes).** `combine_bat_info` produces
+  `+0x00` status/unused, `+0x01 u32 voltage` (mV), `+0x05 i32 current` (mA),
+  `+0x11 u16 temperature` (0.1 °C), `+0x14 u8 percent`, `+0x15 u64 packed
+  flags` (bits 48..50 `soc_warning`, bits 51..52 temporary-warning value, bit
+  53 `present_state`, bit 56 `has_soc_low`, low bits `closed_reason`),
+  `+0x20 u8 charge_state`, `+0x21 u8 auth/battery_type`.
+  `dynamic_info_handler` (`0x0d/0x02`) replies with `0x23` bytes: a `00` status
+  byte followed by this struct; `IntegratedBatteryManager::handleGetBatteryInfoCb`
+  consumes the M7 `0x0d/0x02` `0x22`-byte form directly. Other static dynamic
+  table entries are `0x0d/0x02` `dynamic_info_handler`, `0x06/0x3a`
+  `sys_req_callback`, `0x00/0x44` `bat_temp_callback`, and `0x0d/0x41`
+  `set_sysmode_callback`.
+- **Observed/static M7 battery query surface.** `0x0d/0x02` dynamic info
+  (voltage/current/full/remain/percent/temp/flags), `0x0d/0x60` AVI/adapter
+  voltage/current, and `0x0d/0x1a` raw battery info. Scripts also use
+  read-only `0x0d/0x27` charger status and `0x0d/0x44 data=02` battery
+  parameter read. Avoid `0x0d/0xc0` (disable charging) and `0x0d/0xeb` until
+  verified read-only; neither is needed for telemetry parsing.
+- **`omc-v1` driver and rails.** The production kernel `drivers/hwmon/dji_omc_v1.c`
+  uses DT properties `temp-ch-enable`/`voltage-ch-enable`; when omitted it
+  defaults to all 5 temperature channels (`0x1f`) and all 12 voltage channels
+  (`0xfff`). The N3 live DT omits both, sets `omc-thm-tab = <2>` and
+  `omc_cali_tref = 8`, and exposes `temp0..4` in millidegrees C (thermistor
+  table interpolation × 1000) and `voltage0..11` as OMC ADC channel mV with
+  10-bit scaling `raw * 1800 / 1024` (or `raw * 1232 / 1024` when
+  `external/vref-sel` is active); the driver applies no divider/rail
+  compensation.
+- **Verified consumers vs unknown rails.** `voltage1` is the integrated
+  battery-pack divider sense: `libapp_util BatteryManager::readVol` reads
+  `/sys/devices/platform/soc/f8100000.apb/f8046000.omc/voltage1` and
+  multiplies by 21.61 to get pack mV (live `393` → `8492.73 mV`; expected
+  band `6000..9400 mV`, consistent with a ~2S pack). `voltage5` is the analog
+  keypad/hall input (`libewplatform_unity ew_es_omc_key_task`, read every
+  60 ms): release window is raw `1701..1799` (`0x6a5..0x707`; live `1740`),
+  with press bands mapping to `omc_keys` keys 0..3. `voltage7`/`voltage8` are
+  the diopter left/right ADC inputs (`DiopterManager::readOMCDiopterVol`;
+  `voltage8` failure string is `open rightvol failed`). `voltage6` is a
+  fallback from another product's `sys_platform_hg330ds.c` (`f8153000.omc`),
+  not the N3 live path. `voltage0,2,3,4,9,10,11` have no static consumer found
+  and remain unnamed.
+- **Config/state caveats.** `dji.json` `process/dji_glasses/gls_battery.addr`
+  still points to the legacy `/sys/devices/platform/soc/f0a00000.apb/f0a71000.omc/voltage5`,
+  which is neither the N3 live path nor a battery-pack node. Both
+  `ew_es_create_omc_dev` (writes `"50"`) and `BatteryManager::setSampleInterval`
+  (writes `"10"`) write `f8046000.omc/time_interval`; earlier live read was
+  `50`. Preserve explicit unknown/missing state: a stopped monitor (`start ==
+  0`), missing key, or malformed value must never fabricate a temperature
+  (legacy `42 °C` remains forbidden) or a pack voltage.
+- **Host parser and fixtures.** [`tools/field/n3_telemetry.py`](../../tools/field/n3_telemetry.py)
+  parses a read-only `omc-v1` snapshot, raw `0x2b` payload, and combined
+  `0x22`/`0x23` payload into JSON with explicit units, per-channel validity
+  flags, missing/invalid lists, sample age/freshness, decoded pack/key/diopter
+  fields and unnamed rails. It is offline/read-only and has 7 host tests in
+  [`tools/field/tests/test_n3_telemetry.py`](../../tools/field/tests/test_n3_telemetry.py):
+  `python3 tools/field/n3_telemetry.py selftest`,
+  `python3 tools/field/n3_telemetry.py parse-omc <dir>`,
+  `parse-raw-hex <hex>`, `parse-combined-hex <hex>`.
+- **Hardware/approval still needed.** An approved read-only N3 bench (no
+  writes) to capture live `dji_charger`/M7 `0x0d/0x1a` and `0x0d/0x02`
+  payloads and compare them against the parser, plus read-only `omc-v1`
+  snapshots across idle/analog/digital states with raw units, sample age and
+  `start` state recorded. Validate `voltage1` pack scaling, `voltage5` key
+  bands and `voltage7/8` diopter values live, and identify the remaining
+  unmapped rails. Do not send `0x0d/0xc0`/`0x0d/0xeb`, change `time_interval`
+  or charging state, or write eMMC/card media without separate approval.
+
 [Jump to radio service observations](#radio-service-observations)
 
 Covers the stock control plane surrounding Sparrow2 on N3/G3: `dji_sdrs_agent`, `hdvt_gnd`, `dji_wlm`, `/dev/ttyS1` runtime telemetry, `S2Whole` logs, and the GFSK `1403` module.
