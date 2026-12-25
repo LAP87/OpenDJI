@@ -4,6 +4,13 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-25
+
+| Finding | Status | Source |
+|---|---|---|
+| **RC-N3 is a C5/Sparrow2-family controller with three distinct USB compositions and no software beep mute.** Product `OPR186`; ON lower port = `2ca3:1020` `C5` 6 interfaces (2 vendor bulk + 2 CDC ACM) with raw DUML v1 on `/dev/ttyACM0`, `0x0e` answers `rc151b rc ver.a`, `0x06` answers `rc151`, `09/2c` = `Sparrow`, no aircraft link (`09/a4=0`, `09/55 0002` Search, `09/45` band/ch 0); ON upper port = 2 interfaces (`iAP Interface` + `com.dji.logiclink` alt1) carrying LogicLink-wrapped DUML (`55 cc 49 57 <len> <DUML>`) with the same identities and dense `06/1e`/`00/82`/`51/29` traffic; OFF = no enumeration. Only USB transport changes (alt-setting/termios) are verified volatile; **no DUML write has been sent to RC-N3**. DJI Fly 1.21.8 has no RC beep/buzzer/volume/vibration/inactivity setting (`BEEP_ENABLED` is ZXing scanner; `RcAudioNsLevel` is RC mic/audio upload); native DUML table has no RC buzzer beep/mute command (legacy `06/F7`/`00/5A` unverified/old). Manual: inactivity alert occurs only when powered ON but not connected to aircraft or DJI Fly; sticks/any button cancels, then auto-off; RC 2 has screen Mute, RC-N3 doesn't. No rc151/RC-N3 firmware local; only community hardware buzzer-tap mod. | ✅ live read-only + ⚠️ static/manual/SDK | [rc-n3-and-rc151](controllers/rc-n3-and-rc151.md) |
+| **Jumper Bumblebee USB HID live mapping + Motion 3 / Neo 2 goggles baseline.** Bumblebee on Alioth = `1209:4f54` `OpenTX Jumper Bumblebee Joystick`, 24 buttons + 8×16-bit axes 0..2048; CH1–4 = ABS_X/Y/Z/RX (roll/pitch/throttle/yaw, center 1024), CH5/ABS_RY = SF latching ARM, CH6/ABS_RZ = SB 3-way N/S/M, buttons = CH9–32; Gate 0 parser/tests in `tools/controllers/bumblebee_hid.py`. Live N3 `1300` with Motion 3: peer `[7E7XM2J0031K3B, aaf79afe, 6,1,1]`, `gfsk_stick_fwd` ~198 Hz stick mode 6, `device_info` reply `NAVI rc221 20240812|110759` → type 5 (`rc221`), live `SpecialManager channel_4`; with Neo 2 on: `UAV-common_UAV-WA020-1581FA6QC25C500CDJKA`, product type 140, `HSI uav connect true`, RCSignalPercent 90. Spoof must inject `rc171` (type 6) + stick mode 3; no goggle user-space air-stick relay found yet (live capture needed). | ✅ live + ⚠️ static RE; spoof untested on N3 | [neo2-rc-spoof-live](controllers/neo2-rc-spoof-live.md) |
+
 ## 2026-12-22
 
 | Finding | Status | Source |

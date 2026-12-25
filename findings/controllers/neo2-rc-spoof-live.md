@@ -1,0 +1,77 @@
+# Neo 2 RC spoof — live Bumblebee HID mapping and Motion 3 / Neo 2 goggles baseline
+
+**Date:** 2026-12-24/25 · **Status:** ✅ live captures + ⚠️ static RE; mod not yet tested on N3.
+
+Companion to [`docs/neo2-rc-spoof-workplan.md`](../../docs/neo2-rc-spoof-workplan.md) and the
+`neo2-rc-spoof` mod scaffold (`mods/mods/neo2-rc-spoof/`, `tools/controllers/bumblebee_hid.py`).
+
+## 1. Jumper Bumblebee USB HID on Alioth (verified live)
+
+- Device: `/dev/input/event10`, name **`OpenTX Jumper Bumblebee Joystick`**, HID `0003:1209:4F54`
+  (VID `0x1209`, PID `0x4F54`), driver `hid-generic`, `usbhid`.
+- Raw report descriptor (hex): `05 01 09 05 a1 01 09 01 a1 00 05 09 75 01 14 25 01 19 01 29 18
+  95 18 81 02 05 01 09 30 09 31 09 32 09 33 09 34 09 35 09 36 09 37 14 26 00 08 75 10 95 08
+  81 02 c0 05 06 09 20 14 25 64 75 08 95 01 81 02 c0`
+  = Gamepad, 24 buttons, 8 × 16-bit absolute axes logical 0..2048 (X, Y, Z, Rx, Ry, Rz, Slider,
+  Dial) + 8-bit battery-strength field. Matches EdgeTX `HID_JOYSTICK_ReportDesc`.
+- Linux `hid-input` → EdgeTX channel mapping: `ABS_X/Y/Z/RX/RY/RZ/THROTTLE/RUDDER` = CH1..CH8;
+  HID buttons 1..24 (`BTN_GAMEPAD`, `BTN_EAST`, `BTN_C`, `BTN_NORTH`, `BTN_WEST`, `BTN_Z`,
+  `BTN_TL..`, `0x13f`, `BTN_TRIGGER_HAPPY..HAPPY8`) = CH9..CH32.
+- Live axis mapping:
+  - `ABS_X` = roll/CH1, `ABS_Y` = pitch/CH2, `ABS_Z` = throttle/CH3, `ABS_RX` = yaw/CH4.
+    Center ≈ 1024, range 0..2048 (observed 3..2045), fuzz 8 / flat 128.
+  - **`ABS_RY` / CH5 = SF latching switch = ARM** (user-confirmed; 0/2048).
+  - **`ABS_RZ` / CH6 = SB 3-way switch = NORMAL/SPORT/MANUAL** (user-confirmed; 0/1024/2048).
+  - `ABS_THROTTLE`/CH7 and `ABS_RUDDER`/CH8: 0/2048 aux; buttons observed on CH9–14.
+- Repo tooling: `tools/controllers/bumblebee_hid.py` + `test_bumblebee_hid.py` (Gate 0 parser:
+  `getevent -lt` parser, CH1–4 normalization, SB N/S/M debounce 80 ms, SF ARM, button→CH9..32;
+  tests pass). `mods/mods/neo2-rc-spoof/` contains pure C core (`rc_core.c`, 13-byte DUSS `0x01/0x02`
+  payload encoder matching the W2 neutral golden bytes) and B1 spoof/observer mod
+  (`preload:true`; interposes `RCProductTypeManager::getRCType(6)`/`isRCTypeValid(1)`/
+  `isStandardController(0)`, `RCConnectionHandler::getRcLinkStatus(1)`, `GfskManager::getGfskState(4)`;
+  forces `updateRCInfo(6)`; injects 13-byte `0x01/0x02` into `SpecialManager::specialRemoteControl`;
+  flag `neo2-rc-spoof-spoof`, kill `rc-kill`). Cross-built as `mod_neo2_rc_spoof.so`; **not yet
+  tested on N3**.
+
+## 2. Goggles N3 + Motion 3 + Neo 2 live baseline (fw 1300 / build 38448, read-only logs)
+
+Motion 3 → goggles:
+- `gfsk_link_mgr_dump_peer_dev ... sn/hash-id/type/model/sta[7E7XM2J0031K3B, aaf79afe, 6, 1, 1]`,
+  `rc-sta[1]`, RF/rssi and hopping visible.
+- `gfsk_stick_fwd, freq: 198Hz, ..., stick mode: 6` (Motion 3 uses **stick mode 6**; FPV RC3
+  expected mode 3).
+- `getFpvRCInfoSync(): peer_host=0xd01, msg_id:0xff` → response
+  **`NAVI rc221 20240812|110759`** → `device_info RC is rc221` → `RC_TYPE_RC221` (type 5) →
+  `updateRCInfo: rc type change from 0 to 5`. Before type set:
+  `specialRemoteControl ... rc_ctrl->rc_type invalid`.
+- `SpecialManager: channel_4 value ...` updates live via `specialPushChannelsValueToEw()`.
+- Peer type/model/sta in `gfsk_agent` was `[6,1,1]` (distinct from device_info type 5).
+
+Neo 2 linked (aircraft powered):
+- `wl_mgr`: `dev <UAV-common_UAV-WA020-1581FA6QC25C500CDJKA-0x2874e9b8-4833> ability update`.
+- `dji_glasses`: `HSI: uav connect true`, `uav battery capacity percent: 82`,
+  `uav_current_product_type = 140`; `RCConnectionHandler: RCSignalPercent: rcSignalPercent=90,
+  rc2GlsSignalPercent=90, gls2UavSignalPercent=90, Flag1=1, Flag2=1`.
+- Goggles were very laggy during capture; log flood of `LINK_DEBUG ... Timeout to wait ack`,
+  `Handle event error -1001/-1003/-1007`, `No enough buf size for resp`, `Can't find target rt
+  table` plus continuous `gfsk_agent`/`SpecialManager` lines. Independent of `neo2-rc-spoof`
+  (not deployed on that N3 at capture time).
+
+## 3. Spoof implications
+
+- Goggles RC ingress is `dji_gfsk_agent::gfsk_stick_fwd` → DUSS `0x01/0x02` (13 B) + `0x06/0x05`
+  (25 B) to `0x1c00` with no peer/type/auth check; `dji_glasses` consumes via
+  `SpecialManager::specialRemoteControl` / `RemoteControlManager::pushParameterCB`.
+- Identity is a non-cryptographic `strstr` on `device_info`: spoofed reply must contain substring
+  **`rc171`** to set type 6 (FPV RC3). Manual UI gating is `DeviceRCInfo.Valid` + RC category
+  (standard RC category 2 disabled); `getFpvRCInfoSync` only runs when link status is true.
+- Spoofed stick frames should use **stick mode 3** (`out[9]=0x0c`), channels 5×11-bit LE at bits
+  0/11/22/33/44, values 364..1024..1684; neutral all-1024 golden payload matches W2.
+- Manual mode goggle FC path: `FlyCtrlManager` sends `0x03/0xF9` hash writes
+  (`fswitch_selection_2_0`, `fpv_mode_type_0`, `manual_limit_enable_0`) + `0x03/0x2A 0x46` to FC host
+  `0x0300`; no dedicated arm DUML found (arm/CSC is raw stick/button state).
+- **Open blocker from static RE:** no goggle user-space sender relaying sticks to air was found in
+  N3/G3 binaries; whether RC3/Motion 3 controls the aircraft directly or via an uninspected
+  WLM/Sparrow2/die path needs live capture (power-off-goggles test). Official Neo 2 manual says
+  Manual mode is RC3-only, enabled in goggles menu, max distance ≥30 m, entry-level limits.
+- No real FPV RC3 is available on the bench; B1 spoof + Motion 3 baseline are the comparison path.

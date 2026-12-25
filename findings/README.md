@@ -142,3 +142,15 @@ The DSP in the S2 radio chip (`dsp`/`BLLK`): CEVA-X family VLIW core, version re
 | [`dsp/tooling.md`](dsp/tooling.md) | Assembler syntax, line/pack layouts, CLI, encoder coverage, Python API, simulator semantics/limits | ⚠️ third-party |
 | [`dsp/examples.md`](dsp/examples.md) | All 35 device-verified example programs and their headline results | ⚠️ device |
 | [`dsp/n3-live-verification.md`](dsp/n3-live-verification.md) | Our live N3 `0900` `dsp.img` pull (SHA-256, container, plaintext `plain_cksum`), N3↔G3 first `0x300` bytes identical, disassembly coverage, what was not executed | ✅ live read-only |
+
+## 8. Controllers, RC-N3 & Neo 2 RC spoof
+
+RC-N3 / `rc151` USB states, DUML surface, write-risk assessment, buzzer/inactivity findings, and
+the live Bumblebee HID + Motion 3 / Neo 2 goggles baseline. Work plan:
+[`docs/neo2-rc-spoof-workplan.md`](../docs/neo2-rc-spoof-workplan.md); mod scaffold:
+[`mods/mods/neo2-rc-spoof/`](../mods/mods/neo2-rc-spoof/README.md).
+
+| Document | Summary | Status |
+|---|---|---|
+| [`controllers/rc-n3-and-rc151.md`](controllers/rc-n3-and-rc151.md) | RC-N3 (`OPR186`, `2ca3:1020` C5, `rc151b`/`rc151`, `Sparrow`): three USB states (off=none; lower=6-IF CDC raw DUML on `ttyACM0`; upper=2-IF iAP + LogicLink-wrapped DUML), verified safe read queries, write-risk/volatility classification (no DUML write sent; only USB alt-setting verified volatile; avoid list incl. MMIO/TXDFE), beep/inactivity deep dive (no Fly setting or RC beep DUML; manual facts; hardware mod only; no local rc151 firmware) | ✅ live read-only + ⚠️ static/manual/SDK |
+| [`controllers/neo2-rc-spoof-live.md`](controllers/neo2-rc-spoof-live.md) | Jumper Bumblebee USB HID live mapping (VID/PID `1209:4f54`, 24 buttons, 8 axes 0..2048; CH1–4 sticks; CH5 SF ARM; CH6 SB 3-way N/S/M; buttons CH9–32), Gate 0 parser/mod scaffold, live N3 `1300` Motion 3 peer (`rc221`/stick mode 6) + Neo 2 link baseline (`WA020`, product type 140, RCSignalPercent 90), spoof requirements (`rc171`, mode 3, open air-relay blocker) | ✅ live + ⚠️ static RE; N3 spoof untested |
