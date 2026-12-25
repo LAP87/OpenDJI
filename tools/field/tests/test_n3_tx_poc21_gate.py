@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import sys
 import tempfile
@@ -63,6 +64,20 @@ class SchemaAndAttestationTests(unittest.TestCase):
                 if target != "n3-0900":
                     self.assertTrue(macro.startswith("-DTARGET_"))
 
+    def test_n3_1300_target_shares_n3_1000_hook_and_validates(self):
+        self.assertEqual(gate.TARGETS["n3-1300"],
+                         ("e3t_zv300", "s2_ap_hook_n3_1000.bin", "-DTARGET_N3_1000"))
+        self.assertEqual(gate.TARGET_BUILDS["n3-1300"], "38448")
+        plan = gate._valid_plan()
+        plan["target"] = "n3-1300"
+        self.assertEqual(gate.validate_plan_schema(plan), [])
+        self.assertEqual(
+            gate.validate_backup_manifest_data(gate._valid_backup("n3-1300"), "n3-1300"),
+            [])
+        results = gate.evaluate(plan, gate._valid_backup("n3-1300"))
+        self.assertTrue(all(r.ok for r in results), [r for r in results if not r.ok])
+        self.assertEqual(gate.check_hook_sources("n3-1300"), [])
+
     def test_hook_source_check_rejects_tampering(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -115,6 +130,56 @@ class BackupManifestTests(unittest.TestCase):
         self.assertTrue(gate.validate_backup_manifest_data(data, "g3-1600"))
         self.assertTrue(gate.validate_backup_manifest_data([], "g3-1600"))
 
+    def test_manifest_rejects_bad_sha_freshness_build_and_size(self):
+        for bad_sha in ("0" * 63, "0" * 65, "G" * 64, "0" * 64 + " "):
+            data = gate._valid_backup("n3-1300")
+            data["partitions"]["boot0"]["sha256"] = bad_sha
+            with self.subTest(bad_sha=bad_sha):
+                self.assertTrue(gate.validate_backup_manifest_data(data, "n3-1300"))
+        for created in ("2020-01-01T00:00:00+0000",
+                        "2999-01-01T00:00:00+0000",
+                        "2026-12-24T00:00:00", "not-a-date"):
+            data = gate._valid_backup("n3-1300")
+            data["created"] = created
+            with self.subTest(created=created):
+                self.assertTrue(gate.validate_backup_manifest_data(data, "n3-1300"))
+        data = gate._valid_backup("n3-1300")
+        data["device"]["incremental"] = "32056"
+        self.assertTrue(gate.validate_backup_manifest_data(data, "n3-1300"))
+        data = gate._valid_backup("n3-1300")
+        data["partitions"]["gpt"]["size"] = True
+        self.assertTrue(gate.validate_backup_manifest_data(data, "n3-1300"))
+        data = gate._valid_backup("n3-1300")
+        data["partitions"]["gpt"]["size"] = 0
+        self.assertTrue(gate.validate_backup_manifest_data(data, "n3-1300"))
+
+    def test_manifest_verifies_image_files_when_present(self):
+        with tempfile.TemporaryDirectory() as td:
+            bdir = Path(td)
+            data = gate._valid_backup("n3-1300")
+            for name in gate.BACKUP_PARTS:
+                payload = f"partition-{name}".encode()
+                (bdir / f"{name}.img").write_bytes(payload)
+                data["partitions"][name] = {
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                    "size": len(payload),
+                }
+            self.assertEqual(
+                gate.validate_backup_manifest_data(data, "n3-1300", backup_dir=bdir), [])
+            # Manifest-only synthetic kits (no size field, no image files) stay valid.
+            manifest_only = gate._valid_backup("n3-1300")
+            with tempfile.TemporaryDirectory() as empty_td:
+                self.assertEqual(
+                    gate.validate_backup_manifest_data(
+                        manifest_only, "n3-1300", backup_dir=empty_td), [])
+            # Corrupt or missing images fail closed.
+            (bdir / "env.img").write_bytes(b"corrupt")
+            self.assertTrue(gate.validate_backup_manifest_data(
+                data, "n3-1300", backup_dir=bdir))
+            (bdir / "env.img").unlink()
+            self.assertTrue(gate.validate_backup_manifest_data(
+                data, "n3-1300", backup_dir=bdir))
+
 
 class CliAndPolicyTests(unittest.TestCase):
     def test_selftest_template_and_default_fail_closed(self):
@@ -150,7 +215,8 @@ class CliAndPolicyTests(unittest.TestCase):
                 imports.update(alias.name.split(".")[0] for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imports.add(node.module.split(".")[0])
-        allowed = {"__future__", "argparse", "dataclasses", "json", "pathlib", "sys"}
+        allowed = {"__future__", "argparse", "dataclasses", "datetime", "hashlib",
+                   "json", "pathlib", "sys"}
         self.assertTrue(imports <= allowed, sorted(imports - allowed))
         # No live TX write helper or device control surface is present.
         for token in ("write_mmio", "s2_usb3_ctl", "USBDEVFS", "ioctl("):

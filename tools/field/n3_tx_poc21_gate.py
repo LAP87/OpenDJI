@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import datetime
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -40,6 +42,15 @@ REQUIRED_TRUE = (
 )
 REQUIRED_FALSE = ("hardware_access", "radiation", "execute")
 BACKUP_PARTS = ("gpt", "boot0", "boot1", "env")
+TARGET_BUILDS = {
+    "n3-0900": "29024",
+    "n3-1000": "32056",
+    "n3-1300": "38448",
+    "g3-1400": "32055",
+    "g3-1600": "38460",
+}
+MAX_BACKUP_AGE_DAYS = 14
+MAX_CLOCK_SKEW_MINUTES = 5
 
 TEMPLATE = {
     "tx_poc": "2.1",
@@ -70,6 +81,15 @@ class GateResult:
 
 def _nonempty_str(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
+
+
+def _is_plain_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_hex_digest(value, length: int) -> bool:
+    return (isinstance(value, str) and len(value) == length
+            and all(ch in "0123456789abcdef" for ch in value))
 
 
 def validate_plan_schema(plan) -> list[str]:
@@ -150,15 +170,86 @@ def check_hook_sources(target: str, root: Path = REPO) -> list[str]:
             issues.append(f"build.sh does not build {bin_name} from s2_ap_hook.c")
         if macro and macro not in build:
             issues.append(f"build.sh does not pass {macro}")
-    if "ODJI_TX_ENABLE" in build or "s2_ap_hook_tx.bin" in build:
-        issues.append("build.sh reintroduced a separate TX-only hook build")
+    for text, label in ((hook, "s2_ap_hook.c"), (guard, "s2_write_guard.h"),
+                        (build, "build.sh")):
+        for token in ("ODJI_TX_ENABLE", "s2_ap_hook_tx", "_tx.bin"):
+            if token in text:
+                issues.append(f"{label} reintroduced a separate TX-only hook variant {token!r}")
+    sdr_dir = root / "sdr"
+    if sdr_dir.is_dir():
+        for extra in sorted(sdr_dir.glob("*_tx*.bin")):
+            issues.append(f"sdr directory contains TX-only hook artifact {extra.name!r}")
     if "test_tx_guard.c" not in build:
         issues.append("build.sh does not run test_tx_guard.c")
     return issues
 
 
-def validate_backup_manifest_data(data, target: str) -> list[str]:
-    """Check the offline backup manifest shape for the requested target."""
+def _parse_created(value, now, max_age_days: int = MAX_BACKUP_AGE_DAYS) -> list[str]:
+    issues: list[str] = []
+    if not _nonempty_str(value):
+        return ["backup manifest has no created timestamp"]
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        created = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return [f"backup manifest created timestamp is not ISO-8601: {value!r}"]
+    if created.tzinfo is None:
+        issues.append("backup manifest created timestamp has no timezone offset")
+        created = created.replace(tzinfo=datetime.timezone.utc)
+    current = now
+    if current is None:
+        current = datetime.datetime.now(datetime.timezone.utc)
+    elif current.tzinfo is None:
+        current = current.replace(tzinfo=datetime.timezone.utc)
+    age = current - created
+    if age < -datetime.timedelta(minutes=MAX_CLOCK_SKEW_MINUTES):
+        issues.append("backup manifest created timestamp is in the future")
+    elif age > datetime.timedelta(days=max_age_days):
+        issues.append(
+            f"backup manifest is stale ({age.days} days old; "
+            f"limit {max_age_days} days)"
+        )
+    return issues
+
+
+def _validate_backup_images(data, backup_dir) -> list[str]:
+    issues: list[str] = []
+    if backup_dir is None or not isinstance(data, dict):
+        return issues
+    parts = data.get("partitions")
+    if not isinstance(parts, dict):
+        return issues
+    bdir = Path(backup_dir)
+    for name in BACKUP_PARTS:
+        entry = parts.get(name)
+        if not isinstance(entry, dict):
+            continue
+        img = bdir / f"{name}.img"
+        sha = entry.get("sha256")
+        if img.is_file():
+            digest = hashlib.sha256(img.read_bytes()).hexdigest()
+            if isinstance(sha, str) and digest != sha:
+                issues.append(
+                    f"backup image {name}.img sha256 {digest} != manifest {sha}"
+                )
+            if "size" in entry and _is_plain_int(entry["size"]):
+                if img.stat().st_size != entry["size"]:
+                    issues.append(
+                        f"backup image {name}.img size {img.stat().st_size} != "
+                        f"manifest {entry['size']}"
+                    )
+        elif "size" in entry:
+            issues.append(
+                f"backup image {name}.img missing for manifest size entry"
+            )
+    return issues
+
+
+def validate_backup_manifest_data(data, target: str, now=None,
+                                  backup_dir=None) -> list[str]:
+    """Check manifest shape, SHA-256 syntax, freshness, target and image files."""
     issues: list[str] = []
     if target not in TARGETS:
         return [f"unknown target {target!r}"]
@@ -177,8 +268,13 @@ def validate_backup_manifest_data(data, target: str) -> list[str]:
             issues.append(
                 f"backup device {dev.get('device')!r} does not match target {want_dev!r}"
             )
-    if not _nonempty_str(data.get("created")):
-        issues.append("backup manifest has no created timestamp")
+        incremental = dev.get("incremental")
+        if incremental not in (None, "") and incremental != TARGET_BUILDS.get(target):
+            issues.append(
+                f"backup device incremental {incremental!r} does not match target "
+                f"build {TARGET_BUILDS.get(target)!r}"
+            )
+    issues.extend(_parse_created(data.get("created"), now))
     parts = data.get("partitions")
     if not isinstance(parts, dict):
         issues.append("backup manifest has no partitions object")
@@ -187,12 +283,21 @@ def validate_backup_manifest_data(data, target: str) -> list[str]:
             entry = parts.get(name)
             if not isinstance(entry, dict):
                 issues.append(f"backup manifest missing partition {name}")
-            elif not _nonempty_str(entry.get("sha256")):
-                issues.append(f"backup partition {name} has no sha256")
+                continue
+            if not _is_hex_digest(entry.get("sha256"), 64):
+                issues.append(
+                    f"backup partition {name} sha256 must be 64 lowercase hex chars"
+                )
+            if "size" in entry:
+                size = entry["size"]
+                if not _is_plain_int(size) or size <= 0:
+                    issues.append(f"backup partition {name} size must be a positive integer")
+    issues.extend(_validate_backup_images(data, backup_dir))
     return issues
 
 
-def evaluate(plan, backup_data=None, root: Path = REPO) -> list[GateResult]:
+def evaluate(plan, backup_data=None, root: Path = REPO, now=None,
+             backup_dir=None) -> list[GateResult]:
     """Run all offline gate groups and return named results."""
     schema_issues = validate_plan_schema(plan)
     target = plan.get("target") if isinstance(plan, dict) else None
@@ -203,7 +308,8 @@ def evaluate(plan, backup_data=None, root: Path = REPO) -> list[GateResult]:
     if backup_data is None:
         backup_issues = ["backup manifest not provided (use --backup)"]
     elif isinstance(target, str) and target in TARGETS:
-        backup_issues = validate_backup_manifest_data(backup_data, target)
+        backup_issues = validate_backup_manifest_data(
+            backup_data, target, now=now, backup_dir=backup_dir)
     else:
         backup_issues = ["target is invalid or missing; backup not checked"]
 
@@ -236,10 +342,11 @@ def _valid_plan() -> dict:
 def _valid_backup(target: str = "n3-0900") -> dict:
     dev = TARGETS[target][0]
     parts = {name: {"sha256": "0" * 64} for name in BACKUP_PARTS}
+    now = datetime.datetime.now(datetime.timezone.utc)
     return {
         "created_by": "safe_restore.py",
         "device_class": "e3t",
-        "created": "2026-12-23T00:00:00+0000",
+        "created": now.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "device": {"device": dev},
         "partitions": parts,
     }
@@ -267,6 +374,14 @@ def selftest(root: Path = REPO) -> int:
     del bad_backup["partitions"]["boot0"]
     if all(r.ok for r in evaluate(_valid_plan(), bad_backup, root=root)):
         failures.append("missing boot0 backup partition was not rejected")
+    stale = _valid_backup()
+    stale["created"] = "2020-01-01T00:00:00+0000"
+    if all(r.ok for r in evaluate(_valid_plan(), stale, root=root)):
+        failures.append("stale backup manifest was not rejected")
+    bad_sha = _valid_backup()
+    bad_sha["partitions"]["env"]["sha256"] = "not-a-sha256"
+    if all(r.ok for r in evaluate(_valid_plan(), bad_sha, root=root)):
+        failures.append("malformed backup sha256 was not rejected")
     if failures:
         for item in failures:
             print(f"SELFTEST FAIL: {item}")
@@ -306,12 +421,16 @@ def main(argv=None) -> int:
         return 1
     backup_data = None
     backup_err = None
+    backup_dir = None
     if args.backup:
         manifest = Path(args.backup)
         if manifest.is_dir():
+            backup_dir = manifest
             manifest = manifest / "manifest.json"
+        else:
+            backup_dir = manifest.parent
         backup_data, backup_err = _load_json(str(manifest))
-    results = evaluate(plan, backup_data)
+    results = evaluate(plan, backup_data, backup_dir=backup_dir)
     ready = True
     for result in results:
         print(f"{'PASS' if result.ok else 'FAIL'} {result.name}: {result.detail}")
