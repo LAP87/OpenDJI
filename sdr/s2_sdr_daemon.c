@@ -854,6 +854,7 @@ static u64 host16_previous_us;
 static u32 host16_previous_samples;
 static u32 field_epoch, ap8_published, ap8_commands, ap8_max_gap_us;
 static u64 ap8_last_us, ap8_render_us;
+static int g_ap8_trace;   /* offline --trace-ap8-windows only */
 static void demod_init(u32 rate)
 {
     host16_previous_us = 0;
@@ -1326,6 +1327,18 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "ap8_published="); p = buf_u64(p, ap8_published); p = buf_str(p, "\n");
     p = buf_str(p, "ap8_max_gap_us="); p = buf_u64(p, ap8_max_gap_us); p = buf_str(p, "\n");
     p = buf_str(p, "fields="); p = buf_u64(p, g_demod.frames_completed); p = buf_str(p, "\n");
+    p = buf_str(p, "fields_qualified="); p = buf_u64(p, g_demod.fields_qualified); p = buf_str(p, "\n");
+    p = buf_str(p, "fields_short="); p = buf_u64(p, g_demod.fields_rejected_short); p = buf_str(p, "\n");
+    p = buf_str(p, "fields_empty="); p = buf_u64(p, g_demod.fields_rejected_empty); p = buf_str(p, "\n");
+    p = buf_str(p, "gaps_unknown="); p = buf_u64(p, g_demod.gaps_unknown); p = buf_str(p, "\n");
+    p = buf_str(p, "gaps_known="); p = buf_u64(p, g_demod.gaps_known); p = buf_str(p, "\n");
+    p = buf_str(p, "gaps_known_reset="); p = buf_u64(p, g_demod.gaps_known_reset); p = buf_str(p, "\n");
+    p = buf_str(p, "stage_dropped="); p = buf_u64(p, g_demod.staged_dropped_lines); p = buf_str(p, "\n");
+    p = buf_str(p, "last_field_reason="); p = buf_str(p, odji_field_qual_name(g_demod.last_field_reason)); p = buf_str(p, "\n");
+    p = buf_str(p, "last_field_lines="); p = buf_u64(p, g_demod.last_field_lines); p = buf_str(p, "\n");
+    p = buf_str(p, "last_field_staged="); p = buf_u64(p, g_demod.last_field_staged); p = buf_str(p, "\n");
+    p = buf_str(p, "last_field_placed="); p = buf_u64(p, g_demod.last_field_staged_placed); p = buf_str(p, "\n");
+    p = buf_str(p, "last_field_parity="); p = buf_u64(p, g_demod.last_field_parity); p = buf_str(p, "\n");
     p = buf_str(p, "snr_db="); p = buf_s64(p, (s64)(g_demod.est_snr_db + 0.5f)); p = buf_str(p, "\n");
     p = buf_str(p, "hsync="); p = buf_u64(p, g_last_hsync); p = buf_str(p, "\n");
     p = buf_str(p, "cvbs="); p = buf_u64(p, g_last_cvbs); p = buf_str(p, "\n");
@@ -1871,9 +1884,28 @@ static s32 consume_ap8(const u8 *src, u32 bytes, u32 freq, u32 band, u32 ch,
         u32 n = bytes < AP8_SLICE ? bytes : AP8_SLICE;
         const u32 before = g_demod.frames_completed;
         const u32 epoch = field_epoch;
+        const u32 vsync_before = g_demod.vsync_count;
         db = process_phase_frame(src, n, hsync, live);
         src += n;
         bytes -= n;
+        if (g_ap8_trace && g_demod.vsync_count != vsync_before) {
+            char line[384], *p = buf_str(line, " FIELD vsync=");
+            p = buf_u64(p, g_demod.vsync_count);
+            p = buf_str(p, " id="); p = buf_u64(p, g_demod.frames_completed);
+            p = buf_str(p, " sample="); p = buf_u64(p, g_demod.last_vsync_pos);
+            p = buf_str(p, " lines="); p = buf_u64(p, g_demod.last_field_lines);
+            p = buf_str(p, " rows="); p = buf_u64(p, g_demod.rows_last_field);
+            p = buf_str(p, " interp="); p = buf_u64(p, g_demod.rows_interp);
+            p = buf_str(p, " held="); p = buf_u64(p, g_demod.rows_held);
+            p = buf_str(p, " blank="); p = buf_u64(p, g_demod.rows_blank);
+            p = buf_str(p, " staged="); p = buf_u64(p, g_demod.last_field_staged);
+            p = buf_str(p, " placed="); p = buf_u64(p, g_demod.last_field_staged_placed);
+            p = buf_str(p, " parity="); p = buf_u64(p, g_demod.last_field_parity);
+            p = buf_str(p, " color="); p = buf_u64(p, g_demod.color_locked ? 1u : 0u);
+            p = buf_str(p, " qual="); p = buf_str(p, odji_field_qual_name(g_demod.last_field_reason));
+            p = buf_str(p, "\n"); *p = 0;
+            out_str(line);
+        }
         if (g_demod.frames_completed == (epoch == field_epoch ? before : 0u)) continue;
         /* A retained frame belongs to the old channel until a new
          * completed field locks. Never publish unlocked data over it. */
@@ -1961,7 +1993,7 @@ static int receive_ap8(int fd, u32 bytes, u32 flags, struct odji_rsp *rsp,
 
 /* Unpaced stdin replay, no radio, files or display. Measure processing only. */
 enum replay_input { SLICES, BUFFERED, DMA_WINDOWS };
-static int bench_ap8(int color, int verify, enum replay_input input)
+static int bench_ap8(int color, int verify, enum replay_input input, int trace)
 {
 #ifdef ODJI_CVBS_WORKER
     if (!cvbs_start_worker()) { err_str("pixel worker unavailable\n"); return 2; }
@@ -1977,6 +2009,8 @@ static int bench_ap8(int color, int verify, enum replay_input input)
     u32 count = 0, time_us[512], colors = 0;
     ap8_check check = {14695981039346656037ULL, 0, 0};
     const u32 block = input == SLICES ? AP8_SLICE : 0x00180000u;
+    g_ap8_trace = trace;
+    u32 cmd_idx = 0;
     for (;;) {
         u32 n = 0;
         while (n < block) {
@@ -1986,12 +2020,28 @@ static int bench_ap8(int color, int verify, enum replay_input input)
             n += (u32)r;
         }
         if (!n) break;
+        if (trace && input == DMA_WINDOWS) {
+            char line[384], *p = buf_str(line, "BOUNDARY cmd=");
+            p = buf_u64(p, cmd_idx);
+            p = buf_str(p, " pos="); p = buf_u64(p, bytes);
+            p = buf_str(p, " sample_pos="); p = buf_u64(p, g_demod.sample_pos);
+            p = buf_str(p, " lines="); p = buf_u64(p, (u64)(g_demod.cur_line < 0 ? 0 : g_demod.cur_line));
+            p = buf_str(p, " line_pos="); p = buf_u64(p, (u64)(g_demod.line_pos > 0.0f ? (u32)(g_demod.line_pos + 0.5f) : 0u));
+            p = buf_str(p, " parity="); p = buf_u64(p, (u64)(g_demod.field_parity & 1));
+            p = buf_str(p, " unplaced="); p = buf_u64(p, g_demod.line_unplaced ? 1u : 0u);
+            p = buf_str(p, " staged="); p = buf_u64(p, (u64)g_demod.stage_n);
+            p = buf_str(p, " vsync="); p = buf_u64(p, g_demod.vsync_count);
+            p = buf_str(p, " fields="); p = buf_u64(p, g_demod.frames_completed);
+            p = buf_str(p, "\n"); *p = 0;
+            out_str(line);
+        }
         if (input == DMA_WINDOWS) begin_ap8_window();
         u32 prev = ap8_published;
         u64 t = now_us();
         consume_ap8(g_iq_buf, n, 5806, 4, 5, &h, &live, verify ? &check : 0);
         us += now_us() - t;
         bytes += n;
+        cmd_idx++;
         if (!verify && prev != ap8_published) {
             colors += !!g_demod.color_locked;
             if (count < 512) time_us[count++] = (u32)(us - last);
@@ -2008,6 +2058,16 @@ static int bench_ap8(int color, int verify, enum replay_input input)
     p = buf_str(p, " vsync="); p = buf_u64(p, g_demod.vsync_count);
     p = buf_str(p, " render_us="); p = buf_u64(p, ap8_render_us);
     p = buf_str(p, " processing_us="); p = buf_u64(p, us);
+    p = buf_str(p, " fields_short="); p = buf_u64(p, g_demod.fields_rejected_short);
+    p = buf_str(p, " fields_empty="); p = buf_u64(p, g_demod.fields_rejected_empty);
+    p = buf_str(p, " gaps_unknown="); p = buf_u64(p, g_demod.gaps_unknown);
+    p = buf_str(p, " gaps_known="); p = buf_u64(p, g_demod.gaps_known);
+    p = buf_str(p, " gaps_reset="); p = buf_u64(p, g_demod.gaps_known_reset);
+    p = buf_str(p, " stage_dropped="); p = buf_u64(p, g_demod.staged_dropped_lines);
+    p = buf_str(p, " last_reason="); p = buf_str(p, odji_field_qual_name(g_demod.last_field_reason));
+    p = buf_str(p, " last_lines="); p = buf_u64(p, g_demod.last_field_lines);
+    p = buf_str(p, " last_staged="); p = buf_u64(p, g_demod.last_field_staged);
+    p = buf_str(p, " last_placed="); p = buf_u64(p, g_demod.last_field_staged_placed);
     p = buf_str(p, " colors="); p = buf_u64(p, colors);
     if (verify) {
         p = buf_str(p, " id_errors="); p = buf_u64(p, check.errors);
@@ -2453,13 +2513,14 @@ static void load_saved_scan_results(void)
 int c_main(int argc, char **argv)
 {
     for (int i = 1; i < argc; ++i) {
-        if (streq(argv[i], "--verify-ap8-buffered")) return argc == 2 ? bench_ap8(1, 1, BUFFERED) : 2;
-        if (streq(argv[i], "--verify-ap8-windows")) return argc == 2 ? bench_ap8(1, 1, DMA_WINDOWS) : 2;
+        if (streq(argv[i], "--verify-ap8-buffered")) return argc == 2 ? bench_ap8(1, 1, BUFFERED, 0) : 2;
+        if (streq(argv[i], "--verify-ap8-windows")) return argc == 2 ? bench_ap8(1, 1, DMA_WINDOWS, 0) : 2;
+        if (streq(argv[i], "--trace-ap8-windows")) return argc == 2 ? bench_ap8(1, 1, DMA_WINDOWS, 1) : 2;
         if (streq(argv[i], "--pace-ap8")) return argc == 2 ? paced_ap8() : 2;
         if (streq(argv[i], "--bench-ap8") || streq(argv[i], "--bench-ap8-luma") ||
             streq(argv[i], "--verify-ap8"))
             return argc == 2 ? bench_ap8(!streq(argv[i], "--bench-ap8-luma"),
-                                         streq(argv[i], "--verify-ap8"), SLICES) : 2;
+                                         streq(argv[i], "--verify-ap8"), SLICES, 0) : 2;
     }
     int progressive = 0;
     int mode_scan_once = 0;
@@ -2557,7 +2618,7 @@ int c_main(int argc, char **argv)
                     "       [--route host16|host8|ap8|raw] [--ant auto|ant2|ant3|rx0|rx1|mimo|div] [--target n3|g3]\n"
                     "       [--std auto|ntsc|pal] [--decim 0|1] [--diversity 0|1] [--bw 3|4|5] [--window BYTES] [--dir <path>] [--canvas-shm] [--progressive-ap8]\n"
                     "       [--usb-async [--usb-async-chunk 1024..65536] [--usb-async-depth 1..32]]\n"
-                    "       --bench-ap8 | --bench-ap8-luma | --verify-ap8 | --verify-ap8-buffered | --verify-ap8-windows | --pace-ap8 < phase.s8 (offline only)\n");
+                    "       --bench-ap8 | --bench-ap8-luma | --verify-ap8 | --verify-ap8-buffered | --verify-ap8-windows | --trace-ap8-windows | --pace-ap8 < phase.s8 (offline only)\n");
             return 0;
         }
     }

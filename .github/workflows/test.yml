@@ -35,7 +35,9 @@ jobs:
           /tmp/t_cvbs --n3-pairs
           /tmp/t_cvbs --n3-quad
           /tmp/t_cvbs --n3-sync
+          /tmp/t_cvbs --n3-windows
           /tmp/t_cvbs --timing
+          gcc -O2 -Wall -Wextra test_field_trace.c -o /tmp/t_field_trace && /tmp/t_field_trace
           gcc -O2 -Wall -Wextra -I . test_soc_temp.c -o /tmp/t_soct && /tmp/t_soct
           gcc -O2 -Wall test_dvr_helpers.c -o /tmp/t_dvr_helpers && /tmp/t_dvr_helpers
           gcc -O3 -Wall -Wextra test_dvr_e2e.c fm_cvbs_demod.c -lm -o /tmp/t_dvr_e2e && /tmp/t_dvr_e2e

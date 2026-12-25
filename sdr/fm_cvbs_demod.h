@@ -21,6 +21,8 @@
 
 #include <stdint.h>
 
+#include "field_trace.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -210,6 +212,20 @@ typedef struct {
     uint16_t height_last, rows_interp, rows_held, rows_blank;
     uint16_t black_rows, black_bands;
     uint32_t reacquired_levels, rejected_vsync, free_wraps;
+    /* N3-01H field-qualification and discontinuity diagnostics. Counters only:
+     * the qualification rule and unknown-gap placement are unchanged. */
+    uint32_t fields_qualified;       /* == frames_completed */
+    uint32_t fields_rejected_short;  /* V-sync had rows but <= 100 lines */
+    uint32_t fields_rejected_empty;  /* V-sync had no decoded rows */
+    uint32_t gaps_unknown;           /* discontinuity with no continuity count */
+    uint32_t gaps_known;             /* discontinuity with known missing samples */
+    uint32_t gaps_known_reset;       /* known count, but phase could not carry */
+    uint32_t staged_dropped_lines;   /* staged lines discarded at reset/overflow */
+    uint8_t  last_field_reason;      /* ODJI_FIELD_QUAL_* of last V-sync */
+    uint8_t  last_field_parity;      /* parity of the field just ended */
+    uint16_t last_field_lines;       /* lines_last_field at that V-sync */
+    uint16_t last_field_staged;      /* staged lines offered at that V-sync */
+    uint16_t last_field_staged_placed; /* staged lines mapped to active rows */
     uint8_t  stage_blank[CVBS_STAGE_LINES];
     uint8_t  row_blank[CVBS_OUT_H_MAX];
     uint8_t  row_written[CVBS_OUT_H_MAX];  /* rows written in the current field */

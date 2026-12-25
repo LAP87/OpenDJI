@@ -20,7 +20,10 @@ For measurements, check the device, build and method in the linked report.
 
 The [N3 bench](n3-bench.md) separates earlier device replay from the newer
 offline decoder tests. The 59.943 fields/s average includes 212 missed deadlines
-in 1,799 attempts. The [four-input comparison](n3-quad.csv) uses synthetic data.
+in 1,799 attempts. The [N3-01H boundary audit](n3-analog-01h.md) explains the
+three synthetic DMA-boundary fields as boundary-truncated tails rejected by
+the existing qualification rule; the unknown-gap control remains at 56 fields.
+The [four-input comparison](n3-quad.csv) uses synthetic data.
 A [separate N3 hardware report](third-party-sdr.md#four-chain-reception-and-field-timing)
 records four active lanes. Local verification of input independence, antenna
 mapping and per-field delivery is still open.
@@ -57,6 +60,7 @@ For clipped samples, see [antenna diversity](clip-diversity.md).
 |---|---|---|
 | [`sdr/analog-fm-cvbs-and-ui.md`](analog-fm-cvbs-and-ui.md) | `s2_sdr_daemon`, 47-ch scanner, `<100 ms` `DIGITAL ↔ ANALOG`, ODJI UI IPC bridge, freestanding NTSC/PAL FM-CVBS demodulator (noise-gated colour killer, capture-gap line placement, interlace relock, VBI blanking; 11-test host suite), linear-polarization note | ✅ / ⚠️ |
 | [`sdr/analog-intake-chroma-snr.md`](analog-intake-chroma-snr.md) | Intake contract (`fm_cvbs_push_*`, gap semantics), real `est_snr_db`, published 30..0 dB degradation curve ([CSV](fm-cvbs-snr-sweep.csv)), progressive chroma (full/2-line/4-line/mono) | ✅ host |
+| [`sdr/n3-analog-01h.md`](n3-analog-01h.md) | N3-01H synthetic DMA-boundary explanation (59 continuous vs 56 unknown-gap fields: 3 short boundary tails rejected), per-boundary/QEMU trace, known/unknown-gap sweep, shared per-field trace record, remaining analog hardware rig map | ✅ REPLAY/STATIC (host/QEMU); live pending |
 | [`firmware/analog-cpu-re.md`](../firmware/analog-cpu-re.md) | Analog CPU RE: stock CPU pinning (`dji_glasses` CPU3, `dji_media_server` CPU1+2), `sys_perf_monitor`, event-driven EW/compositor, hardware DVR, `dji.media_server` stop, ACPU 1.2 GHz hint, M7 P1/P2/P4, c2d limits | ⚠️ static |
 
 The [G3 measurement at 5865 MHz](analog-intake-chroma-snr.md#12-pal-live-on-g3-timing-path-verified-but-the-source-is-not-a-vtx-2026-12-10)

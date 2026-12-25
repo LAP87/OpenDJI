@@ -141,6 +141,7 @@ if [ -f fm_cvbs_demod.c ] && [ -f test_fm_cvbs.c ] && command -v gcc >/dev/null 
     gcc -O3 $MATH_FLAG -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c rx_diversity.c test_fm_cvbs.c -lm -o "$BUILD_TMP"/test_fm_cvbs_build
     "$BUILD_TMP"/test_fm_cvbs_build
     "$BUILD_TMP"/test_fm_cvbs_build --n3-sync
+    "$BUILD_TMP"/test_fm_cvbs_build --n3-windows
     "$BUILD_TMP"/test_fm_cvbs_build --transients
     "$BUILD_TMP"/test_fm_cvbs_build --diversity
     rm -f "$BUILD_TMP"/test_fm_cvbs_build
@@ -184,6 +185,12 @@ if [ -f capture_diag.h ] && [ -f test_capture_diag.c ] && command -v gcc >/dev/n
     gcc -O2 -Wall -Wextra test_capture_diag.c -o "$BUILD_TMP"/test_capture_diag_build
     "$BUILD_TMP"/test_capture_diag_build
     rm -f "$BUILD_TMP"/test_capture_diag_build
+fi
+
+if [ -f field_trace.h ] && [ -f test_field_trace.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra test_field_trace.c -o "$BUILD_TMP"/test_field_trace_build
+    "$BUILD_TMP"/test_field_trace_build
+    rm -f "$BUILD_TMP"/test_field_trace_build
 fi
 
 if [ -f video_state.h ] && [ -f test_video_state.c ] && command -v gcc >/dev/null 2>&1; then

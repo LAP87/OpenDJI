@@ -1118,12 +1118,324 @@ static int run_n3_sync(void)
 #undef REQUIRE
     return failures != 0;
 }
+
+/* N3-01H: per-boundary diagnostics for synthetic 1,572,864-sample DMA
+ * commands and a known-gap/unknown-gap comparison. Host-only synthetic
+ * signed phase; no radio command or hardware. */
+typedef struct {
+    uint32_t vsync, id;
+    uint64_t sample;
+    uint16_t height, lines, rows, interp, held, blank, staged, placed;
+    uint8_t parity, reason, color;
+} n3_win_record_t;
+
+typedef struct {
+    n3_win_record_t rec[1024];
+    int nrec;
+    uint32_t boundaries;
+} n3_win_trace_t;
+
+static void n3_capture_record(const fm_cvbs_demod_t *d, n3_win_record_t *r)
+{
+    r->vsync = d->vsync_count;
+    r->id = d->frames_completed;
+    r->sample = d->last_vsync_pos;
+    r->height = d->height_last;
+    r->lines = d->last_field_lines;
+    r->rows = d->rows_last_field;
+    r->interp = d->rows_interp;
+    r->held = d->rows_held;
+    r->blank = d->rows_blank;
+    r->staged = d->last_field_staged;
+    r->placed = d->last_field_staged_placed;
+    r->parity = d->last_field_parity;
+    r->reason = d->last_field_reason;
+    r->color = (uint8_t)(d->color_locked ? 1 : 0);
+}
+
+static void n3_print_field(const n3_win_record_t *r)
+{
+    printf("  FIELD vsync=%u id=%u sample=%llu lines=%u rows=%u interp=%u held=%u "
+           "blank=%u staged=%u placed=%u parity=%u color=%u qual=%s\n",
+           r->vsync, r->id, (unsigned long long)r->sample, r->lines, r->rows,
+           r->interp, r->held, r->blank, r->staged, r->placed, r->parity,
+           r->color, odji_field_qual_name(r->reason));
+}
+
+static int n3_feed_windows(fm_cvbs_demod_t *d, const int8_t *ph, uint32_t n,
+                           uint32_t cmd_bytes, int split_windows, int print_trace,
+                           n3_win_trace_t *tr)
+{
+    fm_cvbs_init(d, 15360000u, 1);
+    uint32_t seq = 0, pos = 0, cmd = 0;
+    int failures = 0;
+    tr->nrec = 0;
+    tr->boundaries = 0;
+    while (pos < n) {
+        uint32_t left = n - pos;
+        uint32_t cmd_n = left < cmd_bytes ? left : cmd_bytes;
+        if (split_windows) {
+            if (cmd) tr->boundaries++;
+            seq++; /* daemon begin_ap8_window(): DMA restart, gap unknown */
+            if (print_trace) {
+                printf(" BOUNDARY cmd=%u pos=%u sample_pos=%llu lines=%d line_pos=%d "
+                       "phase=%.0f parity=%u unplaced=%d staged=%d vsync=%u fields=%u\n",
+                       cmd, pos, (unsigned long long)d->sample_pos, d->cur_line,
+                       (int)(d->line_pos + 0.5f), d->field_phase,
+                       (unsigned)d->field_parity, d->line_unplaced, d->stage_n,
+                       d->vsync_count, d->frames_completed);
+            }
+        }
+        uint32_t off = 0;
+        while (off < cmd_n) {
+            uint32_t sl = cmd_n - off;
+            if (sl > 16384u) sl = 16384u;
+            uint32_t vb = d->vsync_count;
+            uint32_t gu = d->gaps_unknown;
+            uint32_t gk = d->gaps_known;
+            uint32_t gr = d->gaps_known_reset;
+            uint32_t sd = d->staged_dropped_lines;
+            seq++;
+            fm_cvbs_push_phase_i8(d, ph + pos + off, sl, seq);
+            if (print_trace &&
+                (d->gaps_unknown != gu || d->gaps_known != gk ||
+                 d->gaps_known_reset != gr || d->staged_dropped_lines != sd)) {
+                printf("  GAP slice_end=%u vsync=%u fields=%u unknown=+%u known=+%u "
+                       "reset=+%u stage_dropped=+%u gap_lines=%d\n",
+                       pos + off + sl, d->vsync_count, d->frames_completed,
+                       d->gaps_unknown - gu, d->gaps_known - gk,
+                       d->gaps_known_reset - gr,
+                       d->staged_dropped_lines - sd, d->gap_lines);
+            }
+            if (d->vsync_count != vb) {
+                if (d->vsync_count != vb + 1u) failures++;
+                n3_win_record_t r;
+                n3_capture_record(d, &r);
+                if (tr->nrec < (int)(sizeof(tr->rec) / sizeof(tr->rec[0])))
+                    tr->rec[tr->nrec++] = r;
+                else
+                    failures++;
+                if (print_trace) n3_print_field(&r);
+            }
+            off += sl;
+        }
+        pos += cmd_n;
+        cmd++;
+    }
+    return failures;
+}
+
+static int n3_check_trace(const fm_cvbs_demod_t *d, const n3_win_trace_t *tr)
+{
+    int failures = 0;
+#define CHK(expr, msg) do { if (!(expr)) { \
+    fprintf(stderr, "FAIL N3 windows line %d: %s\n", __LINE__, msg); failures++; \
+} } while (0)
+    CHK(d->fields_qualified == d->frames_completed, "qualified count != frames_completed");
+    CHK(d->fields_qualified + d->fields_rejected_short + d->fields_rejected_empty
+        == d->vsync_count, "field reasons do not partition V-syncs");
+    for (int i = 0; i < tr->nrec; i++) {
+        const n3_win_record_t *r = &tr->rec[i];
+        CHK((unsigned)r->rows + r->interp + r->held + r->blank == r->height,
+            "row counts do not sum to height");
+        CHK(r->reason == odji_field_qualify(r->lines, r->rows),
+            "qualification reason mismatch");
+        if (r->reason == ODJI_FIELD_QUAL_OK) {
+            CHK(r->lines > ODJI_FIELD_SHORT_LINES && r->rows > 0, "bad OK field");
+        } else if (r->reason == ODJI_FIELD_QUAL_SHORT) {
+            CHK(r->lines <= ODJI_FIELD_SHORT_LINES && r->rows > 0, "bad SHORT field");
+        } else {
+            CHK(r->reason == ODJI_FIELD_QUAL_EMPTY && r->rows == 0, "bad EMPTY field");
+        }
+        if (i) {
+            CHK(r->vsync == tr->rec[i - 1].vsync + 1u, "V-sync sequence not contiguous");
+            if (r->reason == ODJI_FIELD_QUAL_OK && tr->rec[i - 1].reason != ODJI_FIELD_QUAL_OK) {
+                CHK(r->id == tr->rec[i - 1].id + 1u, "field ID did not resume after rejection");
+            }
+        }
+    }
+    CHK(tr->nrec == (int)d->vsync_count, "trace record count != V-sync count");
+#undef CHK
+    return failures;
+}
+
+static int run_n3_windows(void)
+{
+    enum { FS = 15360000 };
+    static fm_cvbs_demod_t d, clean;
+    static uint32_t pattern[288 * 640];
+    static int8_t *ph;
+    static n3_win_trace_t tr;
+    int failures = 0;
+#define REQUIRE(expr) do { if (!(expr)) { \
+    fprintf(stderr, "FAIL N3 windows line %d: %s\n", __LINE__, #expr); failures++; \
+} } while (0)
+
+    make_ref_image(pattern);
+    memcpy(pattern + 240 * 640, pattern, 48 * 640 * sizeof(*pattern));
+    uint32_t n = 0;
+    g_rng = 0x13572468u;
+    int16_t *iq = synthesize_fm_iq_std(pattern, FS, 60, 25, 180000, 4000000,
+                                       1, 1, 1, 0, &n);
+    REQUIRE(iq != NULL);
+    if (!iq) return 1;
+    ph = iq_to_fm_s8(iq, n);
+    free(iq);
+    REQUIRE(ph != NULL);
+    if (!ph) return 1;
+    const uint32_t period = 256256u;
+    REQUIRE(n == 60u * period);
+    printf("N3 WINDOWS NTSC: samples=%u fields_expected=%u\n", n, 60u * period);
+
+    /* Continuous control: same bytes and slices, monotonic sequence. */
+    failures += n3_feed_windows(&d, ph, n, n, 0, 0, &tr);
+    failures += n3_check_trace(&d, &tr);
+    printf("  CONTINUOUS fields=%u qualified=%u short=%u empty=%u gaps_unknown=%u "
+           "gaps_known=%u stage_dropped=%u vsync=%u\n",
+           d.frames_completed, d.fields_qualified, d.fields_rejected_short,
+           d.fields_rejected_empty, d.gaps_unknown, d.gaps_known,
+           d.staged_dropped_lines, d.vsync_count);
+    REQUIRE(d.frames_completed == 59u && d.vsync_count == 60u);
+    REQUIRE(d.fields_qualified == 59u && d.fields_rejected_short == 0u &&
+            d.fields_rejected_empty == 1u);
+    REQUIRE(d.gaps_unknown == 0u && d.gaps_known == 0u &&
+            d.gaps_known_reset == 0u && d.staged_dropped_lines == 0u);
+    clean = d;
+
+    /* Unknown-gap control: identical contiguous bytes, but a DMA restart is
+     * declared every 1,572,864 samples (0x180000). No phase carry allowed. */
+    failures += n3_feed_windows(&d, ph, n, 0x180000u, 1, 1, &tr);
+    failures += n3_check_trace(&d, &tr);
+    printf("  WINDOWS    fields=%u qualified=%u short=%u empty=%u gaps_unknown=%u "
+           "gaps_known=%u stage_dropped=%u vsync=%u\n",
+           d.frames_completed, d.fields_qualified, d.fields_rejected_short,
+           d.fields_rejected_empty, d.gaps_unknown, d.gaps_known,
+           d.staged_dropped_lines, d.vsync_count);
+    REQUIRE(tr.boundaries == 9u && d.gaps_unknown == 9u);
+    REQUIRE(d.frames_completed == 56u && d.vsync_count == 60u);
+    REQUIRE(d.fields_qualified == 56u && d.fields_rejected_short == 3u &&
+            d.fields_rejected_empty == 1u);
+    REQUIRE(d.gaps_known == 0u && d.gaps_known_reset == 0u);
+    REQUIRE(d.staged_dropped_lines == 0u);
+
+    /* The three missing fields are the boundary-truncated tails that had rows
+     * but <= 100 lines after the unknown restart.  Print them explicitly and
+     * pin their row partitions so the explanation cannot drift silently. */
+    static const uint16_t exp_vsync[] = { 32, 38, 44 };
+    static const uint16_t exp_lines[] = { 82, 45, 9 };
+    static const uint16_t exp_rows[]  = { 78, 42, 6 };
+    static const uint16_t exp_held[]  = { 161, 198, 234 };
+    static const uint16_t exp_blank[] = { 1, 0, 0 };
+    int short_n = 0, empty_n = 0, ok_n = 0;
+    for (int i = 0; i < tr.nrec; i++) {
+        const n3_win_record_t *r = &tr.rec[i];
+        if (r->reason == ODJI_FIELD_QUAL_SHORT) {
+            REQUIRE(short_n < 3 &&
+                    r->vsync == exp_vsync[short_n] &&
+                    r->lines == exp_lines[short_n] &&
+                    r->rows == exp_rows[short_n] &&
+                    r->held == exp_held[short_n] &&
+                    r->blank == exp_blank[short_n]);
+            short_n++;
+            printf("  MISSING SHORT vsync=%u sample=%llu lines=%u rows=%u interp=%u "
+                   "held=%u blank=%u parity=%u\n",
+                   r->vsync, (unsigned long long)r->sample, r->lines, r->rows,
+                   r->interp, r->held, r->blank, r->parity);
+        } else if (r->reason == ODJI_FIELD_QUAL_EMPTY) {
+            empty_n++;
+        } else if (r->reason == ODJI_FIELD_QUAL_OK) {
+            ok_n++;
+        }
+    }
+    REQUIRE(short_n == 3 && empty_n == 1 && ok_n == 56);
+
+    /* Row accounting of every accepted field is still a complete partition;
+     * unknown gaps leave held/blank rows rather than inventing pixels. */
+    int held_partial = 0;
+    for (int i = 0; i < tr.nrec; i++) {
+        const n3_win_record_t *r = &tr.rec[i];
+        if (r->reason == ODJI_FIELD_QUAL_OK && r->held > 0) held_partial++;
+    }
+    printf("  accepted fields with held rows after an unknown boundary: %d\n", held_partial);
+    REQUIRE(held_partial > 0);
+
+    /* Vary boundary positions and gap counts on a shorter stream.  The
+     * invariant is always the same: unknown gaps never carry phase, and every
+     * rejected V-sync is classified only from its own line/row counts. */
+    const uint32_t n24 = 24u * period;
+    const uint32_t cmds[] = { 0x180000u, 0x140000u, 0x110000u, 0x20000u };
+    for (unsigned ci = 0; ci < sizeof(cmds) / sizeof(cmds[0]); ci++) {
+        failures += n3_feed_windows(&d, ph, n24, cmds[ci], 1, 0, &tr);
+        failures += n3_check_trace(&d, &tr);
+        printf("  BOUNDARY-VARIANT cmd=%u boundaries=%u fields=%u short=%u empty=%u "
+               "gaps_unknown=%u stage_dropped=%u\n",
+               cmds[ci], tr.boundaries, d.frames_completed, d.fields_rejected_short,
+               d.fields_rejected_empty, d.gaps_unknown, d.staged_dropped_lines);
+        REQUIRE(d.gaps_unknown == tr.boundaries);
+        REQUIRE(d.gaps_known == 0u && d.gaps_known_reset == 0u);
+        if (cmds[ci] == 0x20000u) {
+            /* Windows shorter than a field can drop staged lines at the next
+             * restart before any V-sync places them. */
+            REQUIRE(d.staged_dropped_lines > 0u);
+        }
+    }
+
+    /* Known missing samples vs unknown same-size gaps, varying cut position
+     * and gap length.  Known gaps may carry phase; unknown gaps must not. */
+    const uint32_t cuts[] = { 20u, 160u, 230u };
+    const uint32_t gaps[] = { 976u, 16384u, 61440u, 180000u };
+    const double line = 976.213333;
+    uint32_t stop = 5u * period + 600u;
+    REQUIRE(stop < n);
+    fm_cvbs_init(&clean, FS, 1);
+    fm_cvbs_push_phase_i8(&clean, ph, stop, 1);
+    REQUIRE(clean.frames_completed == 5u && clean.vsync_count == 6u);
+    printf("  KNOWN-GAP sweep: clean fields=%u vsync=%u\n",
+           clean.frames_completed, clean.vsync_count);
+    for (unsigned pi = 0; pi < sizeof(cuts) / sizeof(cuts[0]); pi++) {
+        for (unsigned gi = 0; gi < sizeof(gaps) / sizeof(gaps[0]); gi++) {
+            uint32_t cut = 2u * period + (uint32_t)((double)cuts[pi] * line);
+            uint32_t gap = gaps[gi];
+            uint32_t resume = cut + gap;
+            REQUIRE(resume < stop);
+            for (int known = 0; known <= 1; known++) {
+                fm_cvbs_init(&d, FS, 1);
+                fm_cvbs_push_phase_i8(&d, ph, cut, 1);
+                if (known) fm_cvbs_set_gap(&d, gap);
+                /* A broken sequence declares the discontinuity in both modes;
+                 * only the known mode supplies the missing-sample count. */
+                fm_cvbs_push_phase_i8(&d, ph + resume, stop - resume,
+                                      known ? 2u : 3u);
+                double psnr = compute_luma_psnr_h(clean.fb, d.fb, 240);
+                if (known) {
+                    REQUIRE(d.gaps_known == 1u && d.gaps_unknown == 0u &&
+                            d.gaps_known_reset == 0u);
+                } else {
+                    REQUIRE(d.gaps_unknown == 1u && d.gaps_known == 0u &&
+                            d.gaps_known_reset == 0u && d.gap_lines == 0);
+                }
+                REQUIRE(d.fields_qualified == d.frames_completed);
+                REQUIRE(d.fields_qualified + d.fields_rejected_short +
+                        d.fields_rejected_empty == d.vsync_count);
+                REQUIRE(psnr >= 30.0 && d.color_locked && d.hsync_locked);
+                printf("    cut_line=%u gap=%u known=%d fields=%u short=%u "
+                       "psnr=%.2f gap_lines=%d\n",
+                       cuts[pi], gap, known, d.frames_completed,
+                       d.fields_rejected_short, psnr, d.gap_lines);
+            }
+        }
+    }
+    free(ph);
+#undef REQUIRE
+    return failures != 0;
+}
 #endif
 
 int main(int argc, char **argv)
 {
 #ifdef ODJI_FM_CVBS_TEST
     if (argc == 2 && !strcmp(argv[1], "--n3-sync")) return run_n3_sync();
+    if (argc == 2 && !strcmp(argv[1], "--n3-windows")) return run_n3_windows();
 #endif
     if (argc == 2 && !strcmp(argv[1], "--n3-pairs")) return run_n3_pairs(0);
     if (argc == 2 && !strcmp(argv[1], "--n3-quad")) return run_n3_pairs(1);

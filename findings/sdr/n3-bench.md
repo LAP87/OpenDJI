@@ -301,8 +301,15 @@ removed. The same bytes were marked discontinuous every 1,572,864
 samples. Three NTSC fields failed to qualify after a restart. This is
 a real limitation of the current placement policy, even with zero ID
 errors. Obtain sample continuity evidence before trying to recover those
-fields. A synthetic timed QEMU run also produced 1,799 ordered records
-with 240 decoded rows each. Emulator timing is irrelevant to N3 speed.
+fields. The [N3-01H boundary audit](n3-analog-01h.md) now explains those
+three fields exactly: the nine unknown restarts each truncate one field;
+three tails have rows but at most 100 lines (`82/78`, `45/42`, `9/6`
+lines/rows; the rest of the 240 rows are held) and are rejected by the
+unchanged `cur_line > 100` rule. The unknown-gap control stays at 56; the
+six accepted truncated fields carry held rows. Per-boundary diagnostics,
+known-gap sweeps and QEMU trace assertions are recorded there. A synthetic
+timed QEMU run also produced 1,799 ordered records with 240 decoded rows
+each. Emulator timing is irrelevant to N3 speed.
 
 ### G · sync recovery and row accounting
 
@@ -341,7 +348,15 @@ From `sdr/`, using GCC, Clang, LLD and qemu-aarch64 on the host:
 ```sh
 gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c rx_diversity.c test_fm_cvbs.c -lm -o /tmp/n3-cvbs
 /tmp/n3-cvbs --n3-sync
+/tmp/n3-cvbs --n3-windows
 /tmp/n3-cvbs --timing
+gcc -O2 -Wall -Wextra test_field_trace.c -o /tmp/test-field-trace && /tmp/test-field-trace
 bash test_n3_ap8.sh
 python3 test_n3_replay_summary.py
 ```
+
+The QEMU script also runs `--trace-ap8-windows` on the fixture and checks 10
+boundaries, 60 V-sync records (56 ok / 3 short / 1 empty), the three rejected
+row partitions and scalar/parallel trace identity. `--verify-ap8-windows`
+summary lines now include `fields_short`, `fields_empty`, `gaps_unknown`,
+`gaps_known`, `gaps_reset`, `stage_dropped` and last-field staging counts.
