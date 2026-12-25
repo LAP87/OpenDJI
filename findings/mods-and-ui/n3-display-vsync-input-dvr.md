@@ -171,7 +171,12 @@ future active buzzer test must snapshot/restore every attribute and avoid
 **STATIC/REPLAY** from
 `opendji-archive/artifacts/zv300-0900/decomp-rest/codec_h264e_e3t.ko.c`
 (`avcenc_ioctl`), `lib264_drv.so.c`, `libvenc_util.so.c`, `libion.so.c`,
-`e3t_h264_testenc.c`, and the live 2026-12-21 encode evidence. The node is
+`e3t_h264_testenc.c`, the N3 `0900`/`1300` `codec_h264e_e3t.ko` DWARF debug
+info, and the live 2026-12-21 encode evidence. Exact byte-checked layouts and
+constants are in [`sdr/codec_abi.h`](../../sdr/codec_abi.h); the preload logger
+is [`sdr/codec_ioctl_logger.c`](../../sdr/codec_ioctl_logger.c), the decoder is
+[`tools/field/n3_codec_log.py`](../../tools/field/n3_codec_log.py), and the
+host ABI test is [`sdr/test_codec_abi.c`](../../sdr/test_codec_abi.c). The node is
 `/dev/codec-h264e` (misc minor dynamic; stock live `10,76`, SD-OS earlier
 `10,69`); `codec_h264e_e3t.ko` opens one of 16 per-file instances and resets
 hardware on the last release. `dji_media_server` holds it open alongside
@@ -186,17 +191,21 @@ raw commands and handler behavior from decompilation:
 | `0x80086101` | copy_to_user 8 B | copies `g_avc_priv->reg_base` (log string calls it `AVC_IOCH_ENC_RESERVE`) |
 | `0x80086102` | copy_to_user u32 | copies `g_avc_priv->reg_size` |
 | `0x80086103` | copy_to_user u32 | copies `p_inst->inst_id` |
-| `0x40086104` | copy_from_user 0x24 B | `enc_init_par_t` (`enc_width`, `enc_height`, `frame_rate`, `cfg_num_each_task`, `odd_even_mode`, `drv_work_mode`, `slice_cfg_cnt`, `slice_rdy_check_enable`, `dvfs_enable`); work mode `<100` offline / `100,101` hardlink / `200` linesync; sets slice/DVFS clock OPP; rejects invalid resolution |
+| `0x40086104` | copy_from_user 0x24 B | `enc_init_par_t` (36 B): `+0 enc_width`, `+4 enc_height`, `+8 frame_rate`, `+12 slice_cfg_cnt`, `+16 cfg_num_each_task`, `+20 odd_even_mode`, `+24 drv_work_mode`, `+28 dvfs_enable`, `+32 bool slice_rdy_check_enable` + 3 pad; work mode `<100` offline / `100,101` hardlink / `200` linesync; sets slice/DVFS clock OPP; rejects invalid resolution |
 | `0x80086105` | u32 in/out ptr | reserve HW encoder core via waitqueue; returns value, `-1` on failure |
 | `0x80086106` | u32 in ptr | release encoder core |
 | `0x80086107` | u32 in/out ptr | wait IRQ (up to 100 jiffies/retry), returns IRQ status, `-1` timeout/interrupt |
-| `0x80086108` | copy_from_user 0x108 B | `h264_enc_cmd_node_t`; enqueue command/register/chain node into cmd FIFO and trigger core/R2T |
+| `0x80086108` | copy_from_user 0x108 B | `h264_enc_cmd_node_t` (264 B): `+0 inst_id`, `+8 enc_num`, `+16 send_otc_us`, `+24 process_oct_us`, `+32 hardlink_enable`, `+36 r2t_enable`, `+40 ctx_id_mask_r2t`, `+44 ctx_id_mask_h264`, `+48 avc_wait_irq_id_mask`, `+52 slice_cfg_cnt`, `+56 irq_slice_rdy_cnt`, `+60 irq_slice_size[16]`, `+128 irq_slice_pts[16]`, `+256 irq_status` (+ alignment pads); enqueue command/register/chain node into cmd FIFO and trigger core/R2T |
 | `0xc0086109` | copy_from_user 0x108 B + copy_to_user 0x108 B | enqueue wait node, wait IRQ, return filled node (`irq_status`, slice ready counts/pts, enc_num) |
 | `0x8008610a` | 0x108 B out | get IRQ param node from `priv_avcenc_check_irq` |
 
-The 0x24 B `enc_init_par_t` and 0x108 B `h264_enc_cmd_node_t` layouts are
-inferred from decompiled field accesses; their exact byte offsets must be
-captured in a live ioctl logger before a freestanding caller uses them.
+The 0x24 B `enc_init_par_t` and 0x108 B `h264_enc_cmd_node_t` layouts are now
+byte-exact from the N3 `1300` module DWARF and match the N3 `0900` module
+(DWARF confirms the same sizes/offsets; the two module SHA-256 hashes differ).
+They are encoded in [`sdr/codec_abi.h`](../../sdr/codec_abi.h) and checked by
+[`sdr/test_codec_abi.c`](../../sdr/test_codec_abi.c). A live ioctl-logger
+capture is still needed to confirm the runtime buffer contents/sequence before
+a freestanding caller relies on them.
 `lib264_drv.so` opens `/dev/codec-h264e`, `/dev/codec-r2t`, `/dev/codec-cdma`
 and `/dev/mem` (`O_RDWR|O_SYNC`), mmaps register/command chains and programs
 hardware via `/dev/mem` plus command-DMA ioctls. `e3t_h264_testenc` usage is
@@ -213,16 +222,25 @@ it exposes no dmabuf import API. Zero-copy external dmabuf into
 **Legacy ION userspace ABI:** `kheaders` `include/uapi/linux/ion.h` exposes
 `ION_IOC_ALLOC` (`_IOWR('I',0,struct ion_allocation_data)` =
 `0xc0204900`, 0x20 B), `ION_IOC_HEAP_QUERY` (`'I',8`) and ABI version (`'I',9`).
-`libion.so` decomp additionally uses `0xc0044901` FREE, `0xc0084902` MAP,
-`0xc0084904` SHARE, `0xc0084905` IMPORT, `0xc0104906` CUSTOM, and shared
-handle/custom subcommands `0xc018490a` GET_PA, `0xc010490c`
-EXPORT_SHARE_HANDLE, `0xc010490d` IMPORT_SHARE_HANDLE, `0xc018490e` PART_SYNC
-(values from decomp; confirm with a live ioctl logger). `libvenc_util.so`
-`swl_hw_mem_alloc` calls `ion_alloc(fd, size, pagesize, heap_mask 0xff04, 0)`,
-`ion_share`, GET_PA custom ioctl, `mmap(share_fd)` and passes physical
-addresses to the encoder. There is no `/dev/dma_heap` or `/dev/dma-buf` on
-stock; `/dmabuf:` fds belong to the media server's existing allocations, not a
-proven codec import path.
+`libion.so` decomp additionally uses `0xc0044901` FREE (also the legacy probe
+in `ion_is_legacy`), `0xc0084902` MAP, `0xc0084904` SHARE, `0xc0084905` IMPORT,
+`0xc0104906` CUSTOM, and shared handle/custom subcommands `0xc018490a` GET_PA,
+`0xc010490c` EXPORT_SHARE_HANDLE, `0xc010490d` IMPORT_SHARE_HANDLE,
+`0xc018490e` PART_SYNC. The codec/ION command constants and argument sizes
+are collected in [`sdr/codec_abi.h`](../../sdr/codec_abi.h); the preload logger
+[`sdr/codec_ioctl_logger.c`](../../sdr/codec_ioctl_logger.c) snapshots pre/post
+arguments and `tools/field/n3_codec_log.py` decodes them. `libvenc_util.so`
+`swl_hw_mem_alloc` calls `ion_alloc(fd, size, pagesize, heap_mask 0xff04, 0)`
+(32 B allocation data, handle at `+0x18`), `ion_share` (8 B
+`{handle, fd}`), then `ION_IOC_CUSTOM` (`0xc0104906`, 16 B outer
+`{cmd=0xc018490a, pad, void *arg}`) with a 24 B inner buffer (`share_fd` at
+`+0`, physical address u64 at `+8`), `mmap(share_fd)` with
+`PROT_READ|PROT_WRITE, MAP_SHARED`, and passes physical addresses to the
+encoder. There is no `/dev/dma_heap` or `/dev/dma-buf` on stock; `/dmabuf:` fds
+belong to the media server's existing allocations, not a proven codec import
+path. `codec_h264e_e3t.ko` internally allocates its 1 MiB pool via ION and
+exposes no external dmabuf import API; zero-copy external dmabuf remains a
+hypothesis.
 
 ## 6. Safe next steps
 
@@ -243,10 +261,17 @@ proven codec import path.
    verify `gpio_keys`/`omc_keys` code/value/ts capture and `rmmod`; resolve the
    buzzer channel with read-only DT/sysfs evidence before any active PWM test;
    keep `pwm2/4/7` untouched.
-4. **Codec/DVR:** capture the real raw-ioctl sequence of `e3t_h264_testenc` with
-   a preloaded ioctl logger in an approved active bench (output/config in
-   `/tmp` tmpfs, monitor temperature/CPU, concurrent `dji_media_server`),
-   verify the 0x24/0x108 struct offsets and ION/GET_PA path, then test dmabuf
-   export/import; only then consider a kernel bridge. Keep the SD card payload
-   `499e8c61…` and `DISABLED` marker unchanged unless a separate card-update
-   backup plan is approved.
+4. **Codec/DVR:** the LD_PRELOAD logger (`sdr/codec_ioctl_logger.c`, default
+   `/tmp/odji_ioctl.log`) and decoder (`tools/field/n3_codec_log.py`) are built
+   and host-tested (`sdr/test_codec_abi.c`, `tools/field/tests/test_n3_codec_log.py`)
+   and the logger cross-compiles for Android arm64 with NDK r27c. In an
+   approved active bench (output/config/input/recon/log all in `/tmp` tmpfs,
+   runtime Permissive/`dji_services` preload path unverified on this binary,
+   monitor temperature/CPU, concurrent `dji_media_server`), run
+   `e3t_h264_testenc` under the logger and decode the captured raw ioctl
+   sequence to confirm the 0x24/0x108 buffer contents and ION/GET_PA path;
+   only then test dmabuf export/import and consider a kernel bridge. Keep the
+   SD card payload `499e8c61…` and `DISABLED` marker unchanged unless a
+   separate card-update backup plan is approved. See
+   [N3 media/DVR storage](../firmware/n3-dvr-media-storage.md#static-codecion-abi-and-background-recorder-confirmation-2026-12-25)
+   for the background-recorder/RecordStreamSink static status and bench gates.

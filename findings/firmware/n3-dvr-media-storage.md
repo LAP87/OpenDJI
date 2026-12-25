@@ -181,3 +181,128 @@ build `29024`, zero recording triggers, zero beeps; stock eMMC
 - The `/dev/codec-h264e` ioctl numbers/arguments and legacy ION/GET_PA ABI are
   mapped in [N3 display/VSync, input/PWM and codec ABI](../mods-and-ui/n3-display-vsync-input-dvr.md#5-devcodec-h264e-ioctl-abi-iondmabuf-and-dvr-userspace-plan);
   zero-copy dmabuf import into `codec_h264e_e3t.ko` remains a hypothesis.
+
+## Static codec/ION ABI and background-recorder confirmation (2026-12-25)
+
+**Method:** **STATIC/OFFLINE** review of the N3 `0900` and `1300` firmware
+artifacts (`codec_h264e_e3t.ko` DWARF, `lib264_drv.so`, `libvenc_util.so`,
+`libion.so`, `e3t_h264_testenc`, `libMediaRecorderServer.so`,
+`libOmxLastDurRemux.so`, `recorder_cfg.json`, `media_storage_conf.json` and
+related sink libraries). No new device run, recording, eMMC/card write or
+`e3t_h264_testenc` execution was performed for this static pass.
+
+### Codec ioctl ABI (byte-exact)
+
+- N3 `1300` `codec_h264e_e3t.ko` (SHA-256 `cabdae19…`) carries full DWARF; the
+  N3 `0900` module (SHA-256 `9d08ec02…`) has a different file hash but confirms
+  the same structure sizes/offsets and raw ioctl numbers. Exact constants,
+  layouts and `_Static_assert` checks are in
+  [`sdr/codec_abi.h`](../../sdr/codec_abi.h) and
+  [`sdr/test_codec_abi.c`](../../sdr/test_codec_abi.c).
+- `enc_init_par_t` (`0x40086104`, 36 bytes): `+0 u32 enc_width`,
+  `+4 u32 enc_height`, `+8 u32 frame_rate`, `+12 u32 slice_cfg_cnt`,
+  `+16 u32 cfg_num_each_task`, `+20 u32 odd_even_mode`, `+24 u32 drv_work_mode`,
+  `+28 u32 dvfs_enable`, `+32 bool slice_rdy_check_enable` (+3 pad).
+- `h264_enc_cmd_node_t` (`0x80086108` write, `0xc0086109` wait-with-chain
+  in/out, `0x8008610a` copy-out; 264 bytes): `+0 u32 inst_id` (+4 pad),
+  `+8 u64 enc_num`, `+16 u64 send_otc_us`, `+24 u64 process_oct_us`,
+  `+32 u32 hardlink_enable`, `+36 u32 r2t_enable`, `+40 u32 ctx_id_mask_r2t`,
+  `+44 u32 ctx_id_mask_h264`, `+48 u32 avc_wait_irq_id_mask`,
+  `+52 u32 slice_cfg_cnt`, `+56 u32 irq_slice_rdy_cnt`,
+  `+60 u32 irq_slice_size[16]` (+4 pad), `+128 u64 irq_slice_pts[16]`,
+  `+256 u32 irq_status` (+4 pad).
+- Other raw commands: `0x80086101` copy-out 8 B `reg_base`, `0x80086102`
+  copy-out u32 `reg_size`, `0x80086103` copy-out u32 `inst_id`, `0x80086105`
+  reserve core u32 in/out, `0x80086106` release core u32 in, `0x80086107` wait
+  IRQ normal u32 in/out, `0x0000610b` scheduling trace (avoid). Several ioctl
+  `_IOC` size fields are encoded as 8, not the handler's real copy size; the
+  logger uses the handler copy sizes above. Full table and context are in
+  [N3 display/VSync, input/PWM and codec ABI](../mods-and-ui/n3-display-vsync-input-dvr.md#5-devcodec-h264e-ioctl-abi-iondmabuf-and-dvr-userspace-plan).
+- Static userspace call chain: `e3t_h264_testenc` → `lib264_drv.so` →
+  `libvenc_util.so` → `libion.so`. `J1_swl_h264_init` opens `/dev/mem`
+  (`O_RDWR|O_SYNC`), `/dev/codec-h264e`, `/dev/codec-r2t`, and later
+  `/dev/codec-cdma`; it issues `0x80086103`, `0x80086101`, `0x40086104`,
+  `0x80086102`, maps registers, then uses `0x80086105/06/07/08/09/0a`. The
+  actual runtime ioctl order/buffer contents still need the live logger
+  capture below.
+- **Legacy ION path (`libvenc_util.so` `swl_hw_mem_alloc`):** `ion_open`
+  (`/dev/ion`), legacy probe/free ioctl `0xc0044901`; `ion_alloc`
+  (`0xc0204900`, 0x20 B `{len, align, heap_id_mask=0xff04, flags=0, handle}`),
+  `ion_share` (`0xc0084904`, 8 B `{handle, fd}`), `ION_IOC_CUSTOM`
+  (`0xc0104906`, 16 B outer `{cmd=0xc018490a, pad, void *arg}`) with a 24 B
+  inner buffer (`share_fd` at `+0`, returned physical address u64 at `+8`,
+  zero at `+16`), then `mmap(NULL, size, PROT_READ|PROT_WRITE, MAP_SHARED,
+  share_fd, 0)`. `swl_mem` stores `{vaddr, phys, size, share_fd, handle}`.
+  There is no `/dev/dma_heap` or `/dev/dma-buf` on stock; `codec_h264e_e3t.ko`
+  allocates its internal 1 MiB pool with an internal ION client and exposes
+  no external dmabuf import API. Zero-copy external dmabuf remains
+  **unverified/HYPOTHESIS**.
+
+### BackgroundRecord / RecordStreamSink static confirmation
+
+- `libMediaRecorderServer.so` and `libOmxLastDurRemux.so` are byte-identical
+  between `0900` and `1300`; `recorder_cfg.json` SHA-256 `c109eeba…` and
+  `media_storage_conf.json` SHA-256 `4c43620b…` on `1300`.
+- `MediaBackgroundRecorderObj::registMediaStorage` selects the storage entry
+  with `storage_type == 8` (`STORAGE_MGR_DEV_TYPE_EMMC`) and logs
+  `Background rec storage device index with %d`; it does not use the current
+  master/microSD. `getPlayBackUrl` opens `/mnt/media_rw/emulated`, enumerates
+  `*.mov` excluding `.trinf`, and probes durations. `LastDurRemux` hardcodes
+  `/mnt/media_rw/emulated/`, `.mov`, `.trinf`, and `container_muxer.ldremux`.
+- `RecordStreamSink` uses `OMX.dji.iv_renderer.avc.mdc_sender` /
+  `MdcSenderSink` (`mdc_sender_send`, `libmdcclient`/`libOmxMdc`); no disk
+  writer was found in the reviewed binaries and its live side effects remain
+  unverified. `libOmxFileSink.so` is a separate `OMX.dji.video_writer.binary`
+  file writer, not the shared background sink. `libOmxRecorder.so` differs
+  between `0900` (`137485…`) and `1300` (`8abc40…`) while the other reviewed
+  media-recorder libraries match.
+
+### Offline logger/decoder and host tests
+
+- [`sdr/codec_ioctl_logger.c`](../../sdr/codec_ioctl_logger.c) is an
+  `LD_PRELOAD` interposer using `dlsym(RTLD_NEXT, "ioctl")`; it snapshots
+  pre/post arguments for the recognized codec/ION sizes, resolves the device
+  path via `/proc/self/fd/<fd>`, snapshots the ION GET_PA inner buffer
+  pre/post, and logs `odji_ioctl v=1 …` records to `ODJI_IOCTL_LOG` (default
+  `/tmp/odji_ioctl.log`, tmpfs on N3). It never writes eMMC/media or device
+  nodes. Host build:
+  `gcc -O2 -Wall -Wextra -shared -fPIC -I sdr sdr/codec_ioctl_logger.c -ldl -o /tmp/libodji_ioctl_logger.so`;
+  Android arm64 NDK r27c build verified (same flags with
+  `--target=aarch64-linux-android28 --sysroot=…`).
+- [`tools/field/n3_codec_log.py`](../../tools/field/n3_codec_log.py) decodes
+  logger lines and ABI payloads to JSON (`selftest` and
+  `decode <log> [--json]`), including `enc_init_par_t`, command-node in/out,
+  ION alloc/handle-fd/custom GET_PA pre/post. [`sdr/test_codec_abi.c`](../../sdr/test_codec_abi.c)
+  asserts every size/offset and command constant on the host;
+  [`tools/field/tests/test_n3_codec_log.py`](../../tools/field/tests/test_n3_codec_log.py)
+  covers decoder offsets, truncation/unknown records, host gcc build/run and
+  preloaded ioctl interception on `/dev/null`. 7 host tests pass.
+
+### Hardware/approval still needed
+
+- **Codec live capture (active bench approval required):** use the approved
+  N3 SD-OS active bench (or stock with explicit eMMC-wear approval), with
+  runtime Permissive/`dji_services` preload path (not yet verified for
+  `e3t_h264_testenc`), config/input/recon/output/logger all under `/tmp`
+  tmpfs, concurrent `dji_media_server` checked, and SoC/CPU telemetry
+  monitored. Run the verified PAL/NTSC 10-frame config under
+  `LD_PRELOAD=/tmp/libodji_ioctl_logger.so ODJI_IOCTL_LOG=/tmp/odji_ioctl.log
+  /system/bin/e3t_h264_testenc -d /tmp/…` with the existing input/recon keys
+  rewritten to `/tmp` paths, copy the log to host storage, and decode with
+  `python3 tools/field/n3_codec_log.py decode /tmp/odji_ioctl.log --json`.
+  Confirm real 0x24/0x108 contents, ION/GET_PA values, and the runtime call
+  sequence before a freestanding caller or dmabuf test. Keep stock `/data`,
+  `/mnt/media_rw/emulated`, `/system`, `/vendor` and card payload untouched.
+- **Zero-copy dmabuf import test:** separate approval after the logger
+  capture; kernel module exposes no import API today, so this is a
+  hypothesis/experiment, not a confirmed path.
+- **BackgroundRecord live landing:** explicit approval for writes to stock
+  `/mnt/media_rw/emulated` (140 MiB eMMC media partition; backup, sector
+  accounting and wear approval) or run on SD-OS where both storage entries
+  map to the SD media partition; verify rolling clips/rename/playback and
+  `mmcblk0p24` versus microSD statistics before/after. `RecordStreamSink`
+  live side effects need a separate controlled probe.
+- **Analog DVR integration:** demod tap → hardware encoder → SD path,
+  stop/start/power-loss recovery, display DAR and 10-minute thermal soak
+  remain hardware follow-ups; see
+  [Analog DVR design](../sdr/analog-dvr-design.md#7-bench-plan--needs-the-goggles).

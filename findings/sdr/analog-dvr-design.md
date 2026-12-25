@@ -157,8 +157,10 @@ short/duplicate field rejection, SAR and retune-gap checks all passing).
    - Default `e3t_h264_testenc` options are all-intra (`IntraPeriod=1`),
      `CABAC=0`, `RateControlEnable=0`. Multi-instance hardware encoding works
      without stopping `dji_media_server`; the raw ioctl ABI is mapped
-     statically in [N3 display/VSync, input/PWM and codec ABI](../mods-and-ui/n3-display-vsync-input-dvr.md#5-devcodec-h264e-ioctl-abi-iondmabuf-and-dvr-userspace-plan)
-     and still needs a live ioctl-logger capture for a freestanding caller.
+     statically in [N3 display/VSync, input/PWM and codec ABI](../mods-and-ui/n3-display-vsync-input-dvr.md#5-devcodec-h264e-ioctl-abi-iondmabuf-and-dvr-userspace-plan),
+     now byte-exact in [`sdr/codec_abi.h`](../../sdr/codec_abi.h), and still
+     needs a live ioctl-logger capture for a freestanding caller (see the
+     static ABI/logger section below).
 2. **Storage (`LIVE` on N3 `0900`/`29024` SD-OS, 2026-12-21):**
    - `/data/local/tmp` (`mmcblk0p2` ext4): `4.3 GiB` free / `7.8 GiB` total; `32 MiB` sequential write + `sync` in `1535 ms` (**~21.9 MB/s** sustained; buffered `dd` alone `0.240 s`).
    - `/mnt/media_rw/emulated` (`mmcblk0p3` exFAT, `sdcard0` symlink): `51 GiB` free / `51 GiB` total; `32 MiB` sequential write + `sync` in `1564 ms` (**~21.5 MB/s** sustained; buffered `dd` alone `0.215 s`).
@@ -173,11 +175,53 @@ short/duplicate field rejection, SAR and retune-gap checks all passing).
    `/sys/bus/platform/drivers/omc-v1/f8046000.omc/temp0..temp4` (SoC), and
    `/sys/kernel/debug/ddr_temp_monitor/` (DRAM MR4; `/sys/class/thermal` is empty).
 
+### Static codec ABI and ioctl logger (2026-12-25)
+
+- **Byte-exact ABI (STATIC/OFFLINE):** N3 `0900`/`1300` `codec_h264e_e3t.ko`
+  DWARF and the userspace `lib264_drv.so`/`libvenc_util.so`/`libion.so` call
+  chain confirm `enc_init_par_t` = 36 bytes (`0x40086104`) and
+  `h264_enc_cmd_node_t` = 264 bytes (`0x80086108`/`0xc0086109`/`0x8008610a`),
+  with the exact field offsets and raw commands in
+  [`sdr/codec_abi.h`](../../sdr/codec_abi.h) and host `_Static_assert`
+  checks in [`sdr/test_codec_abi.c`](../../sdr/test_codec_abi.c). Legacy ION
+  (`/dev/ion`, `0xc0044901`, `0xc0204900`, `0xc0084904`, `0xc0104906` with
+  inner `0xc018490a`) and its 24-byte GET_PA inner buffer are also mapped;
+  `codec_h264e_e3t.ko` has no external dmabuf import API, so zero-copy remains
+  a hypothesis.
+- **Host logger/decoder:** [`sdr/codec_ioctl_logger.c`](../../sdr/codec_ioctl_logger.c)
+  is a `LD_PRELOAD` `ioctl` interposer that logs pre/post snapshots and the
+  ION GET_PA inner buffer to `ODJI_IOCTL_LOG` (default `/tmp/odji_ioctl.log`,
+  tmpfs on N3; no eMMC writes). Build it with
+  `gcc -O2 -Wall -Wextra -shared -fPIC -I sdr sdr/codec_ioctl_logger.c -ldl -o /tmp/libodji_ioctl_logger.so`
+  or with NDK r27c for `aarch64-linux-android28`;
+  [`tools/field/n3_codec_log.py`](../../tools/field/n3_codec_log.py) decodes
+  the result. Host tests `sdr/test_codec_abi.c` and
+  `tools/field/tests/test_n3_codec_log.py` pass (7 tests, including host
+  build + preloaded ioctl interception on `/dev/null`).
+- **Bench capture still gated:** an approved N3 SD-OS active bench (or stock
+  with explicit eMMC-wear approval) is needed to run the existing PAL/NTSC
+  `e3t_h264_testenc` config with every config/input/recon/output/log path
+  under `/tmp` tmpfs, `LD_PRELOAD=/tmp/libodji_ioctl_logger.so
+  ODJI_IOCTL_LOG=/tmp/odji_ioctl.log`, runtime Permissive/`dji_services`
+  preload path (unverified on this binary), concurrent `dji_media_server` and
+  SoC/CPU monitoring. Copy the log to host storage and run
+  `python3 tools/field/n3_codec_log.py decode /tmp/odji_ioctl.log --json`;
+  verify the real 0x24/0x108 buffer contents, ION/GET_PA values and call
+  sequence before moving to a freestanding caller or dmabuf import. Keep
+  `/data`, `/mnt/media_rw/emulated`, `/system`, `/vendor` and card payload
+  untouched.
+
 ## 8. Open questions
 
 - `/data` free size and sustained write throughput: **measured on SD-OS** (`4.3 GiB` / `~21.9 MB/s` ext4; `51 GiB` / `~21.5 MB/s` exFAT media volume); re-measure under active demod + USB load.
 - Codec device node + ioctl ABI from a `-nostdlib` process (bench step 1;
-  static map in [N3 display/VSync, input/PWM and codec ABI](../mods-and-ui/n3-display-vsync-input-dvr.md#5-devcodec-h264e-ioctl-abi-iondmabuf-and-dvr-userspace-plan)).
+  static map in [N3 display/VSync, input/PWM and codec ABI](../mods-and-ui/n3-display-vsync-input-dvr.md#5-devcodec-h264e-ioctl-abi-iondmabuf-and-dvr-userspace-plan),
+  byte-exact layouts in [`sdr/codec_abi.h`](../../sdr/codec_abi.h), preload
+  logger built/host-tested in `sdr/codec_ioctl_logger.c`; live capture on
+  `e3t_h264_testenc` and the freestanding `-nostdlib` caller remain pending).
+- External dmabuf/zero-copy import into `codec_h264e_e3t.ko`: no kernel import
+  API found statically; keep as a separately approved bench experiment after
+  live ioctl capture.
 - Default display DAR for the SAR (bench step 3).
 - Whether the hardware encoder tolerates the demod's variable field cadence
   during transients (drop policy in the tap is the mitigation).

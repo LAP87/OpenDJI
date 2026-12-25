@@ -47,6 +47,35 @@ and the [N3 USB-C OTG host bench](../../docs/guides/n3-usb-host-bench.md).
 descriptors (used for the live N3 `2ca3:1020` fixture; `--hex-file` or `--file`).
 See [N3 SDR baseline](../../findings/sdr/n3-sdr-baseline.md).
 
+## Offline N3 telemetry and codec ioctl helpers
+
+Both helpers are read-only/offline: they never touch device nodes, run ADB or
+write eMMC/media.
+
+`n3_telemetry.py` parses read-only `omc-v1` snapshots and the N3 M7
+`dji_charger` `0x0d/0x1a` raw (`0x2b` B) and combined (`0x22`/`0x23` B)
+battery payloads, preserving units, missing/invalid fields and validity flags:
+
+```sh
+python3 tools/field/n3_telemetry.py selftest
+python3 tools/field/n3_telemetry.py parse-omc /tmp/omc-snapshot
+python3 tools/field/n3_telemetry.py parse-raw-hex <0x2b-byte-hex>
+python3 tools/field/n3_telemetry.py parse-combined-hex <0x22-or-0x23-byte-hex>
+```
+
+`n3_codec_log.py` decodes `sdr/codec_ioctl_logger.c` records and exact
+`/dev/codec-h264e`/legacy ION payloads (shared layouts in
+[`sdr/codec_abi.h`](../../sdr/codec_abi.h)):
+
+```sh
+python3 tools/field/n3_codec_log.py selftest
+python3 tools/field/n3_codec_log.py decode /tmp/odji_ioctl.log --json
+```
+
+See [telemetry provenance](../../findings/sdr/radio-control-and-telemetry.md#static-battery-and-omc-v1-rail-mapping-2026-12-25-staticoffline)
+and [N3 media/DVR storage](../../findings/firmware/n3-dvr-media-storage.md#static-codecion-abi-and-background-recorder-confirmation-2026-12-25).
+Live capture and any preload/encoder run require explicit hardware approval.
+
 ## Install on the goggles' host
 
 Copy the repository's `sdr/`, `tools/root/adb_enable.py`, `mods/host/`, `mods/manifest.toml`,
