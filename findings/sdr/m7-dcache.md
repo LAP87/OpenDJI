@@ -17,9 +17,9 @@
 > three paired uncached/cached `demods8` runs; cached ~4.5–5.0 vs uncached ~3.9–4.3 MB/s;
 > CCR.DC clear, RNR13 RASR=0, restore `scan_bw=0x000403fc`).
 > `ODJI_M7_DCACHE=1` remains off by default.
-> **2026-12-23 N3 `1000` quiet-window probe:** `quiet_window_probe.py --adb ... --samples 30 --interval-ms 100` returned `CONFIRMED` on stock N3 `1000`/32056 (quiet `0x73340000..0x733bffff` 0 changed bytes; `harqram0` positive control moving; old `0x731d8000` negative control moving too). `TARGET_N3_1000` now uses the quiet ring by default. At that time its D-cache window was still refused because the stock cacheable MPU layout was not audited; the 2026-12-25 static audit below adds `M7C_TARGET_N3_1000_1300` and host tests, still pending live preflight/A-B. Live quiet-ring `demods8`/`streamraw`/`stream` checks are in [n3-sdr-baseline §11](n3-sdr-baseline.md#11-n3-1000-follow-up-quiet-ring-holdgaindc-pool-widen-ap8-and-cadence-2026-12-23). **2026-12-25 N3 `1300` probe:** same `CONFIRMED` verdict (quiet 0 changed bytes; `harqram0` 10,289,666 changed bytes/29 pairs; `shareram` 901,968/19); the shared N3 1000/1300 hook keeps the quiet ring default (D-cache target static-only until the live plan in §4.1 runs; see [§13](n3-sdr-baseline.md#13-n3-1300-sdr-parity-daemon-ab-poolgate-cadence-and-privileged-metrics-live-2026-12-25)).
+> **2026-12-23 N3 `1000` quiet-window probe:** `quiet_window_probe.py --adb ... --samples 30 --interval-ms 100` returned `CONFIRMED` on stock N3 `1000`/32056 (quiet `0x73340000..0x733bffff` 0 changed bytes; `harqram0` positive control moving; old `0x731d8000` negative control moving too). `TARGET_N3_1000` now uses the quiet ring by default. At that time its D-cache window was still refused because the stock cacheable MPU layout was not audited; the 2026-12-25 static audit below adds `M7C_TARGET_N3_1000_1300` and host tests. Live quiet-ring `demods8`/`streamraw`/`stream` checks are in [n3-sdr-baseline §11](n3-sdr-baseline.md#11-n3-1000-follow-up-quiet-ring-holdgaindc-pool-widen-ap8-and-cadence-2026-12-23). **2026-12-25 N3 `1300` probe:** same `CONFIRMED` verdict (quiet 0 changed bytes; `harqram0` 10,289,666 changed bytes/29 pairs; `shareram` 901,968/19); the shared N3 1000/1300 hook keeps the quiet ring default; **N3 `1300` live `ODJI_M7_DCACHE=1` preflight/A-B validation completed 2026-12-25** (§2.6; see [§13](n3-sdr-baseline.md#13-n3-1300-sdr-parity-daemon-ab-poolgate-cadence-and-privileged-metrics-live-2026-12-25)).
 > **2026-12-25 N3 `1300` privileged metrics:** `dji_services` under Enforcing can read `sched_rt_runtime_us=950000`/`sched_rt_period_us=1000000`, `/proc/interrupts`, rtmon/offcpu_trace state and xHCI debugfs (`HCCPARAMS1.MaxPSASize=0xf`) without runtime permissive; see [§13](n3-sdr-baseline.md#13-n3-1300-sdr-parity-daemon-ab-poolgate-cadence-and-privileged-metrics-live-2026-12-25).
-> **2026-12-25 N3 1000/1300 AP MPU audit:** N3 `1000`/`1300` AP plaintexts are identical, and the 12-entry stock AP MPU table at VA `0x37570` is byte-identical to N3 `0900` (`0x46f00`): enabled stock Normal regions are non-cacheable, stock AP leaves R13 free and does not write `CCR.DC`; the separate L1C core runs its own D-cache with a cacheable write-through region over the quiet window (coherence caveat). The earlier `119adba` CCSIDR `+1` fix and T11 last-set/last-way test were missing from this branch and were restored on 2026-12-25 (host model passes). Dedicated `M7C_TARGET_N3_1000_1300`, the checked-in AP-table fixture (`sdr/n3_ap_mpu_audit.py`) and T12 host-model coverage are now in this branch: `TARGET_N3_1000` maps to it only under `-DODJI_M7_DCACHE=1`, default `ODJI_M7_DCACHE=0` is unchanged, and G3 1400 stays refused. Live MPU/CCR preflight, quiet re-probe and gated A/B remain pending (§2.5, §4.1). See [N3 remaining coverage tracks](../firmware/n3-remaining-tracks.md) §5.
+> **2026-12-25 N3 1000/1300 AP MPU audit:** N3 `1000`/`1300` AP plaintexts are identical, and the 12-entry stock AP MPU table at VA `0x37570` is byte-identical to N3 `0900` (`0x46f00`): enabled stock Normal regions are non-cacheable, stock AP leaves R13 free and does not write `CCR.DC`; the separate L1C core runs its own D-cache with a cacheable write-through region over the quiet window (coherence caveat). The earlier `119adba` CCSIDR `+1` fix and T11 last-set/last-way test were missing from this branch and were restored on 2026-12-25 (host model passes). Dedicated `M7C_TARGET_N3_1000_1300`, the checked-in AP-table fixture (`sdr/n3_ap_mpu_audit.py`) and T12 host-model coverage are now in this branch: `TARGET_N3_1000` maps to it only under `-DODJI_M7_DCACHE=1`, default `ODJI_M7_DCACHE=0` is unchanged, and G3 1400 stays refused. Live MPU/CCR preflight, quiet re-probe and gated A/B completed on N3 `1300` on 2026-12-25 (§2.6); N3 `1000`, the daemon bit-25 route and a long soak remain open. See [N3 remaining coverage tracks](../firmware/n3-remaining-tracks.md) §5.
 > Historical statements below that "G3 images are encrypted / cannot be analysed" refer to
 > the pre-decryption state.
 
@@ -477,6 +477,110 @@ R0..R12 unchanged while cached, `m7c_off()` restores CCR/RNR/RASR/regions, and
 G3 1400/old-ring/misaligned/out-of-window rejections refuse without touching
 state.
 
+### 2.6 N3 1300 live preflight, quiet probe and A/B (LIVE, 2026-12-25)
+
+| Field | Value |
+|---|---|
+| Device / firmware | N3 `e3t_zv300`, build `38448`, slot 2, Enforcing, root ADB `u:r:su:s0`, boot_id `9545f76b-364e-44f5-8868-89c9bd4b8945` |
+| Method | **LIVE** strict volatile bring-up with the `ODJI_M7_DCACHE=1` hook, full read-only AP MPU/CCR preflight, 30-sample quiet probe, smoke, 8 interleaved 256 KiB pairs, 3 x 1.5 MiB pairs, phase-stream corruption analysis, register/table re-check, stock radio restore and stage cleanup; fresh double-verified minimal backup (`env`, `boot0`, `boot1`, `panic`) in `backup/` |
+| Evidence | `/home/lenny/.opendji-safe/n3-reground-20261225/dcache-live-20261225/` (`02b-build-artifacts.txt`, `04-bringup-1300-dcache.log`, `06-mpu-table-live.txt`, `07-quiet-probe.json`, `08-smoke.txt`, `09-ab-8pairs.log`/`.json`, `10-corruption-analysis.*`, `11-long-1536k.txt`, `11b-long-repeat-pairs.txt`, `12-post-mpu-table.txt`, `13-pre-cleanup.txt`, `14-cleanup-radio.log`, `15-final-device-readonly.txt`, captured phase files under `ab/`) |
+
+**Build and bring-up.** `ODJI_M7_DCACHE=1 sh sdr/build.sh` produced
+`s2_ap_hook_n3_1000.bin` **10,044 B**, SHA-256
+`e4f2b707e8fbc88eb4d2b48df9db0eeab0d09047bc3aedbe85ac50a9cae4f2b1`, entry
+`0x00051000`, no undefined symbols. A strict bring-up with `--stage-dir
+/data/local/odji` and the verified 1300 `za530_lite` image set (`ap.img` 317,344 B
+md5 `fd48d154…`, `l1c.img` 647,072 B md5 `1d3c9e2b…`) installed the hook, expanded
+Band 4, logged `[ODJI-AP] omc_hook ret=0` / `usb0bulk10 OPEN OK`, enumerated
+`2-1 2ca3:1020` 5000M, and returned pre/post-service `PONG`.
+
+**Active radio-variant anomaly and CP-NVRAM side effect (recorded, not hidden).**
+At session start the unit's active root radio set was **`wa020`**, not
+`za530_lite`: `/cali/sdr/nvram/pigeon_current_type` read `wa020`,
+`/vendor/modem_firmware/sparrow2/ap.img` was 315,264 B md5 `fc61e678…` hardlinked
+to `wa020/ap.img`, `l1c.img` 628,032 B md5 `fd4d4f47…`, and active
+`cp_nvram.bin` md5 `b1cc545f…` was hardlinked to `nvram_wa020/cp_nvram.bin`
+(mtime 17:19). Earlier 16:41 evidence had the root linked to `za530_lite`; this
+change predates this D-cache session and was not made by the D-cache harness. The
+verified `za530_lite` 1300 image set was still present under
+`/vendor/modem_firmware/sparrow2/za530_lite/`; the session staged that variant
+with a one-off host copy of `s2_ap_bringup.py` that also staged
+`/cali/sdr/nvram/nvram_za530_lite/cp_nvram.bin` (md5 `9f9ce196…`) instead of the
+active type's CP NVRAM (no `/vendor` or `/cali` write was issued by the harness).
+`pigeon_current_type` remained `wa020`; when stock `dji.sdrs_agent_service=1`
+started it logged `save cp-nvram info result: 0` and the active hardlinked
+`/cali/sdr/nvram/cp_nvram.bin`/`nvram_wa020/cp_nvram.bin` changed from md5
+`b1cc545fbb9b3087817af38476f08f98` to `1b66394ca10c27ff8c807bfdc34e2ecb` at
+21:24:57. The pre-session bytes were not captured by the minimal backup and are
+not recoverable from local files; a 12 Dec 2026 full `cali.img` backup holds an
+older wa020 CP-NVRAM image (md5 `2bba7a71045a6a7349fd1306a0f45d7c`). This is a
+live variant-mismatch hazard: starting the stock service with another staged
+radio set writes that radio's CP NVRAM over the active type's file. The active
+variant itself was left as found (`wa020`); a restore decision belongs to the
+operator.
+
+**Read-only MPU/CCR preflight.** `CCR=0x00040200` (DC bit 16 clear),
+`MPU_TYPE=0x00001000` (16 regions), `MPU_CTRL=0x00000001`, `MPU_RNR=0x0c`,
+`CCSIDR=0xf007e019` (64 sets x 4 ways). The live 16-region table matched the
+static §2.5 audit exactly: R0..R11 bases/RASR identical, R12
+`0x73000000`/`0x1308002b` non-cacheable, R13..R15 `RASR=0`, and RNR was restored
+to `0x0c`. A full repeat after all runs was identical.
+
+**Quiet probe and smoke.** `quiet_window_probe.py --adb 987654321ABCDEF
+--samples 30 --interval-ms 100` with `ODJI_STAGE_DIR=/data/local/odji` returned
+**`CONFIRMED`**: quiet `0x73340000..0x733bffff` had **0 changed bytes / 0 pairs**
+while `harqram0` moved 10,202,129 bytes/29 pairs and `shareram` moved 1,091,856
+bytes/23 pairs. Smoke: uncached `demods8 0x40000 0x04 0 -` returned 262,144 B in
+58.9 ms (4.24 MB/s); cached `demods8 0x40000 0x04 0 - --dcache` returned
+262,144 B in 60.6 ms (4.12 MB/s); both were followed by `ping` PONG, `restore`
+`status=0`/`scan_bw=0x00040a00`, `CCR=0x00040200`, R13 `RASR=0` and RNR `0x0c`.
+
+**Interleaved 256 KiB A/B (`0x40000`, `ant=0x04`, `word=0`, `bw=4`).** All 16
+runs returned exactly 262,144 B and completed without `0xe0000005`, `bulk IN
+-108`, refusal or endpoint drop; each run ended with `ping` PONG, `restore`
+`status=0`/`scan_bw=0x00040a00`, `CCR=0x00040200`, R13 `RASR=0`, RNR `0x0c`.
+
+| Pair | Uncached MB/s | Cached `--dcache` MB/s |
+|---:|---:|---:|
+| 0 | 3.91 | 4.80 |
+| 1 | 3.75 | 4.32 |
+| 2 | 3.45 | 4.40 |
+| 3 | 3.94 | 4.92 |
+| 4 | 4.18 | 4.69 |
+| 5 | 3.35 | 4.70 |
+| 6 | 4.00 | 4.59 |
+| 7 | 3.63 | 4.46 |
+
+Median **3.83 → 4.64 MB/s** (+0.81 MB/s, +21%), ranges 3.35–4.18 and
+4.32–4.92 MB/s. Three further 1.5 MiB pairs returned 1,572,864 B every time:
+uncached/cached **4.32/4.93**, **4.20/4.68** and **4.24/4.93 MB/s** (all with
+clean `ping`/`restore`/CCR/R13/RNR checks).
+
+**Corruption checks and transient note.** Every short phase file (16 files,
+262,144 B) had 8,192/8,192 distinct 32-byte blocks and every 1.5 MiB file (6
+files) had 49,152/49,152 distinct blocks; no block-repetition collapse. Short-file
+raw autocorrelation at the ring lag 61,440 and frame-buffer lag 32,768 was
+|r|≤0.0073 and |r|≤0.0056. Two of the three 1.5 MiB cached runs had raw lag
+spikes ≤0.0026 and first-difference |r|≤0.0009. The first cached 1.5 MiB file
+(`long_c.bin`) showed a raw low-frequency phase-bias transient (chunk means
+excursion; raw r=0.0368 at 61,440 and 0.0408 at 32,768) but its first-difference
+ACF was 0.0012/0.0004, all 32-byte blocks were unique, and two repeat cached
+captures were clean; it is recorded as a non-reproduced slow DC bias, not
+sample-level periodic corruption. The daemon bit-25 route and 30-minute soak
+remain separate follow-up gates.
+
+**Cleanup and final state.** `odji_analog_start.sh --stop` restored stock
+`2ca3:1020` 5000M product C5 (`dji.sdrs_agent_service=1`,
+`dji.sdrs_agent_service_startup=1`, `init.svc.dji_sdrs_agent=running`);
+`/data/local/odji` was removed. Stock UI was never stopped, relaunched or
+interacted with (`dji.glasses_service=1`, `init.svc.dji_glasses=running`);
+PWM buzzer stayed `enable=0`/`duty_cycle=0` throughout (no UI/audio action and
+no beep heard by the operator). `/system`/`/vendor` remained `ro`, `/vendor`
+still had 29 entries and unchanged `build.prop`/`default.prop` hashes; boot_id,
+slot 2, Enforcing and stock radio were unchanged; no hooks, TCP 4444 listener,
+adb forward or stage files remained. The only persistent side effect recorded is
+the CP-NVRAM change above. `ODJI_M7_DCACHE` remains off by default.
+
 ---
 
 ## 3. Why caching the old ring would have corrupted the picture
@@ -603,11 +707,12 @@ daemon route (`s2_sdr_daemon --analog <freq>` with the a3 bit plumbed) and a 30-
 soak.  Only then consider making the switch the default, and only for the target whose
 step 1 passed.
 
-### 4.1 N3 1000/1300 gated live preflight and A/B (NOT RUN; hardware + approval required)
+### 4.1 N3 1000/1300 gated live preflight and A/B (N3 1300 RUN 2026-12-25; N3 1000 pending)
 
-This is the exact remaining hardware plan for the new `M7C_TARGET_N3_1000_1300`
-policy. Nothing in it has been run for N3 1000/1300 D-cache; all N3 1000/1300 live
-results in [n3-sdr-baseline](n3-sdr-baseline.md) used the default D-cache-off hook.
+This is the hardware plan for the new `M7C_TARGET_N3_1000_1300` policy. It was
+executed on N3 `1300` on 2026-12-25 with the results in §2.6; N3 `1000` has not
+been run with D-cache yet, and all earlier N3 1000/1300 live results in
+[n3-sdr-baseline](n3-sdr-baseline.md) used the default D-cache-off hook.
 Prerequisites: operator approval, fresh verified backups, stock Enforcing state,
 `/data/local/odji` staging, no persistent writes, daemon stopped.
 
@@ -733,19 +838,24 @@ is superseded by the decrypted plaintexts and the live quiet-window probes in §
 the G3 1600 targets are eligible with `ODJI_M7_DCACHE=1` and the feature remains off by
 default; the fixed-binary live run completed on 2026-12-23 (cached 4.5–5.0 vs
 uncached 3.9–4.3 MB/s; CCR.DC clear and R13 RASR=0 afterwards).
-N3 1000/1300 are **statically eligible** with `ODJI_M7_DCACHE=1` (`M7C_TARGET_N3_1000_1300`,
-§2.5) but have **not been live-validated**: the gated preflight/A-B in §4.1 is still
-required and `ODJI_M7_DCACHE` remains off by default.  N3 0900 unchanged.
+N3 1000/1300 are eligible with `ODJI_M7_DCACHE=1` (`M7C_TARGET_N3_1000_1300`,
+§2.5); **N3 1300 was live-validated on 2026-12-25** (§2.6: exact 16-region
+preflight, quiet probe `CONFIRMED`, 8 interleaved 256 KiB pairs cached median
+4.64 vs uncached 3.83 MB/s, three 1.5 MiB pairs 4.68–4.93 vs 4.20–4.32 MB/s,
+clean restart/restore/CCR/R13 checks) with the CP-NVRAM variant-mismatch caveat
+recorded there. N3 `1000` live D-cache, the daemon bit-25 route and a 30-minute
+soak remain open; `ODJI_M7_DCACHE` remains off by default.  N3 0900 unchanged.
 
 ---
 
 ## 6. What remains unverifiable offline
 
 * Whether the D-cache actually makes the packer faster, and by how much.  The pre-fix
-  `wa030` live pairs measured `4.30–4.41` MB/s uncached vs `4.60–4.93` MB/s cached and
-  the 2026-12-23 fixed-binary runs measured ~3.9–4.3 vs ~4.5–5.0 MB/s (`bw=4`, 256 KiB
-  phase payloads); long payloads and a soak are still needed to separate cache gains from
-  USB/discriminator limits.
+  `wa030` live pairs measured `4.30–4.41` MB/s uncached vs `4.60–4.93` MB/s cached; the
+  2026-12-23 fixed-binary G3 runs measured ~3.9–4.3 vs ~4.5–5.0 MB/s; N3 `1300` on
+  2026-12-25 measured median 3.83 vs 4.64 MB/s (8 x 256 KiB pairs) and 4.20–4.32 vs
+  4.68–4.93 MB/s (3 x 1.5 MiB pairs); a longer daemon/soak run is still needed to
+  separate cache gains from USB/discriminator limits and slow signal drift.
 * Whether `0x73340000..0x733bffff` is quiet at run time on every G3 target.  The G3 1600
   live probes returned `CONFIRMED` (§2.3.1); static absence of references remains the
   offline evidence, and `quiet_window_probe.py` is the per-unit guard.
@@ -753,17 +863,20 @@ required and `ODJI_M7_DCACHE` remains off by default.  N3 0900 unchanged.
   register write is the same one we already do; no capture has been taken at the new base.
 * Whether the 4-subframe ring costs the packer continuity in practice (risk 5).
 * Whether `m7c_stock_cacheable` / `m7c_overlap_cacheable` trip on real N3/G3 MPU tables.
-  N3 1000/1300 now have a static 12-entry AP table audit (§2.5), but there is no
-  N3 1000/1300 DTCM dump and no live 16-region readback; N3 0900/G3 still have only
-  partial live reads.  The preflight in §4.1 must read the live table and the hook logs
-  the offending region on refusal.
+  N3 `1300` live readback on 2026-12-25 matched the static 12-entry AP table and
+  hook R12 mapping exactly (§2.6); N3 `1000` and N3 `0900`/G3 still have only partial
+  or static reads.  The preflight in §4.1 must read the live table on each unit and
+  the hook logs the offending region on refusal.
 * Whether the N3 1000/1300 AP D-cache window is coherent with the separate L1C core's
   write-through cacheable mapping over the same window, and whether a stock ISR or task
   touches the window during a command.  The 30-sample quiet probe is evidence of
   absence only (same-value writes are invisible).
-* Whether the N3 1000/1300 cached packer is faster and stable across the interleaved A/B
-  and longer payloads in §4.1.  No N3 1000/1300 cached run has been made; all live runs
-  in n3-sdr-baseline.md used the default D-cache-off hook.
+* Whether the N3 1000/1300 cached packer is stable across a daemon route and long soak.
+  N3 `1300` cached `demods8` runs passed the interleaved A/B and 1.5 MiB pairs in §2.6;
+  N3 `1000` has no cached run, the daemon bit-25 route is not wired, and a 30-minute soak
+  has not been run.  One initial 1.5 MiB cached capture showed a slow DC-bias transient
+  with a raw ACF excursion but zero first-difference correlation and two clean repeats;
+  monitor for that on longer runs.
 * Whether the model's MPU priority, sub-region and maintenance semantics match this
   particular Cortex-M7 implementation.  `test_m7_cache.c` proves the *sequence* is right
   against a model that encodes the ARMv7-M rules; it is not evidence about the silicon,

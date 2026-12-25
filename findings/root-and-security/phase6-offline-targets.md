@@ -1161,7 +1161,7 @@ SHA-256 `4169a1c4…`), boot_id/slot unchanged, Enforcing, stock `pwr.bin` md5
 `00329298…`, no daemon/dmslice/stage/`adb forward`, 0 hooks and no TCP 4444
 listener in `16-post-cleanup-readonly.txt` (the `15-cleanup-final-state.txt`
 hook count 17 was a transient unrelated Tinkerglass `sys_perf` test process,
-confirmed gone in the next read-only snapshot ~43 s later, `16-post-cleanup-readonly.txt`). N3 1000/1300 D-cache and live TX remain open;
+confirmed gone in the next read-only snapshot ~43 s later, `16-post-cleanup-readonly.txt`). N3 1300 D-cache live preflight/A-B was completed later on 2026-12-25 (`findings/sdr/m7-dcache.md` §2.6; `findings/sdr/n3-sdr-baseline.md` §14); N3 1000 D-cache and live TX remain open;
 N3 1100 awaits live validation. The complete N3 1300 SDR evidence is in
 [N3 SDR baseline §10](../sdr/n3-sdr-baseline.md#10-n3-1300-radio-plaintext-parity-bring-up-and-active-pwr-block-2026-12-25)
 and [§13](../sdr/n3-sdr-baseline.md#13-n3-1300-sdr-parity-daemon-ab-poolgate-cadence-and-privileged-metrics-live-2026-12-25).
