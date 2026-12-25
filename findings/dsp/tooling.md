@@ -190,13 +190,15 @@ data cells.
 | Instruction-unrecognized cells | 344,561 |
 | Packet-header metadata cells (`0x3Dxx`) | 11,007 (separate from mnemonics) |
 | Remaining `.cells` after extensions + metadata | **333,554** (56.28 % of code cells; -19,057 / -5.41 % vs SDK unknown 352,611) |
+| 2026-12-25 audit recognized instruction entries / cells | **146,894 / 248,232** (+49 / +105 vs deep-dive #2; adds `parallel_vector_form` 56 entries / 112 cells; loses 7 non-slot-start SDK operand artefacts) |
+| Remaining `.cells` after 2026-12-25 audit | **333,449** (56.26 % of code cells; -105 vs deep-dive #2; see [`static-coverage-audit.md`](static-coverage-audit.md)) |
 | NOP / raw zero cells | 37,403 / 21,440 |
 | External code record | identical type-1 record at `0x73340000`, size `0x520` (656 cells; 282 recognized / 169 unknown per variant) |
-| Extension tags | `parallel_form` 2,443; `generalized_sc_out` 91; `parallel_fixed` 205; `generalized_sc_in` 21; `generalized_vlbf_field` 886 (placeholder fields); `generalized_modlci` 1,203; `packet_header` 11,007 |
+| Extension tags | `parallel_form` 2,443; `generalized_sc_out` 91; `parallel_fixed` 205; `generalized_sc_in` 21; `generalized_vlbf_field` 886 (placeholder fields); `generalized_modlci` 1,203; `packet_header` 11,007; `parallel_vector_form` 56 (2026-12-25 audit) |
 | Type-2 data | 0 strong code signatures; 2 chance control decodes in repeated data tables |
 | Vector/key checks | 0 failures (true vector stubs at PMEM `0x0..0x2C0`; earlier `0x64A4`/`0x68CA` failures were raw-offset artifacts) |
 | Boundary consistency | Mid-entry target refs unchanged per variant: 13/12/11/12/12/10/13 (83 total) out of ~3,700 control targets; 1,151 out-of-image refs flagged unresolved |
-| Alignment QA | 0 parcel-alignment violations; all 445 pure-SDK entries removed relative to SDK were non-slot-start operand artefacts inside new 2-cell extensions; all 19 aggregate QA checks true |
+| Alignment QA | 0 parcel-alignment violations; all 445 pure-SDK entries removed relative to SDK were non-slot-start operand artefacts inside new 2-cell extensions; all 452 lost SDK entries after the audit remain non-slot-start cells inside extended entries; all 19 aggregate QA checks true |
 
 Variant artifacts: deep-dive #2 listings `listings/cevax_retry2/<variant>/`, aggregate
 `out/p6_retry2/p6_retry2_summary.tsv` / `p6_retry2_qa.json`, report
@@ -206,19 +208,35 @@ original raw-container artifacts remain in `listings/cevax/` and `out/p6_report.
 Notable relations: `za530_pro` differs from `za530_lite` by 1 byte at `0x2DD9C`;
 `wa520` vs `wa521` by 1 byte at `0x2C17C`.
 
-Promoted rule tiers (details in `out/p6_deep2_report.md`):
+Promoted rule tiers (details in `out/p6_deep2_report.md` and
+[`static-coverage-audit.md`](static-coverage-audit.md)):
 - SDK/device-tested inheritance: generalized `SC.out{dw,cpm}` (91 entries) and exact
   fixed-encoding parallel-bit variants (205 entries).
 - SDK-encoded 2-cell form/fixed bit-14 variants: 2,443 `parallel_form` entries (4,886
   cells), strictly parcel-aligned; 56 candidates in 3-cell extension families excluded.
+- 2026-12-25 audit tier: 56 `parallel_vector_form` entries (112 cells; 8 per variant)
+  in those 3-cell extension families where the next cell is not the documented
+  extension cell (`0x3808` for `VB.*` ALU, `0x3E00..0x3E03` for `LS0.vstdw`),
+  reclassifying them as 2-cell bit-14 parallel forms; 7 non-slot-start SDK operand
+  artefacts are removed (see audit page for the 8 sequences and QA proof). The newer
+  upstream SDK checkout (`71dff17`) generalizes the same 112 `SC.in`/`SC.out` entries
+  already in the prior tier, so it adds no N3 coverage beyond those tags.
 - Locally validated generalized hypotheses: `SC.in` field variants (21 entries),
   `VB.vlbf` unknown field bytes as explicit placeholders (886 entries), and
   `SQ.modlci` `0x3C81 -> lci0-1` (1,203 entries; 92.3 % next to `SQ.mov ...,lci0`).
 - Metadata: `0x3Dxx` VLIW packet headers (11,007 cells; zero nested headers).
 
+Remaining top unknown families after the audit (`F800` 4,097, `3801` 3,619,
+`F6CF` 3,242, `3BFE` 2,944, `B3C8` 2,843, …) have no SDK form match and are
+documented with exact structural blockers in
+[`static-coverage-audit.md`](static-coverage-audit.md) §4.
+
 Tooling conclusion: the E420Z SDK (`references/repos/E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm`)
 is the primary free path; `python3 tests/test_sdk.py` passes (`simulated 10 examples /
-OK`, commit `4f6afae`). TRACE32 is not usable: the AUR package is an old orphaned manual
-download, the Lauterbach portal requires Keycloak login, and the CEVA-X Front-End is a
-separately licensed product (no local archive). Ghidra has no CEVA-X processor, so DSP
-coverage is reported as classified CEVA-X listings/CFG rather than ARM function rows.
+OK`, commit `4f6afae`; newer `71dff17` adds generalized CPM forms). The 2026-12-25
+static audit helpers and host tests are in [`tools/dsp/`](../../tools/dsp/README.md);
+they import the external SDK via path and do not copy it. TRACE32 is not usable: the
+AUR package is an old orphaned manual download, the Lauterbach portal requires Keycloak
+login, and the CEVA-X Front-End is a separately licensed product (no local archive).
+Ghidra has no CEVA-X processor, so DSP coverage is reported as classified CEVA-X
+listings/CFG rather than ARM function rows.
