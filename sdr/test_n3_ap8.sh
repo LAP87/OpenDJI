@@ -48,6 +48,7 @@ for signal in fixture noisy pal; do
             echo "$signal $exe $mode $result"
             [[ $result == *"fields=$expected published=$expected last_id=$expected color_locked=1 vsync=$((expected+1)) "* ]]
             [[ $result == *" id_errors=0 hash="* ]]
+            [[ $result == *" fields_short=0 fields_empty=1 gaps_unknown=0 gaps_known=0 gaps_reset=0 stage_dropped=0 "* ]]
             signature=${result##* colors=}
             if [[ -z $reference ]]; then reference=$signature; fi
             [[ $signature == "$reference" ]]
@@ -65,8 +66,32 @@ for signal in fixture noisy pal; do
         (( fields >= minimum && fields <= expected &&
            fields == BASH_REMATCH[2] && fields == BASH_REMATCH[3] ))
         [[ $result == *"color_locked=1 vsync=$((expected+1)) "* && $result == *" id_errors=0 hash="* ]]
+        if [[ $signal == fixture ]]; then
+            [[ $result == *" fields_short=3 fields_empty=1 gaps_unknown=9 gaps_known=0 gaps_reset=0 stage_dropped=0 "* ]]
+        else
+            [[ $result == *" fields_short=0 fields_empty=1 gaps_unknown=1 gaps_known=0 gaps_reset=0 stage_dropped=0 "* ]]
+        fi
         signature="$fields ${result##* colors=}"
         if [[ -z $window_reference ]]; then window_reference=$signature; fi
         [[ $signature == "$window_reference" ]]
+
+        if [[ $signal == fixture ]]; then
+            trace=$(timeout 90 qemu-aarch64 "$tmp/$exe" --trace-ap8-windows < "$tmp/input") ||
+                { echo "$signal $exe trace FAILED $trace" >&2; exit 1; }
+            [[ $(grep -c '^BOUNDARY' <<<"$trace") -eq 10 ]]
+            [[ $(grep -c '^ FIELD' <<<"$trace") -eq 60 ]]
+            [[ $(grep -c 'qual=short' <<<"$trace") -eq 3 ]]
+            [[ $(grep -c 'qual=empty' <<<"$trace") -eq 1 ]]
+            [[ $(grep -c 'qual=ok' <<<"$trace") -eq 56 ]]
+            summary=${trace##*$'\n'}
+            [[ $summary == *"fields=56 published=56 last_id=56"* ]]
+            [[ $summary == *"fields_short=3 fields_empty=1 gaps_unknown=9 gaps_known=0 gaps_reset=0 stage_dropped=0"* ]]
+            [[ $summary == *"id_errors=0 hash="* ]]
+            [[ $trace == *" FIELD vsync=32 id=30 sample=7944147 lines=82 rows=78 interp=0 held=161 blank=1 staged=82 placed=79 parity=1 color=1 qual=short"* ]]
+            [[ $trace == *" FIELD vsync=38 id=35 sample=9481683 lines=45 rows=42 interp=0 held=198 blank=0 staged=45 placed=42 parity=1 color=1 qual=short"* ]]
+            [[ $trace == *" FIELD vsync=44 id=40 sample=11019219 lines=9 rows=6 interp=0 held=234 blank=0 staged=9 placed=6 parity=1 color=1 qual=short"* ]]
+            [[ $trace == *"BOUNDARY cmd=5 pos=7864320 sample_pos=7864320 lines=181 line_pos=924 parity=1 unplaced=0 staged=0 vsync=31 fields=30"* ]]
+            echo "$signal $exe trace boundaries=10 fields=60 short=3 empty=1 ok=56"
+        fi
     done
 done

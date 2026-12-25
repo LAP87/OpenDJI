@@ -2,9 +2,12 @@
 
 ### N3 video priorities after the 16 December integration
 
-1. **N3-01H.** Explain three missing fields at synthetic DMA boundaries.
-   Keep the unknown-gap control and require evidence of source continuity
-   before carrying phase. Compare actual, repaired and held row counts.
+1. **N3-01H.** ✅ explained 2026-12-25: the three missing fields are
+   boundary-truncated tails rejected by the unchanged `cur_line > 100`
+   qualification rule (`82/78`, `45/42`, `9/6` lines/rows with the rest held);
+   unknown-gap control stays 56 and never carries phase. Host/QEMU trace and
+   known-gap sweep are in [N3-01H](n3-analog-01h.md); live per-field delivery
+   remains a separate hardware item.
 2. **N3-02.** Validate simultaneous, independently responsive lanes before
    comparing single, dual and four-way reception on the same samples.
 3. **Panel acceptance.** Measure unique presented fields, repeats and

@@ -329,11 +329,17 @@ static void fm_cvbs_gap(fm_cvbs_demod_t *d)
 {
     uint32_t missing = d->gap_missing_samples;
     d->gap_missing_samples = 0u;
+    const int had_seq = d->seq_valid;
     if (!d->seq_valid || missing == 0u || d->line_unplaced || !d->vsync_count) {
+        if (had_seq) {
+            if (missing == 0u) d->gaps_unknown++;
+            else d->gaps_known_reset++;
+        }
         d->gap_lines = 0;
         fm_cvbs_reset_line(d);
         return;
     }
+    if (had_seq) d->gaps_known++;
     float nls = fm_eff_line_samples(d);
     if (!(nls > 1.0f)) nls = (float)(d->sample_rate_hz ? d->sample_rate_hz : 15360000u) / 15625.0f;
     /* Keep the field wrap on the same line clock as the row prediction below.
@@ -367,6 +373,7 @@ static void fm_cvbs_gap(fm_cvbs_demod_t *d)
     d->chroma_hist = 0;
     d->vsync_cooldown -= (int)((float)missing / nls);
     if (d->vsync_cooldown < 0) d->vsync_cooldown = 0;
+    d->staged_dropped_lines += (uint32_t)d->stage_n;
     d->stage_n       = 0;
     d->stage_lost    = 0;
     d->resync        = 1;
@@ -394,6 +401,7 @@ void fm_cvbs_reset_line(fm_cvbs_demod_t *d)
      * where we are inside the field, and the daemon sleeps between captures, so a
      * staged line from the previous window is not adjacent to this window's V-sync.
      * Drop the staged tail and re-lock on the next H-sync edge. */
+    d->staged_dropped_lines += (uint32_t)d->stage_n;
     d->stage_n       = 0;
     d->stage_lost    = 0;
     d->line_unplaced = 1;
@@ -433,6 +441,9 @@ static __attribute__((noinline)) void place_staged(fm_cvbs_demod_t *d)
 
     int n = d->stage_n;
     if (n <= 0 || d->stage_lost) {
+        if (d->stage_lost) d->staged_dropped_lines += (uint32_t)n;
+        d->last_field_staged = 0;
+        d->last_field_staged_placed = 0;
         d->stage_n = 0;
         d->stage_lost = 0;
         d->line_unplaced = 0;
@@ -445,6 +456,7 @@ static __attribute__((noinline)) void place_staged(fm_cvbs_demod_t *d)
     /* Oldest staged line sits at field line (flen - n). */
     int base  = flen - n - first_active;
     int first = (d->stage_head - n + CVBS_STAGE_LINES) % CVBS_STAGE_LINES;
+    int placed = 0;
     for (int k = 0; k < n; k++) {
         int y = base + k;
         if (y < 0 || y >= active_h) continue;
@@ -453,7 +465,10 @@ static __attribute__((noinline)) void place_staged(fm_cvbs_demod_t *d)
         for (int x = 0; x < CVBS_OUT_W; x++) dst[x] = src[x];
         d->row_written[y] = 1;
         d->row_blank[y] = d->stage_blank[(first + k) % CVBS_STAGE_LINES];
+        placed++;
     }
+    d->last_field_staged = (uint16_t)(n > 65535 ? 65535 : n);
+    d->last_field_staged_placed = (uint16_t)(placed > 65535 ? 65535 : placed);
     d->stage_n = 0;
     d->stage_lost = 0;
     d->line_unplaced = 0;
@@ -1134,6 +1149,8 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
             /* A partial window is not a measurement of the field period. */
             int full_interval = d->last_vsync_pos != 0 && !d->line_unplaced;
             d->last_vsync_pos = d->sample_pos;
+            d->last_field_staged = 0;
+            d->last_field_staged_placed = 0;
             if (d->line_unplaced) {
                 /* A window boundary left the row unknown: place the staged tail of the
                  * field that just ended, backwards from this V-sync. */
@@ -1144,6 +1161,9 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
             /* Rebuild rows this field never produced, then start a fresh map. */
             finish_rows(d);
             d->lines_last_field = d->cur_line;
+            d->last_field_lines = (uint16_t)(d->cur_line < 0 ? 0 :
+                                             d->cur_line > 65535 ? 65535 : d->cur_line);
+            d->last_field_parity = (uint8_t)(d->field_parity & 1);
             {
                 const float fsf = (float)d->sample_rate_hz;
                 const cvbs_std_t was = d->detected_std;
@@ -1170,9 +1190,17 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
                  * when the decision actually changes (once per standard switch). */
                 if (d->detected_std != was) fm_cvbs_apply_std(d);
             }
-            if (d->cur_line > 100 && d->rows_last_field) {
+            uint8_t qual = odji_field_qualify((unsigned)(d->cur_line < 0 ? 0 : d->cur_line),
+                                              (unsigned)d->rows_last_field);
+            d->last_field_reason = qual;
+            if (qual == ODJI_FIELD_QUAL_OK) {
                 d->frames_completed++;
+                d->fields_qualified++;
                 field_done = 1;
+            } else if (qual == ODJI_FIELD_QUAL_EMPTY) {
+                d->fields_rejected_empty++;
+            } else {
+                d->fields_rejected_short++;
             }
             d->cur_line = 0;
             d->vsync_cooldown = 180;
