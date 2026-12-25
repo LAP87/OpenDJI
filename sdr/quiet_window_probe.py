@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -143,8 +144,10 @@ class AdbReader:
     The tool is a freestanding aarch64 binary that talks to usb0bulk10 on the
     goggles, so the readout file is created on the device and has to be pulled.
     `s2_usb3_ctl` must already be staged (the normal bring-up puts it in
-    /data/local/tmp/odji/).  Requires the daemon to be stopped: it owns the
-    interface.  Nothing here writes to the device except the scratch readout.
+    /data/local/tmp/odji/; set ODJI_STAGE_DIR to use another staging root, e.g.
+    /data/local/odji on N3 1300 where /data/local/tmp is denied to su).  Requires
+    the daemon to be stopped: it owns the interface.  Nothing here writes to the
+    device except the scratch readout.
     """
 
     DEV_TMP = "/data/local/tmp/odji-quiet-probe.bin"
@@ -153,13 +156,26 @@ class AdbReader:
         self.serial = serial
         self.tool = tool
         self.tmpdir = tmpdir or tempfile.mkdtemp(prefix="odji-quiet-")
+        # N3 1300 can keep /data/local/tmp inaccessible to the root su domain;
+        # follow the same ODJI_STAGE_DIR the bring-up and tool path use.
+        stage = os.environ.get("ODJI_STAGE_DIR")
+        if stage:
+            allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-")
+            if (not stage.startswith("/") or ".." in stage.split("/")
+                    or not set(stage) <= allowed):
+                raise RuntimeError(
+                    f"invalid ODJI_STAGE_DIR {stage!r}: expected a clean absolute "
+                    "path containing only [A-Za-z0-9_./-]"
+                )
+            self.DEV_TMP = f"{stage.rstrip('/')}/odji-quiet-probe.bin"
 
     def _adb(self, *args):
         cmd = ["adb"] + (["-s", self.serial] if self.serial else []) + list(args)
         return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def read(self, base: int, length: int) -> bytes:
-        remote = f"{self.tool} read 0x{base:08x} 0x{length:08x} {self.DEV_TMP}"
+        remote = (f"{shlex.quote(self.tool)} read 0x{base:08x} 0x{length:08x} "
+                  f"{shlex.quote(self.DEV_TMP)}")
         proc = self._adb("shell", remote)
         if proc.returncode != 0:
             raise RuntimeError(f"adb shell {remote!r} failed: "
@@ -277,10 +293,29 @@ def selftest():
     except ValueError:
         pass
 
+    # 7. ODJI_STAGE_DIR overrides the remote scratch path and is validated
+    old_stage = os.environ.get("ODJI_STAGE_DIR")
+    try:
+        os.environ["ODJI_STAGE_DIR"] = "/data/local/odji"
+        r = AdbReader(None, "s2_usb3_ctl", tmpdir="/tmp")
+        check(r.DEV_TMP == "/data/local/odji/odji-quiet-probe.bin",
+              f"stage override DEV_TMP={r.DEV_TMP!r}")
+        os.environ["ODJI_STAGE_DIR"] = "/tmp/../bad"
+        try:
+            AdbReader(None, "s2_usb3_ctl", tmpdir="/tmp")
+            check(False, "invalid ODJI_STAGE_DIR was accepted")
+        except RuntimeError:
+            pass
+    finally:
+        if old_stage is None:
+            os.environ.pop("ODJI_STAGE_DIR", None)
+        else:
+            os.environ["ODJI_STAGE_DIR"] = old_stage
+
     if failures:
         print(f"quiet_window_probe selftest: {failures} FAILURE(S)")
         return 1
-    print("quiet_window_probe selftest: ALL PASS (verdict logic only — no device)")
+    print("quiet_window_probe selftest: ALL PASS (verdict logic and staging override only — no device)")
     return 0
 
 

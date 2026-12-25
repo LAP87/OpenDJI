@@ -160,7 +160,9 @@ subfolder image) — i.e. this SWARM upgrade family is the mechanism behind the
 - Whether `/blackbox/system/md_upgrade.zip` is validated anywhere else in `dji_sys` (the
   static sweep found no other reference to the path or to `md_upgrade/upgrade_script.sh`).
 - `agent_internal_script_upgrade`'s zip is written from a received session buffer — the
-  `duss_file_trans` framing/ack sequence has not been reconstructed yet (same status as the
+  `duss_file_trans` framing/ack sequence is partially reconstructed: op1/open/ACK
+  suppression and the op1/op2/op3 upload sequence are documented in §9–§10;
+  full negotiate/op6/op8/op10 live probes remain (same status as the
   `duss_event_shell` surface in `duml-and-duss.md`).
 
 ## 9. Live DCS tar traversal root entry (N3 1000, 2026-12-23)
@@ -220,4 +222,79 @@ host-reachable filename in `/data/export/exist/` and passes it to unquoted-ish
 `system("tar -xf ...")` with traversal accepted by toybox; and the
 `0x8e` shell `msg_send` reaches DCS's file server despite `19/31` being closed.
 On fw 1000 the practical host-triggerable root path is this chain unless DCS
-is stopped/removed or the path filter/tar invocation is fixed.
+is stopped/removed or the path filter/tar invocation is fixed. The same chain
+was repeated live on stock N3 `1300`/38448 Enforcing on 2026-12-24 after the
+A/B flash ([Phase 6 §11](phase6-offline-targets.md#11-n3-1300-live-validation-ab-flash-dcs-root-permissive-toggle-live-2026-12-24),
+[selinux-and-injection](selinux-and-injection.md)).
+
+## 10. DCS file-transfer `0x00/0x2a` op1/open correction and silent-response paths (STATIC)
+
+| Field | Value |
+|---|---|
+| Method | **STATIC** decompilation of `libduml_frwk.so` on N3 `0900` and `1000` (`common_file_trans/duml_common_file_trans.c` in `/home/lenny/Projekt/opendji-archive/artifacts/{zv300-0900,fw-1000}/decomp/libduml_frwk.so.c` and `artifacts/campaign-2026-11-09/main/decomp/libduml_frwk/`); prior LIVE op1 probe received no DUML response |
+| Scope | File-transfer request handler (`duss_file_trans_req`), open/write task, ACK response helper, filename/payload checks; no new live probe |
+
+**Correction to op1/open ABI (STATIC):** Android AArch64 NDK `asm/fcntl.h`
+defines `O_DIRECTORY=040000` (`0x4000`), `O_NOFOLLOW=0100000` (`0x8000`), and
+`O_DIRECT=0200000` (`0x10000`). The `open()` call in
+`duss_file_trans_open_dio` (`open(path, 0x10042, 0x180)`) is therefore
+`O_RDWR | O_CREAT | O_DIRECT`, mode `0600`, **not** `O_DIRECTORY`. The earlier
+x86/generic `fcntl` reading was wrong: a valid op1 targeting
+`/blackbox/upgrade/<basename>` is expected to succeed and create the file at
+open time, not fail at `open()` with `EINVAL`. There is no `O_TRUNC`; the file
+is truncated to the declared `file_size` only when the receiver write task
+completes (`ftruncate(fd, file_size)` in `duss_trans_write_task`). A successful
+op1 creates/opens a 0-byte file (for a new path) and starts the receiver;
+bytes arrive only with matching op2 data chunks.
+
+**Filename, path and payload checks (STATIC):** `duss_file_trans_req` validates
+the basename using `duss_file_name_is_valid`/the inline mask
+`0x5400000000003`: ASCII `A-Za-z0-9` plus `-`, `.`, `[`, `]`, `_` (the log
+text omits `-`/`[`/`]`). Slashes are rejected, so the target is restricted to
+`/blackbox/upgrade/<basename>` with no subdirectory or traversal. The request
+is then parsed by `duss_file_trans_parse_req_extend`: the baseline message
+length must be at least `filename_len + 6` (equal length means no extension;
+shorter logs `error msg length %d != %d` and returns without a response). For
+the earlier probe with filename `odji_probe.txt` (len 15), the payload length
+must be exactly `21` (`0x15`); a declared length that omits the trailing NUL
+is rejected silently.
+
+**Successful op1 response and ACK suppression (STATIC):** after `open()`,
+`duss_file_trans_ack_init` prepares a 6-byte normal ACK (or `0x1d` for the
+extended-ACK bit), `duss_trans_write_task_start` starts the receiver, state
+becomes `1`, and `duss_event_resp_data_v2` sends the response. That helper
+checks the request event attribute (`attr & 0x60`): when zero it logs
+`not required ack, should not response! msg_id=0x%x, peer_host=0x%x,
+this_host=0x%x` and returns `-0x3ef` without sending a frame;
+`duss_file_trans_req` ignores that return and still logs success/returns 0.
+`duss_event_resp_err_v2` uses the same suppression. Thus the strongest
+explanation for the earlier live op1 silence is a request sent without the
+ACK/response attribute (e.g. DUML `cmd_type 0x42` instead of REQ_ACK `0x40`) —
+it can create the file and start the receiver while emitting no DUML response.
+Other silent failure paths are `open()` failure (e.g. `O_DIRECT` rejected,
+permissions, missing `/blackbox/upgrade`, SELinux) logging
+`[TRANS]:open file failed`, ACK-timer/extension failure, write-task start
+failure, and parse/post-init failure; earlier errors (init, clear resources,
+invalid filename, path build) call `duss_event_resp_err_v2(..., 0xe3, ...)`,
+which is also suppressed without ACK attr. `request_send` errors (`0xdd`,
+`0xd6`) likewise require ACK attr.
+
+**Primitive and remaining handler scope (STATIC):** op1 is a host-controlled
+write primitive under `/blackbox/upgrade/` with the basename restriction above
+and mode `0600`; it cannot create subdirectories/traverse, and there is no
+direct exec from the file server (`dji_services` cannot execute
+`system_data_file`). Impact depends on whether upgrade/agent flows later
+consume `/blackbox/upgrade/<name>` (for example upgrade package names such as
+`dji_system.bin`). Per the same handler analysis, op6 writes fixed
+`/blackbox/info/list.json`, op8 downloads allowlisted files, op9 is control
+only, op7 is a stub, and op10 negotiates; path filters block
+`/blackbox/upgrade...` and `/..` for op6/op8 unless
+`androidboot.secure_debug=1`. These other handlers were not re-probed live.
+
+**Safe follow-up probes (planned, not executed; N3 offline):** use
+`cmd_type=0x40` (REQ_ACK) for `NEGOTIATE` (`0a 01`), `LIST_COMMON`
+(`/blackbox/info`), and `SEND_REQUEST` (`/blackbox/info/list.json`). For an
+op1 test, send the exact 21-byte payload for `odji_probe.txt` and check
+`/blackbox/upgrade/odji_probe.txt` existence/size immediately after op1
+(before op2) to distinguish ACK suppression from open failure, then remove the
+probe file. No such probe was run for this correction.

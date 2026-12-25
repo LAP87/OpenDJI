@@ -36,7 +36,7 @@ Because `su` owns `remount` and `dji_services` owns `vendor_file` writes, instal
 - **Boot-persistent `LD_PRELOAD` in `boot-adb.sh` (M2, disproven 2026-12-02):** Using `setprop dji.glasses_service 0` + launching `/system/bin/dji_glasses` from `/data` failed because `boot-adb.sh` runs in `dji_services` (cannot map `/data/*.so`), while stopping `init`'s `dji_glasses` killed the stock UI. Host-side `field_daemon.py` or RCE launch is used instead.
 - **`dji_sys` stop/start (`setprop dji.system_service 0`) (negative 2026-12-06):** Stopping `dji_sys` tears down the USB gadget (`2ca3:0020` drops off the host bus), requiring a physical power-cycle to recover.
 - **DCS (`dji_config_store`) path (live root entry on stock N3 `1000`, 2026-12-23):**
-  - `dji_config_store` subcmd `8` (`import_exist`, `0x50/0x10`) runs `tar -xf` with `./../../../` traversal, and `/init.rc` shadows `djiconfigstore.rc` so `dcs_server` **does** run live. The file server is reachable through the `0x8e` `duss_event_shell` `msg_send` path (`host_id=0x1704`): `00/2a` op1/op2/op3 into `/data/export/exported/` (512-byte aligned blocks; op1 extension enables append ack and op2 payload is limited to 471 controlled data bytes with a zero-filled 41-byte tail per block), `0x50/0x10` subcmd `2` `import_file` copies `/data/export/exported/<name>` to `/data/export/exist/<name>`, and subcmd `8` extracts it into `/data/export/imported/`. Live on stock N3 `1000` Enforcing this placed `/data/dji/b.sh` and 16 `sys_perf` hooks via traversal and yielded root ADB (`u:r:su:s0`). Details and caveats: [n3-permaroot-hunt §9](n3-permaroot-hunt.md#9-live-dcs-tar-traversal-root-entry-n3-1000-2026-12-23). `dji_config_store` itself is labeled `system_file`; the tar child runs as `u:r:dji_services:s0`.
+  - `dji_config_store` subcmd `8` (`import_exist`, `0x50/0x10`) runs `tar -xf` with `./../../../` traversal, and `/init.rc` shadows `djiconfigstore.rc` so `dcs_server` **does** run live. The file server is reachable through the `0x8e` `duss_event_shell` `msg_send` path (`host_id=0x1704`): `00/2a` op1/op2/op3 into `/data/export/exported/` (512-byte aligned blocks; op1 extension enables append ack and op2 payload is limited to 471 controlled data bytes with a zero-filled 41-byte tail per block), `0x50/0x10` subcmd `2` `import_file` copies `/data/export/exported/<name>` to `/data/export/exist/<name>`, and subcmd `8` extracts it into `/data/export/imported/`. Live on stock N3 `1000` Enforcing this placed `/data/dji/b.sh` and 16 `sys_perf` hooks via traversal and yielded root ADB (`u:r:su:s0`); the same chain was repeated live on stock N3 `1300`/38448 Enforcing on 2026-12-24 after the A/B flash. Details and caveats: [n3-permaroot-hunt §9](n3-permaroot-hunt.md#9-live-dcs-tar-traversal-root-entry-n3-1000-2026-12-23). `dji_config_store` itself is labeled `system_file`; the tar child runs as `u:r:dji_services:s0`.
 - **Domain-preserving injection blockers (2026-12-03):** `ptrace` on `dji_services` is restricted to `crash_dump`; `wrap.*` properties, `mount --bind`, and `SWARM` (`0x54`) are blocked or dead code on retail N3.
 - **Reflective ELF64 loader (`elf_loader.c`):** Proven offline on x86-64 + `qemu-aarch64` against N3's real `linker64` + `libc.so` for **16/17** mods (`PROT_READ` file mapping → anonymous `mprotect(RX)` via `process:execmem`, no file-backed `PROT_EXEC`). Only `resource-redirect` requires `LD_PRELOAD` for `dlsym(RTLD_NEXT)`. Live `dji_services` kernel `execmem` test remains pending. The historical `elf_loader.c`/`.h` sources are not present in the current checkout; `mods/mods/memfd-probe/memfd_probe.c` now compiles the T3(2) ELF-loader probe only when `ODJI_HAVE_ELF_LOADER` is defined, so it builds without that header.
 
@@ -126,10 +126,12 @@ After a reboot the mode is Enforcing again. Run `enable` again (no new writes).
   only a mismatch warning (N3 `1000` live reports stale `01.00.09.00`, G3 live
   may lack it). `n3_selinux.py` verifies both built module vermagics for
   `enable`/`disable` before transport and again before load. N3 `0900` (RCE
-  transport), N3 `1000` (`sys_perf` transport, 2026-12-23), G3 `1600`
-  (`sys_perf` transport, target `ab38460` modules, 2026-12-24) and G3 `1400`
-  (`sys_perf` transport, target `ab32055` modules, slot-2 boot, 2026-12-24)
-  are live-validated. A G3 `1600` SD-OS (Permissive) read-only
+  transport), N3 `1000` (`sys_perf` transport, 2026-12-23), N3 `1300`
+  (`sys_perf` transport, target `ab38448` modules, 2026-12-24; [Phase 6 §11](phase6-offline-targets.md#11-n3-1300-live-validation-ab-flash-dcs-root-permissive-toggle-live-2026-12-24)),
+  G3 `1600` (`sys_perf` transport, target `ab38460` modules, 2026-12-24) and
+  G3 `1400` (`sys_perf` transport, target `ab32055` modules, slot-2 boot,
+  2026-12-24) are live-validated; N3 `1100` is offline-prepared pending a live
+  unit ([Phase 6 §12](phase6-offline-targets.md#12-n3-1100-preparation-offline-2026-12-24-live-pending-charge)). A G3 `1600` SD-OS (Permissive) read-only
   audit and harmless `su`→`sys_perf` pivot succeeded live on 2026-12-23 (§6),
   the follow-up stock G3 `1600` **Enforcing** carrier audit (§7) live-verified
   the access matrix, `sys_perf` shell, two-domain `/vendor` flat write,
@@ -280,10 +282,12 @@ validation plan. Key caveats:
   mounted-device refusal as `dji_services`, ext4-image `module_load`, a
   resident GPL v2 no-op load/unload, and negative non-`system_file` loads
   (`permissive=0` AVCs). Spare-microSD, `panic` and vold/USB validation remain
-  pending; G3 `1600` stock Enforcing carrier and probe module loading were
-  live-validated on 2026-12-23, the G3 `1600` runtime-permissive toggle/LSM-wall
-  comparison on 2026-12-24, and the G3 `1400` slot-2 audit/toggle/LSM-wall
-  comparison + slot-1 return on 2026-12-24 ([Phase 6 offline targets §7](phase6-offline-targets.md),
+  pending; N3 `1000` full flow was live-validated 2026-12-23 (Phase 6 §8),
+  N3 `1300`/`ab38448` full flow on 2026-12-24 (Phase 6 §11), G3 `1600` stock
+  Enforcing carrier and probe module loading on 2026-12-23, the G3 `1600`
+  runtime-permissive toggle/LSM-wall comparison on 2026-12-24, and the G3
+  `1400` slot-2 audit/toggle/LSM-wall comparison + slot-1 return on 2026-12-24
+  ([Phase 6 offline targets §7](phase6-offline-targets.md),
   [§9](phase6-offline-targets.md#9-g3-1600-runtime-permissive-toggle-and-lsm-wall-comparison-live-2026-12-24),
   [§10](phase6-offline-targets.md#10-g3-1400-live-audit-slot-2-runtime-permissivelsm-and-slot-1-return-live-2026-12-24)).
 

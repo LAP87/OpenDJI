@@ -25,7 +25,7 @@ write at `0x52080000` read back (`0xc4680000`), not TX operation.
 
 ```sh
 ./build.sh
-# -> s2_ap_hook.bin / s2_ap_hook_g3.bin / s2_ap_hook_g3_wm1695.bin
+# -> s2_ap_hook.bin / s2_ap_hook_n3_1000.bin / s2_ap_hook_g3.bin / s2_ap_hook_g3_wm1695.bin
 #    TXDFE window writable; CP/TX release window refused
 ```
 
@@ -39,13 +39,29 @@ default guard also refused `TXDFE` writes with `0xe0000001`.
 | Element | Where | State |
 |---|---|---|
 | `TXDFE` block | `0x52080000..0x5209ffff` | writable by default; register map below, from L1C disassembly |
-| TX descriptor builder | L1C `0x71018298`, 1,676 B | bitfield-packs 13-bit fields per antenna into **4 TX paths** |
-| TX DMA | `0x52081000` (single ref `0x71018b0c`) | stride `0x3000`, trigger `+0x64` |
-| IRQ masks | `+0x10/+0x14`, `+0x24/+0x28`, `+0x38/+0x3c` | enable/disable per group |
-| Per-path status | `+0x1c` | 4 nibbles, one per TX path |
-| Power tables | `pwr.bin` 15 selectable 8192-byte blocks → active block loaded at `0x73000000` | one selected block resident at a time (CP index IPC `0x802f`); live N3 1300 block 0 read/write/restore verified in volatile RAM; layout, selection path and re-point cost in [`pwr-tables.md`](pwr-tables.md) |
-| FEM/PA enables | GPIO pins held by `dji_sdrs_agent` | mapped 2026-12-10: `fem_power_pin` G3/P0/I3, `sys_power_pin` G3/P0/I0 (`dji.json`, `sa_rf_power_pin_ctrl`) — see [sdrs-agent-surface.md](radio-control-and-telemetry.md#radio-service-observations) §1 |
+| TX descriptor builder | G3 `1400` L1C `0x71018298`; N3 `1000` L1C `0x71018518` (1,676 B; G3+0x280); N3 `0900` has an older field layout | bitfield-packs 13-bit fields per antenna into **4 TX paths** |
+| TX DMA | `0x52081000`; G3 `1400` helper instruction `0x71018af4` (literal `0x71018b0c`), N3 `1000` helper `0x71018d74` (literal `0x71018d8c`) | stride `0x3000`, trigger `+0x64` |
+| IRQ masks | `+0x10/+0x14`, `+0x24/+0x28`, `+0x38/+0x3c` | G3 `1400` writers `0x71018284`/`0x71018984`; N3 `1000` `0x71018504`/`0x71018c04`; N3 `1000` zero writer `0x710190c0` |
+| Per-path status | `+0x1c` | G3 `1400` `0x71018dd0`; N3 `1000` `0x71019050`; 4 nibbles, one per TX path |
+| Power tables | `pwr.bin` 15 selectable 8192-byte blocks → active block loaded at `0x73000000` | one selected block resident at a time (CP index IPC `0x802f`); live N3 1300 block 0 read/write/restore verified in volatile RAM; layout, selection path and re-point cost in [`pwr-tables.md`](pwr-tables.md). The N3 `1000` `za530_lite/pwr.bin` payload (123,248 B, SHA-256 `a3b6ba7e…`) differs from N3 `0900` (4,900 bytes) and G3 `1400` (13,673 bytes); the live N3 `1300` default (md5 `00329298b325e19d5d820b1c877c1616`) equals N3 0900 Group A. |
+| L1C2 TX block | G3 `1400` `0x73018a30..`; N3 `1000` `0x73018a84..0x73018c36` (pool `0x73018c38..`), G3+0x54 | direct `0x52081000/0x52081500/0x52083900/0x52083f00/0x50013000` references; RAM pointers `0x7120b700`/`0x7120c900` (N3 `1000`) |
+| FEM/PA enables | GPIO pins held by `dji_sdrs_agent` | mapped 2026-12-10: `fem_power_pin` G3/P0/I3, `sys_power_pin` G3/P0/I0 (`dji.json`, `sa_rf_power_pin_ctrl`) — same pins in N3 `1000` `dji.json`; see [sdrs-agent-surface.md](radio-control-and-telemetry.md#radio-service-observations) §1 |
 | CP/TX release | `0x50013150..0x5001315f` | guarded in every build |
+
+**N3 `1000` L1C2 TX-side detail (STATIC, 2026-12-23):** function S `0x73018a84` writes
+`0xf8000` to `0x50013000+0x30` and `0x8f8000` to `+0x54/+0x58`; setup A `0x73018a94`
+configures `0x52083900 + index*0x3000 + byte*0x200` (length `0x200`, partner pointer
+`0x73193084`); setup B `0x73018af6` configures `0x52081500 + index*0x3000 + byte*0xc00 +
+k*0x400` (length `0xc00`, partner pointer `0x73192c84`, clears six buffers at
+`0x7300aba4/0x7300c3dc/0x7300dc14/0x7300f44c/0x73010c84/0x730124bc`); channel config C
+`0x73018bb4` touches `0x52081000 + index*0x3000` fields `+0x50/+0x54/+0x58/+0x5c/+0x60/+0x78`
+and `0x52083f00 + index*0x3000` and `0x50013000+0xd8/+0xdc`. The L1C2 writes to
+`0x50013000+0x30/+0x54/+0x58/+0xd8/+0xdc` are **outside** the currently guarded
+`0x50013150..0x5001315f` release range; this is a documentation/safety note only — no
+writes are proposed and the CP/TX release guard must not be weakened. No new TXDFE
+base/stride/trigger/IRQ/status constants were found relative to G3 `1400`; the same
+`txdfe_int0`/`txbrp0_int0`/`txbrp1_int0`/`[DumpCfg] txdfe desc gen` strings are present at
+N3 `1000` BLLK `0x7104a756..0x7104a820`.
 
 The four TX paths line up with the four RX chains (`RXDFE0..3`, `wa521` on G3).
 
@@ -57,13 +73,13 @@ It reads the shared guard and `build.sh`, validates an operator attestation JSON
 `safe_restore.py` backup manifest, and fails closed unless all of the following are true:
 
 - `dry_run=true`, `hardware_access=false`, `radiation=false`, `execute=false`, and
-  `tx_poc="2.1"` on an owned target (`n3-0900`, `g3-1400`, or `g3-1600`);
+  `tx_poc="2.1"` on an owned target (`n3-0900`, `n3-1000`, `g3-1400`, or `g3-1600`);
 - explicit operator ownership/approval, dummy load, positive attenuator dB, reference
   receiver, lowest-power start, untouched CP/TX-release registers, validated
   descriptor/DMA, and a restore plan;
-- the shared guard leaves TXDFE open and refuses `0x50013150..0x5001315f`, all three
-  hook builds use the same source, and the backup manifest contains `gpt`, `boot0`,
-  `boot1` and `env` with SHA-256 entries.
+- the shared guard leaves TXDFE open and refuses `0x50013150..0x5001315f`, all default
+  hook builds (N3 `0900`/`1000`, G3 `1400`/`1600`) use the same source, and the backup
+  manifest contains `gpt`, `boot0`, `boot1` and `env` with SHA-256 entries.
 
 Its tests are [`tools/field/tests/test_n3_tx_poc21_gate.py`](../../tools/field/tests/test_n3_tx_poc21_gate.py)
 and the shared guard test is [`sdr/test_tx_guard.c`](../../sdr/test_tx_guard.c). No TX
