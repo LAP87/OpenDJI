@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Switch SELinux between enforcing and permissive at runtime on Goggles N3/G3.
 
-Live-supported targets: N3 0900 (RCE transport), N3 1000 and G3 1400/1600
-(sys_perf transport). The G3 1600/1400 stock Enforcing carrier audits (Phase 6
-§7/§10) and runtime-permissive toggles / LSM-wall comparisons (Phase 6 §9/§10)
-were live-validated 2026-12-23/24; G3 1500 has no public artifact/profile (only
-the ODJI-sd-builder metadata profile, no firmware included). Target identity
-uses the immutable
+Live-supported targets: N3 0900 (RCE transport), N3 1000 and N3 1300 (sys_perf
+transport), and G3 1400/1600 (sys_perf transport). N3 1100 (sys_perf, ab35808)
+is prepared and pending live validation. The G3 1600/1400 stock Enforcing
+carrier audits (Phase 6 §7/§10) and runtime-permissive toggles / LSM-wall
+comparisons (Phase 6 §9/§10) were live-validated 2026-12-23/24; G3 1500 has no
+public artifact/profile (only the ODJI-sd-builder metadata profile, no firmware
+included). Target identity uses the immutable
 ``ro.product.device`` + ``ro.build.version.incremental`` pair; runtime
 ``dji.prop.external_version`` can be stale or absent and only warns on a
 mismatch. Owned hardware only.

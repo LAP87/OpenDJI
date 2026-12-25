@@ -325,6 +325,10 @@ Conventions: `mmc_utils` = `/system/xbin/mmc_utils`; `unrd` = `/system/bin/unrd`
 - The last 512 B of each boot partition is scrubbed on every OTA (§3.4) and boot0 currently holds a 2-byte `im` marker there — if hand-crafting bootarea images, leave that sector zero (matching the OTA artifact) and let the device write its own marker.
 - After ANY env/boot-partition surgery, leave `boot.mode=none` — a leftover `boot.mode=recovery` makes the recovery main reboot/shutdown-loop instead of returning to normal boot (`UE:2749-2760`).
 
+### 7.6 Live A/B slot switch verification (2026-12-23)
+
+**LIVE** on N3 `e3t_zv300` from stock `1000`/32056 slot 1 (`boot_id` `12a92066…`) to `0900`/29024 slot 2 (`boot_id` `4fc8bad1-0b36-4515-8f76-d3c97fe0b6bd`): with a fresh env backup (`SHA-256 d4b452fa…`) and verified slot 2 backup (`system_2`/`vendor_2` build `29024`, boot1 0900 LK), the `dji_services` shell ran the `slot_switch_commands('2')` sequence: reset `boot.mode=none`, `crash_counter`/`wipe_counter`/`bootrom_change_num=0`, delete `slot_switched` (already absent), set `slot_1.active=0`/`slot_2.active=1` with bootable/successful `1`, and `mmc_utils bootpart enable 2 1 /dev/block/mmcblk0`. Readback confirmed the env values and `EXT_CSD[179] PARTITION_CONFIG=0x50` (boot partition bits 2); post-write env SHA-256 `0f757259…`. `su` reboot paths failed or were denied; `dji_services` `sync; busybox reboot -f` rebooted. Post-reboot verification: `androidboot.slot_suffix=2`, build `29024`, Enforcing, `slot_2` active/bootable/successful `1/1/1`, `slot_1` `0/1/1`, counters `0`, `slot_switched` absent, `startup_counter=0x2fe`, EXT_CSD `PARTITION_CONFIG=0x50`, `/vendor` `mmcblk0p16` `ro` 14 entries, internal radio `2-1 2ca3:1020` 5000M. Details and `sys_perf` hook-ordering caveat: [N3 SDR baseline §12](../sdr/n3-sdr-baseline.md#12-n3-1000--0900-rollback-and-sys_perf-hook-ordering-2026-12-23), [23 December 2026](../log/2026-12-23.md#n3-1000--0900-slot-2-rollback-and-sys_perf-hook-ordering-live).
+
 ---
 
 ## 8. Open questions

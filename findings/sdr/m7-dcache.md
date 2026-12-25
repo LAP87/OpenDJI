@@ -17,6 +17,7 @@
 > three paired uncached/cached `demods8` runs; cached ~4.5–5.0 vs uncached ~3.9–4.3 MB/s;
 > CCR.DC clear, RNR13 RASR=0, restore `scan_bw=0x000403fc`).
 > `ODJI_M7_DCACHE=1` remains off by default.
+> **2026-12-23 N3 `1000` quiet-window probe:** `quiet_window_probe.py --adb ... --samples 30 --interval-ms 100` returned `CONFIRMED` on stock N3 `1000`/32056 (quiet `0x73340000..0x733bffff` 0 changed bytes; `harqram0` positive control moving; old `0x731d8000` negative control moving too). `TARGET_N3_1000` now uses the quiet ring by default; its D-cache window is still refused because the stock cacheable MPU layout was not audited. Live quiet-ring `demods8`/`streamraw`/`stream` checks are in [n3-sdr-baseline §11](n3-sdr-baseline.md#11-n3-1000-follow-up-quiet-ring-holdgaindc-pool-widen-ap8-and-cadence-2026-12-23).
 > Historical statements below that "G3 images are encrypted / cannot be analysed" refer to
 > the pre-decryption state.
 

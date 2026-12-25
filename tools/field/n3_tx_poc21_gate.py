@@ -20,6 +20,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 TARGETS = {
     "n3-0900": ("e3t_zv300", "s2_ap_hook.bin", ""),
+    "n3-1000": ("e3t_zv300", "s2_ap_hook_n3_1000.bin", "-DTARGET_N3_1000"),
     "g3-1400": ("e3t_zv902", "s2_ap_hook_g3.bin", "-DTARGET_G3_1400"),
     "g3-1600": ("e3t_zv902", "s2_ap_hook_g3_wm1695.bin", "-DTARGET_G3_WM1695"),
 }
