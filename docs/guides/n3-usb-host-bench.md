@@ -99,6 +99,8 @@ After OP5 reboots verify `fdtget rk3588s-orangepi-5.dtb /usbdrd3_0/usb@fc000000 
 
 ## 5. Still open
 
+Hardware to add for the next bench stage (details in [USB host driver options](../../findings/digital-video/usb-host-driver-options.md#exact-host-side-bench-requirements-x5)): an inline USB-C power/current meter, a self-powered UVC test-pattern source, a bounded userspace V4L2 capture helper, and optionally USB-Ethernet/serial/Wi-Fi dongles matching the absent chip drivers. Keep the meter on the N3 side, never backfeed VBUS from the OP5, and never probe G3 controller debugfs registers while clocks are gated.
+
 - UVC active test: needs a UVC test-pattern source or userspace UVC gadget/capture helper; `uvcvideo` is registered but unbound in this run and `video1..20` are N3 camera `vdev*` nodes.
 - Inline VBUS voltage/current measurement and current-limit check.
 - RNDIS/ECM data path throughput/DHCP, CDC-ACM data I/O, missing-chip drivers (`r8152`, `ax88179`, `ftdi_sio`, `cp210x`, `pl2303`, `ch341`) only if a required device fails.

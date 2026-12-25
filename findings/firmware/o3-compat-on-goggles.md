@@ -29,6 +29,28 @@ that two builds support the same discovery, pairing, video or control modes.
 The precise limitation on N3 remains unresolved. Neither an N3 hardware
 incompatibility nor a software-only solution has been demonstrated.
 
+Local **STATIC** plaintext comparison (2026-12-25) adds the firmware side:
+
+- G3 `01.00.0300` is the first local G3 plaintext build whose `system/etc/dji.json`
+  `multi_type_compatibility.multi_type_list` includes `wm1695` (O3 Air Unit) and
+  whose `vendor/modem_firmware/sparrow2/` includes a `wm1695/` variant; `0100` and
+  `0200` lack it. G3 `1400`/`1600` keep it in the 9-entry table.
+- N3 `0900`, `1000`, `1100` and `1300` all carry the 6-entry Sparrow2 list
+  (`wa020`, `wa520`, `wa521`, `wa530`, `za530_lite`, `za530_pro`) with no `wm1695`
+  entry or variant folder, and no `O3AU`/`ocusync` string in the inspected
+  `system`+`vendor` trees.
+- G2 all 15 builds list `wm162` (Mini 3 Pro) from `01.06` onward but never list
+  `wm1695`; G3 `1400`/`1600` list `wm1695` but not `wm162` (Mini 3 Pro) or
+  `wa150` (Mini 5 Pro). This is a static binding-table/variant difference, not a
+  pairing-stage proof.
+- The local `opendji-archive/reference/repos/dji-goggles-o3-compat` cached
+  Assistant metadata labels `01.00.0200` as O3 support and `01.00.0300` as Neo;
+  the local plaintext table and the dated release-note version above point to
+  `0300`. The discrepancy is tracked in the
+  [cross-device static audit](cross-device-static-audit.md#4-o3-compatibility).
+  That reference archive also reports no aircraft-name whitelist strings in G3
+  userland and no demonstrated N3–O3 connection; it is **EXTERNAL** evidence.
+
 For a new observation, record the exact headset and Air Unit builds, product
 selection, pairing outcome, sustained live image and recording result separately.
 Compare against the [N3 firmware matrix](zv300-firmware-matrix.md).

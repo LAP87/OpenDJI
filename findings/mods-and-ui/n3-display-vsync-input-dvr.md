@@ -73,6 +73,55 @@ boot before the input-probe panic, boot_id `6a5a57bb…`):
   debugfs `kprobes/enabled=1`, `kprobes/list` empty, blacklist populated with
   exception/stepping functions.
 
+## 1a. Static panel/DT and PWM ownership map (2026-12-25, X6)
+
+**STATIC** inspection of the local N3 `e3t.dts` device-tree dump, plaintext
+scripts/libraries and decompilation, combined with the already recorded live
+readings:
+
+- **Panel candidates and mode.** The N3 DT has two panel nodes, both
+  `status = "okay"`, both on DSI device `<0xd5>`, 4 lanes, backlight
+  `aw99703-bl`, vpos/vneg 6,000,000 µV (0x5b8d80), enable GPIO `<0x46 0x01 0>`,
+  reset GPIO `<0x54 0x19 0>`: `dji,boe_ek7930` and `dji,boe_rs035`. Their
+  `re` timings are identical: `clock-frequency` 0x8d9ee20 = **148,500,000 Hz**,
+  hactive 0x780 = **1920**, vactive 0x438 = **1080**, hfront 190, hback 88,
+  hsync 2 (htotal **2200**), vfront 12, vback 31, vsync 2 (vtotal **1125**),
+  hsync-active/vsync-active = 1. This is **1920x1080 @ 60.000 Hz**
+  (148.5e6 / (2200 × 1125)), with 16.0 ms active lines and 0.667 ms vertical
+  porch per 16.667 ms frame. Live `/proc/display/timing` reports active
+  `boe_ek7930_re[native]` at 148500000 Hz/60 fps, so `boe_ek7930` is the
+  active panel and `boe_rs035` is a second supported panel source, not
+  evidence that the live unit uses `boe_rs035`. The Phase 4.2 note's
+  `/proc/display/timing` field "`2022` total lines" does not match the DT
+  computed 1125 total lines; re-read `/proc/display/timing` read-only before
+  using that field in latency arithmetic (could be a different total/format
+  field).
+- **PWM channel ownership** (`/sys/class/pwm/pwmchip0`, `f804c000.pwm0`,
+  8 channels; live values from §4/§1):
+
+| Channel | Owner/use | Evidence | Live baseline 2026-12-22 |
+|---|---|---|---|
+| `pwm0` | fan tachometer capture | `test_fan_capture.sh`/`test_fan_link.sh` read `pwm0/capture` | disabled 0/0 normal |
+| `pwm1` | **PWM buzzer** | `libapp_util.so` `gs_buzzer_init` hardcodes channel 1 (`pwmchip0/pwm1/{enable,period,duty_cycle}`); `test_buzzer` hardcodes channel 1; `buzzer.json` notes 1760–3951 Hz; `buzzer-mute` interposes `buzzer_play`/`buzzer_stop` | disabled 0/0 normal (no beep at idle) |
+| `pwm2` | regulator `E3T_ISP` | DT `pwm-regulator` `pwms = <0x217 0x02 ...>` boot-on/always-on | regulator-owned; do not export/write |
+| `pwm3` | **fan PWM output** | `test_fan.sh` sets `FAN_PWM_CHANNEL=3`, `FAN_PWM_FREQ=25000`, polarity 1; live 25 kHz/50% inversed enabled matches | period 40000, duty 20000, inversed, enable 1 |
+| `pwm4` | regulator `E3T_ACPU` | DT `pwm-regulator` channel 4 | regulator-owned; do not export/write |
+| `pwm5` | panel/LCD PWM capture | `test_panel_hw_pipe.sh` / `lib_test_cases.sh` read `pwm5/capture` | disabled 0/0 normal |
+| `pwm6` | **CrystalOscillatorObj** (WorkMode liveview/remote playback) | both libraries construct `CrystalOscillatorObj` with channel 6 and period 20000 ns; live 50 kHz/0% normal enabled matches | period 20000, duty 0, normal, enable 1 |
+| `pwm7` | regulator `E3T_CODEC` | DT `pwm-regulator` channel 7 | regulator-owned; do not export/write |
+
+  The earlier "buzzer channel mapping unresolved" caveat came from comparing
+  live `pwm3`/`pwm6` states only; static ownership resolves it: `pwm3` is the
+  fan and `pwm6` is the crystal-oscillator control, while the buzzer is
+  `pwm1`. Stock `test_pwm` hardcodes a default channel 2 (regulator-owned
+  `E3T_ISP`) and is unsafe; `test_buzzer`/`test_pwm`/PWM sysfs writes remain
+  non-passive and must not run during read-only/optical passes.
+- Plane/display baseline from §1: VOP0 `1920x1080@60`, plane 4 `VIDEO0` unused,
+  plane 5 `gfx0` used by PID 914, plane 6 `GRAPH1` used by PID 1106, plane 7
+  `WRB` used by PID 919; `test_disp` is non-passive (writes `/data/lastframe*.bin`,
+  enables DSI, changes order/timing), so plane-6 takeover and active display
+  tests remain gated.
+
 ## 2. Passive VSync/TE/config kprobe (LIVE)
 
 [`n3_vsync_probe.c`](../../tools/kernel/n3_vsync_probe.c) registers GPL-only
@@ -158,11 +207,12 @@ Stock read-only `/sys/class/pwm/pwmchip0` (`npwm=8`, controller
 `period=40000`, `duty_cycle=20000`, `polarity=inversed`, `enable=1`
 (25 kHz, 50%); `pwm6` `period=20000`, `duty_cycle=0`, `polarity=normal`,
 `enable=1` (50 kHz, 0%). `pwm2/4/7` are regulator-owned per DTS and must not be
-exported/written. Stock `test_buzzer` hardcodes channel 1, `test_pwm` defaults
-toward channel 2 (regulator-owned), while live `pwm-3`/`pwm-6` states do not
-identify which is the buzzer; **buzzer channel mapping remains unresolved**.
-Do not run `test_buzzer`/`test_pwm` or write PWM sysfs in a read-only pass; the
-existing `buzzer-mute`/`sounds` `LD_PRELOAD` route is the safe UI mute. Any
+exported/written. Static ownership (§1a) now resolves the channel map: `pwm1` is the buzzer
+(`libapp_util.so`/`test_buzzer`), `pwm3` is the fan (`test_fan.sh`), `pwm6` is
+`CrystalOscillatorObj` (WorkMode liveview/remote playback); `pwm2/4/7` are
+DT regulator-owned. Do not run `test_buzzer`/`test_pwm` or write PWM sysfs in a
+read-only pass; `test_pwm`'s default channel 2 is regulator-owned and unsafe.
+The existing `buzzer-mute`/`sounds` `LD_PRELOAD` route is the safe UI mute. Any
 future active buzzer test must snapshot/restore every attribute and avoid
 `pwm2/4/7`.
 
@@ -224,6 +274,72 @@ addresses to the encoder. There is no `/dev/dma_heap` or `/dev/dma-buf` on
 stock; `/dmabuf:` fds belong to the media server's existing allocations, not a
 proven codec import path.
 
+## 5a. Latency decomposition and optical test plan (X6, 2026-12-25)
+
+**Static map of the presentation paths (not a latency measurement):**
+
+- **Display pipeline:** VOP0 (`vop_lcdc0`, 1920×1080@60, blending) → MIPI-DSI
+  4 lanes → `boe_ek7930` panel (DT 148.5 MHz, 2200×1125 total, 16.0 ms active
+  of 16.667 ms) with I2C `aw99703-bl` backlight (not PWM). VOP IRQ cadence is
+  **LIVE** 60.0001 Hz VSYNC and VSYNC→CFG mean 15.5101 ms (§2); `/proc/display`
+  shows stock planes 5/6/7 occupied and VOP1 unused. No DRM/SurfaceFlinger;
+  userspace talks to `/dev/dji_display` + `/dev/dji_c2d` and dmabufs.
+- **`sdr-view` route:** analog demod publishes a 640×360 ARGB canvas through
+  the seqlock shm; `sdr-view` polls and CPU-blits (2× scaled) into the stock
+  UI's 1920×1080 dmabuf and calls `odji_display_hook_repush` (interposing
+  `duss_hal_display_push_frame`); `dji_glasses` is pinned to CPU3 and the stock
+  compositor thread runs ~20 ms event/recompose with `VsyncThread`. Blit cost
+  is measured (~442 MB/s stores, 7–12% CPU3), but the publish→blit→push→VOP→
+  glass interval is unmeasured. The plane-6 takeover design is unimplemented
+  and `test_disp` is non-passive.
+- **`pc-display` route:** TCP 5572 `[u32le len][Annex-B AU]` over device-mode
+  RNDIS → release-fork child → OMX tunnel `OMX.dji.video_decoder.avc.vc8000d`
+  → `OMX.dji.iv_renderer.yuv.extra_blending`; 1080p60 stream and zero-drop
+  count are **LIVE** (2026-12-04), but TCP/RNDIS/encode/decode/OMX-sink and
+  VOP/panel latency are unmeasured.
+- **Remaining static unknowns / gates:** panel gate/emission latency and exact
+  panel command mode (DT gives timings, not scanout-to-light delay); VOP plane
+  queue depth/active composition; whether `sdr-view`/`pc-display` add frames
+  or buffering; whether plane-6/GRAPH1 takeover improves latency and how it
+  interacts with stock OSD/plane order. Do not modify timing, plane order,
+  DSI, PWM or panel registers to answer these; use passive VSync/console
+  counters plus external optics.
+
+**Optical-source hardware test plan:**
+
+1. **Source and marker:** an external video source showing a changing unique
+   frame/field ID (large counter plus distinct field/frame patterns) and a
+   source-side optical marker LED/trigger aligned to source frame/field start;
+   for analog use an analog test-pattern generator or VTX/camera (PAL 50i or
+   NTSC 59.94i, low-power RF under approval), and for `pc-display` a host
+   encoder (ffmpeg/H.264) sending the same counter content at 1080p60 over TCP
+   5572/RNDIS. A high-speed camera (≥240 fps global shutter, ideally ≥500 fps)
+   on a fixed fixture views the source marker and N3 panel together; a fast
+   photodiode/scope on panel emission is an alternative if the panel fills the
+   view. Record common-clock timestamps for marker and panel emission.
+2. **Conditions:** (a) stock reference route using the same physical
+   counter/source through a stock-supported N3 path (for example stock O4 Air
+   Unit liveview; if no O4 link is available, stock local playback of the same
+   encoded clip with the route limitation stated); (b) `sdr-view` overlay on
+   stock UI with the analog source; (c) `pc-display` release-fork OMX tunnel
+   with the host stream. Keep geometry, brightness, source cadence, fixture
+   and network state constant; log exact device/build, `analog.status`/daemon
+   cadence/canvas seq, sender AU/timestamps, and optionally run the passive
+   `n3_vsync_probe` kprobe for VSYNC phase (no display mutation).
+3. **Procedure and gates:** preflight read-only baseline (`/proc/display`,
+   VSYNC probe, thermal/backlight, no `/data/lastframe*` files, `/vendor` ro);
+   record a stationary and a moving-counter run of 5–10 min per route, plus a
+   30 min moving-video soak for panel acceptance (per
+   [n3-analog-cadence](../sdr/n3-analog-cadence.md)). Report source cadence /
+   parity, unique presented frames, source gaps, repeated/dropped/frozen
+   frames, p50/p95/p99 source-to-photon latency, jitter, longest freeze,
+   temperature/throttling and any UI watchdog event. Clean-run gate: zero
+   unexplained missed fields/frames and no freeze; stop on thermal throttle,
+   crash/watchdog or panel artifact and restore stock. All logs/scratch stay
+   in `/tmp` or SD scratch, not `/data/lastframe*.bin` or eMMC; no `test_disp`,
+   plane-6 active push or panel/PWM/timing writes until a separate approved
+   active-bench plan (and a `/tmp`-only non-passive path for `test_disp`) exists.
+
 ## 6. Safe next steps
 
 1. **Userspace display:** build/run a reviewed query-only `/dev/dji_display`
@@ -234,15 +350,16 @@ proven codec import path.
    PR #8's unmerged `sdr/dji_vop_probe.c` (`--query`) is a candidate but is
    untested on hardware; do not merge it blindly.
 2. **VSync/unique-field:** keep `/proc/display/irq` and the passive
-   `n3_vsync_probe` available for SD-OS measurements; add an optical/high-speed
-   capture or a validated panel test for true unique-field latency; do not call
+   `n3_vsync_probe` available for SD-OS measurements; run the optical/high-speed
+   plan in §5a for true glass-to-glass latency; do not call
    `dji_display_wait_vsync`/`set_timing_gen` without an active consumer and
    rollback.
 3. **Input/PWM:** load the fixed passive `n3_input_probe` during a controlled
    bench where an operator presses a real button (no `uinput`/synthetic events),
-   verify `gpio_keys`/`omc_keys` code/value/ts capture and `rmmod`; resolve the
-   buzzer channel with read-only DT/sysfs evidence before any active PWM test;
-   keep `pwm2/4/7` untouched.
+   verify `gpio_keys`/`omc_keys` code/value/ts capture and `rmmod`; PWM channel
+   ownership is mapped statically in §1a (buzzer `pwm1`, fan `pwm3`, crystal
+   `pwm6`, regulator-owned `pwm2/4/7`); keep `pwm2/4/7` untouched and only run
+   an active PWM test with snapshot/restore after review.
 4. **Codec/DVR:** capture the real raw-ioctl sequence of `e3t_h264_testenc` with
    a preloaded ioctl logger in an approved active bench (output/config in
    `/tmp` tmpfs, monitor temperature/CPU, concurrent `dji_media_server`),

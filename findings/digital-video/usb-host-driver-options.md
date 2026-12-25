@@ -65,6 +65,92 @@ The **host-side** Orange Pi 5 findings in [OTG host and field control](../protoc
 | Safe probing on G3 | A G3 1600 hardware report distinguishes the external USB-C controller from the internal receiver host; a debug register read on the idle external controller reportedly caused a bus fault when clocks were gated. Avoid controller debugfs register probes and coordinate mode ownership/restoration with the active display session ([G3 MB route map](../protocol/g3-mb-route-map.md)). | **EXTERNAL** (G3 1600) |
 | External connector inventory | Repository records the goggles' external port as USB-C; no USB-A port on the goggles is recorded (the USB-A ports in the OTG notes are Orange Pi 5 ports). | **STATIC** |
 
+## Cross-build static audit (2026-12-25, X5)
+
+**STATIC** checks of the embedded `autoconf.h` from `kheaders.ko` on N3
+`01.00.0900`/`1000`/`1100`/`1300` and G3 `01.00.1400`/`1600` show the same
+USB class profile in all six builds:
+
+- Built in (`=1`): `CONFIG_USB_VIDEO_CLASS` + `CONFIG_USB_VIDEO_CLASS_INPUT_EVDEV`
+  (`uvcvideo`), `CONFIG_USB_ACM` (`cdc_acm`), `CONFIG_USB_USBNET`,
+  `CONFIG_USB_NET_CDCETHER`, `CONFIG_USB_NET_RNDIS_HOST`,
+  `CONFIG_USB_NET_CDC_EEM`, `CONFIG_USB_NET_CDC_NCM`,
+  `CONFIG_USB_NET_CDC_SUBSET`, `CONFIG_USB_NET_QMI_WWAN`, `CONFIG_USB_HID`,
+  `CONFIG_USB_CONFIGFS` + `F_UVC`/`F_UAC1`/`F_FS`, `CONFIG_USB_DWC3_DUAL_ROLE`,
+  `CONFIG_TYPEC_DJI_OTG`, `CONFIG_USB_SERIAL` + `USB_SERIAL_OPTION`.
+- Absent in all six: `CONFIG_USB_SERIAL_FTDI_SIO`, `CP210X`, `PL2303`, `CH341`,
+  `CONFIG_USB_RTL8152`, `CONFIG_USB_NET_AX88179_178A`, `CONFIG_TYPEC_FUSB302`,
+  `CONFIG_USB_MON`, `CONFIG_MODULE_SIG`, `CONFIG_MODULE_SIG_FORCE`,
+  `CONFIG_MODVERSIONS`. Driver availability is therefore unchanged across the
+  N3 `1000`/`1100`/`1300` and G3 `1400`/`1600` families; the live binding
+  evidence remains the N3 `0900` 2026-12-22 run.
+- **Device-tree comparison (`STATIC`):** N3 `e3t.dts` (live N3 tree) and G3
+  `stock_live.dtb` (G3 `1600`) both describe external `usb@f9100000`
+  (`dr_mode="otg"`, `usb_id=0`, `dji,sw_otg`, `dji,otg_phy=4`) with
+  `typecotg@f910c000` (`dji,typec-otg`, okay), internal `usb@f9000000`
+  (`dr_mode="host"`, `usb_id=1`) and `typecotg@f900c000` disabled; neither DT
+  has a standard Type-C/TCPM/extcon node or a 5 V VBUS regulator. G2
+  `e3t-zv900-k2.dtb` (`01.12.0000`) has the same DWC3 and `dji,typec-otg`
+  nodes **plus** an I2C `fusb30x@22` (`fairchild,fusb302`) node with
+  `fairchild,vbus5v` GPIO and `int_n`/`discharge` properties. G2's AP driver
+  config is not available offline (no `kheaders.ko` in its plaintext tree), so
+  this is a static G2 VBUS investigation lead, not a host-capability result;
+  G2 host mode has never been live-tested. No O4 or SDR 2 DT/config plaintext
+  is present in the inspected local archive.
+- The stale-statement items from the cross-device gap draft are already
+  corrected on this page, [display-path.md](display-path.md) and
+  [otg-host-and-field-control.md](../protocol/otg-host-and-field-control.md)
+  (rechecked 2026-12-25); UVC binding, data throughput, chip drivers, Wi-Fi
+  monitor mode, exact VBUS and G3 host mode remain open.
+
+### Exact host-side bench requirements (X5)
+
+The static audit closes what can be read from code/DT; the following hardware
+is required for the remaining tests, using owned devices and the read-only
+gates in [n3-usb-host-otg-baseline.md](n3-usb-host-otg-baseline.md):
+
+1. **VBUS/role measurement:** an inline USB-C power meter or USB tester that
+   records voltage, current and CC/source state on the N3 USB-C port during
+   attach, enumeration and removal; run with OTG Mobile off (auto role) and,
+   separately, the manual `otg_state=2` route if approved. Record voltage,
+   current, current-limit/OCP and backfeed; N3 has no DT 5 V regulator and
+   `vbus_state` is not a reliable indicator. Keep the OP5 self-powered with
+   `vbus5v0_typec` disabled and never write `vbus_state`/`reset_state`/
+   `cclogic_irq_state`. G2 `fusb302` VBUS testing needs a rooted G2 bench
+   state and its own recovery plan (current bench G2 `01.12` has no root ADB).
+2. **UVC binding/capture:** a self-powered UVC test-pattern source (for
+   example 1080p60 MJPEG or YUYV with a known VID:PID) attached through the
+   inline meter, plus a userspace V4L2 capture helper that distinguishes the
+   new `/dev/videoN` from the N3 camera `vdev*` nodes (`video1..20`); N3 has
+   no `v4l2-ctl`/`ffmpeg`, so stage a bounded helper and write only to
+   `/tmp`/SD scratch under a read-only gate. Verify `uvcvideo` binds, enumerate
+   the format/frame cadence, capture bounded frames, check drops; treat
+   V4L2-to-dmabuf overlay/OMX integration as a separate X6/display step, not a
+   host-driver pass.
+3. **Data paths:** a Linux gadget board (OP5 or equivalent with an OTG/UDC
+   port and ConfigFS `acm`/`ecm`/`rndis`) or discrete CDC-ACM/CDC-ECM/RNDIS
+   devices, plus a host DHCP client/server and throughput tool. Test DHCP or
+   confirm static-IP behavior on `usb0`, bidirectional ACM data, and bounded
+   RNDIS/ECM throughput; keep OP5 self-powered and never backfeed VBUS. Test
+   `cdc_eem`/`cdc_ncm`/`qmi_wwan` only if a matching device is available.
+4. **Missing-chip drivers (only if a target device needs them):** USB-Ethernet
+   dongles for `r8152`/`ax88179`, USB-serial adapters for
+   `ftdi_sio`/`cp210x`/`pl2303`/`ch341`, and target-matched modules built
+   against the exact `kheaders.ko` vermagic/ABI (GPL-compatible because
+   `usb_register_driver`/`usb_submit_urb` are GPL-only), loaded through the
+   labelled-ext4 carrier path; record binding and restore. No such module is
+   present in the stock builds.
+5. **Wi-Fi monitor mode (optional, last):** a supported USB Wi-Fi adapter with
+   an out-of-tree monitor driver/firmware (for example `rtl88xxau`) plus host
+   role/VBUS verification; test receive capture and transmit injection
+   separately, with RF/TX approval and local regulatory limits. Stock N3/G3 do
+   not include these vendor drivers and N3 has no enumerated Wi-Fi/BT radio.
+6. **G3 caution:** do not reuse N3 `typec_usb`/`vbus_state` writes or probe G3
+   USB controller debugfs registers while clocks are gated; coordinate the
+   external port with the active display session and keep an ADB-free
+   recovery/power-cycle path, since host mode removes device-mode ADB/RNDIS/DUML
+   on the same port.
+
 ## Scope boundary
 
 - **TX+RX default and write guard.** TX and RX paths are both supported. `sdr/s2_ap_hook.c` leaves `TXDFE` (`0x52080000..0x5209ffff`) writable and guards only the CP/TX core release window (`0x50013150..0x5001315f`), which stays write-blocked to avoid corrupting the die while the CP is running; there is no `ODJI_TX_ENABLE` build split or `_tx.bin` variant ([source](../../sdr/s2_ap_hook.c), [RXDFE and I/Q streaming](../sdr/rxdfe-and-iq-streaming.md), [README scope and safety](../../README.md)). External drivers are independent of the internal SDR write guard.
@@ -96,7 +182,7 @@ The tests below are proposals. Run only on personally owned hardware, keep `/sys
 ## Evidence gaps
 
 - Live read-only USB/OTG/driver baseline and two host-mode windows are now recorded in [N3 USB host/OTG baseline](n3-usb-host-otg-baseline.md) (`tools/field/n3_usb_census.py`); loaded stock modules/registration are no longer only image-index evidence.
-- Static embedded configs (N3 `0900`, G3 `1400`/`1600`) show no `CONFIG_MODULE_SIG`, `CONFIG_MODULE_SIG_FORCE` or `CONFIG_MODVERSIONS`, and N3 `0900` export types are verified from `__ksymtab`. A functional external USB driver staying loaded on N3, runtime module loading by a new non-carrier USB driver, and symbol/ABI compatibility for a new driver remain unverified; ext4-carrier module load/unload is live on N3 `0900` and G3 `1600`/`1400`.
+- Static embedded configs (N3 `0900`/`1000`/`1100`/`1300`, G3 `1400`/`1600`) show no `CONFIG_MODULE_SIG`, `CONFIG_MODULE_SIG_FORCE` or `CONFIG_MODVERSIONS`, and N3 `0900` export types are verified from `__ksymtab`. A functional external USB driver staying loaded on N3, runtime module loading by a new non-carrier USB driver, and symbol/ABI compatibility for a new driver remain unverified; ext4-carrier module load/unload is live on N3 `0900` and G3 `1600`/`1400`.
 - Built-in configs and runtime registration for UVC and generic USB network/serial/HID/input/ConfigFS are verified; `cdc_acm`/`cdc_ether`/`rndis_host` binding and `ttyACM0`/`usb0` creation are **LIVE**. UVC `/dev/video*` binding, data throughput and missing-chip drivers remain untested.
 - N3 external USB-C host role, xHCI routing/enumeration and return to device mode are **LIVE**; exact VBUS voltage/current/current limit and the automatic-role trigger remain unverified. OP5's `vbus5v0_typec` findings are not goggles VBUS evidence.
 - `vc_decoder.ko` exposing a usable raw-frame or V4L2 path is not supported by the indexed symbols; any UVC-to-overlay integration is untested.

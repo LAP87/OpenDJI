@@ -52,8 +52,14 @@ SD-card OS, zero UI actions, zero beeps):
   `scale=unknown`; I2C client `11-0036` (`aw99703-bl`) ramps `818 -> 1453` at
   boot (`dmesg`: initialized during `vop0_dly_work_t`, updated by
   `lcd_bright_task`; [telemetry](../sdr/radio-control-and-telemetry.md#temperature-and-battery-provenance)).
-- **PWM map (`f804c000.pwm0`):** `pwm-3` (25 kHz, 50 %, inversed, enabled),
-  `pwm-6` (50 kHz, 0 %, enabled), `pwm-2/4/7` regulator-owned
+- **PWM map (`f804c000.pwm0`):** `pwm-3` (25 kHz, 50 %, inversed, enabled) is
+  the fan output (`test_fan.sh` channel 3), `pwm-6` (50 kHz, 0 %, enabled) is
+  `CrystalOscillatorObj` (WorkMode liveview/remote playback channel 6); `pwm-1`
+  is the PWM buzzer (`libapp_util.so`/`test_buzzer` channel 1; disabled 0/0 at
+  idle), `pwm-0`/`pwm-5` are fan/LCD capture inputs (`pwm0/capture`,
+  `pwm5/capture`), and `pwm-2/4/7` are DT regulators (`E3T_ISP`, `E3T_ACPU`,
+  `E3T_CODEC`). See
+  [N3 display/VSync/input/PWM §1a](n3-display-vsync-input-dvr.md#1a-static-paneldt-and-pwm-ownership-map-2026-12-25-x6)
   ([analog DVR design](../sdr/analog-dvr-design.md#7-bench-plan--needs-the-goggles)).
 - **Live interrupt deltas (1 s window, idle UI):**
   - `f34c0000.c2d` (IRQ 66): `60325 -> 60389` (**+64/s**).
@@ -108,9 +114,18 @@ inline` and only `__put_cred` is exported.
   respect the `dji_display` driver, compositor, panel timing and stock OSD. The
   `libew_gls.so` vtable offsets belong to `menu-inject`, not to the canvas
   overlay path.
-- **VSync/genlock:** The N3 kernel symbol `boe_rs035_platform_shutdown` identifies
-  a BOE panel driver candidate, but panel mode, VSync timing and glass-to-glass
-  latency are unmeasured. The exported non-GPL `dji_display_wait_vsync`,
+- **VSync/genlock:** The N3 DT defines two panel nodes (`dji,boe_ek7930` and
+  `dji,boe_rs035`) with identical 1920×1080@60 DSI 4-lane timings
+  (148.5 MHz, 2200×1125 total; 16.0 ms active of 16.667 ms), and live
+  `/proc/display/timing` selects `boe_ek7930_re[native]`; the
+  `boe_rs035_platform_shutdown` symbol is the second panel driver source, not
+  evidence of the active panel. Panel mode/VSync cadence are now known
+  statically/live (§4 and
+  [N3 display/VSync §1a](n3-display-vsync-input-dvr.md#1a-static-paneldt-and-pwm-ownership-map-2026-12-25-x6)),
+  while panel emission latency and glass-to-glass latency remain unmeasured;
+  the optical test plan is in
+  [N3 display/VSync §5a](n3-display-vsync-input-dvr.md#5a-latency-decomposition-and-optical-test-plan-x6-2026-12-25).
+  The exported non-GPL `dji_display_wait_vsync`,
   `dji_display_set_timing_gen`, `dji_display_set_timing`,
   `dji_display_set_scale`, `dji_display_set_crop`, `dji_display_set_input_src`
   and `dji_display_set_frame_offset` symbols are concrete API candidates for a
@@ -138,11 +153,15 @@ inline` and only `__put_cred` is exported.
 - **PWM buzzer / DVR:** Existing UI mute interposes `buzzer_play`/`gs_buzzer_*`
   over the stock PWM path. `CONFIG_PWM_SYSFS=1` and `CONFIG_GPIO_SYSFS=1` are
   built-in on N3 `0900`; `pwm_request` is exported GPL-only and `leds-pwm.ko` is
-  in the firmware image, but direct kernel PWM control lacks a documented
-  channel/pin/DT consumer mapping and would require a GPL-compatible module. The
-  2026-12-21 N3 SD-OS live telemetry ([§4](#4-live-n3-display-backlight--interrupt-profile-2026-12-21-sd-os-090029024))
-  maps `f804c000.pwm0`: `pwm-3` (25 kHz, 50 %, inversed, enabled), `pwm-6`
-  (50 kHz, 0 %, enabled) and `pwm-2/4/7` as regulator-owned;
+  in the firmware image. Static audit now maps every channel (buzzer `pwm1`,
+  fan `pwm3`, crystal `pwm6`, capture `pwm0`/`pwm5`, regulator `pwm2/4/7`;
+  [N3 display/VSync §1a](n3-display-vsync-input-dvr.md#1a-static-paneldt-and-pwm-ownership-map-2026-12-25-x6)),
+  but direct kernel PWM control is still untested and would require a
+  GPL-compatible module. The 2026-12-21 N3 SD-OS live telemetry
+  ([§4](#4-live-n3-display-backlight--interrupt-profile-2026-12-21-sd-os-090029024))
+  maps `f804c000.pwm0`: `pwm-3` (fan, 25 kHz, 50 %, inversed, enabled), `pwm-6`
+  (CrystalOscillatorObj, 50 kHz, 0 %, enabled) and `pwm-2/4/7` as
+  regulator-owned;
   `/sys/class/backlight/aw99703-bl` reads `1453/2047`; idle IRQ deltas are `c2d`
   +64/s, `vop0_bld` +253/s and `dsi_host0_dsi_irq` 0/s; display has no
   DRM/SurfaceFlinger and uses `/dev/dji_display` + `/dev/dji_c2d`. Live N3 SD-OS

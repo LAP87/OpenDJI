@@ -19,8 +19,16 @@ $PY tools/controllers/rc_usb_probe.py raw 30 --out motion3.bin
 |---|---|---|---|
 | RC 2 (`rc331`, QCS5430) | `2ca3:1021` | IF0 vendor bulk (subclass `0x43`), IF1 MTP, IF2 ADB stays offline | DUML: heartbeats `00/81`, `00/82`; `00/00`, `00/01`, `00/09`, `00/42` answer `0x01` |
 | RM-series smart controller | `2ca3:1023` | vendor bulk, EP `0x02`/`0x83` | DUML carrying stick positions |
-| RC Motion 3 | not documented publicly | unknown until enumerated | unknown — use `raw` |
+| RC-N3 (`RC151B`, experimental) | **EXTERNAL** local YStreamer reference: remote USB-C phone port; peer must present an Android-accessory-style vendor gadget (`18d1:2d00`/`ff/ff` bulk pair) or the remote resets the bus | **EXTERNAL** H.265 live view; version reply `rc151b rc ver.a` at DUML address `0x0e`; keyframe request `0x01/0x01` payload `24` |
+| RC Motion 3 (`RC221`) | not documented publicly; product code only in local reference map | unknown until enumerated | unknown — use `raw` on a suitable gadget/analyzer; no OpenDJI USB capture |
 | Goggles (stock) | `2ca3:0020` | RNDIS + mass storage + DUML + ACM when rooted | DUML to `0x1C`/`0xBC` |
+
+The RC-N3/Motion 3 details are **EXTERNAL** local-reference observations, not an
+OpenDJI live capture; see the
+[cross-device static audit](../../findings/firmware/cross-device-static-audit.md#5-controllers-rc-n3-rc-motion-3-others)
+for the full evidence and hardware bench requirements. A host-only PC USB port is
+not the RC-N3 phone-port topology; use a Linux device-mode/AOA gadget or USB
+analyzer.
 
 `duml` sends from `0x0A` (PC) to `0x0D` (RC). A single `0x01` byte back is the
 "not authorised" answer, not a failure — the interface still answers, which is
