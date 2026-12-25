@@ -75,6 +75,31 @@ PROFILES = {
             (0x710497B4, 0x02270000),  # band[5].count = 0, preserve band[6].count
         ],
     },
+    "e3t_zv300_1300": {
+        "label": "Goggles N3 (e3t_zv300, fw 01.00.1300)",
+        # 1300 radio AP/L1C plaintext is byte-identical to N3 1000 (live LK dump
+        # 2026-12-25: AP 316716 B sum32 0x97e58c22, L1C 314476+331920 B sum32
+        # 0x9f52c600); only the signed container wrapper differs.
+        "hook_bin": ROOT / "s2_ap_hook_n3_1000.bin",
+        "omc_check_addr": 0x89C,
+        "omc_slot": 0x8A0,
+        "expected_omc": "00022d91",
+        "expected_ap_size": 317344,
+        "expected_l1c_size": 647072,
+        "expected_ap_md5": "fd48d1548bf3c4db636fd6114f100e86",
+        "expected_l1c_md5": "1d3c9e2b2aaa2ddb7c53164fa2484ab8",
+        "l1c_band4_check": 0x71047430,
+        "l1c_band4_patches": [
+            (0x71047424, 0x00000000),  # disable uncal entry[3]
+            (0x71047430, 0x0ADF08EC),  # entry[4]: nf 2284..2783
+            (0x71047434, 0x00537924),  # base_khz = 5470500 (exact match @2539)
+            (0x7104743C, 0x00000000),  # disable uncal entry[5]
+            (0x7104979C, 0x00000888),  # preserve band[2].start, zero band[3].start
+            (0x710497A0, 0x000008EC),  # band[4].start = 2284, band[5].start = 0
+            (0x710497B0, 0x01F40000),  # band[3].count = 0, band[4].count = 500
+            (0x710497B4, 0x02270000),  # band[5].count = 0, preserve band[6].count
+        ],
+    },
     "e3t_zv902": {
         "label": "Goggles 3 (e3t_zv902, fw 01.00.1400)",
         "hook_bin": ROOT / "s2_ap_hook_g3.bin",
@@ -318,12 +343,14 @@ def select_profile(
     variant: str | None = None,
     ap_size: int | None = None,
     l1c_size: int | None = None,
+    ap_md5: str | None = None,
+    l1c_md5: str | None = None,
 ) -> dict:
     """Select the Sparrow2 hook/Band-4 profile for a product and optional modem variant.
 
-    N3 fw 1000 has its own radio image set (ap.img 317344 B, l1c.img 647072 B)
-    and is selected by those immutable image sizes; callers without image
-    metadata keep the historical product/variant selection.
+    N3 fw 1000 and 1300 share the same radio sizes and plaintext (AP/L1C byte-identical)
+    but have distinct signed container MD5s.  Select by the verified image set when
+    MD5s are supplied; otherwise fall back to the historical size/product selection.
     """
     if variant is not None:
         variant = validate_variant_name(variant)
@@ -332,6 +359,8 @@ def select_profile(
     if variant == "wm1695":
         raise ValueError(f"Variant {variant!r} is only supported on e3t_zv902, not {product!r}")
     if product == "e3t_zv300" and ap_size == 317344 and l1c_size == 647072:
+        if ap_md5 == PROFILES["e3t_zv300_1300"]["expected_ap_md5"] and l1c_md5 == PROFILES["e3t_zv300_1300"]["expected_l1c_md5"]:
+            return PROFILES["e3t_zv300_1300"]
         return PROFILES["e3t_zv300_1000"]
     if product not in PROFILES:
         raise ValueError(f"Unsupported goggles product {product!r}")
@@ -445,7 +474,8 @@ def main(argv: list[str] | None = None) -> int:
         pigeon_type = read_pigeon_type(transport)
         ap_size, ap_md5 = inspect_device_image(transport, ap_img_path)
         l1c_size, l1c_md5 = inspect_device_image(transport, l1c_img_path)
-        prof = select_profile(product, args.variant, ap_size=ap_size, l1c_size=l1c_size)
+        prof = select_profile(product, args.variant, ap_size=ap_size, l1c_size=l1c_size,
+                              ap_md5=ap_md5, l1c_md5=l1c_md5)
     except ValueError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1

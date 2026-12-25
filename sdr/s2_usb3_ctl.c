@@ -8,6 +8,7 @@
  *   s2_usb3_ctl ping
  *   s2_usb3_ctl r32 <hex_addr> [dec_count]
  *   s2_usb3_ctl w32 <hex_addr> <hex_val>
+ *   s2_usb3_ctl w32batch <addr> <val> [<addr> <val> ...]  (up to 64 pairs)
  *   s2_usb3_ctl read <hex_addr> <hex_len> <outfile>
  *   s2_usb3_ctl iq <outfile> [hex_len] [hex_cfg] [hex_mux0] [hex_mux1]
  *   s2_usb3_ctl iqarm [hex_cfg] [hex_len] [hex_mux0] [hex_mux1]
@@ -645,7 +646,8 @@ static void print_rate(u64 bytes, u64 dt_us)
 int c_main(int argc, char **argv)
 {
     if (argc < 2) {
-        err_str("Usage: s2_usb3_ctl <ping|r32|w32|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|hold|gain|restore|pool|bench|bench-async|febench> ...\n"
+        err_str("Usage: s2_usb3_ctl <ping|r32|w32|w32batch|read|iq|iqarm|tune|bw|scan|stream|streamraw|demods8|ant|antsurvey|hold|gain|restore|pool|bench|bench-async|febench> ...\n"
+                "  w32batch <addr> <val> [<addr> <val> ...]  up to 64 (addr,val) pairs in one request\n"
                 "  align <out> <bytes_hex> <offset_samples> [ant_hex] [lane]  bw4 snapshot\n"
                 "  ant [nf_hex] [n3|g3]                 probe RXDFE chains (RMS)\n"
                 "  antsurvey [nf_hex] [n3|g3]           every chain + every pair, with correlation\n"
@@ -766,6 +768,35 @@ int c_main(int argc, char **argv)
             bulk_read_exact(fd, (u8 *)&rb, 4, 3000) != 0) { rc = 1; goto out; }
         out_str("W32 0x"); out_hex32(addr); out_str(" = 0x"); out_hex32(val);
         out_str(" -> rb=0x"); out_hex32(rb); out_str("\n");
+    } else if (streq(op, "w32batch") && argc >= 4) {
+        u32 pairs = (u32)(argc - 2) / 2u;
+        if (pairs == 0u || pairs > 64u || (((u32)(argc - 2)) & 1u)) {
+            err_str("ERROR: w32batch expects 1..64 (addr,val) pairs\n");
+            rc = 2; goto out;
+        }
+        static u32 batch[6u + 128u];
+        struct odji_req *req = (struct odji_req *)batch;
+        req->magic = ODJI_MAGIC; req->cmd = CMD_W32_BATCH;
+        req->a0 = pairs; req->a1 = 0; req->a2 = 0; req->a3 = 0;
+        u32 *kv = batch + sizeof(struct odji_req) / 4u;
+        for (u32 i = 0; i < pairs; i++) {
+            kv[i * 2u] = parse_hex(argv[2u + i * 2u]);
+            kv[i * 2u + 1u] = parse_hex(argv[3u + i * 2u]);
+        }
+        s64 n = bulk_xfer(fd, EP_OUT, batch,
+                          (u32)sizeof(struct odji_req) + pairs * 8u, 2000);
+        if (n != (s64)(sizeof(struct odji_req) + pairs * 8u)) {
+            err_str("ERROR: bulk OUT rc="); out_s64(n); err_str("\n");
+            rc = 1; goto out;
+        }
+        struct odji_rsp rsp;
+        if (bulk_read_exact(fd, (u8 *)&rsp, sizeof(rsp), 3000) != 0) { rc = 1; goto out; }
+        if (rsp.magic != ODJI_MAGIC || rsp.cmd != CMD_W32_BATCH) {
+            err_str("ERROR: bad rsp magic="); out_hex32(rsp.magic); err_str("\n");
+            rc = 1; goto out;
+        }
+        out_str("W32BATCH ok="); out_u64(rsp.status); out_str("/"); out_u64(pairs);
+        out_str("\n");
     } else if (streq(op, "read") && argc >= 5) {
         u32 addr = parse_hex(argv[2]);
         u32 len  = parse_hex(argv[3]);
