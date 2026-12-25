@@ -55,7 +55,7 @@ class SchemaAndAttestationTests(unittest.TestCase):
                 self.assertTrue(gate.validate_plan_schema(plan))
 
     def test_targets_map_to_hook_builds_and_real_repo_guard_passes(self):
-        self.assertEqual(set(gate.TARGETS), {"n3-0900", "g3-1400", "g3-1600"})
+        self.assertEqual(set(gate.TARGETS), {"n3-0900", "n3-1000", "g3-1400", "g3-1600"})
         for target, (_dev, binary, macro) in gate.TARGETS.items():
             with self.subTest(target=target):
                 self.assertEqual(gate.check_hook_sources(target), [])
@@ -77,9 +77,10 @@ class SchemaAndAttestationTests(unittest.TestCase):
                 "if (odji_is_write_forbidden(addr)) {}\n"
                 "if (odji_is_write_forbidden(a)) {}\n", encoding="utf-8")
             (root / "sdr/build.sh").write_text(
-                "s2_ap_hook.c s2_ap_hook.bin s2_ap_hook_g3.bin "
-                "s2_ap_hook_g3_wm1695.bin -DTARGET_G3_1400 -DTARGET_G3_WM1695 "
-                "test_tx_guard.c\n", encoding="utf-8")
+                "s2_ap_hook.c s2_ap_hook.bin s2_ap_hook_n3_1000.bin "
+                "s2_ap_hook_g3.bin s2_ap_hook_g3_wm1695.bin -DTARGET_N3_1000 "
+                "-DTARGET_G3_1400 -DTARGET_G3_WM1695 test_tx_guard.c\n",
+                encoding="utf-8")
             issues = gate.check_hook_sources("n3-0900", root=root)
             self.assertIn("blocks TXDFE", " ".join(issues))
             (root / "sdr/s2_ap_hook.c").write_text(

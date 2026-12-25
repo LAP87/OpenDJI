@@ -88,6 +88,10 @@ if [ -n "${ODJI_USB_POOL_WIDEN:-}" ]; then
     $ARM_OBJCOPY -O binary s2_ap_hook_pool.elf s2_ap_hook_pool.bin
     echo "Built s2_ap_hook_pool.bin ($(stat -c%s s2_ap_hook_pool.bin) bytes, pool widen)"
     $ARM_NM s2_ap_hook_pool.elf | grep -E "odji_omc_hook|__bss"
+    $ARM_CC $CFLAGS -DODJI_USB_POOL_WIDEN=1 -DTARGET_N3_1000 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_n3_1000_pool.elf
+    $ARM_OBJCOPY -O binary s2_ap_hook_n3_1000_pool.elf s2_ap_hook_n3_1000_pool.bin
+    echo "Built s2_ap_hook_n3_1000_pool.bin ($(stat -c%s s2_ap_hook_n3_1000_pool.bin) bytes, pool widen)"
+    $ARM_NM s2_ap_hook_n3_1000_pool.elf | grep -E "odji_omc_hook|__bss"
     $ARM_CC $CFLAGS -DODJI_USB_POOL_WIDEN=1 -DTARGET_G3_1400 -T s2_ap_hook.ld s2_ap_hook.c fm_fe_m7.c fm_sync_detect.c -o s2_ap_hook_g3_pool.elf
     $ARM_OBJCOPY -O binary s2_ap_hook_g3_pool.elf s2_ap_hook_g3_pool.bin
     echo "Built s2_ap_hook_g3_pool.bin ($(stat -c%s s2_ap_hook_g3_pool.bin) bytes, pool widen)"
@@ -192,6 +196,9 @@ if [ -f search_hold_proto.h ] && [ -f test_search_hold.c ] && command -v gcc >/d
     gcc -O2 -Wall -Wextra test_search_hold.c -o "$BUILD_TMP"/test_search_hold_build
     "$BUILD_TMP"/test_search_hold_build
     rm -f "$BUILD_TMP"/test_search_hold_build
+    gcc -O2 -Wall -Wextra -DTARGET_N3_1000 test_search_hold.c -o "$BUILD_TMP"/test_search_hold_n3_1000_build
+    "$BUILD_TMP"/test_search_hold_n3_1000_build
+    rm -f "$BUILD_TMP"/test_search_hold_n3_1000_build
 fi
 
 if [ -f fm_s8_ap.h ] && [ -f test_fm_s8_ap.c ] && command -v gcc >/dev/null 2>&1; then
