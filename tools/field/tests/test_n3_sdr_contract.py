@@ -139,6 +139,16 @@ class SdrSourceContractTests(unittest.TestCase):
         self.assertIn("usb_bulk.c usb_async.c", build)
         self.assertIn("test_usb_async.c", build)
 
+    def test_n3_dcache_daemon_route(self):
+        source = (ROOT / "sdr/s2_sdr_daemon.c").read_text(encoding="utf-8")
+        self.assertIn("static u32             g_m7c_flag = 0x02000000u;", source)
+        self.assertIn("static u32             g_m7c_flag = 0;", source)
+        self.assertIn("u32 cache = g_m7c_flag;", source)
+        self.assertIn("rsp->status == 0xe0000005u", source)
+        self.assertIn('"m7_dcache="', source)
+        self.assertIn('"m7_dcache_fallbacks="', source)
+        self.assertIn("g_m7c_fallbacks++;", source)
+
 
 if __name__ == "__main__":
     unittest.main()

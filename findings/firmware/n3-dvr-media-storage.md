@@ -238,8 +238,13 @@ related sink libraries). No new device run, recording, eMMC/card write or
   (`O_RDWR|O_SYNC`), `/dev/codec-h264e`, `/dev/codec-r2t`, and later
   `/dev/codec-cdma`; it issues `0x80086103`, `0x80086101`, `0x40086104`,
   `0x80086102`, maps registers, then uses `0x80086105/06/07/08/09/0a`. The
-  actual runtime ioctl order/buffer contents still need the live logger
-  capture below.
+  live PAL/NTSC logger capture below confirmed the runtime sequence and
+  mapped `/dev/codec-cdma` requests `0x80086301..0x80086313` (`GET_REG_BASE`,
+  `GET_REG_SIZE`, HEVC0/HEVC1/R2T/AVC chain address+size,
+  reserve/release pairs, `CmdDmaWaitIrq`) into `sdr/codec_abi.h`; the observed
+  encoder takes `CDMA_GET_REG_BASE`/`GET_REG_SIZE`,
+  `CDMA_GET_AVC_CHAIN_ADDR`/`GET_AVC_CHAIN_SIZE` and 2x each
+  `CDMA_RESERVE_AVC_CHAIN`/`CDMA_RELEASE_AVC_CHAIN`.
 - **Legacy ION path (`libvenc_util.so` `swl_hw_mem_alloc`):** `ion_open`
   (`/dev/ion`), legacy probe/free ioctl `0xc0044901`; `ion_alloc`
   (`0xc0204900`, 0x20 B `{len, align, heap_id_mask=0xff04, flags=0, handle}`),
@@ -290,8 +295,9 @@ related sink libraries). No new device run, recording, eMMC/card write or
   ION alloc/handle-fd/custom GET_PA pre/post. [`sdr/test_codec_abi.c`](../../sdr/test_codec_abi.c)
   asserts every size/offset and command constant on the host;
   [`tools/field/tests/test_n3_codec_log.py`](../../tools/field/tests/test_n3_codec_log.py)
-  covers decoder offsets, truncation/unknown records, host gcc build/run and
-  preloaded ioctl interception on `/dev/null`. 7 host tests pass.
+  covers decoder offsets, truncation/unknown records, codec-cdma names, host
+  gcc build/run and preloaded ioctl interception on `/dev/null`. 8 host tests
+  pass (one optional NDK compile test skipped when the NDK env is unset).
 
 **LIVE codec logger active bench (2026-12-25, stock N3 `1300`/38448 Enforcing).**
 `e3t_h264_testenc <log_file> -d <config_file>` ran PAL `640×288@50` and NTSC
@@ -301,18 +307,28 @@ the `/tmp` tmpfs path was unavailable under stock Enforcing (small eMMC staging
 writes were used). Both runs produced 19,246 B H.264 High `yuv420p` streams
 (ffmpeg decode clean; logged/unlogged PAL byte-identical), with 73 decoded
 ioctl records each: 24 `/dev/codec-h264e`, 41 `/dev/ion`, 8 `/dev/codec-cdma`
-(six distinct unnamed request codes). `SET_INIT_PAR`, `GET_REG_BASE=0xf3c04000`,
+(`CDMA_GET_REG_BASE`, `CDMA_GET_REG_SIZE`, `CDMA_GET_AVC_CHAIN_ADDR`,
+`CDMA_GET_AVC_CHAIN_SIZE`, 2x `CDMA_RESERVE_AVC_CHAIN`, 2x
+`CDMA_RELEASE_AVC_CHAIN`). `SET_INIT_PAR`, `GET_REG_BASE=0xf3c04000`,
 `GET_REG_SIZE=8192` and ION `ALLOC`/`SHARE`/`GET_PA` values were captured and
-decoded. Full details and evidence paths are in
+decoded. The full `0x80086301..0x80086313` codec-cdma switch is mapped from
+`codec_cdma_e3t.ko` DWARF/disassembly into `sdr/codec_abi.h`. A later `/tmp`
+tmpfs attempt failed under stock Enforcing (`dji_services` could not map the
+preload from `dji_services_tmpfs`, and `su` could not read/write `/tmp` files).
+A named-logger follow-up at 00:15 captured live CDMA pre/post values
+(`CDMA_GET_REG_BASE=0xf3c0d000`, `CDMA_GET_REG_SIZE=4096`,
+`CDMA_GET_AVC_CHAIN_ADDR=0x20906000`, `CDMA_GET_AVC_CHAIN_SIZE=1024`, reserve
+AVC chains 34/35 then release 34/35) with the same PAL stream SHA-256
+`14860142…`. Full details and evidence paths are in
 [Analog DVR design §7](../sdr/analog-dvr-design.md#live-codec-logger-active-bench-2026-12-25-n3-1300-stock-enforcing).
 
 ### Hardware/approval still needed
 
 - **Codec live capture follow-ups:** the active PAL/NTSC logger bench is done on
-  stock N3 `1300` (above); remaining work is a `/tmp` tmpfs or SD-OS run without
-  eMMC staging writes, mapping the six unnamed `/dev/codec-cdma` requests,
-  checking concurrent `dji_media_server` and SoC/CPU telemetry, and exercising
-  the freestanding `-nostdlib` caller before a dmabuf test. Keep stock `/data`,
+  stock N3 `1300` (above); remaining work is an SD-OS/permissive or approved
+  tmpfs run without eMMC staging writes, checking concurrent
+  `dji_media_server` and SoC/CPU telemetry, and exercising the freestanding
+  `-nostdlib` caller before a dmabuf test. Keep stock `/data`,
   `/mnt/media_rw/emulated`, `/system`, `/vendor` and card payload untouched
   outside approved staging.
 - **Zero-copy dmabuf import test:** separate approval after a freestanding

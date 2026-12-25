@@ -29,6 +29,31 @@
 #define ODJI_AVC_IOCTL_WAIT_IRQ_WITH_CHAIN   0xc0086109u /* copy in/out 264 B */
 #define ODJI_AVC_IOCTL_GET_IRQ_PARAM         0x8008610au /* copy_to_user 264  */
 
+/* /dev/codec-cdma (cmd_dma_ioctl) raw request numbers.  All commands encode
+ * _IOC size 8 as a placeholder; real argument sizes below are from the N3
+ * 01.00.1300 codec_cdma_e3t.ko cmd_dma_driver.c DWARF/disassembly.  The N3
+ * 0900/1000/1100 modules are the same 775,544 B driver source family; only
+ * the 1300 module was disassembled and live-instrumented here. */
+#define ODJI_CDMA_IOCTL_GET_REG_BASE         0x80086301u /* u64 reg_base out       */
+#define ODJI_CDMA_IOCTL_GET_REG_SIZE         0x80086302u /* u32 reg_size out       */
+#define ODJI_CDMA_IOCTL_GET_HEVC0_CHAIN_ADDR 0x80086303u /* u64 chain[0] bus addr  */
+#define ODJI_CDMA_IOCTL_GET_HEVC0_CHAIN_SIZE 0x80086304u /* u32 hevc0 buf size out */
+#define ODJI_CDMA_IOCTL_GET_HEVC1_CHAIN_ADDR 0x80086305u /* u64 chain[8] bus addr  */
+#define ODJI_CDMA_IOCTL_GET_HEVC1_CHAIN_SIZE 0x80086306u /* u32 hevc1 buf size out */
+#define ODJI_CDMA_IOCTL_GET_R2T_CHAIN_ADDR   0x80086307u /* u64 chain[16] bus addr */
+#define ODJI_CDMA_IOCTL_GET_R2T_CHAIN_SIZE   0x80086308u /* u32 r2t buf size out   */
+#define ODJI_CDMA_IOCTL_GET_AVC_CHAIN_ADDR   0x80086309u /* u64 chain[32] bus addr */
+#define ODJI_CDMA_IOCTL_GET_AVC_CHAIN_SIZE   0x8008630au /* u32 avc buf size out   */
+#define ODJI_CDMA_IOCTL_RESERVE_HEVC0_CHAIN  0x8008630bu /* u32 chain id in/out    */
+#define ODJI_CDMA_IOCTL_RELEASE_HEVC0_CHAIN  0x8008630cu /* u32 chain id in        */
+#define ODJI_CDMA_IOCTL_RESERVE_HEVC1_CHAIN  0x8008630du /* u32 chain id in/out    */
+#define ODJI_CDMA_IOCTL_RELEASE_HEVC1_CHAIN  0x8008630eu /* u32 chain id in        */
+#define ODJI_CDMA_IOCTL_RESERVE_R2T_CHAIN    0x8008630fu /* u32 chain id in/out    */
+#define ODJI_CDMA_IOCTL_RELEASE_R2T_CHAIN    0x80086310u /* u32 chain id in        */
+#define ODJI_CDMA_IOCTL_RESERVE_AVC_CHAIN    0x80086311u /* u32 chain id in/out    */
+#define ODJI_CDMA_IOCTL_RELEASE_AVC_CHAIN    0x80086312u /* u32 chain id in        */
+#define ODJI_CDMA_IOCTL_WAIT_IRQ             0x80086313u /* u32 in/out             */
+
 /* Legacy Android 9 ION (/dev/ion).  No /dev/dma_heap or /dev/dma-buf on N3. */
 #define ODJI_ION_IOCTL_FREE                  0xc0044901u /* int handle         */
 #define ODJI_ION_IOCTL_ALLOC                 0xc0204900u /* 32-byte alloc data */
@@ -121,6 +146,25 @@ static inline uint32_t odji_ioctl_snapshot_size(uint32_t req)
     case ODJI_AVC_IOCTL_WRITE_CHAIN:         return 264;
     case ODJI_AVC_IOCTL_WAIT_IRQ_WITH_CHAIN: return 264;
     case ODJI_AVC_IOCTL_GET_IRQ_PARAM:       return 264;
+    case ODJI_CDMA_IOCTL_GET_REG_BASE:       return 8;
+    case ODJI_CDMA_IOCTL_GET_REG_SIZE:       return 4;
+    case ODJI_CDMA_IOCTL_GET_HEVC0_CHAIN_ADDR: return 8;
+    case ODJI_CDMA_IOCTL_GET_HEVC0_CHAIN_SIZE: return 4;
+    case ODJI_CDMA_IOCTL_GET_HEVC1_CHAIN_ADDR: return 8;
+    case ODJI_CDMA_IOCTL_GET_HEVC1_CHAIN_SIZE: return 4;
+    case ODJI_CDMA_IOCTL_GET_R2T_CHAIN_ADDR: return 8;
+    case ODJI_CDMA_IOCTL_GET_R2T_CHAIN_SIZE: return 4;
+    case ODJI_CDMA_IOCTL_GET_AVC_CHAIN_ADDR: return 8;
+    case ODJI_CDMA_IOCTL_GET_AVC_CHAIN_SIZE: return 4;
+    case ODJI_CDMA_IOCTL_RESERVE_HEVC0_CHAIN: return 4;
+    case ODJI_CDMA_IOCTL_RELEASE_HEVC0_CHAIN: return 4;
+    case ODJI_CDMA_IOCTL_RESERVE_HEVC1_CHAIN: return 4;
+    case ODJI_CDMA_IOCTL_RELEASE_HEVC1_CHAIN: return 4;
+    case ODJI_CDMA_IOCTL_RESERVE_R2T_CHAIN: return 4;
+    case ODJI_CDMA_IOCTL_RELEASE_R2T_CHAIN: return 4;
+    case ODJI_CDMA_IOCTL_RESERVE_AVC_CHAIN: return 4;
+    case ODJI_CDMA_IOCTL_RELEASE_AVC_CHAIN: return 4;
+    case ODJI_CDMA_IOCTL_WAIT_IRQ:           return 4;
     case ODJI_ION_IOCTL_FREE:                return 4;
     case ODJI_ION_IOCTL_ALLOC:               return 32;
     case ODJI_ION_IOCTL_SHARE:               return 8;

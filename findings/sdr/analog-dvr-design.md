@@ -196,8 +196,8 @@ short/duplicate field rejection, SAR and retune-gap checks all passing).
   or with NDK r27c for `aarch64-linux-android28`;
   [`tools/field/n3_codec_log.py`](../../tools/field/n3_codec_log.py) decodes
   the result. Host tests `sdr/test_codec_abi.c` and
-  `tools/field/tests/test_n3_codec_log.py` pass (7 tests, including host
-  build + preloaded ioctl interception on `/dev/null`).
+  `tools/field/tests/test_n3_codec_log.py` pass (8 tests, including host
+  build + preloaded ioctl interception on `/dev/null` and codec-cdma names).
 ### Live codec logger active bench (2026-12-25, N3 `1300` stock Enforcing)
 
 - **Runtime and staging constraints:** `e3t_h264_testenc` takes
@@ -224,19 +224,50 @@ short/duplicate field rejection, SAR and retune-gap checks all passing).
   41 `/dev/ion`, 8 `/dev/codec-cdma`. `SET_INIT_PAR` decoded PAL
   `640×288@50` and NTSC `640×240@60`; `GET_REG_BASE=0xf3c04000`,
   `GET_REG_SIZE=8192`; ION `ALLOC`/`SHARE`/`CUSTOM GET_PA` pre/post values were
-  captured. The 8 `/dev/codec-cdma` calls cover six distinct request codes still
-  unnamed in the ABI (`0x80086301`, `0x80086302`, `0x80086309`, `0x8008630a`,
-  `0x80086311`, `0x80086312`).
+  captured. The 8 `/dev/codec-cdma` calls are `CDMA_GET_REG_BASE` (1),
+  `CDMA_GET_REG_SIZE` (1), `CDMA_GET_AVC_CHAIN_ADDR` (1),
+  `CDMA_GET_AVC_CHAIN_SIZE` (1), `CDMA_RESERVE_AVC_CHAIN` (2) and
+  `CDMA_RELEASE_AVC_CHAIN` (2).
+- **`/dev/codec-cdma` ABI mapping (STATIC/OFFLINE, N3 1300 module):** The
+  `codec_cdma_e3t.ko` DWARF and `cmd_dma_ioctl` disassembly map requests
+  `0x80086301`..`0x80086313` to the `cmd_dma_driver.c` switch:
+  `0x80086301` GET_REG_BASE (u64 `reg_base`), `0x80086302` GET_REG_SIZE (u32),
+  `0x80086303/05/07/09` HEVC0/HEVC1/R2T/AVC chain bus addresses (u64;
+  `chains[0]/[8]/[16]/[32].chain_bus_addr`), `0x80086304/06/08/0a` the matching
+  HEVC0/HEVC1/R2T/AVC chain-buffer sizes, `0x8008630b..0x80086312` the
+  HEVC0/HEVC1/R2T/AVC reserve/release chain pairs, and `0x80086313`
+  `CmdDmaWaitIrq`. The requests all encode `_IOC` size 8 as a placeholder while
+  the real arguments are 4 or 8 bytes; [`sdr/codec_abi.h`](../../sdr/codec_abi.h)
+  and [`tools/field/n3_codec_log.py`](../../tools/field/n3_codec_log.py) now
+  name and snapshot them (host `test_codec_abi.c` and 8 decoder tests pass).
+  A follow-up named-logger PAL capture at 00:15 on the same stock `1300` boot
+  (12,488 B arm64 logger, SHA-256 `d1ec1632…`, output SHA-256 unchanged
+  `14860142…`) recorded live pre/post CDMA values: `CDMA_GET_REG_BASE=0xf3c0d000`,
+  `CDMA_GET_REG_SIZE=4096`, `CDMA_GET_AVC_CHAIN_ADDR=0x20906000`,
+  `CDMA_GET_AVC_CHAIN_SIZE=1024`, `CDMA_RESERVE_AVC_CHAIN` -> chain IDs 34 and
+  35, followed by matching `CDMA_RELEASE_AVC_CHAIN` 34/35 (73 records; evidence
+  `/home/lenny/.opendji-safe/n3-live4-20261225/12-codec-named/`).
+- **`/tmp` tmpfs path live retry:** later the same boot a temporary
+  `dji_services` shell created `/tmp/odji_codec` (files labeled
+  `dji_services_tmpfs:s0`) and ran the logger/testenc from tmpfs, but the
+  loader rejected the preload (`CANNOT LINK EXECUTABLE "timeout": couldn't map
+  "/tmp/odji_codec/libodji_ioctl_logger.so" segment 2: Permission denied`).
+  As `su`, listing `/tmp/odji_tmp_probe` succeeded but reading files under
+  `/tmp` and creating `/tmp/su_probe` were denied. The all-tmpfs path is thus
+  blocked under stock Enforcing; it needs SD-OS/permissive or an approved
+  tmpfs location/label. Evidence:
+  `/home/lenny/.opendji-safe/n3-live4-20261225/01-services-telemetry-tmpfs.txt`
+  and `02-codec-tmpfs-dji_services.txt`.
 - **Evidence:** `/home/lenny/.opendji-safe/n3-live3-20261225/18-codec-pal-logger-su.txt`,
   `19-codec-pal-ioctl-decoded.json`, `20-codec-ntsc-logger-su.txt`,
-  `21-codec-ntsc-ioctl-decoded.json`, plus raw `/tmp/opencode/ioctl_{pal,ntsc}.log`
-  and `/tmp/opencode/{pal,ntsc}_logger.264`.
-- **Still open:** the `/tmp` tmpfs path under stock Enforcing remains
-  unverified (use SD-OS or an approved tmpfs location to avoid eMMC writes for
-  longer runs), the six unnamed cdma requests need ABI mapping, and the
-  zero-copy dmabuf experiment, freestanding `-nostdlib` caller, concurrent
-  `dji_media_server`/SoC monitoring and integrated analog DVR remain hardware
-  follow-ups.
+  `21-codec-ntsc-ioctl-decoded.json`, `/home/lenny/.opendji-safe/n3-live4-20261225/07-codec-pal-ioctl-decoded-named.json`
+  and `08-codec-ntsc-ioctl-decoded-named.json`, plus raw
+  `/tmp/opencode/ioctl_{pal,ntsc}.log` and `/tmp/opencode/{pal,ntsc}_logger.264`.
+- **Still open:** the zero-copy dmabuf experiment, freestanding `-nostdlib`
+  caller, concurrent `dji_media_server`/SoC monitoring and integrated analog
+  DVR remain hardware follow-ups; `/tmp` remains unusable under stock
+  Enforcing (use SD-OS/permissive or an approved path to avoid eMMC staging
+  writes for longer runs).
 
 ## 8. Open questions
 
@@ -245,9 +276,10 @@ short/duplicate field rejection, SAR and retune-gap checks all passing).
   static map in [N3 display/VSync, input/PWM and codec ABI](../mods-and-ui/n3-display-vsync-input-dvr.md#5-devcodec-h264e-ioctl-abi-iondmabuf-and-dvr-userspace-plan),
   byte-exact layouts in [`sdr/codec_abi.h`](../../sdr/codec_abi.h), preload
   logger built/host-tested in `sdr/codec_ioctl_logger.c`; live PAL/NTSC capture
-  completed on stock N3 `1300` using `e3t_h264_testenc` above; the tmpfs path,
-  freestanding `-nostdlib` caller and 6 unnamed `/dev/codec-cdma` requests
-  remain pending).
+  completed on stock N3 `1300` using `e3t_h264_testenc` above, and all 19
+  `/dev/codec-cdma` requests are mapped from module DWARF/disassembly; the
+  `/tmp` tmpfs path remains blocked under stock Enforcing and the freestanding
+  `-nostdlib` caller remains pending).
 - External dmabuf/zero-copy import into `codec_h264e_e3t.ko`: no kernel import
   API found statically; keep as a separately approved bench experiment after
   the live ioctl capture is extended to a freestanding caller.

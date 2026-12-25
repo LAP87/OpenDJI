@@ -353,9 +353,10 @@ separate). Details: [telemetry](radio-control-and-telemetry.md). An active
 `e3t_h264_testenc` logger bench on stock `1300` Enforcing encoded PAL
 `640×288@50` and NTSC `640×240@60` 10-frame H.264 High `yuv420p` (19,246 B each,
 ffmpeg decode clean, logged/unlogged PAL byte-identical) with 73 decoded ioctl
-records per run (24 `codec-h264e`, 41 `ion`, 8 `codec-cdma`; six distinct
-unnamed cdma requests); `dji_services` preload mapping failed and the `/tmp`
-tmpfs path was unavailable to `su`, so staging used `/data/local/odji/codec`.
+records per run (24 `codec-h264e`, 41 `ion`, 8 `codec-cdma`; all 19
+`0x80086301..0x80086313` cdma requests mapped from module DWARF/disassembly);
+`dji_services` preload mapping failed and the `/tmp` tmpfs path was blocked for
+both `dji_services` and `su`, so staging used `/data/local/odji/codec`.
 Details: [Analog DVR design §7](analog-dvr-design.md#live-codec-logger-active-bench-2026-12-25-n3-1300-stock-enforcing).
 
 **Slot switch 1300 → 1000 and live D-cache.** Pre-boot backups (`env`
@@ -388,7 +389,70 @@ DCS fallback (`odji_sw2.tar`) returned build `38448` slot 2 boot_id
 `cf7f3798…` with `za530_lite` AP `fd48d154…`/L1C `1d3c9e2b…`, `/vendor` ro 29
 entries, hashes `4169a1c4…`/`faf80fc5…`, 0 hooks and mute loop alive. Full
 D-cache tables: [m7-dcache §2.7](m7-dcache.md#27-n3-1000-live-d-cache-ab-and-slot-round-trip-live-2026-12-25).
-Daemon bit-25 route and 30-minute soak remain open.
+The N3 `1300` daemon bit-25 AP8 route and 30-minute soak were completed on
+2026-12-25/26 (§17).
+
+## 17. N3 1300 daemon bit-25 D-cache route and 30-minute AP8 soak (LIVE, 2026-12-25/26)
+
+| Field | Value |
+|---|---|
+| Device / firmware | N3 `e3t_zv300`, build `38448`, slot 2, Enforcing, root ADB `u:r:su:s0`, boot_id `6b0a00e8-8eae-4ddc-a6f5-0ff773d84c4e` (no device reboot) |
+| Method | **LIVE** strict volatile D-cache hook bring-up, 15 s uncached/cached AP8 daemon arms, continuous 30-minute cached AP8 daemon soak with periodic `analog.status`/`omc-v1`/PWM-mute sampling, post-run ping/restore/CCR/RNR/R13 checks and stock radio restore; no UI/audio interaction |
+| Evidence | `/home/lenny/.opendji-safe/n3-live4-20261225/` (`03-bringup-1300-dcache-live4.log`, `04-dcache-smoke.txt`, `05-daemon-ap8-short/`, `06-daemon-ap8-soak30/`, `12-codec-named/`, `13-final-telemetry-services.txt`, `15-post-soak-state.txt`, `18-final-cleanup-state.txt`) |
+
+**Wiring and host checks.** `sdr/s2_sdr_daemon.c` sends a3 bit 25 on the
+non-progressive AP8 `read_ap8_window` route for N3 and G3 when built with
+`ODJI_M7_DCACHE=1`, retries once uncached on hook refusal (`0xe0000005`), and
+reports `m7_dcache`/`m7_dcache_fallbacks` in `analog.status` only in that build.
+The default build leaves the flag zero and is unchanged; progressive
+`receive_ap8` was left unchanged (a short exploratory run did not complete in
+10 s and is not counted). `ODJI_PROFILE=1 ODJI_M7_DCACHE=1 sh sdr/build.sh`
+built the daemon 323,448 B SHA-256 `b0f0de3c…`; the profile default daemon was
+319,240 B SHA-256 `07e77df1…`. `sdr/test_n3_ap8.sh`, `test_n3_sdr_contract.py`,
+`test_codec_abi.c` and `test_n3_codec_log.py` pass; flow index updated to 203
+records (adding `status-m7_dcache`/`status-m7_dcache_fallbacks`). The strict
+`e3t_zv300_1300` bring-up with the 10,044 B D-cache hook (`e4f2b707…`) returned
+`omc_hook ret=0`, `usb0bulk10 OPEN OK`, radio `2ca3:1020` 5000M and pre/post
+PONG; `demods8` smoke was 4.03 MB/s uncached vs 4.35 MB/s cached
+(`CCR=0x00040200` at rest).
+
+**Short AP8 arms.** Same D-cache hook, `--route ap8 --ant rx0 --target n3
+--canvas-shm`, `band 4 ch 5 5800 MHz`, 15 s each: uncached daemon frames 22,
+`in_mbps=3.3`, `loop_ms=474`, `signal_db=-73`, `ap8_commands=23`; cached daemon
+`m7_dcache=1`/fallbacks 0, frames 26, `in_mbps=3.5`, `loop_ms=437`,
+`signal_db=-71`, `ap8_commands=32`; both had `stall=0`, post `ping` PONG,
+`pwm1` absent and mute loop alive (single pair, not interleaved).
+
+**30-minute soak.** Cached daemon ran continuously 23:44:23–00:14:23
+(`uptime_s=1798`, 59 sampled points): final `frames=3707`, `in_mbps` median
+**3.6** (3.5–3.6 after startup), `loop_ms` median **433** (one 696 ms
+transient), `signal_db=-74`, `temp_c=72`, `ap8_commands=3730`,
+`ap8_published=46`, `fields=47`, `fields_qualified=47`, `fields_short=18`,
+`fields_empty=12`, `free_wraps=14890`, `stall=0`, `m7_dcache=1` and
+`m7_dcache_fallbacks=0` in every sample; sampled SoC median 69.333–71.75 °C
+(median 71.25 °C), `voltage1` 325–411 mV; every sample saw `pwm1_absent` and
+`mute_loop_alive`. Post-soak `ping` PONG (`dump_dst=0x73340000`), `restore`
+`status=0`/`scan_bw=0x00040a00`, `CCR=0x00040200`, `RNR=0x0c`, R13
+`RASR=0`; cleanup restored stock `2ca3:1020` 5000M C5 with no daemon.
+
+**Named codec logger + final telemetry.** A follow-up named-logger PAL run as
+`su` (library 12,488 B SHA-256 `d1ec1632…`, still under `/data/local/odji`)
+produced the same 19,246 B stream SHA-256 `14860142…` and captured live CDMA
+values: `CDMA_GET_REG_BASE=0xf3c0d000`, `CDMA_GET_REG_SIZE=4096`,
+`CDMA_GET_AVC_CHAIN_ADDR=0x20906000`, `CDMA_GET_AVC_CHAIN_SIZE=1024`, reserve
+AVC chain IDs 34/35 and release 34/35 (73 records). Final read-only M7 payloads
+read `real_soc=54%`, `6982 mV`, `31.0 °C`, `flags_raw=2`; final OMC snapshot
+median `71.0 °C`, `voltage1=381 mV` (key release 1713 mV, diopter 1226/961 mV).
+Active `za530_lite` CP-NVRAM was refreshed again by stock service starts to
+`8fc140d6293077eb6e774b53488f3984` (pulled as
+`cali_cp_nvram_final_live4_8fc140d6.bin`), inactive `nvram_wa020` remains
+`1b66394c…`. Final state: stock build `38448` slot 2 boot_id `6b0a00e8…`,
+Enforcing, `/vendor` ro 29 entries, radio `1020` 5000M C5, no daemon, 0 hooks,
+no adb forward, `/data/local/odji` removed, `/tmp` custom test dirs removed,
+`pwm1` absent, mute loop alive. The `/tmp` codec tmpfs path was tested and is
+blocked under stock Enforcing (`dji_services` cannot map the preload from
+`dji_services_tmpfs`; `su` cannot read/write `/tmp` files). See
+[m7-dcache §2.8](m7-dcache.md#28-n3-1300-daemon-bit-25-route-and-30-minute-ap8-soak-live-2026-12-2526).
 
 **Raw SD-card gate and 1300 one-shot SD-OS kexec/rollback.** Mounting SD
 `mmcblk1p2` read-only was denied for both `dji_services` and `su`, so a

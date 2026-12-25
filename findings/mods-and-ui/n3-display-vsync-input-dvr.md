@@ -253,9 +253,14 @@ The 0x24 B `enc_init_par_t` and 0x108 B `h264_enc_cmd_node_t` layouts are now
 byte-exact from the N3 `1300` module DWARF and match the N3 `0900` module
 (DWARF confirms the same sizes/offsets; the two module SHA-256 hashes differ).
 They are encoded in [`sdr/codec_abi.h`](../../sdr/codec_abi.h) and checked by
-[`sdr/test_codec_abi.c`](../../sdr/test_codec_abi.c). A live ioctl-logger
-capture is still needed to confirm the runtime buffer contents/sequence before
-a freestanding caller relies on them.
+[`sdr/test_codec_abi.c`](../../sdr/test_codec_abi.c). A live PAL/NTSC
+`e3t_h264_testenc` logger capture on stock N3 `1300` Enforcing confirmed the
+runtime `SET_INIT_PAR`/chain/ION sequence (73 ioctl records per run) and mapped
+the `/dev/codec-cdma` switch `0x80086301..0x80086313` (reg base/size,
+HEVC0/HEVC1/R2T/AVC chain address/size, reserve/release and wait IRQ); see
+[Analog DVR design §7](../../findings/sdr/analog-dvr-design.md#live-codec-logger-active-bench-2026-12-25-n3-1300-stock-enforcing).
+The freestanding `-nostdlib` caller and full buffer-content validation remain
+pending.
 `lib264_drv.so` opens `/dev/codec-h264e`, `/dev/codec-r2t`, `/dev/codec-cdma`
 and `/dev/mem` (`O_RDWR|O_SYNC`), mmaps register/command chains and programs
 hardware via `/dev/mem` plus command-DMA ioctls. `e3t_h264_testenc` usage is

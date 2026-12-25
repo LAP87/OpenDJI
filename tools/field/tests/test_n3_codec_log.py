@@ -102,6 +102,30 @@ class DecoderTests(unittest.TestCase):
         self.assertNotIn("pre", d)
         self.assertEqual(d["inner_pre_hex"], inner_pre.hex())
 
+    def test_cdma_ioctl_names_and_values(self):
+        rec = c.parse_log_line(
+            "odji_ioctl v=1 req=0x80086309 arg=0x1000 ret=0 pre=0000000000000000 "
+            "post=0080347300000000 inner_pre=- inner_post=-")
+        d = c.decode_record(rec)
+        self.assertEqual(d["ioctl_name"], "CDMA_GET_AVC_CHAIN_ADDR")
+        self.assertEqual(d["decoded"]["avc_chain_bus_addr"], 0x73348000)
+        rec = c.parse_log_line(
+            "odji_ioctl v=1 req=0x8008630a arg=0x1000 ret=0 pre=00000000 "
+            "post=00000100 inner_pre=- inner_post=-")
+        d = c.decode_record(rec)
+        self.assertEqual(d["ioctl_name"], "CDMA_GET_AVC_CHAIN_SIZE")
+        self.assertEqual(d["decoded"]["avc_chain_buf_size"], 0x10000)
+        rec = c.parse_log_line(
+            "odji_ioctl v=1 req=0x80086311 arg=0x1000 ret=0 pre=00000000 "
+            "post=20000000 inner_pre=- inner_post=-")
+        d = c.decode_record(rec)
+        self.assertEqual(d["ioctl_name"], "CDMA_RESERVE_AVC_CHAIN")
+        self.assertEqual(d["decoded"]["u32"], 32)
+        for req, name in ((0x80086301, "CDMA_GET_REG_BASE"),
+                          (0x80086302, "CDMA_GET_REG_SIZE"),
+                          (0x80086312, "CDMA_RELEASE_AVC_CHAIN")):
+            self.assertEqual(c.CDMA_IOCTLS[req], name)
+
     def test_unknown_and_short_records_are_safe(self):
         rec = c.parse_log_line("odji_ioctl v=1 req=0xdeadbeef arg=0x1 ret=-1 pre=- post=- inner_pre=- inner_post=-")
         d = c.decode_record(rec)

@@ -61,6 +61,19 @@ int main(void)
     CHECK(odji_ioctl_snapshot_size(ODJI_AVC_IOCTL_WRITE_CHAIN) == 264);
     CHECK(odji_ioctl_snapshot_size(ODJI_AVC_IOCTL_WAIT_IRQ_WITH_CHAIN) == 264);
     CHECK(odji_ioctl_snapshot_size(ODJI_AVC_IOCTL_TRACE) == 0);
+    CHECK(ODJI_CDMA_IOCTL_GET_REG_BASE == 0x80086301u);
+    CHECK(ODJI_CDMA_IOCTL_GET_REG_SIZE == 0x80086302u);
+    CHECK(ODJI_CDMA_IOCTL_GET_AVC_CHAIN_ADDR == 0x80086309u);
+    CHECK(ODJI_CDMA_IOCTL_GET_AVC_CHAIN_SIZE == 0x8008630au);
+    CHECK(ODJI_CDMA_IOCTL_RESERVE_AVC_CHAIN == 0x80086311u);
+    CHECK(ODJI_CDMA_IOCTL_RELEASE_AVC_CHAIN == 0x80086312u);
+    CHECK(ODJI_CDMA_IOCTL_WAIT_IRQ == 0x80086313u);
+    CHECK(odji_ioctl_snapshot_size(ODJI_CDMA_IOCTL_GET_REG_BASE) == 8);
+    CHECK(odji_ioctl_snapshot_size(ODJI_CDMA_IOCTL_GET_AVC_CHAIN_ADDR) == 8);
+    CHECK(odji_ioctl_snapshot_size(ODJI_CDMA_IOCTL_GET_AVC_CHAIN_SIZE) == 4);
+    CHECK(odji_ioctl_snapshot_size(ODJI_CDMA_IOCTL_RESERVE_AVC_CHAIN) == 4);
+    CHECK(odji_ioctl_snapshot_size(ODJI_CDMA_IOCTL_RELEASE_AVC_CHAIN) == 4);
+    CHECK(odji_ioctl_snapshot_size(ODJI_CDMA_IOCTL_WAIT_IRQ) == 4);
     CHECK(odji_ioctl_snapshot_size(0xdeadbeefu) == 0);
 
     /* Layout sanity via a real initializer. */

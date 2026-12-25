@@ -826,6 +826,7 @@ static u32             g_survey_best_rms = 0u;
 static u32             g_demod_rate = 15360000u;
 #if ODJI_M7_DCACHE
 static u32             g_m7c_flag = 0x02000000u;
+static u32             g_m7c_fallbacks = 0u;
 #else
 static u32             g_m7c_flag = 0;
 #endif
@@ -1237,6 +1238,10 @@ static void write_analog_status(int link, s32 signal_db, u32 frames, u32 uptime_
     p = buf_str(p, "loop_ms=");    p = buf_u64(p, g_prof_loop_ms);    p = buf_str(p, "\n");
     p = buf_str(p, "in_mbps=");    p = buf_u64(p, g_prof_mbps_x10 / 10u);
     p = buf_str(p, ".");           p = buf_u64(p, g_prof_mbps_x10 % 10u); p = buf_str(p, "\n");
+#endif
+#if ODJI_M7_DCACHE
+    p = buf_str(p, "m7_dcache="); p = buf_u64(p, g_m7c_flag ? 1u : 0u); p = buf_str(p, "\n");
+    p = buf_str(p, "m7_dcache_fallbacks="); p = buf_u64(p, g_m7c_fallbacks); p = buf_str(p, "\n");
 #endif
     if (g_usb_async_cfg.enabled) {
         p = buf_str(p, "usb_async=1\n");
@@ -1946,13 +1951,19 @@ static void begin_ap8_window(void)
     ++g_demod_seq; /* DMA restarted, gap length unknown */
 }
 
-/* A cache refusal carries no samples. Retry once with the stock request. */
+/* A cache refusal carries no samples. Retry once with the stock request.
+ * ODJI_M7_DCACHE enables bit 25 for N3 and G3 alike; hooks without a mapped
+ * D-cache target (for example G3 1400) answer 0xe0000005 and fall back here.
+ * The shipped default build leaves g_m7c_flag at zero. */
 static int read_ap8_window(int fd, u32 bytes, u32 flags, struct odji_rsp *rsp)
 {
-    u32 cache = g_target_g3 ? g_m7c_flag : 0;
+    u32 cache = g_m7c_flag;
     int rc = s2_cmd(fd, CMD_IQ_DEMOD_S8, bytes, g_ant_mask, g_bw_code, flags | cache,
                     rsp, g_iq_buf, sizeof(g_iq_buf), 4000);
     if (!rc && cache && rsp->status == 0xe0000005u) {
+#if ODJI_M7_DCACHE
+        g_m7c_fallbacks++;
+#endif
         g_m7c_flag = 0;
         rc = s2_cmd(fd, CMD_IQ_DEMOD_S8, bytes, g_ant_mask, g_bw_code, flags,
                     rsp, g_iq_buf, sizeof(g_iq_buf), 4000);

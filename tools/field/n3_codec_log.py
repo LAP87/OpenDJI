@@ -29,6 +29,41 @@ AVC_IOCTLS = {
     0xc0086109: "WAIT_IRQ_WITH_CHAIN",
     0x8008610a: "GET_IRQ_PARAM",
 }
+CDMA_IOCTLS = {
+    0x80086301: "CDMA_GET_REG_BASE",
+    0x80086302: "CDMA_GET_REG_SIZE",
+    0x80086303: "CDMA_GET_HEVC0_CHAIN_ADDR",
+    0x80086304: "CDMA_GET_HEVC0_CHAIN_SIZE",
+    0x80086305: "CDMA_GET_HEVC1_CHAIN_ADDR",
+    0x80086306: "CDMA_GET_HEVC1_CHAIN_SIZE",
+    0x80086307: "CDMA_GET_R2T_CHAIN_ADDR",
+    0x80086308: "CDMA_GET_R2T_CHAIN_SIZE",
+    0x80086309: "CDMA_GET_AVC_CHAIN_ADDR",
+    0x8008630a: "CDMA_GET_AVC_CHAIN_SIZE",
+    0x8008630b: "CDMA_RESERVE_HEVC0_CHAIN",
+    0x8008630c: "CDMA_RELEASE_HEVC0_CHAIN",
+    0x8008630d: "CDMA_RESERVE_HEVC1_CHAIN",
+    0x8008630e: "CDMA_RELEASE_HEVC1_CHAIN",
+    0x8008630f: "CDMA_RESERVE_R2T_CHAIN",
+    0x80086310: "CDMA_RELEASE_R2T_CHAIN",
+    0x80086311: "CDMA_RESERVE_AVC_CHAIN",
+    0x80086312: "CDMA_RELEASE_AVC_CHAIN",
+    0x80086313: "CDMA_WAIT_IRQ",
+}
+CDMA_8BYTE_OUT = {
+    0x80086301: "reg_base",
+    0x80086303: "hevc0_chain_bus_addr",
+    0x80086305: "hevc1_chain_bus_addr",
+    0x80086307: "r2t_chain_bus_addr",
+    0x80086309: "avc_chain_bus_addr",
+}
+CDMA_4BYTE_OUT = {
+    0x80086302: "reg_size",
+    0x80086304: "hevc0_chain_buf_size",
+    0x80086306: "hevc1_chain_buf_size",
+    0x80086308: "r2t_chain_buf_size",
+    0x8008630a: "avc_chain_buf_size",
+}
 ION_IOCTLS = {
     0xc0044901: "ION_FREE",
     0xc0204900: "ION_ALLOC",
@@ -215,7 +250,8 @@ def decode_record(rec: dict[str, object]) -> dict[str, object]:
         out["inner_post_hex"] = bytes(ip).hex() if isinstance(ip, (bytes, bytearray)) else ""
     if not isinstance(req, int):
         return out
-    out["ioctl_name"] = AVC_IOCTLS.get(req) or ION_IOCTLS.get(req) or "UNKNOWN"
+    out["ioctl_name"] = (AVC_IOCTLS.get(req) or CDMA_IOCTLS.get(req) or
+                         ION_IOCTLS.get(req) or "UNKNOWN")
     if req == 0x40086104:
         out["decoded"] = {"enc_init_par": decode_enc_init_par(pre)}
     elif req in (0x80086108,):
@@ -227,7 +263,16 @@ def decode_record(rec: dict[str, object]) -> dict[str, object]:
         out["decoded"] = {"cmd_node_out": decode_cmd_node(post)}
     elif req == 0x80086101:
         out["decoded"] = {"reg_base": int.from_bytes((post or pre)[:8], "little") if len(post or pre) >= 8 else None}
+    elif req in CDMA_8BYTE_OUT:
+        src = post if len(post) >= 8 and rec.get("ret") == 0 else pre
+        out["decoded"] = {CDMA_8BYTE_OUT[req]: int.from_bytes(src[:8], "little") if len(src) >= 8 else None}
+    elif req in CDMA_4BYTE_OUT:
+        src = post if len(post) >= 4 and rec.get("ret") == 0 else pre
+        out["decoded"] = {CDMA_4BYTE_OUT[req]: int.from_bytes(src[:4], "little") if len(src) >= 4 else None}
     elif req in (0x80086102, 0x80086103, 0x80086105, 0x80086106, 0x80086107):
+        src = post if len(post) >= 4 and rec.get("ret") == 0 else pre
+        out["decoded"] = {"u32": int.from_bytes(src[:4], "little") if len(src) >= 4 else None}
+    elif req in CDMA_IOCTLS and 0x8008630b <= req <= 0x80086313:
         src = post if len(post) >= 4 and rec.get("ret") == 0 else pre
         out["decoded"] = {"u32": int.from_bytes(src[:4], "little") if len(src) >= 4 else None}
     elif req == 0xc0204900:
