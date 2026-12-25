@@ -78,7 +78,9 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define DEV_READ         ((dev_read_fn)0x0000e399u)
 #define DEV_WRITE        ((dev_write_fn)0x0000e425u)
 #else
-/* ---- Verified N3 01.00.0900 AP Thumb-2 symbols (bit0 = 1) ---- */
+/* ---- Verified N3 01.00.0900 AP Thumb-2 symbols (bit0 = 1) ----
+ * Also selected explicitly by -DTARGET_N3_0900; the unqualified default build
+ * remains the N3 0900 AP hook to preserve existing callers. */
 #define STOCK_OMC_INIT   ((omc_init_fn)0x00028781u)
 #define AP_LOG           ((ap_log_fn)0x0000587du)
 #define KAL_TASK_CREATE  ((kal_task_create_fn)0x00023391u)
@@ -460,9 +462,34 @@ static void wait_active_rx_phase(uint32_t max_ms)
     }
 }
 
-static void hold_write_stock(void)
+static uint32_t hold_read_branch2(void)
+{
+#if ODJI_G3_HOLD_TWO_WORDS
+    return REG32(ODJI_G3_HOLD_BRANCH2_ADDR);
+#else
+    return 0u;
+#endif
+}
+
+static void hold_write_branch_stock(void)
 {
     REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_STOCK;
+#if ODJI_G3_HOLD_TWO_WORDS
+    REG32(ODJI_G3_HOLD_BRANCH2_ADDR) = ODJI_G3_HOLD_BRANCH2_STOCK;
+#endif
+}
+
+static void hold_write_branch_patch(void)
+{
+    REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_PATCH;
+#if ODJI_G3_HOLD_TWO_WORDS
+    REG32(ODJI_G3_HOLD_BRANCH2_ADDR) = ODJI_G3_HOLD_BRANCH2_PATCH;
+#endif
+}
+
+static void hold_write_stock(void)
+{
+    hold_write_branch_stock();
     REG32(ODJI_G3_ANT_CLAMP_ADDR)   = ODJI_G3_ANT_CLAMP_STOCK;
     __asm__ volatile("dsb sy\n\t" ::: "memory");
     g_search_held = 0u;
@@ -485,8 +512,9 @@ static void gain_dc_restore_orig(void)
 static uint32_t search_hold_apply(uint32_t mode, uint32_t flags, uint32_t out[4])
 {
     uint32_t bw = REG32(ODJI_G3_HOLD_BRANCH_ADDR);
+    uint32_t bw2 = hold_read_branch2();
     uint32_t cw = REG32(ODJI_G3_ANT_CLAMP_ADDR);
-    if (!odji_hold_words_valid(bw, cw)) {
+    if (!odji_hold_words_valid3(bw, bw2, cw)) {
         out[0] = 0u;
         out[1] = bw;
         out[2] = cw;
@@ -494,7 +522,7 @@ static uint32_t search_hold_apply(uint32_t mode, uint32_t flags, uint32_t out[4]
         return ODJI_ERR_UNSUPPORTED_LAYOUT;
     }
     if (mode == 2u) {
-        out[0] = (uint32_t)odji_hold_is_active(bw, cw);
+        out[0] = (uint32_t)odji_hold_is_active3(bw, bw2, cw);
         out[1] = bw;
         out[2] = cw;
         out[3] = REG32(ODJI_G3_RX_PWR_REG);
@@ -504,14 +532,14 @@ static uint32_t search_hold_apply(uint32_t mode, uint32_t flags, uint32_t out[4]
         REG32(ODJI_G3_ANT_CLAMP_ADDR) = ODJI_G3_ANT_CLAMP_PATCH;
         __asm__ volatile("dsb sy\n\t" ::: "memory");
         if ((flags & 1u) != 0u) {
-            if (bw == ODJI_G3_HOLD_BRANCH_PATCH &&
+            if (odji_hold_branch_patched3(bw, bw2) &&
                 REG32(ODJI_G3_RX_PWR_REG) < ODJI_G3_RX_ACTIVE_THRESH) {
-                REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_STOCK;
+                hold_write_branch_stock();
                 __asm__ volatile("dsb sy\n\t" ::: "memory");
             }
             wait_active_rx_phase(600u);
         }
-        REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_PATCH;
+        hold_write_branch_patch();
         __asm__ volatile("dsb sy\n\t" ::: "memory");
         g_search_held = 1u;
     } else if (mode == 0u) {
@@ -521,8 +549,9 @@ static uint32_t search_hold_apply(uint32_t mode, uint32_t flags, uint32_t out[4]
         return 0xe0000004u;
     }
     bw = REG32(ODJI_G3_HOLD_BRANCH_ADDR);
+    bw2 = hold_read_branch2();
     cw = REG32(ODJI_G3_ANT_CLAMP_ADDR);
-    out[0] = (uint32_t)odji_hold_is_active(bw, cw);
+    out[0] = (uint32_t)odji_hold_is_active3(bw, bw2, cw);
     out[1] = bw;
     out[2] = cw;
     out[3] = REG32(ODJI_G3_RX_PWR_REG);
@@ -586,11 +615,11 @@ static uint32_t gain_dc_apply(uint32_t gain_db, uint32_t slow_dc, uint32_t out[4
     }
 
     if (g_search_held) {
-        REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_STOCK;
+        hold_write_branch_stock();
         __asm__ volatile("dsb sy\n\t" ::: "memory");
         VTASK_DELAY(220);
         wait_active_rx_phase(600u);
-        REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_PATCH;
+        hold_write_branch_patch();
         __asm__ volatile("dsb sy\n\t" ::: "memory");
     }
 
@@ -637,7 +666,7 @@ static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
 {
     int rehold = 0;
     if (g_search_held && read_cur_nf() != nf) {
-        REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_STOCK;
+        hold_write_branch_stock();
         __asm__ volatile("dsb sy\n\t" ::: "memory");
         rehold = 1;
     }
@@ -683,7 +712,7 @@ static uint32_t tune_5g_sync(uint32_t nf, uint32_t *out_ms)
     }
     if (rehold) {
         wait_active_rx_phase(600u);
-        REG32(ODJI_G3_HOLD_BRANCH_ADDR) = ODJI_G3_HOLD_BRANCH_PATCH;
+        hold_write_branch_patch();
         __asm__ volatile("dsb sy\n\t" ::: "memory");
     }
     if (out_ms) *out_ms = ms;
