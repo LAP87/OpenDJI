@@ -12,6 +12,17 @@ Values are static offline checks unless marked otherwise in the findings:
   transport/shell, dmslice install, permissive/enforcing module load and
   restore; runtime ``dji.prop.external_version`` was stale ``01.00.09.00`` on
   the live build, so identity is device + build.
+* N3 ``1100``/``35808``: kernel branch ``g9f5c230d0af7``, ``kheaders.ko`` from
+  the decrypted 1100 OTA gives vermagic ``-ab35808``; SELinux policy,
+  ``dji_config_store`` and ``sys_perf_monitor`` are byte-identical to ``1000``,
+  so it uses the same ``sys_perf`` transport and permissive module mechanism
+  (offline-prepared; live validation pending on an 1100 unit).
+* N3 ``1300``/``38448``: kernel branch ``g4d0cc6697013`` (same base as G3
+  ``1600``), ``kheaders.ko`` from the decrypted 1300 OTA gives vermagic
+  ``-ab38448``; ``dji_config_store`` and ``sys_perf_monitor`` are byte-identical
+  to ``0900``/``1000``, so it uses the ``sys_perf`` hook transport and the same
+  runtime-permissive mechanism with 1300-built modules (live-validated on the
+  stock 1300 build 2026-12-24/25).
 * G3 ``1600``/``38460``: policy allows ``dji_domain -> system_file module_load``
   and the G3 ``sys_perf_monitor`` has the same unquoted tar sink. The 2026-12-23
   stock G3 ``1600`` Enforcing carrier audit live-validated the carrier path and
@@ -60,6 +71,30 @@ PROFILES = {
         firmware="01.00.10.00",
         build="32056",
         vermagic="5.4.123-rt59-g9f5c230d0af7-ab32056 SMP preempt_rt mod_unload aarch64",
+        transport="sys_perf",
+        live_selinux_tool=True,
+        sys_perf_monitor_sha256=(
+            "85bd05f08bee5db35769611c1d09e4c113a027b23ef5f621d59a2acc851418fb"
+        ),
+    ),
+    "n3-1100": TargetProfile(
+        name="n3-1100",
+        device="e3t_zv300",
+        firmware="01.00.11.00",
+        build="35808",
+        vermagic="5.4.123-rt59-g9f5c230d0af7-ab35808 SMP preempt_rt mod_unload aarch64",
+        transport="sys_perf",
+        live_selinux_tool=True,
+        sys_perf_monitor_sha256=(
+            "85bd05f08bee5db35769611c1d09e4c113a027b23ef5f621d59a2acc851418fb"
+        ),
+    ),
+    "n3-1300": TargetProfile(
+        name="n3-1300",
+        device="e3t_zv300",
+        firmware="01.00.13.00",
+        build="38448",
+        vermagic="5.4.123-rt59-g4d0cc6697013-ab38448 SMP preempt_rt mod_unload aarch64",
         transport="sys_perf",
         live_selinux_tool=True,
         sys_perf_monitor_sha256=(

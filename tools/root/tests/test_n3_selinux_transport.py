@@ -51,7 +51,8 @@ class FakeSocket:
 class HookEncoding(unittest.TestCase):
     def test_listener_hook_name_fits_monitor_command_buffer(self):
         name = spt.hook_name(1, spt.LISTENER_COMMAND)
-        self.assertTrue(name.startswith("ktop.log.9999901;x=${PATH:0:1};"))
+        self.assertTrue(name.startswith("ktop.log.1;x=${PATH:0:1};"))
+        self.assertTrue(name.endswith(" #.9999"))
         self.assertNotIn("/", name)
         self.assertNotIn(".tar.gz", name)
         self.assertEqual(spt.HOOK_NAME_MAX, 85)
@@ -64,6 +65,27 @@ class HookEncoding(unittest.TestCase):
         )
         self.assertLessEqual(command_len, spt.MONITOR_COMMAND_BYTES)
 
+    def test_hook_name_sorts_after_existing_logs_in_monitor_index(self):
+        # sys_perf_monitor tokenizes with the characters of "ktop.log." and
+        # sorts by atoi of the final token.
+        delims = set("ktop.log.")
+        for index in spt.HOOK_INDICES:
+            with self.subTest(index=index):
+                name = spt.hook_name(index, spt.LISTENER_COMMAND)
+                tokens = []
+                current = ""
+                for ch in name:
+                    if ch in delims:
+                        if current:
+                            tokens.append(current)
+                            current = ""
+                    else:
+                        current += ch
+                if current:
+                    tokens.append(current)
+                self.assertEqual(tokens[-1], "9999")
+                self.assertEqual(int(tokens[-1]), 9999)
+
     def test_all_indices_and_paths(self):
         paths = spt.hook_paths(spt.LISTENER_COMMAND)
         self.assertEqual(len(paths), 16)
@@ -73,7 +95,8 @@ class HookEncoding(unittest.TestCase):
             self.assertEqual(len(dir_paths), 4)
             for p in dir_paths:
                 base = p.rsplit("/", 1)[1]
-                self.assertTrue(base.startswith("ktop.log.999990"))
+                self.assertTrue(base.startswith("ktop.log."))
+                self.assertTrue(base.endswith(" #.9999"))
                 self.assertNotIn("/", base)
 
     def test_reject_bad_index_and_too_long_command(self):

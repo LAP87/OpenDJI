@@ -94,10 +94,20 @@ def hook_name(index: int, command: str) -> str:
     The limit is the monitor's 255-byte formatted shell command, not ext4's
     255-byte filename limit: for the four flight dirs the command is
     ``85 + 2*len(filename)`` bytes, so filenames are capped at 85 bytes.
+
+    ``sys_perf_monitor``'s ``extract_index_by_name`` tokenizes names using the
+    characters of ``"ktop.log."`` as delimiters and sorts by ``atoi`` of the
+    last token. Archive names (``ktop.log.N.tar.gz``) therefore resolve to 0,
+    and a hook without a trailing numeric token can also resolve to 0 and be
+    removed in the delete band when the active flight directory is full. The
+    trailing ``" #.<n>"`` shell comment supplies a high sort index and makes
+    the rest of the formatted tar command a comment after the injected
+    command; the caller's command must be self-contained (the default
+    listener backgrounds itself with ``&``).
     """
     if index not in HOOK_INDICES:
         raise ValueError(f"hook index must be one of {HOOK_INDICES}")
-    name = f"{HOOK_PREFIX}999990{index};{encode_command(command)}"
+    name = f"{HOOK_PREFIX}{index};{encode_command(command)} #.9999"
     raw = name.encode("utf-8")
     if len(raw) > HOOK_NAME_MAX:
         raise ValueError(

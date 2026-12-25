@@ -7,7 +7,21 @@ static int fails;
 
 int main(void)
 {
-    /* G3 za530_pro stock and patched states */
+#if defined(TARGET_N3_1000)
+    /* N3 fw 01.00.1000 relocated L1C2/DTCM layout */
+    CHECK(ODJI_G3_HOLD_BRANCH_ADDR == 0x7302a6ecu, "N3 1000 hold branch addr");
+    CHECK(ODJI_G3_ANT_CLAMP_ADDR == 0x7302f904u, "N3 1000 clamp addr");
+    CHECK(ODJI_G3_GAIN_TABLE_BASE == 0x71276d58u, "N3 1000 gain table base");
+    CHECK(ODJI_G3_DC_WORD_BASE == 0x7120e4d4u, "N3 1000 DC base");
+#else
+    /* G3 za530_pro layout remains the default */
+    CHECK(ODJI_G3_HOLD_BRANCH_ADDR == 0x7302a690u, "G3 hold branch addr");
+    CHECK(ODJI_G3_ANT_CLAMP_ADDR == 0x7302f8a8u, "G3 clamp addr");
+    CHECK(ODJI_G3_GAIN_TABLE_BASE == 0x71277468u, "G3 gain table base");
+    CHECK(ODJI_G3_DC_WORD_BASE == 0x7120ebd4u, "G3 DC base");
+#endif
+
+    /* G3 za530_pro / N3 1000 stock and patched states */
     CHECK(odji_hold_words_valid(ODJI_G3_HOLD_BRANCH_STOCK, ODJI_G3_ANT_CLAMP_STOCK) == 1,
           "za530 stock valid");
     CHECK(odji_hold_is_active(ODJI_G3_HOLD_BRANCH_STOCK, ODJI_G3_ANT_CLAMP_STOCK) == 0,

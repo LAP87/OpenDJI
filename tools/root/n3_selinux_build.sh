@@ -10,7 +10,7 @@
 #   adb pull /system/lib/modules/<any>.ko /tmp/m.ko
 #   ./n3_selinux_build.sh --stock-ko /tmp/m.ko
 # or pass the string with --vermagic. For an archived target, use --target:
-#   n3-0900 (N3 29024), n3-1000 (N3 32056), g3-1400 (G3 32055), g3-1600 (G3 38460).
+#   n3-0900 (N3 29024), n3-1000 (N3 32056), n3-1100 (N3 35808), n3-1300 (N3 38448), g3-1400 (G3 32055), g3-1600 (G3 38460).
 # --modules-only skips the dmslice binary and ext4 image for offline module ABI checks.
 #
 # Inside the image both modules are labelled u:object_r:system_file:s0. ext4
@@ -65,9 +65,11 @@ case "$TARGET" in
 	"") ;;
 	n3-0900) TARGET_VERMAGIC="5.4.123-rt59-g9f5c230d0af7-ab29024 SMP preempt_rt mod_unload aarch64";;
 	n3-1000) TARGET_VERMAGIC="5.4.123-rt59-g9f5c230d0af7-ab32056 SMP preempt_rt mod_unload aarch64";;
+	n3-1100) TARGET_VERMAGIC="5.4.123-rt59-g9f5c230d0af7-ab35808 SMP preempt_rt mod_unload aarch64";;
+	n3-1300) TARGET_VERMAGIC="5.4.123-rt59-g4d0cc6697013-ab38448 SMP preempt_rt mod_unload aarch64";;
 	g3-1400) TARGET_VERMAGIC="5.4.123-rt59-g9f5c230d0af7-ab32055 SMP preempt_rt mod_unload aarch64";;
 	g3-1600) TARGET_VERMAGIC="5.4.123-rt59-g4d0cc6697013-ab38460 SMP preempt_rt mod_unload aarch64";;
-	*) echo "unknown target: $TARGET (use n3-0900, n3-1000, g3-1400 or g3-1600)" >&2; exit 2;;
+	*) echo "unknown target: $TARGET (use n3-0900, n3-1000, n3-1100, n3-1300, g3-1400 or g3-1600)" >&2; exit 2;;
 esac
 if [ -n "$TARGET" ]; then
 	if [ -n "$VERMAGIC" ] && [ "$VERMAGIC" != "$TARGET_VERMAGIC" ]; then
