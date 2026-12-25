@@ -7,7 +7,7 @@
 | Device / firmware | Goggles N3 `e3t_zv300`, fw `01.00.0900`, build `29024` (archived plaintext reference; no device attached in this pass) |
 | date | 2026-12-25 |
 | Method | **STATIC** disassembly/data comparison of archived N3 `0900` L1C2/L1C/AP plaintexts and vendor `pwr.bin` files; **HOST-TEST** header guards, simulated D-cache model and ARM Cortex-M7 cross-build; existing **LIVE** N3 `0900`/`1000`/`1300` evidence reused only where cited |
-| Sources | N3 `0900` plaintext archive `/home/lenny/Projekt/opendji-archive/artifacts/sparrow2-plaintext/{l1c_seg1.bin,l1c_bllk.bin,ap_bllk.bin}` and `ap_data_20000000.bin`; N3 `0900` vendor tree `/home/lenny/Projekt/opendji-archive/artifacts/zv300-0900/root_vendor/modem_firmware/sparrow2/`; live N3 `1000`/`1300` radio dumps under `/home/lenny/.opendji-safe/n3-1000-live-20261223/ap-l1c-dump/` and `/home/lenny/.opendji-safe/n3-1300-live-20261225/`; previous live quiet-window/pwr data in [m7-dcache.md](m7-dcache.md) and [pwr-tables.md](pwr-tables.md) |
+| Sources | N3 `0900` plaintext archive `/home/lenny/Projekt/opendji-archive/artifacts/sparrow2-plaintext/{l1c_seg1.bin,l1c_bllk.bin,ap_bllk.bin}` and `ap_data_20000000.bin`; N3 `0900` vendor tree `/home/lenny/Projekt/opendji-archive/artifacts/zv300-0900/root_vendor/modem_firmware/sparrow2/`; archived live N3 `0900` L1C DTCM dump `/home/lenny/Projekt/raven-work/l1c_dtcm_512k.bin` (provenance `/home/lenny/Projekt/raven-work/antenna-track/REPORT.md`); live N3 `1000`/`1300` radio dumps under `/home/lenny/.opendji-safe/n3-1000-live-20261223/ap-l1c-dump/` and `/home/lenny/.opendji-safe/n3-1300-live-20261225/`; previous live quiet-window/pwr data in [m7-dcache.md](m7-dcache.md) and [pwr-tables.md](pwr-tables.md) |
 | Limitations | No adb, USB, RF, flash or hardware action was performed. N3 `0900` hold/gain/DC stock words and D-cache A/B are derived statically and remain fail-closed until an optional live check; DC stock-word confidence is explicitly limited below. |
 
 ## 1. Summary
@@ -15,7 +15,7 @@
 - **N3 `0900` L1C2 search-hold, clamp and gain-table layout derived with high confidence** from the archived L1C2/L1C plaintexts and structural comparison with N3 `1000` (live-validated 2026-12-23) and G3 `1400`:
   - hold is **two non-contiguous 32-bit words** at `0x73029d70` and `0x73029de4`;
   - clamp call is at `0x73030650`;
-  - gain-control base is `0x7127da2c` (stride `0x13c`, five records).
+  - gain-control base is `0x7127da2c` (stride `0x13c`, five records), directly confirmed by the archived live N3 `0900` L1C DTCM dump `l1c_dtcm_512k.bin`: all five word-A values are `0x0aec1900`, word B is `0x06121e2d` except record 3 `0x06121e28`.
 - **DC layout derived but stock word remains guarded fail-closed:** the context table is at `0x731d1b24` (context stride `0x70`, record stride `0x1c`); the hook covers contexts 1–2 at `0x731d1ba8`. The stock word is expected `0x01000100` (`0x00000100` slow) by family analogy, but the default byte pattern is not proven from the `0900` plaintext; `gain_dc_apply()` checks all eight words before writing and returns `ODJI_ERR_UNSUPPORTED_LAYOUT` on a mismatch.
 - **Implementation:** added explicit `TARGET_N3_0900` guards and dual-word hold handling in `sdr/search_hold_proto.h`/`sdr/s2_ap_hook.c`, a named `s2_ap_hook_n3_0900.bin` build target in `sdr/build.sh`, and host tests. Default `s2_ap_hook.bin` and the G3/N3 `1000` target binaries are byte-identical to the branch base; only the explicit `-DTARGET_N3_0900` image changes.
 - **D-cache/MPU audit:** N3 `0900` AP's 12-entry stock MPU table at VA `0x46f00` is byte-identical to N3 `1000`/`1300` at `0x37570`; all enabled Normal regions are non-cacheable, R13 is free, stock AP does not write `CCR.DC` or contain cache-maintenance register literals, and the separate L1C core's cacheable write-through region over the quiet window is the known coherence caveat. The existing **LIVE** 2026-12-12 quiet-window probe on `0900` remains `CONFIRMED`; a live `0900` AP D-cache A/B was never run.
@@ -40,6 +40,10 @@ Because the two hold branches are non-contiguous, both stock words must be valid
 - L1C BLLK (`l1c_bllk.bin`, 322,636 B, base `0x71000000`, MD5 `2f5b169dbbf84897a6404b5408d639ff`) accessor `0x7101c550` computes `literal + group * 0x1db0 + record * 0x76c`; its literal at `0x7101c56c` is `0x2007d8f4` (L1C local DTCM). AP view is `0x7127d8f4` (`+0x51200000`).
 - L1C2 init at `0x73044110` (called from `0x73047906` and `0x730503bc`) zeroes `0x3b60` bytes at literal `0x73044510` = `0x2007d8f4` and fills the same `2 × 4 × 6` record shape, with per-record size `0x13c`. The eight bytes at `group + 0x138` decode to word A `0x0aec1900` and word B `0x06121e2d` (record `r3=3` gives `0x06121e28`), matching the live-validated N3 `1000` layout.
 - Hook table base is block `+0x138` = local `0x2007da2c` = AP `0x7127da2c`; `ODJI_G3_GAIN_TABLE_COUNT=5`, stride `0x13c`. `gain_dc_apply()` reads every word A before writing and requires `0x0aec1900`; word B is captured and restored byte-for-byte while only its low gain byte is replaced.
+- **Archived LIVE confirmation:** `/home/lenny/Projekt/raven-work/l1c_dtcm_512k.bin` is a live N3 `0900` L1C DTCM dump at AP base `0x71200000` (provenance in `/home/lenny/Projekt/raven-work/antenna-track/REPORT.md` §2.1, whose checks identify the N3 `0900` runtime addresses). At file offset `0x7da2c` the five records at stride `0x13c` read:
+  - word A `0x0aec1900` and word B `0x06121e2d` for records 0, 1, 2, 4;
+  - word A `0x0aec1900` and word B `0x06121e28` for record 3.
+  This directly confirms the derived gain base/stride/count and stock words on `0900`. The dump does not include the SHARERAM DC context.
 
 ## 4. DC-correction context (`STATIC` layout, guarded stock value)
 
@@ -88,7 +92,7 @@ Because the two hold branches are non-contiguous, both stock words must be valid
 **Closed offline in this pass:**
 
 1. `0900` L1C2 dual-word search-hold, clamp and state-machine patch constants (with guarded dual-word implementation).
-2. `0900` gain-table base/stride/count and stock word-A guard, with byte-preserving word-B handling.
+2. `0900` gain-table base/stride/count and stock words (confirmed by the archived live `0900` L1C DTCM dump) plus word-A guard and byte-preserving word-B handling.
 3. `0900` DC context layout/base and fail-closed stock-word guard; documented confidence limit.
 4. `0900` AP MPU/table/D-cache static audit and quiet-window evidence cross-check; existing `M7C_TARGET_N3_0900` target verified by host model.
 5. `0900` pwr payload inventory/assignments and older L1C sub-GHz layout; parser/container round-trip selftest.
