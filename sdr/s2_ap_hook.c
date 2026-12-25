@@ -162,8 +162,11 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
  * the quiet ring only when the D-cache is compiled in, because the D-cache needs
  * the ring inside the cacheable window anyway.  Without ODJI_M7_DCACHE the old
  * hard override stands: stock's dump destination, and m7c_on() refuses the cache
- * switch at run time.  N3 1000 now uses the quiet ring by default; its D-cache
- * window is still refused. */
+ * switch at run time.  N3 1000/1300 now use the quiet ring by default.  With
+ * -DODJI_M7_DCACHE=1 the N3 1000/1300 target accepts the same quiet window as
+ * N3 0900, based on the static AP MPU audit (plaintext and 12-entry table
+ * byte-identical to N3 0900); live preflight/A-B is still required and the
+ * default build remains D-cache off. */
 #if defined(TARGET_G3_1400) || (defined(TARGET_G3_WM1695) && !ODJI_M7_DCACHE)
 #undef  ODJI_RING_QUIET
 #define ODJI_RING_QUIET 0
@@ -244,17 +247,23 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #if ODJI_M7_DCACHE
 #include "m7_cache.h"
 
-#if defined(TARGET_G3_1400) || defined(TARGET_N3_1000)
-/* N3 1000 D-cache is intentionally left unsupported until its stock MPU /
- * cacheable layout is audited; G3 1400 target refuses the cache switch. */
+#if defined(TARGET_G3_1400)
+/* G3 1400 has no plaintext image/MPU audit; refuse the cache switch. */
 #define ODJI_M7C_TARGET M7C_TARGET_G3_1400
+#elif defined(TARGET_N3_1000)
+/* N3 1000/1300 (shared plaintext): AP MPU table at VA 0x37570 is byte-identical
+ * to N3 0900 and all enabled stock regions are non-cacheable, R13 is free, and
+ * stock AP does not write CCR.DC or maintain the D-cache.  The separate L1C core
+ * has a cacheable write-through region over the quiet window; this is covered by
+ * the runtime quiet-window probe and the live preflight/A-B plan. */
+#define ODJI_M7C_TARGET M7C_TARGET_N3_1000_1300
 #elif defined(TARGET_G3_WM1695)
 #define ODJI_M7C_TARGET M7C_TARGET_G3_1600
 #else
 #define ODJI_M7C_TARGET M7C_TARGET_N3_0900
 #endif
 
-#if !ODJI_RING_QUIET && !defined(TARGET_G3_1400) && !defined(TARGET_G3_WM1695) && !defined(TARGET_N3_1000)
+#if !ODJI_RING_QUIET && !defined(TARGET_G3_1400) && !defined(TARGET_G3_WM1695)
 #error "ODJI_M7_DCACHE needs ODJI_RING_QUIET: the old ring overlaps stock's HARQRAM0"
 #endif
 #if ODJI_RING_QUIET && ((IQ_DUMP_DST != M7C_QUIET_BASE) || (IQ_WINDOW_BYTES != M7C_QUIET_LEN))

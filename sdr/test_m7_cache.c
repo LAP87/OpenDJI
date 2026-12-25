@@ -19,6 +19,9 @@
  *       cacheable, the bytes either side not
  *   T10 the ring + frame buffer arithmetic that the hook's compile-time checks enforce
  *   T11 whole-cache maintenance reaches the last set and last way CCSIDR names
+ *   T12 the exact 12-entry N3 1000/1300 stock AP MPU table (all non-cacheable)
+ *       is accepted: stock_cacheable=0, m7c_on OK, exact R13 mapping, clean
+ *       restore, and target/window rejections (including G3 1400 refusal)
  *
  * It cannot prove anything about the real core: no timing, no AXI behaviour, no
  * interaction with the radio's own tasks, and no guarantee that the modelled MPU
@@ -396,6 +399,20 @@ static void t4_target_gate(void)
           "G3 1600 measured window rejected");
     CHECK(m7c_range_ok(M7C_TARGET_G3_1600, RING_BASE, RING_LEN) == M7C_ERR_RANGE,
           "G3 stock ring must stay outside the optional cache window");
+    CHECK(m7c_range_ok(M7C_TARGET_N3_1000_1300, QUIET_BASE, QUIET_LEN) == M7C_OK,
+          "N3 1000/1300 quiet window rejected");
+    CHECK(m7c_range_ok(M7C_TARGET_N3_1000_1300, RING_BASE, RING_LEN) == M7C_ERR_RANGE,
+          "N3 1000/1300 old ring at 0x731d8000 must be refused");
+    CHECK(m7c_range_ok(M7C_TARGET_N3_1000_1300, QUIET_BASE, 0x000c0000u) == M7C_ERR_RANGE,
+          "N3 1000/1300 window past 0x733bffff must be refused");
+    CHECK(m7c_range_ok(M7C_TARGET_N3_1000_1300, QUIET_BASE + 0x1000u, 0x00040000u) == M7C_ERR_ALIGN,
+          "N3 1000/1300 misaligned window must be refused");
+    CHECK(m7c_range_ok(M7C_TARGET_N3_1000_1300, 0x73200000u, 0x00040000u) == M7C_ERR_RANGE,
+          "N3 1000/1300 stock I/Q block A must be refused");
+    CHECK(m7c_range_ok(M7C_TARGET_N3_1000_1300, 0x733c0000u, 0x00040000u) == M7C_ERR_RANGE,
+          "N3 1000/1300 CP window at 0x733c0000 must be refused");
+    CHECK(m7c_range_ok(M7C_TARGET_N3_1000_1300, QUIET_BASE - 0x40000u, QUIET_LEN) == M7C_ERR_RANGE,
+          "N3 1000/1300 window starting below the quiet base must be refused");
 
     /* the exact plan for the only window we allow: 1 MiB region, sub-regions 0,1,6,7 off */
     CHECK(m7c_plan(QUIET_BASE, QUIET_LEN, &rb, &rl, &srd) == M7C_OK, "plan failed");
@@ -589,6 +606,118 @@ static void t11_last_set_way_maintenance(void)
     CHECK(got == fresh, "dirty line in last set/way not written back: 0x%08x", got);
 }
 
+struct n3_mpu_raw {
+    uint32_t rnr;
+    uint32_t base;
+    uint32_t size_bits;
+    uint32_t rasr_attrs;
+};
+
+/* Exact 12-entry stock N3 1000/1300 AP MPU table at VA 0x37570 (file 0x37170,
+ * AP load base 0x400); byte-identical to N3 0900's table at VA 0x46f00.
+ * Entry layout and values are audited by sdr/n3_ap_mpu_audit.py.  All stock
+ * regions are Normal non-cacheable, Device or Strongly ordered; R13 is free. */
+static const struct n3_mpu_raw kN3ApMpu[12] = {
+    { 0u, 0x00000000u, 0x00000026u, 0x06080001u },  /* 1 MiB, Normal NC, RO, XN=0 */
+    { 1u, 0x20000000u, 0x00000026u, 0x13080001u },  /* 1 MiB, Normal NC, RW XN */
+    { 2u, 0x40000000u, 0x00000038u, 0x13010001u },  /* 512 MiB, Device, RW XN */
+    { 3u, 0x52000000u, 0x00000020u, 0x13010001u },  /* 128 KiB, Device, RW XN */
+    { 4u, 0x61000000u, 0x00000028u, 0x13080001u },  /* 2 MiB, Normal NC, RW XN */
+    { 5u, 0x70200000u, 0x00000026u, 0x13080001u },  /* 1 MiB, Normal NC, RW XN */
+    { 6u, 0x71200000u, 0x00000026u, 0x13080001u },  /* 1 MiB, Normal NC, RW XN */
+    { 7u, 0x72000000u, 0x00000024u, 0x13080001u },  /* 512 KiB, Normal NC, RW XN */
+    { 8u, 0x733ec000u, 0x0000001au, 0x13080001u },  /* 16 KiB, Normal NC, RW XN */
+    { 9u, 0xe0000000u, 0x00000026u, 0x13000001u },  /* 1 MiB, Strongly ordered, RW XN */
+    { 10u, 0x73000000u, 0x00000024u, 0x13080001u }, /* 512 KiB, Normal NC, RW XN */
+    { 11u, 0x733c0000u, 0x00000024u, 0x13080001u }, /* 512 KiB, Normal NC, RW XN */
+};
+
+static int regions_equal(const struct region *a, const struct region *b)
+{
+    return a->base == b->base && a->size == b->size && a->rasr == b->rasr;
+}
+
+static void t12_n3_1000_1300_ap_mpu_table(void)
+{
+    printf("T12 exact N3 1000/1300 AP MPU table: non-cacheable, mapping and restore\n");
+    reset();
+    for (uint32_t i = 0u; i < 12u; i++) {
+        const struct n3_mpu_raw *e = &kN3ApMpu[i];
+        uint32_t rasr = e->size_bits | e->rasr_attrs;
+        CHECK(e->rnr == i, "entry %u has region R%u", i, e->rnr);
+        CHECK(e->rnr < 12u, "stock table must not overwrite R12/R13 (R%u)", e->rnr);
+        m.mpu[e->rnr].base = e->base;
+        m.mpu[e->rnr].rasr = rasr;
+        m.mpu[e->rnr].size = m7c_rasr_size(rasr);
+        CHECK((rasr & M7C_RASR_EN) != 0u, "R%u must be enabled", e->rnr);
+        CHECK(!m7c_rasr_cacheable(rasr),
+              "R%u stock RASR 0x%08x decoded as cacheable", e->rnr, rasr);
+    }
+    CHECK((m.mpu[13].rasr & M7C_RASR_EN) == 0u, "R13 must be free before m7c_on");
+    /* R12 is the hook's non-cacheable 4 MiB SHARERAM mapping (0x1308002b). */
+    CHECK(m.mpu[12].rasr == 0x1308002bu, "hook R12 RASR = 0x%08x", m.mpu[12].rasr);
+
+    int stock_r = m7c_stock_cacheable(&hw);
+    CHECK(stock_r == 0, "stock N3 1000/1300 table has cacheable region R%d (encoded %d)",
+          stock_r - 1, stock_r);
+    CHECK(m7c_overlap_cacheable(&hw, QUIET_BASE, QUIET_LEN) == 0,
+          "stock N3 1000/1300 table overlaps the window with a cacheable region");
+
+    struct region saved[13];
+    memcpy(saved, m.mpu, sizeof saved);
+    uint32_t ccr0 = m.ccr;
+    int rc = m7c_on(&hw, M7C_TARGET_N3_1000_1300, QUIET_BASE, QUIET_LEN);
+    CHECK(rc == M7C_OK, "m7c_on(N3 1000/1300) rc=%d", rc);
+    CHECK(m.rnr == 13u, "RNR = %u after m7c_on, expected 13", m.rnr);
+    CHECK(m.rbar == (0x73300000u | 0x10u | 13u), "RBAR = 0x%08x", m.rbar);
+    CHECK(m.mpu[13].base == 0x73300000u, "R13 base = 0x%08x", m.mpu[13].base);
+    CHECK(m.mpu[13].size == 0x00100000u, "R13 size = 0x%x", m.mpu[13].size);
+    CHECK(m.mpu[13].rasr == 0x130bc327u, "R13 RASR = 0x%08x", m.mpu[13].rasr);
+    CHECK((m.ccr & M7C_CCR_DC) != 0u, "CCR.DC not set");
+    CHECK((m.ccr & ~M7C_CCR_DC) == (ccr0 & ~M7C_CCR_DC), "other CCR bits changed");
+    CHECK(region_for(QUIET_BASE) == 13, "first window byte region %d", region_for(QUIET_BASE));
+    CHECK(region_for(QUIET_BASE + QUIET_LEN - 1u) == 13,
+          "last window byte region %d", region_for(QUIET_BASE + QUIET_LEN - 1u));
+    CHECK(addr_cacheable(QUIET_BASE), "first window byte not cacheable");
+    CHECK(addr_cacheable(QUIET_BASE + QUIET_LEN - 1u), "last window byte not cacheable");
+    CHECK(region_for(QUIET_BASE - 1u) == 12,
+          "byte below window region %d", region_for(QUIET_BASE - 1u));
+    CHECK(!addr_cacheable(QUIET_BASE - 1u), "byte below window became cacheable");
+    CHECK(!addr_cacheable(QUIET_BASE + QUIET_LEN), "byte above window became cacheable");
+    for (uint32_t r = 0u; r < 13u; r++) {
+        CHECK(regions_equal(&m.mpu[r], &saved[r]), "stock R%u modified while cached", r);
+    }
+
+    m7c_off(&hw);
+    CHECK((m.ccr & M7C_CCR_DC) == 0u, "CCR.DC still set after m7c_off");
+    CHECK(m.ccr == ccr0, "CCR not restored to 0x%08x, got 0x%08x", ccr0, m.ccr);
+    CHECK(m.mpu[13].rasr == 0u, "R13 RASR = 0x%08x after m7c_off", m.mpu[13].rasr);
+    CHECK(m.mpu[13].size == 0u, "R13 size = 0x%x after m7c_off", m.mpu[13].size);
+    CHECK(m.rnr == 12u, "RNR left at %u after m7c_off", m.rnr);
+    for (uint32_t r = 0u; r < 13u; r++) {
+        CHECK(regions_equal(&m.mpu[r], &saved[r]), "stock R%u changed after restore", r);
+    }
+    CHECK(m.irq_depth == 0, "interrupts left masked");
+
+    /* Target/window rejections on the N3 1000/1300 target. */
+    CHECK(m7c_range_ok(M7C_TARGET_N3_1000_1300, QUIET_BASE, QUIET_LEN) == M7C_OK,
+          "N3 1000/1300 quiet window rejected");
+    CHECK(m7c_range_ok(M7C_TARGET_N3_1000_1300, RING_BASE, RING_LEN) == M7C_ERR_RANGE,
+          "N3 1000/1300 old ring must be refused");
+    CHECK(m7c_range_ok(M7C_TARGET_N3_1000_1300, QUIET_BASE, 0x000c0000u) == M7C_ERR_RANGE,
+          "N3 1000/1300 oversized window must be refused");
+    CHECK(m7c_range_ok(M7C_TARGET_N3_1000_1300, QUIET_BASE + 0x1000u, 0x00040000u) == M7C_ERR_ALIGN,
+          "N3 1000/1300 misaligned window must be refused");
+    CHECK(m7c_range_ok(M7C_TARGET_N3_1000_1300, 0x73200000u, 0x00040000u) == M7C_ERR_RANGE,
+          "N3 1000/1300 stock I/Q block must be refused");
+    CHECK(m7c_range_ok(M7C_TARGET_G3_1400, QUIET_BASE, QUIET_LEN) == M7C_ERR_RANGE,
+          "G3 1400 must remain refused");
+    rc = m7c_on(&hw, M7C_TARGET_G3_1400, QUIET_BASE, QUIET_LEN);
+    CHECK(rc == M7C_ERR_RANGE, "m7c_on(G3 1400) rc=%d", rc);
+    CHECK((m.ccr & M7C_CCR_DC) == 0u, "CCR.DC set on G3 1400 refusal");
+    CHECK(m.mpu[13].rasr == 0u, "R13 mapped on G3 1400 refusal");
+}
+
 int main(void)
 {
     printf("m7_cache model test (simulated 8 KiB 4-way D-cache, 32-byte lines, 16-region MPU)\n");
@@ -603,6 +732,7 @@ int main(void)
     t9_window_boundaries();
     t10_ring_arithmetic();
     t11_last_set_way_maintenance();
+    t12_n3_1000_1300_ap_mpu_table();
     if (failures) {
         printf("m7_cache model test: %d FAILURE(S)\n", failures);
         return 1;
