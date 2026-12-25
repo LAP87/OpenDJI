@@ -25,8 +25,8 @@
 
 #include "../../api.h"
 
-#define DH_STATE "/data/local/tmp/odji/display-hook.state"
-#define DH_LOG   "/data/local/tmp/odji/display-hook.log"
+#define DH_STATE_NAME "display-hook.state"
+#define DH_LOG_NAME   "display-hook.log"
 
 typedef int (*dh_push_fn)(void *, int, void *);
 
@@ -175,8 +175,10 @@ int odji_display_hook_push_direct(int plane_id, void *frame_buf)
 #ifndef ODJI_DISPLAY_HOOK_TEST
 static void dh_log(const char *fmt, ...)
 {
+    char path[512];
     va_list ap;
-    FILE *f = fopen(DH_LOG, "a");
+    if (odji_state_path(path, sizeof path, DH_LOG_NAME) != 0) return;
+    FILE *f = fopen(path, "a");
     if (!f) return;
     va_start(ap, fmt);
     vfprintf(f, fmt, ap);
@@ -197,7 +199,9 @@ static int dh_is_ui(void)
 
 static void dh_write_state(void)
 {
-    FILE *f = fopen(DH_STATE, "w");
+    char path[512];
+    if (odji_state_path(path, sizeof path, DH_STATE_NAME) != 0) return;
+    FILE *f = fopen(path, "w");
     if (!f) return;
     fprintf(f, "pushes=%lu real=%p\n", g_pushes, (void *)g_real);
     fclose(f);

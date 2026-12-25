@@ -14,20 +14,24 @@
 #
 # No /system writes, no flashing, no partition writes.
 # Kill switch:   touch /data/dji/mute_ui_off
-# Log:           /data/local/tmp/odji/mute-ui.log
+# Log:           <state>/mute-ui.log (default /data/local/tmp/odji; pass
+#                ODJI_STATE_DIR=/data/local/odji on N3 1300/G3)
 #
 # License: MIT (original code).
 
-STATEDIR=/data/local/tmp/odji
+STATEDIR=${ODJI_STATE_DIR:-/data/local/tmp/odji}
+if ! mkdir -p "$STATEDIR" 2>/dev/null && [ -z "${ODJI_STATE_DIR:-}" ] \
+        && mkdir -p /data/local/odji 2>/dev/null; then
+    STATEDIR=/data/local/odji
+fi
+mkdir -p "$STATEDIR" 2>/dev/null
+chmod 0777 "$STATEDIR" 2>/dev/null
 LOG="$STATEDIR/mute-ui.log"
 GLASSES=/system/bin/dji_glasses
 PRELOAD=/vendor/n3mods.so:/vendor/buzzer_mute.so:/vendor/resource_redirect.so
 REDIRECT_CONF=/vendor/redirect.conf
 REDIRECT_LOG="$STATEDIR/resource-redirect.log"
 LOCK=/data/dji/mute_ui.lock
-
-mkdir -p "$STATEDIR" 2>/dev/null
-chmod 0777 "$STATEDIR" 2>/dev/null
 
 log() { echo "$(date) mute-ui: $*" >> "$LOG"; }
 
@@ -102,7 +106,7 @@ setsid /system/bin/sh -c "exec env ODJI_STATE_DIR=$STATEDIR \
   ODJI_BUZZER_AUTOSTART=1 \
   ODJI_REDIRECT_CONF=$REDIRECT_CONF ODJI_REDIRECT_LOG=$REDIRECT_LOG \
   LD_PRELOAD=$PRELOAD \
-  $GLASSES -g -f" >> /data/local/tmp/dji_glasses.log 2>&1 </dev/null &
+  $GLASSES -g -f" >> "$STATEDIR/dji_glasses.log" 2>&1 </dev/null &
 
 sleep 5
 pid=$(pidof dji_glasses 2>/dev/null)

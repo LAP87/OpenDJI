@@ -27,7 +27,9 @@
 #endif
 
 #define PC_PORT 5572
-#define PC_LOG  "/data/local/tmp/odji/pc-display.log"
+#define PC_LOG  odji_state_file("pc-display.log")
+#define PC_ARM  odji_state_file("pc-display-arm")
+#define PC_LOCK odji_state_file("pc-display.lock")
 #define PC_MAX_AU (1024 * 1024)
 
 /* Parse one length-prefixed AU from buf[*off..len).
@@ -110,10 +112,10 @@ static void *worker(void *arg)
     if (omx_want) {
         const char *arm = getenv("ODJI_PC_DISPLAY_ARM");
         if (arm && arm[0] == '1') {
-            logline("waiting for /data/local/tmp/odji/pc-display-arm");
+            logline("waiting for pc-display-arm");
             int ok = 0;
             for (int i = 0; i < 1800; i++) {
-                if (access("/data/local/tmp/odji/pc-display-arm", F_OK) == 0) {
+                if (access(PC_ARM, F_OK) == 0) {
                     ok = 1;
                     break;
                 }
@@ -232,7 +234,7 @@ static int g_lock_fd = -1;
 
 static int acquire_lock(void)
 {
-    g_lock_fd = open("/data/local/tmp/odji/pc-display.lock",
+    g_lock_fd = open(PC_LOCK,
                      O_CREAT | O_EXCL | O_WRONLY, 0666);
     if (g_lock_fd < 0) return -1;
     write(g_lock_fd, "1", 1);
@@ -270,7 +272,7 @@ static void mod_exit(void)
 {
     if (g_lock_fd >= 0) {
         close(g_lock_fd);
-        unlink("/data/local/tmp/odji/pc-display.lock");
+        unlink(PC_LOCK);
         g_lock_fd = -1;
     }
 #ifdef ODJI_PC_DISPLAY_OMX

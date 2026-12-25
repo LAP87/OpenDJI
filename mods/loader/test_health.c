@@ -4,6 +4,7 @@
  * executable's own symbols (the loader is LD_PRELOADed in the real UI). */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #include "../api.h"
@@ -69,8 +70,44 @@ int main(void)
         fail = 1;
     }
 
+    /* state-dir helpers: env override wins, path join handles slashes,
+     * thread-local odji_state_file returns distinct slots per call. */
+    char joined[32];
+    if (odji_join_path(joined, sizeof joined, "/data/local/odji/", "x") != 0
+        || strcmp(joined, "/data/local/odji/x") != 0) {
+        printf("test_health: FAIL join trailing slash -> %s\n", joined);
+        fail = 1;
+    }
+    if (odji_join_path(joined, sizeof joined, "/data/local/odji", "x") != 0
+        || strcmp(joined, "/data/local/odji/x") != 0) {
+        printf("test_health: FAIL join no slash -> %s\n", joined);
+        fail = 1;
+    }
+    if (odji_join_path(joined, sizeof joined, "", "x") != 0
+        || strcmp(joined, "x") != 0) {
+        printf("test_health: FAIL join empty dir -> %s\n", joined);
+        fail = 1;
+    }
+    if (odji_join_path(joined, 4, "/tmp", "abcdef") == 0) {
+        printf("test_health: FAIL join truncation accepted: %s\n", joined);
+        fail = 1;
+    }
+    setenv("ODJI_STATE_DIR", "/tmp/odji-state-test", 1);
+    if (strcmp(odji_state_dir(), "/tmp/odji-state-test") != 0) {
+        printf("test_health: FAIL state dir env -> %s\n", odji_state_dir());
+        fail = 1;
+    }
+    const char *p1 = odji_state_file("one");
+    const char *p2 = odji_state_file("two");
+    if (strcmp(p1, "/tmp/odji-state-test/one") != 0
+        || strcmp(p2, "/tmp/odji-state-test/two") != 0 || p1 == p2) {
+        printf("test_health: FAIL state_file p1=%s p2=%s\n", p1, p2);
+        fail = 1;
+    }
+    unsetenv("ODJI_STATE_DIR");
+
     if (!fail)
-        printf("test_health: OK (frames=%lu active=%d, flags + markers ok)\n",
+        printf("test_health: OK (frames=%lu active=%d, flags + markers + state ok)\n",
                odji_frames_flowed, odji_health_active);
     return fail;
 }

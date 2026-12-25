@@ -44,7 +44,9 @@ Design rules:
 ```
 /vendor/libodji_loader.so              loader (LD_PRELOAD)
 /vendor/mod_<id>.so                    one flat file per installed mod
-/data/local/tmp/odji/
+<state>/                               default /data/local/tmp/odji; set
+                                       ODJI_STATE_DIR=/data/local/odji on
+                                       N3 1300 / G3 1400/1600
   mods.enabled                         user intent, one id per line
   mods.index                           id -> device .so + preload/target map
   enabled/<so>                         loader filter (absent dir = load all)
@@ -57,9 +59,12 @@ Design rules:
 
 Why `/vendor` and not `/data` for the `.so` files: mods that must run inside
 `dji_services` cannot `dlopen` a `.so` from `/data` (SELinux `CANNOT LINK`);
-the flat `/vendor` surface is the proven one. `/data/local/tmp/odji` holds
-state and logs only. This is the same split as `install_mods.py`, not a new
-one.
+the flat `/vendor` surface is the proven one. `<state>` holds state and logs
+only (`ODJI_STATE_DIR`/`--dev-state`; default `/data/local/tmp/odji`, use
+`/data/local/odji` on N3 1300 / G3). `vendor_push.py --transport auto` writes
+flat `/vendor` files via `19/31` on 0900 or the `sys_perf` hook shell on
+1000+/1300/G3 and falls back to base64 root-shell staging if `adb push` is
+denied. This is the same split as `install_mods.py`, not a new one.
 
 `/vendor/odji/` **cannot** be created from `su` or `dji_services` (live
 finding 2026-12-05), so the manager uses flat `/vendor` files.
@@ -194,14 +199,18 @@ primitive; the manager never creates it):
 
 ```sh
 # >>> odji-mods persist BEGIN (managed by odji_ctl.py install-persist)
-# One self-healing start per boot; respects DISABLED and persist-off.
+# One self-healing start per boot; respects <state>/DISABLED and <state>/persist-off.
 # Remove with: odji_ctl.py uninstall-persist --apply
-if [ -f /data/local/tmp/odji/odji_agent.sh ] && [ ! -f /data/local/tmp/odji/persist-off ]; then
-  ODJI_STATE_DIR=/data/local/tmp/odji ODJI_MODS_DIR=/vendor ODJI_LOADER=/vendor/libodji_loader.so \
-    sh /data/local/tmp/odji/odji_agent.sh boot >> /data/local/tmp/odji/agent.log 2>&1
+if [ -f '<state>/odji_agent.sh' ] && [ ! -f '<state>/persist-off' ]; then
+  ODJI_STATE_DIR='<state>' ODJI_MODS_DIR='/vendor' ODJI_LOADER='/vendor/libodji_loader.so' \
+    sh '<state>/odji_agent.sh' boot >> '<state>/agent.log' 2>&1
 fi
 # <<< odji-mods persist END
 ```
+
+`<state>` is the manifest/`ODJI_STATE_DIR` value (`/data/local/tmp/odji` by
+default; `/data/local/odji` on N3 1300 / G3). The generated block embeds the
+configured paths and is validated by `sh -n` before replacing the boot script.
 
 Before the first edit it copies `/data/dji/boot-adb.sh` to
 `/data/dji/boot-adb.sh.odji-manager-bak` (if that backup does not exist). It
@@ -209,7 +218,8 @@ runs `sh -n` on the edited file and leaves the original untouched if the
 syntax check fails. `uninstall-persist` removes only the delimited block
 (inclusive) and re-checks `sh -n`.
 
-Runtime kill without uninstalling: `touch /data/local/tmp/odji/persist-off`.
+Runtime kill without uninstalling: `touch <state>/persist-off` (default
+`/data/local/tmp/odji/persist-off`; `/data/local/odji/persist-off` on N3 1300/G3).
 Inverse: remove that file.
 
 ## Adapters
@@ -288,7 +298,7 @@ Persistence (only after the session start works):
 ```bash
 python3 mods/host/odji_ctl.py install-persist --apply
 # read the block it printed, then power-cycle the goggles (not adb reboot)
-adb shell cat /data/local/tmp/odji/agent.log
+adb shell cat /data/local/tmp/odji/agent.log   # or /data/local/odji/agent.log on 1300/G3
 python3 mods/host/odji_ctl.py uninstall-persist --apply
 ```
 

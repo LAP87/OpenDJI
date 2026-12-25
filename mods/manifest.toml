@@ -2,12 +2,14 @@
 #
 # Read by mods/host/odji_ctl.py (and odji_tui.py). This file describes WHAT a
 # mod is; user intent (which mods are on) lives on the device in
-# /data/local/tmp/odji/mods.enabled and can be changed with `odji_ctl enable`
-# / `disable`. `apply` reconciles the device markers + preload list to intent.
+# <state>/mods.enabled and can be changed with `odji_ctl enable` / `disable`.
+# `apply` reconciles the device markers + preload list to intent.
 #
 # Layout (authoritative 2026-12-06): loader and mods are flat files in /vendor
 # (dji_services can map vendor_file; /data .so files fail with CANNOT LINK in
-# that domain). State/logs/kill switch live in /data/local/tmp/odji.
+# that domain). State/logs/kill switch live in /data/local/tmp/odji by default;
+# export ODJI_STATE_DIR=/data/local/odji on N3 1300 / G3 1400/1600 where
+# /data/local/tmp is denied to su/adbd.
 #
 # `so` is the DEVICE filename (dashes, as install_mods.py pushes it); `build`
 # is the local build artifact name (underscores, mods/build/).

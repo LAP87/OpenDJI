@@ -12,7 +12,7 @@
 #include <sys/mount.h>
 #include "../../api.h"
 
-#define MT_LOG "/data/local/tmp/odji/mount-test.log"
+#define MT_LOG odji_state_file("mount-test.log")
 
 static volatile int g_started;
 

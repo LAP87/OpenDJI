@@ -23,6 +23,10 @@
 #   /data/dji/perma_ok        present after a successful adb switch
 #   /data/dji/perma_bootid    last boot id that ran the switch
 #   /data/dji/perma_off       kill switch; if present, do nothing at all
+#
+# State dir for the optional mute-ui helper: ODJI_STATE_DIR if set, else
+# /data/local/tmp/odji when writable, falling back to /data/local/odji
+# (N3 fw 1300 / G3 have no usable /data/local/tmp for su/dji tools).
 
 LOG=/data/dji/perma.log
 USB=/data/dji/usb_adb.sh
@@ -31,6 +35,19 @@ USBADB=rndis,mass_storage,bulk,acm,adb
 LATE=1800
 
 mkdir -p /data/dji 2>/dev/null
+
+STATE_DIR=${ODJI_STATE_DIR:-/data/local/tmp/odji}
+state_dir_ok() {
+    mkdir -p "$1" 2>/dev/null || return 1
+    : > "$1/.odji_write_test" 2>/dev/null || return 1
+    rm -f "$1/.odji_write_test" 2>/dev/null
+    return 0
+}
+if [ -z "${ODJI_STATE_DIR:-}" ]; then
+    if ! state_dir_ok "$STATE_DIR" && state_dir_ok /data/local/odji; then
+        STATE_DIR=/data/local/odji
+    fi
+fi
 
 rearm() {
     d=0
@@ -66,9 +83,9 @@ echo "=== $(date) boot-adb uptime=$up ===" >> "$LOG"
 # delayed. mute-ui.sh is a no-op when our UI is already up and marks one
 # switch per boot; kill switch: /data/dji/mute_ui_off.
 if [ -f /data/dji/mute-ui.sh ]; then
-    mkdir -p /data/local/tmp/odji 2>/dev/null
-    echo "mute-ui hook: launching (uptime=$up)" >> "$LOG"
-    setsid sh /data/dji/mute-ui.sh >> /data/local/tmp/odji/mute-ui.log 2>&1 </dev/null &
+    mkdir -p "$STATE_DIR" 2>/dev/null
+    echo "mute-ui hook: launching (uptime=$up state=$STATE_DIR)" >> "$LOG"
+    ODJI_STATE_DIR="$STATE_DIR" setsid sh /data/dji/mute-ui.sh >> "$STATE_DIR/mute-ui.log" 2>&1 </dev/null &
 fi
 
 # One forced USB toggle per boot_id. The host may lack the adb interface

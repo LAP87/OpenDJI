@@ -62,7 +62,6 @@
 
 #include "../../api.h"
 
-#define CP_STATE_DEFAULT "/data/local/tmp/odji"
 #define CP_CONF          "analog.conf"
 #define CP_LOG           "clip-poll.log"
 #define CP_STATE_FILE    "clip-poll.state"
@@ -149,10 +148,7 @@ int cp_parse_mode(const char *text)
 #ifndef ODJI_CLIP_POLL_TEST
 static int cp_state_path(char *out, size_t n, const char *name)
 {
-    const char *d = getenv("ODJI_STATE_DIR");
-    if (!d || !*d) d = CP_STATE_DEFAULT;
-    int k = snprintf(out, n, "%s/%s", d, name);
-    return (k > 0 && (size_t)k < n) ? 0 : -1;
+    return odji_state_path(out, n, name);
 }
 
 static void cp_log(const char *fmt, ...)

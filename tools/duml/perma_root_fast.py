@@ -43,8 +43,8 @@ HOOK_BASE = "/blackbox/system/sys_perf"
 HOOK_NAME = ("ktop.log.99999{i:02d};x=${{PATH:0:1}};"
              "sh ${{x}}data${{x}}dji${{x}}boot-adb.sh")
 SCRIPTS = {
-    "/data/dji/boot-adb.sh": "artifacts/permaroot/boot-adb.sh",
-    "/data/dji/usb_adb.sh": "artifacts/permaroot/usb_adb.sh",
+    "/data/dji/boot-adb.sh": "tools/rescue/assets/boot-adb.sh",
+    "/data/dji/usb_adb.sh": "tools/rescue/assets/usb_adb.sh",
 }
 MARK = "__PDR_FAST_DONE__"
 
@@ -142,6 +142,9 @@ def main():
     ap.add_argument("--config-redirect", action="store_true",
                     help="PROPOSED/UNTESTED: write /data/sys_perf.conf with "
                          "log_path=/data/dji/sp and signal 64 the monitor")
+    ap.add_argument("--clear-kill-switch", action="store_true",
+                    help="explicitly remove /data/dji/perma_off after arming "
+                         "(default: refuse if the kill switch exists)")
     args = ap.parse_args()
 
     t = RceTransport() if args.rce else AdbTransport()
@@ -152,9 +155,21 @@ def main():
     if "uid=0" not in probe:
         sys.exit("no root - aborting (need root adb or the 4444 RCE shell)")
 
+    kill_switch = t.run(
+        ["test -f /data/dji/perma_off && echo PERMA_OFF_PRESENT || true"])
+    if "PERMA_OFF_PRESENT" in kill_switch:
+        print("kill switch /data/dji/perma_off is present")
+        if args.yes and not args.clear_kill_switch:
+            sys.exit("refusing to arm while perma_off exists; pass "
+                     "--clear-kill-switch to remove it explicitly")
+        if not args.clear_kill_switch:
+            print("  (would keep it: pass --clear-kill-switch to remove)")
+
     repo = str(Path(__file__).resolve().parents[2])
     plan = []
     for remote, local in SCRIPTS.items():
+        if not (Path(repo) / local).is_file():
+            sys.exit(f"missing script asset: {local}")
         plan.append(f"push {repo}/{local} -> {remote}")
     plan.append(f"arm 16 hook files: {HOOK_BASE}/0..3/ktop.log.9999901..04;...")
     if args.config_redirect:
@@ -169,7 +184,9 @@ def main():
     for remote, local in SCRIPTS.items():
         t.push(f"{repo}/{local}", remote)
 
-    cmds = ["mkdir -p /data/dji", "rm -f /data/dji/perma_off"]
+    cmds = ["mkdir -p /data/dji"]
+    if args.clear_kill_switch:
+        cmds.append("rm -f /data/dji/perma_off")
     if args.config_redirect:
         cmds += [
             "mkdir -p /data/dji/sp/0 /data/dji/sp/1 /data/dji/sp/2 /data/dji/sp/3",

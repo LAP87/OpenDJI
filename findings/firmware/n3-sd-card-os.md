@@ -240,7 +240,11 @@ Remaining:
    clean restore/rollback record; first one-shot SD-OS boots succeeded, but unattended
    cold-boot autostart is not yet installed or validated. Verify display/panel without
    iris, touch/buttons, audio, camera/video, GNSS/Wi-Fi/BT, USB/ADB, SELinux Enforcing,
-   vold/DVR on `N3VIDEO`, and shutdown/reboot across cycles.
+   vold/DVR on `N3VIDEO`, and shutdown/reboot across cycles. Also test kill/cancel
+   during handoff and card-absent boot; the host preflight now cross-checks staged
+   payload vs card `.n3-boot` Image/`payload.sha256` drift (`--payload` + `--card-root`),
+   covering the observed `499e8c61…` card vs `c84c71cb…` staged-payload mismatch
+   (host-tested only; no card was modified in the offline follow-up).
 2. Diff the N3 `stock_transition.sh` hardware reads against `/dev/fmem`/sysfs before
    porting the handoff to the early boot hook; validate the N3 display/camera/audio/
    USB/ADB and vold behaviour on repeat boots.
@@ -249,7 +253,12 @@ Remaining:
    observed 2026-12-21).
 4. Install early-hook autoboot only after restore/rollback, kill/cancel and card-absent
    tests pass. DVR/media storage paths are in
-   [N3 DVR media storage](n3-dvr-media-storage.md).
+   [N3 DVR media storage](n3-dvr-media-storage.md); stock `BackgroundRecord`
+   still hardcodes `/mnt/media_rw/emulated` and waits on live verification.
+5. Residual eMMC write-sector delta measurement before `kexec` and after
+   `switch_root` (or a passive `n3_blk_trace` attribution run) remains live;
+   the offline static follow-up changed tooling/docs only and made no device
+   writes.
 
 ## Runtime-permissive implications and validation plan (2026-12-22)
 

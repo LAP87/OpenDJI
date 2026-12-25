@@ -102,6 +102,13 @@ signal. Verified live on N3: 144 MiB inactive `vendor` and 624 MiB inactive
 same `dji_services` exec must come from the `0x54/0x30` md-upgrade sink (or a
 permissive window), which is not implemented here yet. A fw-0900 permissive
 toggle exists, see [runtime permissive](../../findings/root-and-security/selinux-and-injection.md#4-runtime-permissive-via-a-labelled-module).
+**2026-12-25 update:** the stock `sys_perf` hook transport works for
+`dji_services` commands on `1000`/`1300`/G3 and is now implemented in
+`tools/root/vendor_push.py` (`--transport auto|sys_perf`) for flat `/vendor`
+files, but `safe_restore.py` block-device writes still use `19/31` only;
+staging on `/data/local/tmp` is also denied to `su` on `1300`/G3. Do not treat
+vendor-push transport support as a restore transport. Live restore on `1000`+
+remains gated on the `0x54/0x30` replacement or an approved permissive path.
 
 ## Safety Gates (restore refuses unless ALL pass)
 

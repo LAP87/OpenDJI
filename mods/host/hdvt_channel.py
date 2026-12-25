@@ -18,12 +18,13 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
 import time
 
-STATE = "/data/local/tmp/odji"
+STATE = os.environ.get("ODJI_STATE_DIR", "/data/local/tmp/odji")
 CMDFILE = f"{STATE}/hdvt-channel.cmd"
 LOGFILE = f"{STATE}/hdvt-channel.log"
 

@@ -1,9 +1,10 @@
 # N3 — Next RW Goals: OTA Survival & `/vendor`/UI Mods (plan, not executed)
 
-**Status:** ⚠️ read-only analysis + proposed plan, 2026-12-12. Nothing in this
-document has been executed on hardware beyond the read-only checks cited. The
-recovery kit is `~/goggles-backup/n3-<date>-full` (26 targets, live-verified);
-see [`rescue-matrix.md`](rescue-matrix.md) and
+**Status:** ⚠️ historical analysis/plan (2026-12-12) updated 2026-12-25 with the
+offline persistence/OS/mods changes and remaining live gates. The recovery kit
+is `~/goggles-backup/n3-<date>-full` (26 targets, live-verified); see
+[`rescue-matrix.md`](rescue-matrix.md),
+[`n3-root-and-persistence.md`](n3-root-and-persistence.md) §4 and
 [`tools/safe-restore/README.md`](../../tools/safe-restore/README.md).
 
 > **2026-12-25:** the remaining persistence/OTA/mod validation queue and gates are consolidated in [N3 remaining coverage tracks](../firmware/n3-remaining-tracks.md) §7; bootloader/TEE context is in [tee-and-bootloader-external](tee-and-bootloader-external.md).
@@ -35,10 +36,15 @@ Booting slot_1 therefore rehearses the post-OTA state without flashing.
 payload live on the two OTA-proof partitions → **the hook should run on 1000
 exactly as on 0900.**
 
-**What breaks on 1000:** `19/31` (`dji_blackbox` whitelist at parse *and* async
-gates), and therefore the host re-arm path and `safe_restore --auto`'s
-`dji_services` transport. The replacement (`0x54/0x30`) is self-host and
-unreachable today (`n3-permaroot-hunt.md` §7). **1100/1300 are separate profiles.** The on-device `dji_fw_verify` oracle
+**What breaks on 1000+:** `19/31` (`dji_blackbox` whitelist at parse *and* async
+gates), and therefore the `19/31` host-rearm/`n3_auto_root.sh` path and
+`safe_restore --auto`'s `dji_services` transport. DCS tar traversal
+(`0x8e` `msg_send` + `0x50/0x10` subcmd 2/8) is the live `1000`/`1300` root
+entry; the `sys_perf_monitor` hook shell is the working `dji_services`
+transport on `1000`+/G3 (used by `n3_selinux.py`, `n3_rescue.py slot switch` and now
+`vendor_push.py --transport auto|sys_perf`). The `0x54/0x30` md-upgrade sink
+remains self-host and unreachable today (`n3-permaroot-hunt.md` §7).
+`safe_restore.py --auto` itself is still `19/31`-only. **1100/1300 are separate profiles.** The on-device `dji_fw_verify` oracle
 produced verified plaintext `1100`/`1300` trees; `1300`/38448 was live-validated
 for A/B flash, DCS root, runtime-permissive and radio parity (Phase 6 §11), while
 `1100`/35808 is offline-prepared with `ab35808` modules/update scripts (Phase 6 §12)
@@ -62,8 +68,13 @@ and awaits a live unit.
    module loads/restore and SDR validation tracks; `19/31` was closed on `1000`;
    rollback to slot 2 `0900`/29024 verified (`PARTITION_CONFIG=0x50`, counters
    0, `/vendor` `ro` 14 entries, radio `2ca3:1020` 5000M) and post-rollback
-   `0900` `19/31` `e8` + `boot-adb.sh` restored root ADB. Pre-armed boot-time
-   perma-root on `1000` and `0x54/0x30` md-upgrade remain untested. See
+   `0900` `19/31` `e8` + `boot-adb.sh` restored root ADB. **`1300`/38448** was
+   then live-validated (A/B flash, DCS root, runtime-permissive, radio parity)
+   and is the active slot 2 (`/vendor` `ro`, 29 entries, `build.prop`
+   `4169a1c4…`); `su` is denied `/data/local/tmp` there, so state/stage paths
+   use `/data/local/odji` (`ODJI_STAGE_DIR`/`ODJI_STATE_DIR`/`--dev-state`).
+   Pre-armed boot-time perma-root on `1000`/`1300`, kill-switch boot test, OTA
+   survival on `1000`/`1300` and `0x54/0x30` md-upgrade remain untested. See
    [N3 SDR baseline §12](../sdr/n3-sdr-baseline.md#12-n3-1000--0900-rollback-and-sys_perf-hook-ordering-2026-12-23).
 5. **OTA runbook:** after each of the 2–3 OTA reboots check
    `tail -5 /data/dji/perma.log` for a new boot_id. If root is missing on 1000,
@@ -94,21 +105,39 @@ mount during firmware selection.
   `sounds.mode=ui` mutes the ten navigation sounds, warnings still audible.
 - `health=0` by construction (no display-hook), so it cannot reproduce the
   `health=1 && frames==0` trip that produced the current `DISABLED`.
-- Steps: `vendor_push.py --probe` → additive flat-file push to
-  `/vendor/mod_sounds.so` → write `/data/local/tmp/odji/{mods.enabled,
-  preload.list,sounds.mode}` → reset `state` → remove `DISABLED` → relaunch
-  `dji_glasses` with the proven `LD_PRELOAD` harness → verify `loader.log`
-  `mod loaded` + silent menu + warning still audible.
+- Steps: `vendor_push.py --probe --transport auto` → additive flat-file push to
+  `/vendor/mod_sounds.so` (auto selects `19/31` on 0900 or the `sys_perf` hook
+  shell on 1000+/1300/G3; `--stage-dir` defaults `/data/dji` and falls back to
+  base64 root-shell staging if `adb push` is denied) → write
+  `<state>/{mods.enabled,preload.list,sounds.mode}` — `/data/local/tmp/odji` on
+  0900/1000, `/data/local/odji` on 1300/G3 via `ODJI_STATE_DIR`/`--dev-state`
+  and the loader/mods' `odji_state_dir()` helper → reset `state` → remove
+  `DISABLED` → relaunch `dji_glasses` with the proven `LD_PRELOAD` harness →
+  verify `loader.log` `mod loaded` + silent menu + warning still audible.
 - **Do not** put `display-hook` in `preload.list` without a marker; do not
   replace stock `/vendor` files, `mkdir` in `/vendor`, or leave `/vendor` rw.
-- Rollback: `touch /data/local/tmp/odji/DISABLED` + stock UI; the `.so` is inert
-  without the marker/preload entry. Deletion is the manual rw → `19/31` `rm` →
-  ro dance (`vendor_push.py` has no `--rm`).
+- Rollback: `touch <state>/DISABLED` + stock UI; the `.so` is inert without the
+  marker/preload entry. `vendor_push.py` still has no `--rm`; removal is the
+  guarded rw → `dji_services` rm → ro procedure (use the selected transport,
+  not `19/31` blindly on 1000+).
+- **Static/host follow-up (2026-12-25, no hardware):** `mods/api.h` state-dir
+  helpers + loader/mod paths; `install_mods.py`/`odji_ctl.py`/agent state-dir
+  and base64 push fallback; `vendor_push.py` sys_perf transport/base64/mount
+  parsing with tests; `perma_root_fast.py` asset paths + kill-switch opt-in;
+  `n3_rescue.py` hook-name mismatch fixed (`9999901..04`); `boot-adb.sh` state
+  fallback; `n3_auto_root.sh` closed-`19/31` back-off; `n3_sdos_preflight.py`
+  payload-vs-card drift check. Live bring-up on 0900 and 1300 remains gated.
 
 Ranked alternatives: (2) menu-inject native row (medium-high: fw-specific
-vtable/GOT patch, never live-verified); (3) `sdr-view`/analog overlay (highest
-value, highest risk; the display-hook health producer is the plausible cause of
-the `DISABLED` trip).
+vtable/GOT patch, never live-verified; build-gated to 0900/29024); (3)
+`sdr-view`/analog overlay (highest value, highest risk; the display-hook health
+producer is the plausible cause of the `DISABLED` trip).
+
+**Remaining gates (2026-12-25):** owned hardware + fresh kit + `/data/dji/perma_off`
+ready; `vendor_push.py --probe` and flat `/vendor` MD5/ro checks; 0900 live
+sounds/menu-inject/display-hook/sdr-view; 1300 state-dir/sys_perf live check and
+menu-inject refusal; post-OTA `/vendor` ro/entry count. No live validation was
+performed by the offline track.
 
 ---
 
@@ -116,7 +145,7 @@ the `DISABLED` trip).
 
 `n3_rescue.py detect` → `HEALTHY-ROOT`; `safe_restore.py verify --complete
 --live` current; `rearm --yes` + `verify`; optional `rehearse --auto` on
-`panic`; capture the exact pre-test `/vendor`/`/data/local/tmp/odji` state.
+`panic`; capture the exact pre-test `/vendor` and `<state>` (`/data/local/tmp/odji` on 0900/1000, `/data/local/odji` on 1300/G3) state.
 Never `setprop dji.system_service 0`, never the wms `0x1b` factory event, never
 `route_control` on a live USB session (it can drop RNDIS/adb and hang the
 gadget — `n3-permaroot-hunt.md` §7).

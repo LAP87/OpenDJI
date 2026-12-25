@@ -26,6 +26,7 @@ from duml.transport import UsbTransport       # noqa: E402
 
 TARGET = 0x0E
 SENDER = 0x2A
+STATE = os.environ.get("ODJI_STATE_DIR", "/data/local/tmp/odji")
 BLOCK_09 = {0x0D, 0x27, 0x39, 0x44, 0x4E, 0xB3, 0xF9, 0xFA}  # never sent
 READS = [(0xA0, "tick"), (0x45, "config"), (0x89, "pair"), (0x5C, "status"),
          (0x00, "echo"), (0x09, "freq_power_reg")]
@@ -43,7 +44,7 @@ def main():
     ap.add_argument("--seconds", type=float, default=2.0,
                     help="how long to sample 09/A0 for the tick rate")
     ap.add_argument("--push-snapshot", action="store_true",
-                    help="adb-push the snapshot to /data/local/tmp/odji/sdr-snapshot.json")
+                    help=f"adb-push the snapshot to {STATE}/sdr-snapshot.json")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
     if args.selftest:
@@ -94,7 +95,7 @@ def main():
         if args.push_snapshot:
             import subprocess
             subprocess.run(["adb", "push", "/tmp/opencode/odji-sdr-snapshot.json",
-                            "/data/local/tmp/odji/sdr-snapshot.json"], check=True)
+                            f"{STATE}/sdr-snapshot.json"], check=True)
         print(f"snapshot: {snap}")
         print(f"log: {args.log}")
     return 0

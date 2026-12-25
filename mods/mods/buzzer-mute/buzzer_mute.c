@@ -18,8 +18,8 @@
 #include "../../api.h"
 #include "../../hookkit.h"
 
-#define BM_LOG   "/data/local/tmp/odji/buzzer-mute.log"
-#define BM_STATE "/data/local/tmp/odji/buzzer-mute.state"
+#define BM_LOG   odji_state_file("buzzer-mute.log")
+#define BM_STATE odji_state_file("buzzer-mute.state")
 
 static volatile unsigned long g_blocked;
 static volatile unsigned long g_notes;

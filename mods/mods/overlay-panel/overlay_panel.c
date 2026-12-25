@@ -41,12 +41,12 @@
 #define OVR_FRAME_H 1080
 #define OVR_FRAME_BYTES (OVR_FRAME_W * OVR_FRAME_H * 4)
 
-#define OVR_STATE_DIR "/data/local/tmp/odji"
-#define OVR_FLAG_ON   OVR_STATE_DIR "/overlay-on"
-#define OVR_FLAG_EXIT OVR_STATE_DIR "/overlay-exit"
-#define OVR_CONF      OVR_STATE_DIR "/overlay.conf"
-#define OVR_HEALTH    OVR_STATE_DIR "/overlay-health"
-#define OVR_LOG       OVR_STATE_DIR "/overlay-panel.log"
+#define OVR_STATE_DIR odji_state_dir()
+#define OVR_FLAG_ON   odji_state_file("overlay-on")
+#define OVR_FLAG_EXIT odji_state_file("overlay-exit")
+#define OVR_CONF      odji_state_file("overlay.conf")
+#define OVR_HEALTH    odji_state_file("overlay-health")
+#define OVR_LOG       odji_state_file("overlay-panel.log")
 
 #define OVR_MAX_SURF 4
 

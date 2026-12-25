@@ -58,6 +58,15 @@
   Enforcing slot 2 with `crash_counter=0`, slots baseline and `/vendor` `ro`
   14 entries.
 
+**2026-12-25 static follow-up (no device):** `n3_sdos_preflight.py` now also
+accepts `--payload DIR --card-root DIR` together to compare the staged host
+`Image` SHA-256 and `payload.sha256` map against the card's `.n3-boot` payload
+(fail on drift); host tests cover matching, drifted-image, manifest-diff and
+missing-image cases in `tools/kernel/test_n3_sdos_preflight.py`. This gates
+the observed `499e8c61…` card vs `c84c71cb…` staged-payload mismatch before a
+controlled boot. Cold-boot stress, kill/cancel, card-absent/restore, residual
+eMMC write deltas and BackgroundRecord/DVR live checks remain open.
+
 ## Blocker #1 baseline and read-only module behavior
 
 Baseline generated from the stock image (`f4d5fb70…`), `kheaders.ko`

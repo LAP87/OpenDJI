@@ -27,15 +27,25 @@ When N3ROOT is mounted read-only on the host or booted as SD OS, add:
 
 ```sh
 python3 tools/kernel/n3_sdos_preflight.py --card-root <mounted-N3ROOT-or-.n3-boot>
+# cross-check the staged host payload against the card before any kexec:
+python3 tools/kernel/n3_sdos_preflight.py --payload <staged-payload> \
+  --card-root <mounted-N3ROOT-or-.n3-boot>
 ```
 
 This verifies the `.n3-boot/DISABLED` autoboot guard, on-card `payload.sha256`
-and `androidboot.init_rc=/sdsvc.x` bootargs. Do not boot stock with the card
-mounted; unmount it first. On the bench card (2026-12-22) `.n3-boot` held the
-working `499e8c61…` Image with matching core `payload.sha256`; its
+and `androidboot.init_rc=/sdsvc.x` bootargs. With both `--payload` and
+`--card-root`, the new host-only cross-check compares `Image` SHA-256 and the
+`payload.sha256` entry map and fails on drift (`card_payload_match_image` /
+`card_payload_match_manifest`). Do not boot stock with the card mounted;
+unmount it first. On the bench card (2026-12-22) `.n3-boot` held the working
+`499e8c61…` Image with matching core `payload.sha256`; its
 `checksums.sha256` lists extra files that live in the N3ROOT data tree, so do
 not use that file as a `.n3-boot`-only manifest. The newer local
-`n3-card-update2` payload (`c84c71cb…`) was not yet deployed to the card.
+`n3-card-update2` payload (`c84c71cb…`) was not yet deployed to the card; do
+not deploy it without a card backup and the drift gate passing. Host test:
+`python3 -m unittest discover -s tools/kernel -p 'test_n3_sdos_preflight.py'`.
+Cold-boot/kill/cancel/card-absent/restore stress and residual eMMC write-delta
+measurement remain live gates.
 
 ## 2. What the live gate checks
 

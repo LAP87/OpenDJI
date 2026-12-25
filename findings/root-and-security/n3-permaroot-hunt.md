@@ -210,7 +210,16 @@ subfolder image) — i.e. this SWARM upgrade family is the mechanism behind the
 
 **Caveats and cleanup:** DCS upload/list helper returned empty `subcmd1` lists
 for `.tar` names (its list path filters `.sur` names); subcmd2 copy responses
-were used as the source-existence oracle. `dji_config_store` is `u:r:dji_services:s0`
+were used as the source-existence oracle. **2026-12-25 audit note:** the last
+16:41 `1300` snapshot still had DCS/test residue in `/data/dji` (`b.sh`,
+`odji_adb_lock`, `rearm_hooks.sh`, `test.sh`, `toybox_test`, `cfg/`, plus
+`perma.log`) alongside approved `boot-adb.sh`/`usb_adb.sh`; live cleanup
+removal and `/data/export/{exist,exported,imported}` + `/blackbox/upgrade/odji_*`
+emptiness checks remain open. Root `su` is denied `/data/local/tmp` on `1300`
+(`ls: Permission denied`), so staging uses `/data/local/odji`. The host
+`n3_rescue.py` rearm hook-name drift (`99999001..04` vs `9999901..04`) is
+fixed offline and checked by `tools/root/tests/test_n3_persistence_static.py`;
+`dji_config_store` is `u:r:dji_services:s0`
 and its tar child inherits that domain (not `su`), which is sufficient to
 write `/data/dji` and `/blackbox/system/sys_perf` and to start the hook shell.
 All exploit files/hooks/scripts and the `/blackbox/upgrade/odji_*` leftovers
@@ -298,3 +307,26 @@ op1 test, send the exact 21-byte payload for `odji_probe.txt` and check
 `/blackbox/upgrade/odji_probe.txt` existence/size immediately after op1
 (before op2) to distinguish ACK suppression from open failure, then remove the
 probe file. No such probe was run for this correction.
+
+
+---
+
+## 11. Persistence/OS/UI-mod static follow-up (2026-12-25, host-only)
+
+No live hardware was used. Static/host fixes: `mods/api.h` state-dir helpers +
+loader/mod paths; `install_mods.py`/`odji_ctl.py`/`odji_agent.sh` configurable
+state + base64 root-shell pushes; `vendor_push.py` `--transport auto|rce|sys_perf`
++ base64 staging + mount-option parsing; `boot-adb.sh`/`mute-ui.sh`/`odji-ui.sh`
+`ODJI_STATE_DIR` fallback; `perma_root_fast.py` asset paths and opt-in
+`--clear-kill-switch`; `n3_rescue.py` exact `ktop.log.9999901..04` hook names +
+base64 push fallback; `n3_auto_root.sh` `19/31`-closed back-off;
+`n3_sdos_preflight.py` staged-vs-card payload drift check. Tests: mods
+`make test-host`, `tools/root/tests` (including `test_vendor_push.py` and
+`test_n3_persistence_static.py`), `tools/rescue/test_n3_rescue.py`,
+`tools/kernel/test_n3_sdos_preflight.py`.
+
+Remaining gates (need owned hardware/approval): pre-armed cold boot + kill
+switch + OTA survival on `1000` slot 1 / `1300` slot 2; `/data/dji` DCS residue
+cleanup audit; flat `/vendor` mod bring-up on `0900` then `1300` (`menu-inject`
+refusal); dormant `md_upgrade.zip` `0x54/0x30` layout only; `1100` live unit;
+SD-OS stress/card-absent/restore; BackgroundRecord/DVR and RecordStreamSink.

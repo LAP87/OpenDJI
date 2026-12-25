@@ -57,6 +57,7 @@ LISTENER_COMMAND = "busybox nc -ll -p 4444 -e /system/bin/sh &"
 # write side before the shell writes its reply. Send this marker after each
 # command and close the socket only after it arrives (or the shell exits).
 SHELL_DONE_MARKER = "__ODJI_DONE__"
+SHELL_RC_MARKER = "__ODJI_RC="
 
 
 def _shell_output(result):
@@ -252,6 +253,52 @@ def probe_services_shell(host: str, port: int, idle: float = 1.5) -> bool:
         return False
     finally:
         s.close()
+
+
+def run_shell_command(host: str, port: int, cmd: str,
+                      idle: float = 30.0) -> str:
+    """Run one command in the TCP dji_services shell and return its output."""
+    s = socket.create_connection((host, port), timeout=5)
+    try:
+        s.sendall(_shell_command(cmd))
+        s.settimeout(idle)
+        out = b""
+        marker = SHELL_DONE_MARKER.encode()
+        while marker not in out and len(out) < (1 << 20):
+            try:
+                chunk = s.recv(4096)
+            except socket.timeout:
+                break
+            if not chunk:
+                break
+            out += chunk
+        text = out.decode(errors="replace")
+        done = f"{SHELL_DONE_MARKER}\n"
+        if done in text:
+            text = text[:text.index(done)]
+        return text
+    finally:
+        s.close()
+
+
+def run_shell_checked(host: str, port: int, cmd: str,
+                      idle: float = 30.0) -> tuple[int, str]:
+    """Run cmd in the dji_services shell and return (exit_code, output)."""
+    out = run_shell_command(host, port,
+                            f"({cmd}); echo {SHELL_RC_MARKER}$?", idle=idle)
+    idx = out.rfind(SHELL_RC_MARKER)
+    if idx < 0:
+        return 1, out
+    rest = out[idx + len(SHELL_RC_MARKER):]
+    digits = ""
+    for ch in rest:
+        if ch.isdigit():
+            digits += ch
+        else:
+            break
+    if not digits:
+        return 1, out
+    return int(digits), out[:idx]
 
 
 def stop_remote_listener(host: str, port: int, idle: float = 3.0) -> bool:

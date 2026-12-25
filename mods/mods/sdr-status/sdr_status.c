@@ -23,9 +23,9 @@
 
 #include "../../api.h"
 
-#define STATE_DIR   "/data/local/tmp/odji"
-#define SNAPSHOT    STATE_DIR "/sdr-snapshot.json"
-#define LOGFILE     STATE_DIR "/sdr-status.log"
+#define STATE_DIR   odji_state_dir()
+#define SNAPSHOT    odji_state_file("sdr-snapshot.json")
+#define LOGFILE     odji_state_file("sdr-status.log")
 
 static volatile int g_run = 0;
 static pthread_t g_th;

@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
-# n3_auto_root.sh — Automatic host-side root ADB trigger for Goggles N3 (fw 01.00.0900).
+# n3_auto_root.sh — Automatic host-side root ADB trigger for Goggles N3 fw 01.00.0900.
+#
+# Scope: the dji_blackbox 19/31 RCE used here is open on fw 0900 ONLY. N3
+# 1000/1100/1300 and G3 close that handler (e0 / whitelist), so this daemon
+# cannot arm hooks by itself on 1000+; those builds need pre-armed sys_perf
+# hooks or the DCS/sys_perf entry documented in findings/root-and-security/.
+# The probe reply is checked before firing boot-adb.sh and the loop backs off
+# instead of hammering a closed handler.
 #
 # Background: The sys_perf hook chain in /blackbox/system/sys_perf does not survive
-# cold reboots on its own because sys_perf_monitor rotates and clears the active
+# single-directory arming because sys_perf_monitor rotates and clears the active
 # directory at startup. When the goggles enumerate on USB without ADB, this script
 # brings up the RNDIS route and triggers the blackbox RCE + /data/dji/boot-adb.sh.
 #
@@ -96,7 +103,16 @@ while true; do
     touch "$STAMP"
     log "N3 without ADB — running RCE chain"
     rndis_route || { log "RNDIS unreachable, waiting"; sleep 5; continue; }
-    "$PY" "$REPO_ROOT/tools/duml/exp_blackbox_rce.py" --probe --send --yes >/dev/null 2>&1
+    probe_out=$("$PY" "$REPO_ROOT/tools/duml/exp_blackbox_rce.py" \
+        --probe --send --yes 2>&1 || true)
+    case "$probe_out" in
+        *"e8 (handler ALIVE"*|*"00 (system() returned 0"*) ;;
+        *"e0 (no handler"*|*silent*|"")
+            log "19/31 handler unavailable (fw 1000+ closes it) — auto-root needs fw 0900 or pre-armed hooks; backing off"
+            sleep 60
+            continue
+            ;;
+    esac
     "$PY" "$REPO_ROOT/tools/duml/exp_blackbox_rce.py" --cmd \
         "foo;sh /data/dji/boot-adb.sh" --send --yes >/dev/null 2>&1
     sleep 8

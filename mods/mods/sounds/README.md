@@ -5,7 +5,10 @@ opt-in mode that keeps safety tones audible. It is a regular `odji-mods` mod
 (`mod_sounds.so`) and must be in `LD_PRELOAD` because it interposes symbols.
 
 Status: **v0.1.0, host-tested**; interposition points verified against
-`/system/lib64/libapp_util.so` from N3 `fw 0900` build `29024`.
+`/system/lib64/libapp_util.so` from N3 `fw 0900` build `29024`. The historical
+N3 button-beep mute on 2026-12-04 was the earlier `buzzer-mute` interposition,
+not a live `mod_sounds` audit; live `sounds.mode=ui/off` verification on N3
+remains a bench gate.
 
 ## Modes
 
@@ -18,11 +21,14 @@ Status: **v0.1.0, host-tested**; interposition points verified against
 Default is `OFF`. A change applies on the next beep; no UI restart.
 
 Select it in the goggles: **ODJI → GOGGLE → DISPLAY → SOUNDS**. The menu writes
-`/data/local/tmp/odji/sounds.mode` (`off`, `ui`, `all`). From a host shell:
+`<state>/sounds.mode` (`off`, `ui`, `all`), where `<state>` defaults to
+`/data/local/tmp/odji` and honors `ODJI_STATE_DIR` (use `/data/local/odji` on
+N3 1300 / G3 where `/data/local/tmp` is denied). From a host shell:
 
 ```sh
-adb shell 'echo ui > /data/local/tmp/odji/sounds.mode'    # mute navigation
+adb shell 'echo ui > /data/local/tmp/odji/sounds.mode'    # N3 0900/1000
 adb shell 'echo off > /data/local/tmp/odji/sounds.mode'   # stock
+# N3 1300 / G3: use /data/local/odji/sounds.mode (and launch with ODJI_STATE_DIR=/data/local/odji)
 ```
 
 ## Why this works
@@ -59,9 +65,9 @@ future warning is never silenced by `UI`.
 
 | Path | Meaning |
 |---|---|
-| `/data/local/tmp/odji/sounds.mode` | `off` / `ui` / `all` (menu-owned) |
-| `/data/local/tmp/odji/sounds.log` | first decisions + mode changes |
-| `/data/local/tmp/odji/sounds.state` | muted/forwarded counters on clean exit |
+| `<state>/sounds.mode` | `off` / `ui` / `all` (menu-owned; default `/data/local/tmp/odji`) |
+| `<state>/sounds.log` | first decisions + mode changes |
+| `<state>/sounds.state` | muted/forwarded counters on clean exit |
 
 ## Build & test
 

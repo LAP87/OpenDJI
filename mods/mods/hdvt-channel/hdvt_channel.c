@@ -60,9 +60,9 @@
 
 #include "../../api.h"
 
-#define STATE_DIR   "/data/local/tmp/odji"
-#define LOGFILE     STATE_DIR "/hdvt-channel.log"
-#define CMDFILE     STATE_DIR "/hdvt-channel.cmd"
+#define STATE_DIR   odji_state_dir()
+#define LOGFILE     odji_state_file("hdvt-channel.log")
+#define CMDFILE     odji_state_file("hdvt-channel.cmd")
 #define LOG_CAP     400
 
 #define OFF_COUNT   0x4a

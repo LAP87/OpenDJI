@@ -8,8 +8,12 @@ SAFETY:
   - DRY-RUN BY DEFAULT: without --yes --i-own-this-device it only prints the
     plan and touches nothing.
   - Refuses to run unless `adb shell id` reports uid 0 (root).
-  - Writes only /vendor (flat files) and /data/local/tmp/odji on the device.
-    Never /system, never partitions/OTP.
+  - Writes only /vendor (flat files) and the configured state dir
+    (default /data/local/tmp/odji; pass --dev-state /data/local/odji on N3
+    1300/G3 where su/adbd cannot reach shell_data_file). Never /system,
+    never partitions/OTP.
+  - Non-/vendor pushes try `adb push` first and fall back to base64 over
+    `adb shell` when the destination is on system_data_file.
   - Own hardware only: --i-own-this-device is required and recorded in the
     on-device marker file.
   - Validates ELF64/AArch64 shared libraries offline before any adb command.
@@ -38,10 +42,13 @@ Usage:
   python3 mods/host/install_mods.py --only duml-probe --no-restart --yes --i-own-this-device
 """
 import argparse
+import base64
 import json
 import os
+import shlex
 import subprocess
 import sys
+import time
 
 from elf_validate import ElfValidationError, validate_library
 
@@ -72,14 +79,15 @@ def set_roots(root, state):
     LOADER_DST = f"{DEV_ROOT}/libodji_loader.so"
     MODS_DIR = DEV_ROOT
 
-WARN = """
+WARN_TEMPLATE = """
 *** WARNING ***
 This installs a loader that runs INSIDE the goggles' main UI process via
 LD_PRELOAD and restarts that process. A bug can freeze or crash-loop the UI.
 Mitigations present: crash guard (5 unclean boots/120 s -> DISABLED) and a
 file kill switch ({state}/DISABLED). Power-cycling the goggles always recovers
 if nothing else does. Use only on hardware you own. You accept all risk.
-""".format(state=DEV_STATE)
+"""
+
 
 def adb_cmd(serial, transport=None):
     if transport:
@@ -87,12 +95,59 @@ def adb_cmd(serial, transport=None):
     return ["adb"] + (["-s", serial] if serial else [])
 
 
-def adb(*args, serial=None, transport=None, check=True):
+def adb(*args, serial=None, transport=None, check=True, timeout=30,
+        input_text=None):
     cmd = adb_cmd(serial, transport) + list(args)
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    kwargs = {"capture_output": True, "text": True, "timeout": timeout}
+    if input_text is not None:
+        kwargs["input"] = input_text
+    r = subprocess.run(cmd, **kwargs)
     if check and r.returncode != 0:
         raise SystemExit(f"adb failed ({' '.join(cmd)}):\n{r.stdout}{r.stderr}")
     return r
+
+
+def write_remote_file(data, remote_path, serial=None, transport=None,
+                      mode="0644", timeout=180):
+    """Write bytes via root `adb shell` base64 stdin (SELinux-safe fallback).
+
+    adbd cannot write system_data_file (/data/local/odji, /data/dji) on builds
+    with the G3/1300 policy, while the root `su` shell can. The destination
+    directory is created with mkdir -p; the file is written atomically via a
+    temp path + mv and chmod'ed.
+    """
+    if isinstance(data, str):
+        data = data.encode()
+    encoded = base64.b64encode(data).decode("ascii")
+    remote_dir = os.path.dirname(remote_path) or "/"
+    tmp = f"{remote_path}.odji-tmp.{os.getpid()}"
+    script = (
+        f"mkdir -p {shlex.quote(remote_dir)} && "
+        f"base64 -d > {shlex.quote(tmp)} && "
+        f"chmod {mode} {shlex.quote(tmp)} && "
+        f"mv -f {shlex.quote(tmp)} {shlex.quote(remote_path)}"
+    )
+    r = adb("shell", script, serial=serial, transport=transport,
+            check=False, timeout=timeout, input_text=encoded)
+    if r.returncode != 0:
+        raise SystemExit(
+            f"base64 shell write failed for {remote_path}:\n{r.stdout}{r.stderr}")
+    return "base64"
+
+
+def push_file(local_path, remote_path, serial=None, transport=None,
+              timeout=180):
+    """Push a host file; try adb push, then fall back to base64-root-shell."""
+    r = adb("push", str(local_path), remote_path, serial=serial,
+            transport=transport, check=False, timeout=timeout)
+    if r.returncode == 0:
+        return "push"
+    mode = "0755" if str(remote_path).endswith(".so") else "0644"
+    with open(local_path, "rb") as fh:
+        data = fh.read()
+    write_remote_file(data, remote_path, serial=serial, transport=transport,
+                      mode=mode, timeout=timeout)
+    return "base64"
 
 
 def plan(build_dir, only=None):
@@ -158,7 +213,9 @@ def probe(serial, transport=None):
 
     print("== odji-mods probe (read-only) ==")
     print("build:   " + sh("getprop ro.build.fingerprint"))
-    print("modded:  " + sh("ls -la /vendor /data/local/tmp/odji 2>/dev/null"))
+    print("roots:   " + f"root={DEV_ROOT} state={DEV_STATE}")
+    print("modded:  " + sh(f"ls -la {shlex.quote(DEV_ROOT)} "
+                            f"{shlex.quote(DEV_STATE)} 2>/dev/null"))
     pids = sh("pidof dji_glasses || ps -A | grep -iw dji_glasses")
     print("ui pids: " + pids)
     for pid in pids.split():
@@ -202,8 +259,12 @@ def main():
                     help="device dir for loader + mods (flat files in /vendor "
                          "root; /vendor/odji subdirs cannot be created from "
                          "either su or dji_services)")
-    ap.add_argument("--dev-state", default="/data/local/tmp/odji",
-                    help="device state dir (loader.log, kill switch)")
+    ap.add_argument("--dev-state",
+                    default=os.environ.get("ODJI_STATE_DIR",
+                                           "/data/local/tmp/odji"),
+                    help="device state dir (loader.log, kill switch); default "
+                         "/data/local/tmp/odji, override with ODJI_STATE_DIR "
+                         "or /data/local/odji on N3 1300/G3")
     ap.add_argument("--serial", default=None, help="adb -s SERIAL")
     ap.add_argument("--transport", default=None,
                     help="adb -t TRANSPORT_ID (needed when several goggles "
@@ -216,7 +277,7 @@ def main():
         probe(args.serial, transport=args.transport)
         return 0
 
-    print(WARN)
+    print(WARN_TEMPLATE.format(state=DEV_STATE))
     if args.only is not None:
         mod_dir = os.path.join(REPO, "mods", "mods", args.only)
         if not os.path.isdir(mod_dir):
@@ -275,12 +336,20 @@ def main():
                 if line.strip():
                     print(f"   {line}")
         else:
-            adb("push", src, dst, serial=args.serial)
+            method = push_file(src, dst, serial=args.serial,
+                               transport=args.transport)
+            if method != "push":
+                print(f"   pushed via {method} (root-shell base64 fallback)")
     # preload.list = the exact LD_PRELOAD list (flat /vendor paths), so
     # field_daemon.py re-injects with the same list this run verified.
-    shell("echo", ":".join(preloads), ">", f"{DEV_STATE}/preload.list")
-    shell("echo 'installed by odji-mods install_mods.py --i-own-this-device",
-          "on $(date -u +%FT%TZ)' >", f"{DEV_STATE}/INSTALLED.txt")
+    write_remote_file(":".join(preloads) + "\n", f"{DEV_STATE}/preload.list",
+                      serial=args.serial, transport=args.transport)
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    write_remote_file(
+        "installed by odji-mods install_mods.py --i-own-this-device "
+        f"on {stamp}\n",
+        f"{DEV_STATE}/INSTALLED.txt", serial=args.serial,
+        transport=args.transport)
 
     if not args.no_restart:
         svc = ""
@@ -296,7 +365,7 @@ def main():
         if not exe:
             exe = "/system/bin/dji_glasses"
         print(f"relaunching {exe} with LD_PRELOAD={' '.join(preloads)} (session injection) ...")
-        shell("ODJI_MODS_DIR=" + MODS_DIR,
+        shell("ODJI_STATE_DIR=" + DEV_STATE, "ODJI_MODS_DIR=" + MODS_DIR,
               "LD_PRELOAD=" + " ".join(preloads),
               # trailing sleep: keep the adb session open a moment after
               # backgrounding (cheap insurance; captures nothing either way

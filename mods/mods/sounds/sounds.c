@@ -36,9 +36,8 @@
 
 #include "../../api.h"
 
-#define SND_DIR  "/data/local/tmp/odji"
-#define SND_MODE SND_DIR "/sounds.mode"
-#define SND_LOG  SND_DIR "/sounds.log"
+#define SND_MODE_NAME "sounds.mode"
+#define SND_LOG_NAME  "sounds.log"
 
 enum { SND_OFF = 0, SND_UI = 1, SND_ALL = 2 };
 
@@ -158,7 +157,9 @@ static void snd_put_ul(int fd, unsigned long v)
 
 static void snd_log(const char *a, const char *b, unsigned long n)
 {
-    int fd = (int)syscall(SYS_openat, AT_FDCWD_, SND_LOG,
+    char logp[512];
+    if (odji_state_path(logp, sizeof logp, SND_LOG_NAME) != 0) return;
+    int fd = (int)syscall(SYS_openat, AT_FDCWD_, logp,
                           O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) return;
     snd_put(fd, a);
@@ -170,8 +171,9 @@ static void snd_log(const char *a, const char *b, unsigned long n)
 
 static int snd_read_mode(void)
 {
-    char buf[16];
-    int fd = (int)syscall(SYS_openat, AT_FDCWD_, SND_MODE, O_RDONLY | O_CLOEXEC, 0);
+    char buf[16], modep[512];
+    if (odji_state_path(modep, sizeof modep, SND_MODE_NAME) != 0) return SND_OFF;
+    int fd = (int)syscall(SYS_openat, AT_FDCWD_, modep, O_RDONLY | O_CLOEXEC, 0);
     if (fd < 0) return SND_OFF;
     long n = syscall(SYS_read, fd, buf, sizeof buf - 1);
     close(fd);
@@ -333,7 +335,9 @@ static int snd_init(void)
 
 static void snd_exit(void)
 {
-    int fd = (int)syscall(SYS_openat, AT_FDCWD_, SND_DIR "/sounds.state",
+    char statep[512];
+    if (odji_state_path(statep, sizeof statep, "sounds.state") != 0) return;
+    int fd = (int)syscall(SYS_openat, AT_FDCWD_, statep,
                           O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) return;
     snd_put(fd, "muted=");

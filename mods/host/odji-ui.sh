@@ -6,10 +6,16 @@
 # analysis/n3-domain-preserving-injection-2026-12-03.md §1).
 #
 # Preflight: never touch the stock UI unless every preload file exists.
-# Kill switch: touch /data/dji/odji_off   (loader kill switch: /data/local/tmp/odji/DISABLED)
-# Log:         /data/local/tmp/odji/odji-ui.log   (loader: loader.log in same dir)
+# Kill switch: touch /data/dji/odji_off   (loader kill switch: <state>/DISABLED)
+# Log:         <state>/odji-ui.log   (loader: loader.log in same dir)
+# State dir:   ODJI_STATE_DIR (default /data/local/tmp/odji; use
+#              /data/local/odji on N3 1300/G3 where /data/local/tmp is denied)
 # No /system writes, no flashing, no partition writes. MIT, original code.
-STATEDIR=/data/local/tmp/odji
+STATEDIR=${ODJI_STATE_DIR:-/data/local/tmp/odji}
+if ! mkdir -p "$STATEDIR" 2>/dev/null && [ -z "${ODJI_STATE_DIR:-}" ] \
+        && mkdir -p /data/local/odji 2>/dev/null; then
+    STATEDIR=/data/local/odji
+fi
 LOG=$STATEDIR/odji-ui.log
 PRELOAD=/vendor/libodji_loader.so
 MOD=/vendor/mod_sdr-status.so
@@ -33,6 +39,7 @@ if [ -n "$pid" ]; then
     sleep 1
 fi
 
-ODJI_MODS_DIR=/vendor LD_PRELOAD="$PRELOAD" setsid /system/bin/dji_glasses -g -f >> "$LOG" 2>&1 < /dev/null &
+ODJI_STATE_DIR="$STATEDIR" ODJI_MODS_DIR=/vendor LD_PRELOAD="$PRELOAD" \
+    setsid /system/bin/dji_glasses -g -f >> "$LOG" 2>&1 < /dev/null &
 sleep 2
 echo "$(date) odji-ui: launched pid=$(pidof dji_glasses 2>/dev/null) svc=$(getprop init.svc.dji_glasses 2>/dev/null)" >> "$LOG"

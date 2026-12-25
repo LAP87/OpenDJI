@@ -32,6 +32,7 @@ BUTTON_SOUNDS = [
     "17-SubMenu.wav",
 ]
 PREFIXES = ("/system/etc/audio/", "/etc/audio/")
+DEV_STATE = os.environ.get("ODJI_STATE_DIR", "/data/local/tmp/odji")
 
 
 def silent_wav(path: str, seconds: float = 0.1,
@@ -71,7 +72,7 @@ def write_pack(out: str, device_silence: str) -> tuple[str, str]:
 def _self_test() -> int:
     import tempfile
     out = tempfile.mkdtemp(prefix="odji_audio_")
-    wav, conf = write_pack(out, "/data/local/tmp/odji/silence.wav")
+    wav, conf = write_pack(out, f"{DEV_STATE}/silence.wav")
     with open(wav, "rb") as f:
         hdr = f.read(44)
     assert hdr[:4] == b"RIFF" and hdr[8:12] == b"WAVE"
@@ -85,15 +86,15 @@ def _self_test() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description="mute UI button sounds")
     ap.add_argument("--out", default=".")
-    ap.add_argument("--device-silence", default="/data/local/tmp/odji/silence.wav")
+    ap.add_argument("--device-silence", default=f"{DEV_STATE}/silence.wav")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
         return _self_test()
     wav, conf = write_pack(a.out, a.device_silence)
     print(f"wrote {wav} and {conf}")
-    print("push both to /data/local/tmp/odji/ and preload resource_redirect.so "
-          "with ODJI_REDIRECT_CONF=/data/local/tmp/odji/audio.conf")
+    print(f"push both to {DEV_STATE}/ and preload resource_redirect.so "
+          f"with ODJI_REDIRECT_CONF={DEV_STATE}/audio.conf")
     return 0
 
 

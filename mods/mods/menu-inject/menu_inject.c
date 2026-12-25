@@ -160,10 +160,10 @@ static void m_zero(void *dst, long n)
 
 /* ---- logging / command files ------------------------------------------ */
 
-#define STATE_DIR  "/data/local/tmp/odji"
-#define LOG_PATH   STATE_DIR "/menu-inject.log"
-#define FLAG_PATH  STATE_DIR "/menu-inject-on"
-#define CMD_PATH   STATE_DIR "/menu.cmd"
+#define STATE_DIR  odji_state_dir()
+#define LOG_PATH   odji_state_file("menu-inject.log")
+#define FLAG_PATH  odji_state_file("menu-inject-on")
+#define CMD_PATH   odji_state_file("menu.cmd")
 
 static void log_line(const char *msg)
 {

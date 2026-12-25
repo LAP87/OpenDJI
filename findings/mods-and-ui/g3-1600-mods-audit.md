@@ -199,7 +199,20 @@ All 1600 paths below are under `full/system/`. 1400 comparison used
   `sdr-view`, `overlay-panel`, `compositor-hook`, `capture`, `sdr-status`,
   `duml-probe`, `buzzer-mute`, `ftp-creds-watch`, `mount-test`, `duss-probe`,
   `hdvt-channel`, `usb-adb-toggle`, `vendor-test`, `wms-bitrate`, `wms-probe`.
-  N3-only `menu-inject` keeps its legacy path because it never runs on G3.
+  `menu-inject` was later ported to the same helpers for N3 1300 (still
+  build-gated to 0900/29024); `pc-display`/`g2-video0` also use the helpers.
+  **2026-12-25 N3 `1300` static follow-up:** `mods/api.h` now defines the
+  `odji_state_dir()`/`odji_state_path()`/`odji_state_file()` helpers and
+  `loader/loader.c` uses them; host scripts accept `ODJI_STATE_DIR`/`--dev-state`
+  and `install_mods.py`/`odji_ctl.py`/`odji_agent.sh` gained base64 root-shell
+  push fallback and configured-state persist blocks (tests in
+  `mods/host/test_elf_validate.py`, `mods/tests/test_odji_ctl.py`,
+  `mods/loader/test_host.sh`); `vendor_push.py` now has
+  `--transport auto|rce|sys_perf`, base64 staging and fixed mount parsing
+  (`tools/root/tests/test_vendor_push.py`). The full G3 host-tool port
+  (`tools/common/adb_select.py`, auto-detection and manifest filtering) is
+  described above from the G3 live branch; this static branch implements the
+  portable state-dir/base64/sys_perf pieces only.
 
 ---
 

@@ -22,7 +22,7 @@ without the four rw-mounted data partitions.
 |---|---|---|
 | `detect` | no | USB enumeration + adb + DUML probes → state class + matched recipe |
 | `backup` | **no** (read-only streams) | wraps `tools/safe-restore/safe_restore.py backup`; `--all` = every GPT partition + boot0/boot1, `--skip-mounted` = stable boot-critical kit, `--snapshot-live` = best-effort rw data snapshots |
-| `rearm` | `/data/dji/*` + `/blackbox/system/sys_perf/*` only | push `assets/boot-adb.sh` + `assets/usb_adb.sh`, arm all 16 exact hook files (`--yes` required; quoted paths, no backslash escapes) and verify exact paths |
+| `rearm` | `/data/dji/*` + `/blackbox/system/sys_perf/*` only | push `assets/boot-adb.sh` + `assets/usb_adb.sh` (adb push, falling back to root-shell base64 on system_data_file denial), arm all 16 exact `ktop.log.9999901..04` hook files (`--yes` required; quoted paths, no backslash escapes) and verify exact paths |
 | `verify` | no | root adb, services, exact hook count, kill switch, backup freshness |
 | `slot show` | no | A/B slot env keys via on-device `unrd` (`-i startup_counter`; binary-safe decode) |
 | `slot switch` | env + EXT_CSD via `dji_services` | writes slot/counter keys and `mmc_utils bootpart enable` through the `19/31` RCE when open or the `sys_perf` shell otherwise, then verifies env readback and EXT_CSD `PARTITION_CONFIG` boot bits (`--yes` required; dry-run by default); both slots stay bootable/successful |
@@ -37,8 +37,16 @@ unittest discover -s tools/rescue -p 'test_*.py' -v`.
 
 - `assets/boot-adb.sh`, `assets/usb_adb.sh` — the v2 persistence scripts
   (archived 2026-11-30, restored from `opendji-archive/artifacts/permaroot/` after the
-  repo cleanup; sha256s in the rescue-matrix doc). `boot-adb.sh` re-arms the hooks before
-  every guard and is a no-op when `/data/dji/perma_off` exists.
+  repo cleanup). `boot-adb.sh` re-arms the hooks before every guard and is a
+  no-op when `/data/dji/perma_off` exists. The optional mute-ui helper uses
+  `ODJI_STATE_DIR` (default `/data/local/tmp/odji`, falling back to
+  `/data/local/odji` when `/data/local/tmp` is denied on N3 `1300`/G3).
+  Host-side static checks for hook-name/kill-switch/state-path drift live in
+  `tools/root/tests/test_n3_persistence_static.py`; `n3_rescue.py` hook names
+  now match `boot-adb.sh`/`perma_root_fast.py` (`9999901..04`, not
+  `99999001..04`). `safe_restore.py --auto` remains `19/31`-only on 1000+
+  (`0x54/0x30` not implemented); `vendor_push.py` now supports the `sys_perf`
+  dji_services transport for vendor files.
 
 ## Relationship to other tools
 

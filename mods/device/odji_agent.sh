@@ -8,10 +8,11 @@
 #
 # Hard limits (AGENTS.md):
 #   * Never writes partitions, /system or boot images. No flashing.
-#   * Writes only /data/local/tmp/odji and (with install-persist) one
-#     delimited block appended to /data/dji/boot-adb.sh.
-#   * The kill switch is /data/local/tmp/odji/DISABLED: present => stock UI,
-#     no mods, even at boot.
+#   * Writes only the state dir (default /data/local/tmp/odji; set
+#     ODJI_STATE_DIR=/data/local/odji on N3 1300/G3) and (with install-persist)
+#     one delimited block appended to /data/dji/boot-adb.sh.
+#   * The kill switch is <state>/DISABLED: present => stock UI, no mods, even
+#     at boot.
 #   * install-persist is opt-in and reversible: uninstall-persist removes
 #     exactly the block it added and leaves a backup named
 #     /data/dji/boot-adb.sh.odji-manager-bak.
@@ -100,12 +101,24 @@ want_ids() {
 }
 
 # index fields: id <TAB> so <TAB> preload(0|1) <TAB> target(ui|dji_sys) <TAB> type
+# POSIX shell parser (toybox on 1300/G3 may not provide awk).
+TAB=$(printf '\t')
 index_field() {
     id=$1
     field=$2
     [ -f "$INDEX" ] || return 0
-    awk -F '\t' -v id="$id" -v f="$field" '
-        $0 !~ /^#/ && $1 == id { print $f; exit }' "$INDEX"
+    while IFS="$TAB" read -r f1 f2 f3 f4 f5 rest; do
+        case "$f1" in ''|'#'*) continue ;; esac
+        [ "$f1" = "$id" ] || continue
+        case "$field" in
+            1) printf '%s\n' "$f1" ;;
+            2) printf '%s\n' "$f2" ;;
+            3) printf '%s\n' "$f3" ;;
+            4) printf '%s\n' "$f4" ;;
+            5) printf '%s\n' "$f5" ;;
+        esac
+        return 0
+    done < "$INDEX"
 }
 
 so_for()    { index_field "$1" 2; }
@@ -114,7 +127,10 @@ target_for()  { index_field "$1" 4; }
 
 managed_sos() {
     [ -f "$INDEX" ] || return 0
-    awk -F '\t' '$0 !~ /^#/ && NF >= 2 { print $2 }' "$INDEX"
+    while IFS="$TAB" read -r f1 f2 rest; do
+        case "$f1" in ''|'#'*) continue ;; esac
+        [ -n "$f2" ] && printf '%s\n' "$f2"
+    done < "$INDEX"
 }
 
 build_preload() {
@@ -123,7 +139,9 @@ build_preload() {
         [ "$(preload_for "$id")" = "1" ] || continue
         [ "$(target_for "$id")" = "ui" ] || continue
         so=$(so_for "$id")
-        [ -n "$so" ] && pl="$pl:$MODS/$so"
+        # Desired defaults may not be built/installed; listing a missing .so
+        # in LD_PRELOAD makes start_ui's preflight abort.
+        [ -n "$so" ] && [ -f "$MODS/$so" ] && pl="$pl:$MODS/$so"
     done
     printf '%s\n' "$pl"
 }
@@ -292,12 +310,25 @@ status() {
     echo "frames=$(cat "$STATE/frames" 2>/dev/null)"
 }
 
+validate_abs_path() {
+    value=$1
+    label=$2
+    case "$value" in
+        /*) ;;
+        *) die "install-persist: $label must be an absolute path: $value" ;;
+    esac
+    case "$value" in
+        *..*|*[!A-Za-z0-9._/-]*)
+            die "install-persist: $label has unsupported characters: $value" ;;
+    esac
+}
+
 install_persist() {
     dry=${1:-}
-    [ "$STATE" = "/data/local/tmp/odji" ] && [ "$MODS" = "/vendor" ] \
-        && [ "$LOADER" = "/vendor/libodji_loader.so" ] \
-        || die "install-persist supports the manifest defaults only " \
-               "(STATE=/data/local/tmp/odji, MODS=/vendor, LOADER=/vendor/libodji_loader.so)"
+    validate_abs_path "$STATE" "STATE"
+    validate_abs_path "$MODS" "MODS"
+    validate_abs_path "$LOADER" "LOADER"
+    validate_abs_path "$BOOT_SH" "BOOT_SH"
 
     if [ ! -f "$BOOT_SH" ]; then
         die "$BOOT_SH not found; install-persist only extends an existing " \
@@ -309,14 +340,15 @@ install_persist() {
         return 0
     fi
 
+    agent="$STATE/odji_agent.sh"
     echo "will append this block to $BOOT_SH:"
     printf '%s\n' \
         "$BLOCK_BEGIN (managed by odji_ctl.py install-persist)" \
         "# One self-healing start per boot; respects $DISABLED and $PERSIST_OFF." \
         "# Remove with: odji_ctl.py uninstall-persist --apply" \
-        "if [ -f /data/local/tmp/odji/odji_agent.sh ] && [ ! -f /data/local/tmp/odji/persist-off ]; then" \
-        "  ODJI_STATE_DIR=/data/local/tmp/odji ODJI_MODS_DIR=/vendor ODJI_LOADER=/vendor/libodji_loader.so \\" \
-        "    sh /data/local/tmp/odji/odji_agent.sh boot >> /data/local/tmp/odji/agent.log 2>&1" \
+        "if [ -f '$agent' ] && [ ! -f '$PERSIST_OFF' ]; then" \
+        "  ODJI_STATE_DIR='$STATE' ODJI_MODS_DIR='$MODS' ODJI_LOADER='$LOADER' \\" \
+        "    sh '$agent' boot >> '$STATE/agent.log' 2>&1" \
         "fi" \
         "$BLOCK_END"
 
@@ -328,17 +360,18 @@ install_persist() {
     backup="$BOOT_SH.odji-manager-bak"
     [ -f "$backup" ] || cp -p "$BOOT_SH" "$backup" || die "cannot write backup $backup"
     tmp="$STATE/boot-adb.sh.new.$$"
+    mkdir -p "$STATE" 2>/dev/null
     cp -p "$BOOT_SH" "$tmp" || die "cannot stage $tmp"
-    cat >> "$tmp" <<'BLOCK'
+    cat >> "$tmp" <<BLOCK
 
-# >>> odji-mods persist BEGIN (managed by odji_ctl.py install-persist)
+$BLOCK_BEGIN (managed by odji_ctl.py install-persist)
 # One self-healing start per boot; respects DISABLED and persist-off.
 # Remove with: odji_ctl.py uninstall-persist --apply
-if [ -f /data/local/tmp/odji/odji_agent.sh ] && [ ! -f /data/local/tmp/odji/persist-off ]; then
-  ODJI_STATE_DIR=/data/local/tmp/odji ODJI_MODS_DIR=/vendor ODJI_LOADER=/vendor/libodji_loader.so \
-    sh /data/local/tmp/odji/odji_agent.sh boot >> /data/local/tmp/odji/agent.log 2>&1
+if [ -f '$agent' ] && [ ! -f '$PERSIST_OFF' ]; then
+  ODJI_STATE_DIR='$STATE' ODJI_MODS_DIR='$MODS' ODJI_LOADER='$LOADER' \
+    sh '$agent' boot >> '$STATE/agent.log' 2>&1
 fi
-# <<< odji-mods persist END
+$BLOCK_END
 BLOCK
     if ! /system/bin/sh -n "$tmp" 2>/dev/null; then
         rm -f "$tmp"
@@ -366,11 +399,16 @@ uninstall_persist() {
         return 0
     fi
     tmp="$STATE/boot-adb.sh.remove.$$"
-    awk -v b="$BLOCK_BEGIN" -v e="$BLOCK_END" '
-        index($0, b) { skip = 1; next }
-        index($0, e) { skip = 0; next }
-        !skip { print }
-    ' "$BOOT_SH" > "$tmp" || { rm -f "$tmp"; die "cannot stage $tmp"; }
+    skip=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            *"$BLOCK_BEGIN"*) skip=1 ;;
+            *"$BLOCK_END"*) skip=0 ;;
+            *)
+                if [ "$skip" = "0" ]; then printf '%s\n' "$line"; fi
+                ;;
+        esac
+    done < "$BOOT_SH" > "$tmp" || { rm -f "$tmp"; die "cannot stage $tmp"; }
     if ! /system/bin/sh -n "$tmp" 2>/dev/null; then
         rm -f "$tmp"
         die "edited boot file failed 'sh -n'; nothing changed"

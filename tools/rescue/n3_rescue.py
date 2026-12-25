@@ -35,8 +35,10 @@ Safety notes carried over from the findings:
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -78,21 +80,44 @@ ADB_ENV = {k: v for k, v in __import__("os").environ.items()
            if not k.startswith(("LD_LIBRARY_PATH", "LD_PRELOAD"))}
 
 
-def run(cmd: list[str], timeout: int = 30) -> tuple[int, str, str]:
+def run(cmd: list[str], timeout: int = 30,
+        input_text: str | None = None) -> tuple[int, str, str]:
     """(rc, stdout, stderr) — stderr is NEVER merged into stdout: adb helpers
     parse stdout only, and desktop-app environments pollute stderr."""
     try:
+        kwargs = {}
+        if input_text is not None:
+            kwargs["input"] = input_text
         # adb commands can return binary data (e.g. unrd int/binary items);
         # decode with replacement instead of crashing on invalid UTF-8.
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                           env=ADB_ENV, encoding="utf-8", errors="replace")
+                           env=ADB_ENV, encoding="utf-8", errors="replace",
+                           **kwargs)
         return p.returncode, p.stdout or "", p.stderr or ""
     except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
         return 124, "", f"({type(exc).__name__}: {exc})"
 
 
-def adb(*args: str, timeout: int = 30) -> tuple[int, str, str]:
-    return run(["adb", *args], timeout=timeout)
+def adb_push_file(local: Path, remote: str) -> tuple[bool, str]:
+    """Push a host file; try adb push, fall back to root-shell base64 stdin."""
+    rc, out, err = adb("push", str(local), remote)
+    if rc == 0:
+        return True, "push"
+    data = base64.b64encode(local.read_bytes()).decode("ascii")
+    remote_dir = os.path.dirname(remote) or "/"
+    script = (
+        f"mkdir -p {shlex.quote(remote_dir)} && "
+        f"base64 -d > {shlex.quote(remote)}"
+    )
+    rc, out, err = adb("shell", script, input_text=data)
+    if rc == 0:
+        return True, "base64"
+    return False, (err or out or f"rc={rc}").strip()
+
+
+def adb(*args: str, timeout: int = 30,
+        input_text: str | None = None) -> tuple[int, str, str]:
+    return run(["adb", *args], timeout=timeout, input_text=input_text)
 
 
 def adb_shell(cmd: str, timeout: int = 30) -> tuple[int, str]:
@@ -334,7 +359,10 @@ def backup_fresh(bdir: Path, max_age_h: float = 24.0) -> str | None:
 # -------------------------------------------------------------------- rearm
 
 def hook_filename(index: int) -> str:
-    return (f"ktop.log.999990{index:02d};x=${{PATH:0:1}};"
+    # Must match tools/rescue/assets/boot-adb.sh rearm() and
+    # tools/duml/perma_root_fast.py: ktop.log.9999901..04 (one trailing digit,
+    # not 99999001..04).
+    return (f"ktop.log.999990{index};x=${{PATH:0:1}};"
             f"sh ${{x}}data${{x}}dji${{x}}boot-adb.sh")
 
 
@@ -376,9 +404,9 @@ def cmd_rearm(args) -> int:
             print(f"missing asset: {local}")
             return 2
         want = sha256_file(local)
-        rc, out, _err = adb("push", str(local), f"/data/dji/{name}")
-        if rc != 0:
-            print(f"push failed: {out}")
+        ok, method = adb_push_file(local, f"/data/dji/{name}")
+        if not ok:
+            print(f"push failed: {method}")
             return 2
         adb_shell(f"chmod 755 /data/dji/{name}")
         pushed.append(name)
@@ -386,7 +414,7 @@ def cmd_rearm(args) -> int:
         _, out = adb_shell(f"sha256sum /data/dji/{name}")
         got = out.split()[0] if out.split() else "?"
         mark = "ok" if got == want else f"MISMATCH got {got}"
-        print(f"push {name}: {mark}")
+        print(f"push {name}: {mark}" + (f" ({method})" if method != "push" else ""))
 
     armed = 0
     for path in hook_paths():

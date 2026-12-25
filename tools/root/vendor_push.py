@@ -9,8 +9,11 @@ create/overwrite flat `/vendor/*.so` files is `dji_services` (perma-root-hook
 or dji_services-root-shell). So a push is a **two-domain procedure**:
 
   1. su        : mount -o remount,rw /vendor   (only su has filesystem remount)
-  2. dji_services: write flat file to /vendor root via blackbox-RCE or the
-                     perma-root hook (temp -> sync -> rename -> chmod 755)
+  2. dji_services: write flat file to /vendor root via the 19/31 blackbox
+                     RCE (N3 0900) or the sys_perf hook shell (N3 1000+ /
+                     G3), temp -> sync -> rename -> chmod 755; the staged
+                     file is pushed through root-shell base64 when adb push
+                     cannot write system_data_file
   3. su        : md5sum verify against host, then mount -o remount,ro /vendor
 
 Never write via su. Never `mkdir` in /vendor (dir create is denied from both
@@ -19,11 +22,16 @@ directory). Never /system, never direct block devices, never /vendor/etc.
 
 Usage:
   python3 tools/root/vendor_push.py --probe            # read-only: verify preconditions
+  python3 tools/root/vendor_push.py --probe --transport sys_perf
   python3 tools/root/vendor_push.py --push LOCAL /vendor/NAME.so --yes --i-own-this-device
   python3 tools/root/vendor_push.py --push LOCAL /vendor/NAME.so --yes --i-own-this-device --serial SERIAL
+  python3 tools/root/vendor_push.py --push LOCAL /vendor/NAME.so --yes --i-own-this-device --transport sys_perf
 
 Read-only --probe checks: adb root, /vendor mount source (raw mmcblk0p16, ro),
-dji_services domain reachable (blackbox-RCE handler alive), no kill switches.
+dji_services transport reachable (19/31 RCE on 0900, or stock sys_perf hook
+dirs on 1000+/G3), no kill switches. --transport auto tries 19/31 first and
+falls back to sys_perf; DCS tar traversal is a root-entry path only, not a
+vendor-file transport (no repo helper).
 
 Safety: dry-run by default. Requires --yes --i-own-this-device to execute.
 Never leaves /vendor rw over reboot. Written by OpenDJI (MIT).
@@ -31,11 +39,12 @@ Never leaves /vendor rw over reboot. Written by OpenDJI (MIT).
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import os
+import shlex
 import subprocess
 import sys
-import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "tools", "duml"))
@@ -122,7 +131,137 @@ def rce_cmd(command, serial=None, timeout=60):
             pass
 
 
-def probe(serial=None):
+DEFAULT_STAGE_DIR = "/data/dji"
+SYS_PERF_DIRS = ("/blackbox/system/sys_perf/0", "/blackbox/system/sys_perf/1",
+                 "/blackbox/system/sys_perf/2", "/blackbox/system/sys_perf/3")
+
+
+def _rce_available(serial=None):
+    """True only when 19/31 answers the harmless id command with payload 00."""
+    try:
+        rc, out, err = rce_cmd("id", serial=serial, timeout=10)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"19/31 probe failed: {exc}"
+    if rc == 0 and out == "\x00":
+        return True, "19/31 RCE alive in dji_services"
+    detail = err or f"payload {out!r} (rc={rc})"
+    if out == "\xe0":
+        detail += " — handler closed/moved (fw 1000+ whitelist)"
+    return False, f"19/31 RCE unavailable: {detail}"
+
+
+def _sys_perf_ready(serial=None):
+    """True when root adb can see all four sys_perf hook directories."""
+    try:
+        r = shell(
+            "for d in " + " ".join(shlex.quote(d) for d in SYS_PERF_DIRS)
+            + "; do test -d \"$d\" || exit 1; done; echo perf-dirs-ok",
+            serial=serial, check=False)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"sys_perf probe failed: {exc}"
+    if r.returncode == 0 and "perf-dirs-ok" in r.stdout:
+        return True, "sys_perf hook dirs present (root adb can arm hooks)"
+    detail = (r.stderr or r.stdout or f"rc={r.returncode}").strip()
+    return False, f"sys_perf hook dirs unavailable: {detail}"
+
+
+def select_transport(transport="auto", serial=None):
+    """Choose and verify a dji_services command transport before writes."""
+    if transport not in ("auto", "rce", "sys_perf"):
+        raise SystemExit(f"unknown transport {transport!r}; use auto|rce|sys_perf")
+    if transport == "rce":
+        rce_ok, rce_detail = _rce_available(serial)
+        if not rce_ok:
+            raise SystemExit(rce_detail)
+        return "rce"
+    if transport == "sys_perf":
+        perf_ok, perf_detail = _sys_perf_ready(serial)
+        if not perf_ok:
+            raise SystemExit(perf_detail)
+        return "sys_perf"
+    rce_ok, rce_detail = _rce_available(serial)
+    if rce_ok:
+        return "rce"
+    perf_ok, perf_detail = _sys_perf_ready(serial)
+    if perf_ok:
+        return "sys_perf"
+    raise SystemExit(
+        "no dji_services transport available: " + rce_detail + "; " + perf_detail)
+
+
+def _run_services_script(script, transport, serial=None, timeout=60):
+    """Run one shell line as dji_services; returns (rc, stdout, stderr)."""
+    if transport == "rce":
+        return rce_cmd(script, serial=serial, timeout=timeout)
+    if transport != "sys_perf":
+        raise SystemExit(f"unknown transport {transport!r}")
+    import sys_perf_transport as spt  # lazy: sys_perf_transport imports this module
+    host, port, fwd = spt.start_sys_perf_shell(serial=serial)
+    try:
+        rc, out = spt.run_shell_checked(host, port, script,
+                                        idle=max(10.0, float(timeout)))
+        return rc, out, ""
+    except OSError as exc:
+        return 4, "", str(exc)
+    finally:
+        try:
+            spt.stop_remote_listener(host, port)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            spt.cleanup_sys_perf_shell(fwd, serial=serial)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def adb_push_file(local_path, remote_path, serial=None, timeout=120):
+    """Push via adb, falling back to base64 over root `adb shell`.
+
+    adbd cannot write system_data_file (/data/dji, /data/local/odji) on
+    N3 1300/G3; the root adb shell can.
+    """
+    r = adb("push", str(local_path), remote_path, serial=serial, check=False,
+            timeout=timeout)
+    if r.returncode == 0:
+        return "push"
+    with open(local_path, "rb") as fh:
+        encoded = base64.b64encode(fh.read()).decode("ascii")
+    remote_dir = os.path.dirname(remote_path) or "/"
+    cmd = adb_cmd(serial) + [
+        "shell",
+        f"mkdir -p {shlex.quote(remote_dir)} && base64 -d > {shlex.quote(remote_path)}",
+    ]
+    try:
+        p = subprocess.run(cmd, input=encoded, capture_output=True, text=True,
+                           timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SystemExit(f"stage push failed ({type(exc).__name__}: {exc})") from exc
+    if p.returncode != 0:
+        raise SystemExit(
+            f"stage push failed (adb push denied, base64 fallback rc={p.returncode}):\n"
+            f"{p.stdout}{p.stderr}")
+    return "base64"
+
+
+def _mount_options(line):
+    """Parse mount(8) or /proc/mounts options into a set (fail-closed empty)."""
+    line = (line or "").strip()
+    if not line:
+        return set()
+    if "(" in line and line.endswith(")"):
+        opts = line[line.rfind("(") + 1:-1]
+    else:
+        parts = line.split()
+        opts = parts[3] if len(parts) >= 4 else ""
+    return {o.strip() for o in opts.split(",") if o.strip()}
+
+
+def _vendor_mount_line(serial=None):
+    r = shell("mount", serial=serial, check=False)
+    return next((l for l in r.stdout.splitlines() if " /vendor " in l), "")
+
+
+def probe(serial=None, transport="auto"):
     """Read-only preconditions. Returns True if a push would be safe to attempt."""
     ok = True
 
@@ -131,7 +270,7 @@ def probe(serial=None):
     # 1. adb root?
     r = shell("id", serial=serial, check=False)
     if "uid=0" not in r.stdout:
-        print("FAIL: adb shell is not root (need root adb: G3=toolya, N3 fw0900=E420Z chain)")
+        print("FAIL: adb shell is not root (need root adb: G3=toolya, N3 fw0900=E420Z chain, N3 1000+ DCS/sys_perf)")
         ok = False
     else:
         print("OK: adb root (uid=0)")
@@ -145,17 +284,39 @@ def probe(serial=None):
     else:
         line = vendor_lines[0]
         print(f"OK: /vendor mount: {line}")
-        if "rw" in line.split("(")[0]:
+        opts = _mount_options(line)
+        if "rw" in opts:
             print("WARN: /vendor is currently rw — should be ro; remount ro before push")
             ok = False
 
-    # 3. Blackbox RCE handler alive (dji_services reachable)
-    rc, out, err = rce_cmd("id", serial=serial, timeout=10)
-    if rc != 0:
-        print(f"FAIL: blackbox RCE not reachable ({err}) — cannot write /vendor as dji_services")
-        ok = False
+    # 3. dji_services transport: 19/31 RCE (0900) or sys_perf hook dirs (1000+/G3)
+    build = shell("getprop ro.build.version.incremental", serial=serial,
+                  check=False).stdout.strip()
+    rce_ok, rce_detail = _rce_available(serial)
+    perf_ok, perf_detail = _sys_perf_ready(serial)
+    print(f"INFO: build={build or '?'} transport={transport}")
+    print(("OK: " if rce_ok else "INFO: ") + rce_detail)
+    print(("OK: " if perf_ok else "INFO: ") + perf_detail)
+    if transport == "rce":
+        if not rce_ok:
+            print("FAIL: requested transport rce is unavailable")
+            ok = False
+        else:
+            print("OK: selected transport rce")
+    elif transport == "sys_perf":
+        if not perf_ok:
+            print("FAIL: requested transport sys_perf is unavailable")
+            ok = False
+        else:
+            print("OK: selected transport sys_perf")
+    elif rce_ok:
+        print("OK: selected transport rce (auto; 19/31 open)")
+    elif perf_ok:
+        print("OK: selected transport sys_perf (auto; 19/31 closed/unreachable)")
     else:
-        print(f"OK: blackbox RCE alive in dji_services -> '{out.strip()}'")
+        print("FAIL: no dji_services transport available (19/31 closed and "
+              "sys_perf hook dirs unavailable) — cannot write /vendor")
+        ok = False
 
     # 4. Kill switches present? perma_off disables the boot hook (future boots
     # lose root adb); mute_ui_off only disables the mute UI — informational.
@@ -195,7 +356,8 @@ def device_md5(remote_path, serial=None):
     return r.stdout.split()[0]
 
 
-def push(local_path, remote_path, serial=None):
+def push(local_path, remote_path, serial=None, transport="auto",
+         stage_dir=DEFAULT_STAGE_DIR):
     """Execute the two-domain push: su remount rw -> dji_services writes ->
     su verifies md5 -> su remount ro."""
     if not os.path.isfile(local_path):
@@ -210,76 +372,82 @@ def push(local_path, remote_path, serial=None):
     if not basename:
         raise SystemExit("remote path must name a file (flat file in /vendor root)")
 
-    # Stage the bytes on the device first: write to /data/local/tmp (shell_data_file
-    # is NOT writable from dji_services, so we push the staging file via adb as su
-    # to a location dji_services can read — but su can't write vendor_file either.
-    # Instead: push staging to /data/local/tmp via adb (su CAN write system_data_file
-    # /data), then dji_services reads it and writes to /vendor. dji_services CAN read
-    # system_data_file (map+read+open allowed).
-    # Stage in /data/dji (system_data_file): dji_services can read/write there
-    # (the boot hook writes /data/dji/perma.log from dji_services). /data/local/tmp
-    # is shell_data_file, which dji_services cannot read.
-    stage = "/data/dji/.vendor_push_stage"
-    print(f"1/5 staging {local_path} ({local_size} bytes) -> {stage}")
-    r = adb("push", local_path, stage, serial=serial, timeout=120)
-    if r.returncode != 0:
-        raise SystemExit(f"stage push failed:\n{r.stdout}{r.stderr}")
-
-    # 2. su: remount /vendor rw
-    print("2/5 su: mount -o remount,rw /vendor")
-    r = shell("mount", "-o", "remount,rw", "/vendor", serial=serial, check=False)
-    if r.returncode != 0:
-        raise SystemExit(f"remount rw failed:\n{r.stdout}{r.stderr}")
-    r = shell("mount", serial=serial, check=False)
-    vendor_line = next((l for l in r.stdout.splitlines() if " /vendor " in l), "")
-    if "(rw" not in vendor_line:  # mount options are inside the parens: (rw,seclabel,...)
-        raise SystemExit(f"/vendor did not remount rw (line: {vendor_line!r})")
-
-    # 3. dji_services: copy stage -> /vendor/<name>.tmp, sync, mv -> final, chmod, sync
-    #    dji_services can read system_data_file (/data/local/tmp is shell_data_file —
-    #    actually denied). Use /data/dji instead if it exists, else /data/local/tmp
-    #    and hope dji_services can read via map. Safer: push stage to /data/dji which
-    #    dji_services can reach (system_data_file). But /data/dji may not exist.
-    #    We probe both.
-    print("3/5 dji_services: write flat file to /vendor root (temp->sync->rename->chmod->sync; md5 verified below)")
+    chosen = select_transport(transport, serial=serial)
+    stage = os.path.join(stage_dir.rstrip("/") or "/", ".vendor_push_stage")
     tmp = f"/vendor/.{basename}.vendor_push_tmp"
-    # Blackbox RCE runs `busybox df | grep <string>` — we need cp/sync/mv/chmod.
-    # Keep the payload within the RCE 254-byte limit; md5 verification and stage
-    # cleanup happen over adb right below. Build one shell line.
-    script = (
-        f"cp {stage} {tmp}&&"
-        f"sync&&"
-        f"mv {tmp} {remote_path}&&"
-        f"chmod 755 {remote_path}&&"
-        f"sync"
-    )
-    rc, out, err = rce_cmd(script, serial=serial, timeout=60)
-    if rc != 0:
-        # best-effort cleanup: remount ro and remove the staged host file.
-        shell("mount", "-o", "remount,ro", "/vendor", serial=serial, check=False)
-        shell("rm", "-f", stage, serial=serial, check=False)
-        raise SystemExit(f"dji_services write failed ({err}):\n{out}")
-    # NOTE: the RCE reply carries only the grep status byte, NOT the command's
-    # stdout — verify the result via adb (su can read vendor_file) instead.
-    shell("rm", "-f", stage, serial=serial, check=False)
-    device_md5_out = device_md5(remote_path, serial=serial)
 
-    print(f"   device md5: {device_md5_out}  host md5: {local_md5}")
-    if device_md5_out != local_md5:
-        shell("mount", "-o", "remount,ro", "/vendor", serial=serial, check=False)
-        raise SystemExit(f"md5 mismatch! host={local_md5} device={device_md5_out} — aborting, /vendor left ro")
+    stage_pushed = False
+    rw_active = False
+    try:
+        print(f"1/5 staging {local_path} ({local_size} bytes) -> {stage}")
+        method = adb_push_file(local_path, stage, serial=serial, timeout=120)
+        stage_pushed = True
+        if method != "push":
+            print(f"   staged via root-shell {method} (SELinux-safe fallback)")
 
-    # 4. su: verify + remount ro
-    print("4/5 su: verify md5 + mount -o remount,ro /vendor")
-    r = shell("md5sum", remote_path, serial=serial, check=False)
-    print(f"   verify: {r.stdout.strip()}")
-    r = shell("mount", "-o", "remount,ro", "/vendor", serial=serial, check=False)
-    if r.returncode != 0:
-        print("WARN: remount ro failed — /vendor may still be rw!")
-    else:
-        r = shell("mount", serial=serial, check=False)
-        if " /vendor " in r.stdout:
-            print(f"OK: {r.stdout.strip()}")
+        # 2. su: remount /vendor rw
+        print("2/5 su: mount -o remount,rw /vendor")
+        r = shell("mount", "-o", "remount,rw", "/vendor", serial=serial,
+                  check=False)
+        if r.returncode == 0:
+            rw_active = True
+        if r.returncode != 0:
+            raise SystemExit(f"remount rw failed:\n{r.stdout}{r.stderr}")
+        vendor_line = _vendor_mount_line(serial=serial)
+        if "rw" not in _mount_options(vendor_line):
+            raise SystemExit(
+                f"/vendor did not remount rw (line: {vendor_line!r})")
+
+        # 3. dji_services: copy stage -> /vendor/<name>.tmp, sync, mv -> final, chmod, sync
+        print(f"3/5 dji_services ({chosen}): write flat file to /vendor root "
+              "(temp->sync->rename->chmod->sync; md5 verified below)")
+        # Keep the payload within the RCE 254-byte limit when chosen == rce;
+        # md5 verification and stage cleanup happen over adb right below.
+        script = (
+            f"cp {stage} {tmp}&&"
+            f"sync&&"
+            f"mv {tmp} {remote_path}&&"
+            f"chmod 755 {remote_path}&&"
+            f"sync"
+        )
+        if chosen == "rce" and len(script.encode()) + 4 > RCE_MAX_CLIENT_BYTES:
+            raise SystemExit(
+                f"vendor push command too long for 19/31 RCE ({len(script)} B); "
+                "use --transport sys_perf or shorter names")
+        rc, out, err = _run_services_script(script, chosen, serial=serial,
+                                             timeout=60)
+        if rc != 0:
+            raise SystemExit(
+                f"dji_services write failed via {chosen} ({err}):\n{out}")
+        # NOTE: the RCE reply carries only the grep status byte, NOT the
+        # command's stdout — verify the result via adb (su can read
+        # vendor_file) instead.
+        device_md5_out = device_md5(remote_path, serial=serial)
+
+        print(f"   device md5: {device_md5_out}  host md5: {local_md5}")
+        if device_md5_out != local_md5:
+            raise SystemExit(
+                f"md5 mismatch! host={local_md5} device={device_md5_out} — "
+                "aborting, /vendor left ro")
+
+        # 4. su: verify + remount ro
+        print("4/5 su: verify md5")
+        r = shell("md5sum", remote_path, serial=serial, check=False)
+        print(f"   verify: {r.stdout.strip()}")
+    finally:
+        if stage_pushed:
+            shell("rm", "-f", stage, serial=serial, check=False)
+        if rw_active:
+            r = shell("mount", "-o", "remount,ro", "/vendor", serial=serial,
+                      check=False)
+            if r.returncode != 0:
+                print("WARN: remount ro failed — /vendor may still be rw!")
+            else:
+                line = _vendor_mount_line(serial=serial)
+                if "ro" not in _mount_options(line):
+                    print(f"WARN: /vendor not verified ro: {line!r}")
+                else:
+                    print(f"OK: {line}")
 
     print("5/5 done: flat file installed in /vendor root, md5-verified, /vendor ro")
     return local_md5
@@ -294,21 +462,30 @@ def main():
     ap.add_argument("--i-own-this-device", action="store_true",
                     help="I own this device and accept all risk of modifying it")
     ap.add_argument("--serial", default=None, help="adb -s SERIAL")
+    ap.add_argument("--transport", choices=["auto", "rce", "sys_perf"],
+                    default="auto",
+                    help="dji_services transport: auto tries 19/31 RCE (N3 0900) "
+                         "then stock sys_perf hook shell (N3 1000+/G3)")
+    ap.add_argument("--stage-dir", default=DEFAULT_STAGE_DIR,
+                    help="device staging dir readable by su and dji_services "
+                         f"(default {DEFAULT_STAGE_DIR})")
     args = ap.parse_args()
 
     if args.probe:
-        return 0 if probe(args.serial) else 1
+        return 0 if probe(args.serial, transport=args.transport) else 1
 
     if args.push:
         local, remote = args.push
         if not (args.yes and args.i_own_this_device):
             print(WARN)
             print("DRY RUN ONLY. Would push:")
-            print(f"  {local}  ->  {remote}")
+            print(f"  {local}  ->  {remote}  (transport={args.transport}, "
+                  f"stage-dir={args.stage_dir})")
             print("Re-run with --yes --i-own-this-device to execute.")
             return 0
         print(WARN)
-        push(local, remote, serial=args.serial)
+        push(local, remote, serial=args.serial, transport=args.transport,
+             stage_dir=args.stage_dir)
         return 0
 
     ap.print_help()

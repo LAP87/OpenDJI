@@ -299,6 +299,64 @@ def check_card_root(card_root: Path) -> List[Result]:
     return results
 
 
+def check_payload_card_match(payload_dir: Path, card_root: Path) -> List[Result]:
+    """Compare a staged host payload with the payload currently on the card.
+
+    Catches deployment drift (the 2026-12-22 observation: card held Image
+    499e8c61... while the staged local payload was c84c71cb...) before a
+    controlled kexec boot. Read-only host gate: compares Image sha256 and the
+    payload.sha256 file map without touching either tree.
+    """
+    results: List[Result] = []
+    payload_dir = Path(payload_dir)
+    card_root = Path(card_root)
+    n3boot = card_root / ".n3-boot"
+    if not n3boot.is_dir():
+        n3boot = card_root
+    local_image = payload_dir / "Image"
+    card_image = n3boot / "Image"
+    if local_image.is_file() and card_image.is_file():
+        local_sha = sha256_file(local_image)
+        card_sha = sha256_file(card_image)
+        if local_sha != card_sha:
+            results.append(("FAIL", "card_payload_match_image",
+                            f"card Image {card_sha[:16]}... != staged "
+                            f"{local_sha[:16]}..."))
+        else:
+            results.append(("PASS", "card_payload_match_image",
+                            f"Image {local_sha[:16]}... matches"))
+    else:
+        missing = [str(p) for p in (local_image, card_image) if not p.is_file()]
+        results.append(("FAIL", "card_payload_match_image",
+                        "missing Image: " + ", ".join(missing)))
+
+    local_manifest = payload_dir / "payload.sha256"
+    card_manifest = n3boot / "payload.sha256"
+    if local_manifest.is_file() and card_manifest.is_file():
+        local_entries, local_errors = parse_hash_manifest(local_manifest)
+        card_entries, card_errors = parse_hash_manifest(card_manifest)
+        if local_errors or card_errors:
+            results.append(("FAIL", "card_payload_match_manifest",
+                            "; ".join((local_errors + card_errors)[:4])))
+        else:
+            local_map = dict(local_entries)
+            card_map = dict(card_entries)
+            diffs = []
+            for name in sorted(set(local_map) | set(card_map)):
+                if local_map.get(name) != card_map.get(name):
+                    diffs.append(name)
+            if diffs:
+                results.append(("FAIL", "card_payload_match_manifest",
+                                "differing entries: " + ", ".join(diffs[:6])))
+            else:
+                results.append(("PASS", "card_payload_match_manifest",
+                                f"{len(local_map)} entries match"))
+    elif local_manifest.is_file() != card_manifest.is_file():
+        results.append(("WARN", "card_payload_match_manifest",
+                        "payload.sha256 present on only one side"))
+    return results
+
+
 def parse_unrd_keys(text: str) -> Dict[str, str]:
     keys: Dict[str, str] = {}
     for line in text.splitlines():
@@ -533,6 +591,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         results.extend(check_payload(Path(args.payload)))
     if args.card_root:
         results.extend(check_card_root(Path(args.card_root)))
+    if args.payload and args.card_root:
+        results.extend(check_payload_card_match(Path(args.payload),
+                                                 Path(args.card_root)))
     if args.live:
         results.extend(check_live())
     print(format_results(results))
