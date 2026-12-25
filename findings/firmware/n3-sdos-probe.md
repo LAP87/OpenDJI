@@ -358,6 +358,67 @@ state: `e3t_zv300` build `29024` slot 2 Enforcing, empty `init_rc`, boot_id
 host route re-added, TCP 4444 refused; final preflight 39/0/2. The test log
 `/data/dji/n3sd_boot.log` was removed.
 
+## N3 1300 raw-card verification and one-shot SD-OS kexec/rollback (2026-12-25)
+
+| Field | Value |
+|---|---|
+| Device / firmware | N3 `e3t_zv300`, stock build `38448`, slot 2, Enforcing, root ADB `u:r:su:s0`; pre-kexec boot_id `cf7f3798-2d5c-4b2b-bf97-0c9b2cf9e77f`; final boot_id `6b0a00e8-8eae-4ddc-a6f5-0ff773d84c4e` |
+| Method | **LIVE** read-only raw ext4 verification of on-card `.n3-boot` over root-ADB block reads (mount was denied), controlled `kexec -c -l`/`-u`/`-e` of the working card payload staged to `/data/local/odji/n3boot`, SD-OS boot inspection and `busybox reboot -f` rollback with DCS root recovery; no flash/card payload writes |
+| Evidence | `/home/lenny/.opendji-safe/n3-live3-20261225/` (`24-sd-ext4-raw-root.txt`, `25-sd-card-raw-preflight.txt`, `sd-card-raw/`, `sd-os-kexec-01-preflight-loadonly.txt` through `sd-os-kexec-07-final-services.txt`, `26-sd-card-raw-post-kexec-verify.txt`) |
+
+**Raw ext4 card gate.** On stock N3 `1300`/38448, `mount -t ext4 -o ro
+/dev/block/mmcblk1p2 ...` was denied for both `dji_services` and `su`.
+Root-ADB (`su:s0`) raw block reads from `/dev/block/mmcblk1p2` worked, so a
+read-only ext4 parser (`adb exec-out dd`) materialized `.n3-boot` offline
+without mounting or writing the card. It verified `DISABLED` (0 B),
+`payload.sha256` 5/5 (`Image` 29,839,360 B SHA-256
+`499e8c61c4f39e73d4f3bad86fe5ef0fc029aee701cbaacf8066c0f69b951e62`,
+`retail-ram.dtb` `0fb1ce83…`, `rootfs.cpio.gz` `c86db7a0…`, `bootargs`
+`bf4978c2…`, `root_uuid` `34fcf6db…`), and matching `manifest.json` /
+`checksums.sha256`; the data-tree `runtime_selinux` files also matched their
+listed hashes. `python3 tools/kernel/n3_sdos_preflight.py --card-root
+<materialized-n3boot>` reported **3 passed, 0 failed, 0 warnings**
+(`card_autoboot_disabled`, `card_payload_hashes`, `card_bootargs_initrc`). The
+working `499e8c61…` payload was staged to `/data/local/odji/n3boot` from these
+raw bytes; the newer host-staged payload (`c84c71cb…`) remains undeployed.
+
+**Load-only gate and SD-OS boot.** Stock preconditions: build `38448`, slot 2,
+Enforcing, `init_rc` empty, `kexec_loaded=0`/`kexec_crash_loaded=1`/
+`kexec_load_disabled=0`, crash region `01e00000-029fffff`, `/vendor` ro 29
+entries, slot 2 active with EXT_CSD `PARTITION_CONFIG=0x50`, card partitions
+unmounted, and `pwm1` absent. Via a temporary `dji_services` shell,
+`kexec -c -l Image --dtb=retail-ram.dtb --initrd=rootfs.cpio.gz
+--append="$(cat bootargs)" --mem-min=0x5000000 --mem-max=0x1dffffff` returned
+rc 0 with `kexec_loaded` 0→1 and crash slot staying 1; `kexec -c -u` returned
+1→0. After reloading, `kexec -c -e` returned no error and the unit entered the
+SD OS in ~9 s as `N3SDADB` (transport 27), boot_id
+`1118694d-4a70-42ed-82b8-be5be17fa038`, build `29024`, `Permissive`,
+`init_rc=/sdsvc.x`, kernel `5.4.123-rt59-g9f5c230d0af7-ab29024`; `/proc/cmdline`
+matched the card bootargs. eMMC was absent (only `mmcblk0` on `f9304000.dwsd0`
+with p1–p4); `mmcblk0p2` mounted as `/` ro and `/data`, `/cache`, `/blackbox`,
+`/cali`, `/factory_data` rw, `/vendor` p4 ro, media p3 exFAT on
+`/mnt/media_rw/emulated`. `/sys/fs/pstore/console-ramoops-0` (47,472 B) was
+preserved; `kexec_loaded`/`kexec_crash_loaded` were 0/0; `pwm1` was absent
+(no buzzer); dmesg logged `N3_DJI_SD ... SWITCH_ROOT ... emmc=absent` and
+`N3DM_FAILED` (recorded).
+
+**Rollback and final stock state.** From SD OS, `/system/xbin/busybox reboot -f`
+returned stock; ADB was off, and the DCS tar fallback (`odji_sw3.tar`) restored
+root ADB after ~75 s. Final stock state: build `38448`, slot 2, boot_id
+`6b0a00e8-8eae-4ddc-a6f5-0ff773d84c4e`, Enforcing, `init_rc` empty,
+`kexec_loaded=0`/crash 1/disabled 0, `/vendor` ro 29 entries (`build.prop`
+`4169a1c4…`, `default.prop` `faf80fc5…`), radio `2ca3:1020` 5000M product C5,
+slot 2 active with EXT_CSD `0x50`, `crash_counter=0`/`wipe_counter=0`/
+`bootrom_change_num=0`/`lk_log_num=0`, `slot_switched` absent, 0 hooks, no
+DCS/stage files, `pwm1` absent and mute loop alive. Post-rollback raw card
+verification repeated `DISABLED` present and payload 5/5 unchanged. Because
+SD-OS mounted N3ROOT `/data` rw, its data-tree logs/state may have been
+updated by the boot; the boot payload itself did not drift. Active
+`za530_lite` CP-NVRAM ended at md5 `6dfec10e4246339b959ffb2a8fd399b0`
+(pulled as `cali_cp_nvram_final_za530.bin`; inactive `nvram_wa020` remains
+`1b66394c…`). Cold-boot stress, kill/cancel and card-absent/restore gates
+remain open, as does deploying or retiring the newer `c84c71cb…` payload.
+
 ## Remaining Phase 4.1/4.2 work
 
 - Raw LCDC/VOP register reads and any hardware-quiesce writes remain
@@ -371,10 +432,12 @@ host route re-added, TCP 4444 refused; final preflight 39/0/2. The test log
   `/blackbox/system/pstore/console-ramoops-0`; `crash_counter=0`); do not force
   further abnormal boots because repeated resets risk LK slot fallback.
 - On-card `.n3-boot` payload/checksum drift: the card holds the working
-  `499e8c61…` Image with matching core `payload.sha256`, while the newer
-  `n3-card-update2` build (`c84c71cb…`) was only staged on the host; decide
-  whether to deploy the newer payload (card writes with backups) or keep
-  `499e8c61…` for Phase 4.2 display/input/DVR work.
+  `499e8c61…` Image with matching core `payload.sha256`; on 2026-12-25 it was
+  verified intact by raw ext4 read (pre/post kexec) despite mount denial, and
+  the one-shot SD-OS kexec on stock 1300/38448 booted and rolled back cleanly
+  (above). The newer `n3-card-update2` build (`c84c71cb…`) remains staged on
+  the host only; decide whether to deploy it (card writes with backups) or
+  keep `499e8c61…` for Phase 4.2 display/input/DVR work.
 - Phase 4.2/4.3 remain: userspace display/input/PWM/DVR tests, read-only
   `dji_display_*`/input-handler probes, codec/ION ABI, OTG/VBUS and built-in USB
   driver tests.

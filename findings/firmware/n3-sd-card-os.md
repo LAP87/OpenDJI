@@ -241,10 +241,13 @@ Remaining:
    cold-boot autostart is not yet installed or validated. Verify display/panel without
    iris, touch/buttons, audio, camera/video, GNSS/Wi-Fi/BT, USB/ADB, SELinux Enforcing,
    vold/DVR on `N3VIDEO`, and shutdown/reboot across cycles. Also test kill/cancel
-   during handoff and card-absent boot; the host preflight now cross-checks staged
-   payload vs card `.n3-boot` Image/`payload.sha256` drift (`--payload` + `--card-root`),
-   covering the observed `499e8c61…` card vs `c84c71cb…` staged-payload mismatch
-   (host-tested only; no card was modified in the offline follow-up).
+   during handoff and card-absent boot; the preflight cross-checks staged payload vs
+   card `.n3-boot` Image/`payload.sha256` drift (`--payload` + `--card-root`),
+   covering the observed `499e8c61…` card vs `c84c71cb…` staged-payload mismatch.
+   On 2026-12-25 the card payload was verified intact by raw ext4 read when mount
+   was denied, and a one-shot SD-OS `kexec -e` on stock N3 `1300`/38448 booted and
+   rolled back cleanly; no card payload write was issued (see
+   [SD-OS probe](n3-sdos-probe.md#n3-1300-raw-card-verification-and-one-shot-sd-os-kexecrollback-2026-12-25)).
 2. Diff the N3 `stock_transition.sh` hardware reads against `/dev/fmem`/sysfs before
    porting the handoff to the early boot hook; validate the N3 display/camera/audio/
    USB/ADB and vold behaviour on repeat boots.
@@ -259,6 +262,26 @@ Remaining:
    `switch_root` (or a passive `n3_blk_trace` attribution run) remains live;
    the offline static follow-up changed tooling/docs only and made no device
    writes.
+
+### Raw-card verification and 1300 one-shot kexec/rollback (2026-12-25, LIVE)
+
+On stock N3 `1300`/38448, mounting `mmcblk1p2` read-only was denied for both
+`dji_services` and `su`; root-ADB raw block reads plus an offline ext4 parser
+verified the card without mounting it: `.n3-boot/DISABLED` present and
+`payload.sha256` 5/5 (working `Image` `499e8c61…`, DTB `0fb1ce83…`, rootfs
+`c86db7a0…`, bootargs `bf4978c2…`, root_uuid `34fcf6db…`), with
+`n3_sdos_preflight.py --card-root` passing 3/0/0. The payload was staged to
+`/data/local/odji/n3boot` from those raw bytes, loaded with `kexec -c -l`
+(`kexec_loaded` 0→1→0, crash slot 1) and executed with `kexec -c -e`; the SD OS
+booted as `N3SDADB` (boot_id `1118694d…`, build `29024`, Permissive,
+`init_rc=/sdsvc.x`, eMMC absent, `console-ramoops-0` 47,472 B preserved,
+`pwm1` absent). `/system/xbin/busybox reboot -f` plus DCS recovery returned
+stock build `38448` slot 2 (final boot_id `6b0a00e8…`, Enforcing, `/vendor` ro
+29 entries, radio `2ca3:1020` 5000M C5, slot 2 active/EXT_CSD `0x50`,
+counters 0). Raw card verification after rollback repeated payload 5/5
+unchanged; SD-OS mounts N3ROOT `/data` rw so data-tree logs may have changed.
+The newer host-staged `c84c71cb…` payload remains undeployed. Full details:
+[SD-OS probe](n3-sdos-probe.md#n3-1300-raw-card-verification-and-one-shot-sd-os-kexecrollback-2026-12-25).
 
 ## Runtime-permissive implications and validation plan (2026-12-22)
 

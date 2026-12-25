@@ -293,23 +293,30 @@ related sink libraries). No new device run, recording, eMMC/card write or
   covers decoder offsets, truncation/unknown records, host gcc build/run and
   preloaded ioctl interception on `/dev/null`. 7 host tests pass.
 
+**LIVE codec logger active bench (2026-12-25, stock N3 `1300`/38448 Enforcing).**
+`e3t_h264_testenc <log_file> -d <config_file>` ran PAL `640×288@50` and NTSC
+`640×240@60` (10 frames each) with the preload logger as `su:s0` from
+`/data/local/odji/codec`; `dji_services` preload failed to map segment 2 and
+the `/tmp` tmpfs path was unavailable under stock Enforcing (small eMMC staging
+writes were used). Both runs produced 19,246 B H.264 High `yuv420p` streams
+(ffmpeg decode clean; logged/unlogged PAL byte-identical), with 73 decoded
+ioctl records each: 24 `/dev/codec-h264e`, 41 `/dev/ion`, 8 `/dev/codec-cdma`
+(six distinct unnamed request codes). `SET_INIT_PAR`, `GET_REG_BASE=0xf3c04000`,
+`GET_REG_SIZE=8192` and ION `ALLOC`/`SHARE`/`GET_PA` values were captured and
+decoded. Full details and evidence paths are in
+[Analog DVR design §7](../sdr/analog-dvr-design.md#live-codec-logger-active-bench-2026-12-25-n3-1300-stock-enforcing).
+
 ### Hardware/approval still needed
 
-- **Codec live capture (active bench approval required):** use the approved
-  N3 SD-OS active bench (or stock with explicit eMMC-wear approval), with
-  runtime Permissive/`dji_services` preload path (not yet verified for
-  `e3t_h264_testenc`), config/input/recon/output/logger all under `/tmp`
-  tmpfs, concurrent `dji_media_server` checked, and SoC/CPU telemetry
-  monitored. Run the verified PAL/NTSC 10-frame config under
-  `LD_PRELOAD=/tmp/libodji_ioctl_logger.so ODJI_IOCTL_LOG=/tmp/odji_ioctl.log
-  /system/bin/e3t_h264_testenc -d /tmp/…` with the existing input/recon keys
-  rewritten to `/tmp` paths, copy the log to host storage, and decode with
-  `python3 tools/field/n3_codec_log.py decode /tmp/odji_ioctl.log --json`.
-  Confirm real 0x24/0x108 contents, ION/GET_PA values, and the runtime call
-  sequence before a freestanding caller or dmabuf test. Keep stock `/data`,
-  `/mnt/media_rw/emulated`, `/system`, `/vendor` and card payload untouched.
-- **Zero-copy dmabuf import test:** separate approval after the logger
-  capture; kernel module exposes no import API today, so this is a
+- **Codec live capture follow-ups:** the active PAL/NTSC logger bench is done on
+  stock N3 `1300` (above); remaining work is a `/tmp` tmpfs or SD-OS run without
+  eMMC staging writes, mapping the six unnamed `/dev/codec-cdma` requests,
+  checking concurrent `dji_media_server` and SoC/CPU telemetry, and exercising
+  the freestanding `-nostdlib` caller before a dmabuf test. Keep stock `/data`,
+  `/mnt/media_rw/emulated`, `/system`, `/vendor` and card payload untouched
+  outside approved staging.
+- **Zero-copy dmabuf import test:** separate approval after a freestanding
+  caller; the kernel module exposes no import API today, so this is a
   hypothesis/experiment, not a confirmed path.
 - **BackgroundRecord live landing:** explicit approval for writes to stock
   `/mnt/media_rw/emulated` (140 MiB eMMC media partition; backup, sector

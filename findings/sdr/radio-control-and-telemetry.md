@@ -147,17 +147,38 @@ write was performed for this section.
   or invalid fields. Evidence:
   `/home/lenny/.opendji-safe/n3-all-variants-20261225/telemetry/omc_snapshot/`
   and `omc_parsed.json`. The M7 `0x0d/0x1a` / `0x0d/0x02` payloads were not
-  captured (needs a `dji_services` client/query path; no write command was
-  sent).
+  captured in that read-only root-ADB snapshot (they were captured later in
+  the live M7 subsection below; no write command was sent).
+- **LIVE M7 `0x0d/0x1a`/`0x0d/0x02` capture and OMC repeat snapshot (N3
+  `1300`, 2026-12-25).** Through a temporary stock `dji_services` shell
+  (`sys_perf` transport, Enforcing), read-only DUSS queries to peer `0x1902`
+  returned two 43-byte `0x0d/0x1a` raw payloads (`3f 70 1c ...` and `3f 84 1c
+  ...` → `real_soc=63%`, voltage `7280`→`7300 mV`, temperature `27.0 °C`,
+  current `0 mA`, `flags_raw=0`, `bat_on_charge=0`, `authen_state=1`), a
+  35-byte `0x0d/0x02` dynamic reply (status 0, `soc_pct=63`, all other decoded
+  fields zero), `0x0d/0x27=01`, `0x0d/0x44 data=02=00 00 00`, and a `0x0d/0x60`
+  timeout (`peer_host=0x0`, reply length 0, CLI `msg_send` timeout `-1002`).
+  The `s` flag is required for hex output; without it the CLI `%s` truncates
+  at the first NUL. Both raw payloads and the OMC snapshot decoded cleanly with
+  `tools/field/n3_telemetry.py` (`parse-raw-hex`/`parse-combined-hex`/
+  `parse-omc`). The repeat OMC snapshot read `start=4`, all five temperature
+  channels valid, median `61.0 °C` (`62666,61000,61000,61000,60334` m°C),
+  `voltage1=305 mV` → decoded pack `6591.05 mV`, key `release`
+  (`voltage5=1740 mV`), diopter `1341/1084 mV` (`voltage7/8`). The OMC decoded
+  pack differs from the M7 `7280–7300 mV` reading; both raw values are recorded
+  separately and must not be conflated. A pre-SD-OS repeat at 23:21 read
+  `real_soc=59%`, `7150 mV`, `27.0 °C`, `flags_raw=2` (bit 1 set while on USB
+  power). Evidence: `/home/lenny/.opendji-safe/n3-live3-20261225/05-m7-*`
+  through `10-m7-telemetry-hex2.txt`, `10-m7-omc-parsed.json`, and
+  `sd-os-kexec-02-execute.txt`.
 - **Hardware/approval still needed.** An approved read-only N3 bench (no
-  writes) to capture live `dji_charger`/M7 `0x0d/0x1a` and `0x0d/0x02`
-  payloads and compare them against the parser, plus read-only `omc-v1`
-  snapshots across idle/analog/digital states with raw units, sample age and
-  `start` state recorded (one stock-state `1300` snapshot is now captured
-  above). Validate `voltage1` pack scaling, `voltage5` key
-  bands and `voltage7/8` diopter values live, and identify the remaining
-  unmapped rails. Do not send `0x0d/0xc0`/`0x0d/0xeb`, change `time_interval`
-  or charging state, or write eMMC/card media without separate approval.
+  writes) to extend the M7/`omc-v1` captures across idle/analog/digital states
+  with raw units, sample age and `start` state recorded (initial M7 `0x0d/0x1a`
+  / `0x0d/0x02` and one repeat OMC snapshot are captured above). Validate
+  `voltage1` pack scaling, `voltage5` key bands and `voltage7/8` diopter values
+  live, identify the remaining unmapped rails, and keep M7 and OMC pack values
+  separate. Do not send `0x0d/0xc0`/`0x0d/0xeb`, change `time_interval` or
+  charging state, or write eMMC/card media without separate approval.
 
 [Jump to radio service observations](#radio-service-observations)
 

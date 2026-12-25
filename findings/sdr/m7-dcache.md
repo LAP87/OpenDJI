@@ -585,7 +585,98 @@ no beep heard by the operator). `/system`/`/vendor` remained `ro`, `/vendor`
 still had 29 entries and unchanged `build.prop`/`default.prop` hashes; boot_id,
 slot 2, Enforcing and stock radio were unchanged; no hooks, TCP 4444 listener,
 adb forward or stage files remained. The only persistent side effect recorded is
-the CP-NVRAM change above. `ODJI_M7_DCACHE` remains off by default.
+the CP-NVRAM change above. `ODJI_M7_DCACHE` remains off by default. The same
+gated test was subsequently run on the N3 `1000` slot; see §2.7.
+
+### 2.7 N3 1000 live D-cache A/B and slot round trip (LIVE, 2026-12-25)
+
+| Field | Value |
+|---|---|
+| Device / firmware | N3 `e3t_zv300`, build `32056`, slot 1, Enforcing, root ADB `u:r:su:s0`, boot_id `bccdcbc8-2547-4aa9-97c6-5916908ccf2b` |
+| Method | **LIVE** slot 1 activation/return with verified backups, strict volatile `ODJI_M7_DCACHE=1` bring-up, full 16-region AP MPU/CCR preflight, 30-sample quiet probe, smoke, 8 interleaved 256 KiB pairs, 3 x 1.5 MiB pairs, phase-stream corruption analysis, post-run MPU/CCR re-check, stock radio restore and stage cleanup |
+| Evidence | `/home/lenny/.opendji-safe/n3-live3-20261225/slot-switch-1000/`, `slot-switch-back-1300-01.txt`, `dcache-1000/` (`00-bringup.log`, `01-live-run.txt`, `ab-summary.json`, `quiet-probe.json`, `corruption-analysis.json`, `02-final-health.txt`, `03-cleanup-radio.log`, `04-final-state-1000.txt`, `ab/`), plus `sd-card-raw/` and `sd-os-kexec-*` for §16 of [n3-sdr-baseline](n3-sdr-baseline.md#16-n3-1000-slot-round-trip-live-d-cache-and-1300-sd-os-kexec-live-2026-12-25) |
+
+**Slot switch to `1000`.** Pre-boot backups (`env` `5dfbda19…`, `boot0`
+`5c423178…`, `boot1` `ee3a51f8…`, `panic` `b1dcfe03…`) matched the live
+partitions. Via a temporary `dji_services` shell (`sys_perf` transport), the
+existing slot-switch commands set `slot_1.active/bootable/successful=1/1/1`,
+`slot_2.active=0`, `boot.mode=none`, counters 0, `slot_switched` absent and
+EXT_CSD `PARTITION_CONFIG=0x48` (Boot Partition 1). Reboot did not bring ADB
+back within 160 s although USB `2ca3:0020` was present; the verified DCS tar
+fallback (`odji_sw1.tar`, `b.sh` with a unique lock) returned root ADB on build
+`32056`, slot 1, boot_id `bccdcbc8-2547-4aa9-97c6-5916908ccf2b`. Slot 1 state:
+`e3t_zv300` build `32056`, `pigeon_current_type=za530_lite`, root AP 317,344 B
+md5 `9c06b4b14ab9c16457282adfa83f15cf`, L1C 647,072 B md5
+`ceb95f5db98fdb40628295b1e0ab5659`, `/vendor` ro 14 entries, `build.prop`
+`57552aca…` / `default.prop` `f2512b5c…`, hooks cleaned, `pwm1` absent and mute
+loop alive. Active CP-NVRAM changed again on the stock 1000 service start
+(recorded as `bc2e5e83…`, from the prior 1300 `fb363ef9…`; the original
+pre-D-cache `9f9ce196…` was not restored). The later return to 1300/SD-OS
+left active `za530_lite` CP-NVRAM at `6dfec10e…` (pulled copy
+`cali_cp_nvram_final_za530.bin` in the evidence root); inactive `nvram_wa020`
+remains `1b66394c…`.
+
+**Build and bring-up.** The strict `s2_ap_bringup.py --stage-dir /data/local/odji`
+run selected profile `e3t_zv300_1000` with the same 10,044 B D-cache hook
+(SHA-256 `e4f2b707e8fbc88eb4d2b48df9db0eeab0d09047bc3aedbe85ac50a9cae4f2b1`);
+pre-patch `0x89c` read `0004b990 00022d91`, all 12 stock images were staged,
+hook placed at `0x51000`, L1C Band 4 expanded, and the log recorded
+`[ODJI-AP] omc_hook ret=0`, `usb0bulk10 OPEN OK`, radio `2ca3:1020` at 5000M,
+and pre/post `dji.sdrs_agent_service` PONG.
+
+**Read-only MPU/CCR preflight.** Before and after all runs: `CCR=0x00040200`,
+`MPU_TYPE=0x00001000`, `MPU_CTRL=0x00000001`, `MPU_RNR=0x0c`,
+`CCSIDR=0xf007e019`. The full 16-region table matched §2.5 exactly (R0..R11
+stock bases/RASR, R12 `0x73000000`/`0x1308002b`, R13..R15 `RASR=0`), and RNR
+was restored to `0x0c` after reading R13–R15.
+
+**Quiet probe and smoke.** `quiet_window_probe.py --samples 30 --interval-ms
+100` with `ODJI_STAGE_DIR=/data/local/odji` returned **`CONFIRMED`**: quiet
+`0x73340000..0x733bffff` had 0 changed bytes/0 pairs, while `harqram0` moved
+10,293,417 bytes/29 pairs and `shareram` 949,440 bytes/20 pairs. Smoke
+uncached `demods8 0x40000 0x04 0 -` returned 262,144 B in 68.1 ms (3.66 MB/s);
+cached `--dcache` 262,144 B in 53.2 ms (4.69 MB/s), each followed by `ping`
+PONG, `restore` `status=0`/`scan_bw=0x00040a00`, `CCR=0x00040200`, R13
+`RASR=0` and RNR `0x0c`.
+
+**Interleaved 256 KiB A/B (`bw=4`, `ant=0x04`, `word=0`).** Every run returned
+exactly 262,144 B with no refusal, `0xe0000005` or bulk `-108`; all 16 ended
+with clean `ping`/`restore`/CCR/R13/RNR checks.
+
+| Pair | Uncached MB/s | Cached `--dcache` MB/s |
+|---:|---:|---:|
+| 0 | 4.29 | 4.55 |
+| 1 | 3.94 | 4.18 |
+| 2 | 3.90 | 4.72 |
+| 3 | 3.80 | 4.66 |
+| 4 | 3.96 | 4.18 |
+| 5 | 3.64 | 4.54 |
+| 6 | 3.69 | 4.42 |
+| 7 | 4.25 | 4.81 |
+
+Median **3.92 → 4.545 MB/s** (+16%), ranges 3.64–4.29 and 4.18–4.81 MB/s.
+Three 1.5 MiB pairs returned 1,572,864 B each: uncached/cached **4.18/4.51**,
+**4.27/4.60** and **4.11/4.57 MB/s**.
+
+**Corruption checks.** All 16 short files had 8,192/8,192 distinct 32-byte
+blocks and all six long files 49,152/49,152. Raw lag autocorrelation at
+61,440/32,768 was up to 0.048 (slow bias present in both cached and uncached
+long runs, matching the 1300 note), while first-difference lag correlation was
+≤0.0070 for short and ≤0.0034 for long; no block repetition or sample-level
+periodic corruption. The daemon bit-25 route and 30-minute soak remain open.
+
+**Cleanup and return to 1300.** `odji_analog_start.sh --stop` restored stock
+`2ca3:1020` 5000M product C5 on slot 1 (`dji.sdrs_agent_service=1`,
+`dji.glasses_service=1`, `/vendor` ro 14 entries, 0 hooks, `pwm1` absent, mute
+loop alive). The unit was then switched back to slot 2 via the same guarded
+`slot_switch_commands('2')` path (readback `slot_2.active=1`, EXT_CSD
+`PARTITION_CONFIG=0x50`, Boot Partition 2) and rebooted; ADB again required the
+DCS tar fallback (`odji_sw2.tar`). Stock build `38448` returned on slot 2
+(boot_id `cf7f3798-2d5c-4b2b-bf97-0c9b2cf9e77f`) with radio `za530_lite`, root
+AP `fd48d154…`, L1C `1d3c9e2b…`, `/vendor` ro 29 entries and hashes
+`4169a1c4…`/`faf80fc5…`; hooks and DCS files were cleaned. The final SD-OS
+kexec/rollback test and final post-test state are in §16 of
+[n3-sdr-baseline](n3-sdr-baseline.md#16-n3-1000-slot-round-trip-live-d-cache-and-1300-sd-os-kexec-live-2026-12-25).
 
 ---
 
@@ -713,12 +804,13 @@ daemon route (`s2_sdr_daemon --analog <freq>` with the a3 bit plumbed) and a 30-
 soak.  Only then consider making the switch the default, and only for the target whose
 step 1 passed.
 
-### 4.1 N3 1000/1300 gated live preflight and A/B (N3 1300 RUN 2026-12-25; N3 1000 pending)
+### 4.1 N3 1000/1300 gated live preflight and A/B (N3 1300 and 1000 RUN 2026-12-25)
 
 This is the hardware plan for the new `M7C_TARGET_N3_1000_1300` policy. It was
-executed on N3 `1300` on 2026-12-25 with the results in §2.6; N3 `1000` has not
-been run with D-cache yet, and all earlier N3 1000/1300 live results in
-[n3-sdr-baseline](n3-sdr-baseline.md) used the default D-cache-off hook.
+executed on N3 `1300` on 2026-12-25 with the results in §2.6 and on N3 `1000`
+with the results in §2.7; all earlier N3 1000/1300 live results in
+[n3-sdr-baseline](n3-sdr-baseline.md) used the default D-cache-off hook. The
+daemon bit-25 route and 30-minute soak remain open hardware follow-ups.
 Prerequisites: operator approval, fresh verified backups, stock Enforcing state,
 `/data/local/odji` staging, no persistent writes, daemon stopped.
 

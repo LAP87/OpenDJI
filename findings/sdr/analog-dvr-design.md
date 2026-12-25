@@ -198,18 +198,45 @@ short/duplicate field rejection, SAR and retune-gap checks all passing).
   the result. Host tests `sdr/test_codec_abi.c` and
   `tools/field/tests/test_n3_codec_log.py` pass (7 tests, including host
   build + preloaded ioctl interception on `/dev/null`).
-- **Bench capture still gated:** an approved N3 SD-OS active bench (or stock
-  with explicit eMMC-wear approval) is needed to run the existing PAL/NTSC
-  `e3t_h264_testenc` config with every config/input/recon/output/log path
-  under `/tmp` tmpfs, `LD_PRELOAD=/tmp/libodji_ioctl_logger.so
-  ODJI_IOCTL_LOG=/tmp/odji_ioctl.log`, runtime Permissive/`dji_services`
-  preload path (unverified on this binary), concurrent `dji_media_server` and
-  SoC/CPU monitoring. Copy the log to host storage and run
-  `python3 tools/field/n3_codec_log.py decode /tmp/odji_ioctl.log --json`;
-  verify the real 0x24/0x108 buffer contents, ION/GET_PA values and call
-  sequence before moving to a freestanding caller or dmabuf import. Keep
-  `/data`, `/mnt/media_rw/emulated`, `/system`, `/vendor` and card payload
-  untouched.
+### Live codec logger active bench (2026-12-25, N3 `1300` stock Enforcing)
+
+- **Runtime and staging constraints:** `e3t_h264_testenc` takes
+  `<log_file> -d <config_file>` (not `-f`). The Android arm64 logger (12,392 B,
+  SHA-256 `f67ba5d41bdc6390cad9e2e176ac81f6833382a63d48fcd16d6af2c1286b0ef1`)
+  would not map when preloaded into `e3t_h264_testenc` as `dji_services` under
+  stock Enforcing (`couldn't map ... segment 2: Permission denied`). It works as
+  `su:s0` with the library and config/input/log/output under
+  `/data/local/odji/codec`; `/tmp` is not writable by `su` on stock and
+  `mount -t tmpfs` is denied there, so this run used small eMMC staging writes
+  rather than the intended `/tmp` tmpfs path.
+- **PAL and NTSC runs:** minimal configs (`SourceWidth`, `SourceHeight`,
+  `FrameRate`, `FramesToBeEncoded`, `InputFile`, `ReconFile`, `BitStreamFile`,
+  `Bitrate`, `RateControlEnable`, `IntraPeriod`, `NumberReferenceFrames`,
+  `CABAC`) encoded 10 frames each with `LD_PRELOAD` logging:
+  - PAL `640×288 @ 50 fps`: 19,246 B H.264 High `yuv420p`, ffmpeg decode clean,
+    SHA-256 `1486014278164ecac9bee822a7aa2c775126313b0a9acb68ded940418be18beb`
+    (logged output byte-identical to the unlogged run).
+  - NTSC `640×240 @ 60 fps`: 19,246 B H.264 High `yuv420p`, ffmpeg decode
+    clean, SHA-256 `55280389734ccafe839a86a6a271fe42a208b258df2b4a248b7f1f11a8b2e3f5`.
+  - Recon files were 0 B (all-intra mode).
+- **Decoded ioctl records:** each run produced 73 records
+  (`tools/field/n3_codec_log.py decode --json`): 24 `/dev/codec-h264e`,
+  41 `/dev/ion`, 8 `/dev/codec-cdma`. `SET_INIT_PAR` decoded PAL
+  `640×288@50` and NTSC `640×240@60`; `GET_REG_BASE=0xf3c04000`,
+  `GET_REG_SIZE=8192`; ION `ALLOC`/`SHARE`/`CUSTOM GET_PA` pre/post values were
+  captured. The 8 `/dev/codec-cdma` calls cover six distinct request codes still
+  unnamed in the ABI (`0x80086301`, `0x80086302`, `0x80086309`, `0x8008630a`,
+  `0x80086311`, `0x80086312`).
+- **Evidence:** `/home/lenny/.opendji-safe/n3-live3-20261225/18-codec-pal-logger-su.txt`,
+  `19-codec-pal-ioctl-decoded.json`, `20-codec-ntsc-logger-su.txt`,
+  `21-codec-ntsc-ioctl-decoded.json`, plus raw `/tmp/opencode/ioctl_{pal,ntsc}.log`
+  and `/tmp/opencode/{pal,ntsc}_logger.264`.
+- **Still open:** the `/tmp` tmpfs path under stock Enforcing remains
+  unverified (use SD-OS or an approved tmpfs location to avoid eMMC writes for
+  longer runs), the six unnamed cdma requests need ABI mapping, and the
+  zero-copy dmabuf experiment, freestanding `-nostdlib` caller, concurrent
+  `dji_media_server`/SoC monitoring and integrated analog DVR remain hardware
+  follow-ups.
 
 ## 8. Open questions
 
@@ -217,11 +244,13 @@ short/duplicate field rejection, SAR and retune-gap checks all passing).
 - Codec device node + ioctl ABI from a `-nostdlib` process (bench step 1;
   static map in [N3 display/VSync, input/PWM and codec ABI](../mods-and-ui/n3-display-vsync-input-dvr.md#5-devcodec-h264e-ioctl-abi-iondmabuf-and-dvr-userspace-plan),
   byte-exact layouts in [`sdr/codec_abi.h`](../../sdr/codec_abi.h), preload
-  logger built/host-tested in `sdr/codec_ioctl_logger.c`; live capture on
-  `e3t_h264_testenc` and the freestanding `-nostdlib` caller remain pending).
+  logger built/host-tested in `sdr/codec_ioctl_logger.c`; live PAL/NTSC capture
+  completed on stock N3 `1300` using `e3t_h264_testenc` above; the tmpfs path,
+  freestanding `-nostdlib` caller and 6 unnamed `/dev/codec-cdma` requests
+  remain pending).
 - External dmabuf/zero-copy import into `codec_h264e_e3t.ko`: no kernel import
   API found statically; keep as a separately approved bench experiment after
-  live ioctl capture.
+  the live ioctl capture is extended to a freestanding caller.
 - Default display DAR for the SAR (bench step 3).
 - Whether the hardware encoder tolerates the demod's variable field cadence
   during transients (drop policy in the tap is the mitigation).

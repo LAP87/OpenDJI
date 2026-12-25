@@ -299,7 +299,8 @@ product C5, `dji.sdrs_agent_service=1`, removed `/data/local/odji`, kept
 `/vendor` ro 29 entries/build.prop unchanged, boot_id/slot/Enforcing unchanged,
 no hooks/listener/forward; stock UI was untouched and PWM buzzer stayed disabled
 (`enable=0`, `duty_cycle=0`). Daemon bit-25 route and 30-minute soak remain
-follow-ups; `ODJI_M7_DCACHE` remains off by default.
+follow-ups; `ODJI_M7_DCACHE` remains off by default. N3 `1000` live D-cache and
+the slot round trip were completed later the same day (§16).
 
 ## 15. N3 1300 all Sparrow2 variant plaintexts + read-only telemetry (LIVE, 2026-12-25)
 
@@ -323,9 +324,9 @@ dumps. Evidence: `/home/lenny/.opendji-safe/n3-all-variants-20261225/`
 A read-only `omc-v1` snapshot on stock `1300` decoded cleanly with
 `n3_telemetry.py` (`start=4`, median SoC `55.0 °C`, pack `6569.44 mV` from
 `voltage1=304 mV`, key `release`, diopter `1372/1170 mV`; one stock-state
-sample; M7 `0x0d/0x1a`/`0x0d/0x02` payloads still need a `dji_services`
-query). Read-only SD-OS preflight confirmed slots `slot_1 0/1/1` (1000
-fallback), `slot_2 1/1/1` active, SD labels
+sample; the M7 `0x0d/0x1a`/`0x0d/0x02` payloads were captured later, see
+[telemetry](radio-control-and-telemetry.md)). Read-only SD-OS preflight
+confirmed slots `slot_1 0/1/1` (1000 fallback), `slot_2 1/1/1` active, SD labels
 `N3BOOT/N3ROOT/N3VIDEO/N3VENDOR`, `kexec_loaded=0`/`crash_loaded=1`; its two
 `FAIL`s are expected old-`0900` build/vendor-count assertions
 (`38448`/29 entries), not device faults. Because the pack read ~6.57 V (low),
@@ -333,3 +334,85 @@ reboot/flash/slot-switch/SD-OS kexec and RF/TX gates were not attempted in this
 session. The PWM buzzer was kept muted via an on-device `pwm1` unexport loop
 plus host reconnect watchdog; no beeps were triggered by the automation and the
 loop remains active until the operator ends the session.
+
+## 16. N3 1000 slot round trip, live D-cache and 1300 SD-OS kexec (LIVE, 2026-12-25)
+
+| Field | Value |
+|---|---|
+| Device / firmware | N3 `e3t_zv300`: slot 1 build `32056` (`bccdcbc8…`) for D-cache, then slot 2 build `38448` (`cf7f3798…`, then `6b0a00e8-8eae-4ddc-a6f5-0ff773d84c4e` after SD-OS rollback), Enforcing, root ADB `u:r:su:s0` |
+| Method | **LIVE** verified-backup slot switch, strict volatile D-cache bring-up/preflight/quiet probe/A-B on N3 `1000`, stock radio restore, guarded slot return to `1300`, raw ext4 card payload verification, controlled one-shot SD-OS `kexec -e` and rollback with DCS recovery |
+| Evidence | `/home/lenny/.opendji-safe/n3-live3-20261225/` (`slot-switch-1000/`, `slot-switch-back-1300-01.txt`, `dcache-1000/`, `sd-card-raw/`, `sd-os-kexec-01-…07-*.txt`, `24`–`26-*`, `cali_*_final_za530.bin`) |
+
+**M7 telemetry and codec logger.** Temporary stock `dji_services` shells under
+Enforcing captured live M7 `0x0d/0x1a`/`0x0d/0x02` payloads (`real_soc=63%`,
+`7280→7300 mV`, `27.0 °C`, flags 0; dynamic `soc_pct=63`, other fields zero;
+`0x0d/0x27=01`, `0x0d/0x44 data=02=000000`, `0x0d/0x60` timeout `-1002`) and a
+repeat `omc-v1` snapshot (median `61.0 °C`, `voltage1=305 mV` → decoded pack
+`6591.05 mV`, key release, diopter `1341/1084 mV`; M7 vs OMC pack values kept
+separate). Details: [telemetry](radio-control-and-telemetry.md). An active
+`e3t_h264_testenc` logger bench on stock `1300` Enforcing encoded PAL
+`640×288@50` and NTSC `640×240@60` 10-frame H.264 High `yuv420p` (19,246 B each,
+ffmpeg decode clean, logged/unlogged PAL byte-identical) with 73 decoded ioctl
+records per run (24 `codec-h264e`, 41 `ion`, 8 `codec-cdma`; six distinct
+unnamed cdma requests); `dji_services` preload mapping failed and the `/tmp`
+tmpfs path was unavailable to `su`, so staging used `/data/local/odji/codec`.
+Details: [Analog DVR design §7](analog-dvr-design.md#live-codec-logger-active-bench-2026-12-25-n3-1300-stock-enforcing).
+
+**Slot switch 1300 → 1000 and live D-cache.** Pre-boot backups (`env`
+`5dfbda19…`, `boot0` `5c423178…`, `boot1` `ee3a51f8…`, `panic` `b1dcfe03…`)
+matched the live partitions. `slot_switch_commands('1')` via a temporary
+`dji_services` shell set `slot_1.active/bootable/successful=1/1/1`,
+EXT_CSD `PARTITION_CONFIG=0x48`, `boot.mode=none` and zero counters; the cold
+reboot did not bring ADB back within 160 s, so the DCS tar fallback
+(`odji_sw1.tar`) recovered root ADB on slot 1 build `32056`, boot_id
+`bccdcbc8…`. Slot 1 verified `pigeon_current_type=za530_lite`, root AP md5
+`9c06b4b1…`, L1C md5 `ceb95f5d…`, `/vendor` ro 14 entries, radio
+`2ca3:1020` 5000M C5, and active CP-NVRAM changed to `bc2e5e83…` (prior 1300
+value `fb363ef9…`; original pre-D-cache `9f9ce196…` not restored). The strict
+`e3t_zv300_1000` volatile bring-up loaded the 10,044 B D-cache hook
+(`e4f2b707…`) with 12 stock images (`0x89c=0004b990 00022d91`), expanded L1C
+Band 4, logged `omc_hook ret=0`, `usb0bulk10 OPEN OK` and pre/post PONG.
+Pre/post MPU/CCR table matched the §2.5 audit (`CCR=0x00040200`, `MPU_TYPE=
+0x1000`, `MPU_CTRL=1`, RNR restored `0x0c`, R12 `0x73000000`/`0x1308002b`,
+R13–R15 disabled). Quiet probe `CONFIRMED` (quiet 0 changed bytes/0 pairs;
+`harqram0` 10,293,417 bytes/29 pairs; `shareram` 949,440 bytes/20 pairs). Smoke
+uncached/cached 262,144 B at 3.66/4.69 MB/s; 8 interleaved 256 KiB pairs median
+**3.92 → 4.545 MB/s** (+16%, ranges 3.64–4.29 vs 4.18–4.81); 3 x 1.5 MiB pairs
+uncached/cached **4.18/4.51**, **4.27/4.60**, **4.11/4.57 MB/s**. All bytes
+exact, no refusal/`0xe0000005`/bulk `-108`, every `ping`/`restore`
+(`scan_bw=0x00040a00`)/CCR/R13/RNR clean; all 32-byte blocks unique and
+first-difference lag correlation ≤0.0070 short / ≤0.0034 long (raw slow-bias
+up to 0.048 in cached and uncached long runs, matching the 1300 note). Stock
+radio restored on slot 1; guarded switch back to slot 2 (EXT_CSD `0x50`) plus
+DCS fallback (`odji_sw2.tar`) returned build `38448` slot 2 boot_id
+`cf7f3798…` with `za530_lite` AP `fd48d154…`/L1C `1d3c9e2b…`, `/vendor` ro 29
+entries, hashes `4169a1c4…`/`faf80fc5…`, 0 hooks and mute loop alive. Full
+D-cache tables: [m7-dcache §2.7](m7-dcache.md#27-n3-1000-live-d-cache-ab-and-slot-round-trip-live-2026-12-25).
+Daemon bit-25 route and 30-minute soak remain open.
+
+**Raw SD-card gate and 1300 one-shot SD-OS kexec/rollback.** Mounting SD
+`mmcblk1p2` read-only was denied for both `dji_services` and `su`, so a
+read-only raw ext4 parser over root-ADB block reads verified `.n3-boot`
+without mounting: `DISABLED` present, `payload.sha256` 5/5 (`Image`
+`499e8c61…`, DTB `0fb1ce83…`, rootfs `c86db7a0…`, bootargs `bf4978c2…`,
+root_uuid `34fcf6db…`), and `n3_sdos_preflight.py --card-root` passed 3/0/0.
+Stock preconditions on `1300`/38448 (`kexec_loaded=0`/crash 1/disabled 0, crash
+region `01e00000-029fffff`, slot 2 active/EXT_CSD `0x50`, `/vendor` ro 29,
+pwm1 absent) were recorded; `kexec -c -l` from staged `/data/local/odji/n3boot`
+gave `kexec_loaded` 0→1→0 with crash slot staying 1, and `kexec -c -e` booted
+SD OS in ~9 s as `N3SDADB` (boot_id `1118694d…`, build `29024`, Permissive,
+`init_rc=/sdsvc.x`, eMMC absent, N3ROOT `/data` rw, pstore `console-ramoops-0`
+47,472 B preserved, `pwm1` absent, dmesg `N3DM_FAILED`). `/system/xbin/busybox
+reboot -f` returned stock; ADB was off and DCS fallback (`odji_sw3.tar`)
+restored root ADB after ~75 s. Final stock `1300` slot 2 build `38448`
+boot_id `6b0a00e8…`: Enforcing, `init_rc` empty, `kexec_loaded=0`/crash 1,
+`/vendor` ro 29 entries (`build.prop` `4169a1c4…`, `default.prop`
+`faf80fc5…`), radio `2ca3:1020` 5000M C5, EXT_CSD `0x50`, `crash_counter=0`/
+`wipe_counter=0`/`bootrom_change_num=0`/`lk_log_num=0`, `slot_switched` absent,
+0 hooks, DCS/stage removed, `pwm1` absent and one mute loop alive (pid 2027).
+Active `za530_lite` CP-NVRAM ended at `6dfec10e…` (pulled copy
+`cali_cp_nvram_final_za530.bin`), inactive `nvram_wa020` stayed `1b66394c…`;
+post-rollback raw card check repeated `DISABLED` + payload 5/5 unchanged, while
+SD-OS mounted the data tree rw so data-tree logs may have changed. Cold-boot
+stress, kill/cancel/card-absent and residual eMMC delta/dvr gates remain open;
+the newer host-staged `c84c71cb…` card payload remains undeployed.

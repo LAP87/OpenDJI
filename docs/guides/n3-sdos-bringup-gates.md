@@ -42,8 +42,12 @@ unmount it first. On the bench card (2026-12-22) `.n3-boot` held the working
 `checksums.sha256` lists extra files that live in the N3ROOT data tree, so do
 not use that file as a `.n3-boot`-only manifest. The newer local
 `n3-card-update2` payload (`c84c71cb…`) was not yet deployed to the card; do
-not deploy it without a card backup and the drift gate passing. Host test:
-`python3 -m unittest discover -s tools/kernel -p 'test_n3_sdos_preflight.py'`.
+not deploy it without a card backup and the drift gate passing. On stock N3
+`1300`/38448 (2026-12-25) read-only ext4 mount was denied for both
+`dji_services` and `su`; root-ADB raw block reads of `/dev/block/mmcblk1p2`
+plus an offline ext4 parser materialized `.n3-boot` for `--card-root`, which
+passed 3/0/0 and verified payload 5/5 before and after the one-shot boot. Host
+test: `python3 -m unittest discover -s tools/kernel -p 'test_n3_sdos_preflight.py'`.
 Cold-boot/kill/cancel/card-absent/restore stress and residual eMMC write-delta
 measurement remain live gates.
 
@@ -108,7 +112,12 @@ not force a panic just to create a fresh record (it can increment
 The controlled run described here was completed on the stock N3 `0900`/29024
 unit on 2026-12-22: SD OS booted with eMMC absent, and rollback returned stock
 with `crash_counter=0`, slots baseline, `/vendor` `ro` (14 entries), and TCP
-4444 refused. See [N3 SD-OS probe](../../findings/firmware/n3-sdos-probe.md#controlled-one-shot-kexec-and-stock-rollback-2026-12-22).
+4444 refused. It was repeated on stock N3 `1300`/38448 slot 2 on 2026-12-25:
+the raw-card-verified `499e8c61…` payload booted SD OS (`N3SDADB`, eMMC absent,
+pstore preserved, `pwm1` absent) and `busybox reboot -f` plus DCS recovery
+returned stock slot 2 Enforcing with `/vendor` `ro` 29 entries and
+`crash_counter=0` (see
+[N3 SD-OS probe](../../findings/firmware/n3-sdos-probe.md#n3-1300-raw-card-verification-and-one-shot-sd-os-kexecrollback-2026-12-25)).
 
 Only after the gates above pass and the on-card payload hashes/marker are
 confirmed:
