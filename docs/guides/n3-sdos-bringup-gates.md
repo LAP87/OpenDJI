@@ -193,11 +193,34 @@ python3 tools/field/n3_tx_poc21_gate.py --plan /tmp/tx-poc21-plan.json --backup 
 ```
 
 The gate never opens a device or writes a register; there is no live TX command yet.
-A pass requires a fresh backup with `gpt`/`boot0`/`boot1`/`env`, dummy load + attenuator
-and reference receiver ready, lowest-power start, untouched CP/TX-release registers,
-validated descriptor/DMA, explicit user approval and a restore plan. Still-missing live
-facts (TXDFE register/descriptor/DMA/power/FEM/restore semantics) are listed in
+A pass requires a fresh backup with `gpt`/`boot0`/`boot1`/`env` (valid lowercase SHA-256
+digests, created within 14 days, matching target device/build; on-disk images are checked
+when present), dummy load + positive attenuator and reference receiver ready,
+lowest-power start, untouched CP/TX-release registers, validated descriptor/DMA, explicit
+user approval and a restore plan. It includes `n3-1300` under the shared N3 `1000` hook
+and rejects any `_tx.bin`/`ODJI_TX_ENABLE` variant. Still-missing live facts (TXDFE
+register/descriptor/DMA/power/FEM/restore semantics) are listed in
 [TX path](../../findings/sdr/tx-path.md); do not radiate from this gate.
+
+### POC 2.3 `pwr.bin` table-0 offline gate (host-only, no radiation)
+
+```sh
+python3 tools/field/n3_tx_poc23_gate.py --selftest
+python3 tools/field/n3_tx_poc23_gate.py --template > /tmp/tx-poc23-plan.json
+# Fill the attestations and pass a fresh safe_restore backup directory:
+python3 tools/field/n3_tx_poc23_gate.py --plan /tmp/tx-poc23-plan.json \
+  --backup <backup-dir> [--pwr-file <stock pwr.bin>]
+```
+
+This fail-closed gate accepts only `tx_poc="2.3"` on the live-validated `n3-1300` /
+`e3t_zv300` / `e3t_zv300_1300` profile, with `dry_run=true`,
+`hardware_access`/`radiation`/`execute=false`, explicit approval/bench attestations,
+exact 32-request `CMD_W32_BATCH` table-0 plan/order (`0x73000000..0x73001fff`),
+baseline file/table and target payload md5s, scoped readback and byte-exact restore
+proof, and the shared guard/build checks. Blocks 1–14, other addresses, CP/TX release,
+TXDFE, unaligned/reordered requests and any TX-trigger/`_tx.bin`/`ODJI_TX_ENABLE` variant
+are rejected. `CMD_BENCH_TX` source/length bounds remain a documented hardware-gated
+item in [TX path](../../findings/sdr/tx-path.md); no live TX or radiation is authorized.
 
 ### Phase 5.1 daemon depth-N async host gate
 

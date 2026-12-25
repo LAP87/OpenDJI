@@ -282,7 +282,7 @@ files are regulatory/variant payloads, not per-unit calibration.
 
 ---
 
-## 8. Tool
+## 8. Tools
 
 [`sdr/pwr_tables.py`](../../sdr/pwr_tables.py) is stdlib-only and never touches a device:
 
@@ -299,6 +299,33 @@ python3 sdr/pwr_tables.py selftest
 `selftest` covers parsing, checksum validation, exact container round-trip, the
 block-14 tail/trailer boundary, diff isolation, minimum-value block and the 32-request
 re-point arithmetic.
+
+### Host-only POC 2.3 gate
+
+[`tools/field/n3_tx_poc23_gate.py`](../../tools/field/n3_tx_poc23_gate.py) is the
+fail-closed host-only preflight for a future POC 2.3 table-0 RAM re-point. It never opens
+a device or emits a write/TX trigger and never authorizes radiation/execution. It accepts
+only `tx_poc="2.3"`, target/device/profile `n3-1300` / `e3t_zv300` / `e3t_zv300_1300`,
+`dry_run=true` with `hardware_access`/`radiation`/`execute=false`, explicit approval and
+RF-bench attestations (dummy load, positive attenuator, reference receiver, lowest-power
+start, `no_flash_writes=true`, restore plan), and table index 0 at
+`0x73000000..0x73001fff` with an exact 32-request `CMD_W32_BATCH` plan (64 pairs each,
+2048 words in order; `sdr/pwr_tables.py plan` lines are accepted). It rejects blocks 1–14,
+other mapped/unmapped addresses, CP/TX-release and TXDFE addresses, reordered/duplicate
+requests, wrong commands/values, baseline/readback/restore md5 mismatches, and any
+`_tx.bin`/`ODJI_TX_ENABLE`/`s2_ap_hook_tx`/TX-trigger claim or source token. Baseline
+table md5, baseline file md5 and target payload md5 are checked against scoped readback
+and byte-exact restore proof; `--pwr-file` optionally verifies a local SDRH file md5,
+load base and stock table-0 md5. The backup manifest receives the same strengthened
+freshness/SHA-256/target checks as the POC 2.1 gate. Tests are in
+[`tools/field/tests/test_n3_tx_poc23_gate.py`](../../tools/field/tests/test_n3_tx_poc23_gate.py).
+
+A live N3 `1300` note: sub-GHz records are normalized in RAM from `0x1cd4` through
+`0x730023d3`, so the live pre-write 8 KiB readback baseline can differ from the stock file
+table-0 md5; record the live baseline readback md5 for restore proof and keep the stock
+file md5 separately (do not pass `--pwr-file` if the normalized baseline intentionally
+differs from stock table 0). The gate remains a checklist, not RF proof: writing table 0
+has not been shown to change radiated output, and no flash/other block write is allowed.
 
 ---
 
