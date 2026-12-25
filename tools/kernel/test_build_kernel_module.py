@@ -5,6 +5,7 @@ llvm-readelf/readelf. Real extracted-header builds run for every target named
 by these environment variables (unset targets are skipped, so CI without
 vendor artifacts still passes):
   OPENDJI_KHEADERS_N3_0900, OPENDJI_KHEADERS_N3_1000,
+  OPENDJI_KHEADERS_N3_1100, OPENDJI_KHEADERS_N3_1300,
   OPENDJI_KHEADERS_G3_1400, OPENDJI_KHEADERS_G3_1600
 A generic OPENDJI_KHEADERS path also runs one real build.
 """
@@ -36,6 +37,10 @@ REAL_TARGETS = {
         "5.4.123-rt59-g9f5c230d0af7-ab29024 SMP preempt_rt mod_unload aarch64",
     "OPENDJI_KHEADERS_N3_1000":
         "5.4.123-rt59-g9f5c230d0af7-ab32056 SMP preempt_rt mod_unload aarch64",
+    "OPENDJI_KHEADERS_N3_1100":
+        "5.4.123-rt59-g9f5c230d0af7-ab35808 SMP preempt_rt mod_unload aarch64",
+    "OPENDJI_KHEADERS_N3_1300":
+        "5.4.123-rt59-g4d0cc6697013-ab38448 SMP preempt_rt mod_unload aarch64",
     "OPENDJI_KHEADERS_G3_1400":
         "5.4.123-rt59-g9f5c230d0af7-ab32055 SMP preempt_rt mod_unload aarch64",
     "OPENDJI_KHEADERS_G3_1600":
@@ -381,8 +386,9 @@ class RealKheadersBuildTests(unittest.TestCase):
     def test_real_kheaders_builds(self):
         targets = self._configured_targets()
         if not targets:
-            self.skipTest("set OPENDJI_KHEADERS_N3_0900/N3_1000/G3_1400/G3_1600 "
-                          "or OPENDJI_KHEADERS to run real extracted-header builds")
+            self.skipTest("set OPENDJI_KHEADERS_N3_0900/N3_1000/N3_1100/N3_1300/"
+                          "G3_1400/G3_1600 or OPENDJI_KHEADERS to run real "
+                          "extracted-header builds")
         if not shutil.which("clang") or not shutil.which("ld.lld"):
             self.skipTest("clang and ld.lld are required for real kheaders builds")
         with tempfile.TemporaryDirectory(prefix="opendji-kmod-real-") as tmp:

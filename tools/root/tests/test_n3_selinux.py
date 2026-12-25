@@ -893,6 +893,21 @@ class TargetCheck(unittest.TestCase):
         self.assertIn("not enabled for live SELinux commands", str(cm.exception))
         self.assertIsNone(n3.ACTIVE_PROFILE)
 
+    def test_n3_1100_selects_profile_but_refuses_until_live_validated(self):
+        # N3 1100's immutable identity maps to the offline-prepared n3-1100
+        # profile (vermagic ab35808, sys_perf transport), but the target gate
+        # stays closed until the full live status/enable/disable/restore run.
+        with mock.patch.object(n3.vp, "shell",
+                               side_effect=self.props("e3t_zv300", "01.00.11.00", "35808")):
+            with self.assertRaises(SystemExit) as cm:
+                n3.check_target("SER")
+        self.assertIn("n3-1100", str(cm.exception))
+        self.assertIn("not enabled for live SELinux commands", str(cm.exception))
+        self.assertIsNone(n3.ACTIVE_PROFILE)
+        self.assertFalse(n3.tp.PROFILES["n3-1100"].live_selinux_tool)
+        self.assertEqual(n3.tp.PROFILES["n3-1100"].transport, "sys_perf")
+        self.assertEqual(n3.tp.PROFILES["n3-1100"].build, "35808")
+
     def test_auto_selects_g3_1400_with_absent_runtime_version(self):
         err = io.StringIO()
         with mock.patch.object(n3.vp, "shell",
