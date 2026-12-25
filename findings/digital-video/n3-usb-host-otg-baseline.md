@@ -96,6 +96,19 @@ UVC-to-overlay/OMX display integration remains **HYPOTHESIS**; existing live ext
 - **OP5:** host DTB restored (`e5f17fdc…`), `armbianEnv.txt` unchanged, existing backups untouched, ConfigFS gadget removed, `/tmp` watcher/log removed, rebooted; `mode=host`, `/sys/class/udc` empty, `/sys/class/typec` empty, `vbus5v0_typec=disabled`, Wi-Fi/Tailscale online.
 - **Test conditions:** no `/system`, `/vendor`, RPMB/OTP/efuse, module load, runtime permissive, USB debugfs register read/write or RF TX were exercised in this run; OP5 was self-powered with `vbus5v0_typec` disabled so no backfeed.
 
+## 5a. Static follow-up (2026-12-25)
+
+**STATIC** cross-build audit added no change to the live baseline: the same USB
+class configs (built-in `uvcvideo`, `cdc_acm`, `usbnet`/`cdc_ether`/`rndis_host`/
+EEM/NCM/subset/QMI_WWAN, `usb_serial`/`option`, ConfigFS UVC/UAC1/FS, DWC3
+dual-role and `TYPEC_DJI_OTG`; absent chip drivers/`USB_MON`/module-signing)
+hold in N3 `0900`/`1000`/`1100`/`1300` and G3 `1400`/`1600`. N3 and G3 DTs share
+the external OTG `usb@f9100000` + internal host structure and lack a 5 V VBUS
+regulator; G2 `01.12.0000` DT additionally has a `fusb302` I2C node with
+`vbus5v` GPIO (static only; G2 AP config/host mode untested). O4/SDR 2
+DT/config plaintext is absent locally. The exact next-stage hardware list is in
+[USB host drivers and external modules](usb-host-driver-options.md#exact-host-side-bench-requirements-x5).
+
 ## 6. Remaining work
 
 1. **UVC:** supply a UVC test-pattern source (or a minimal userspace UVC gadget/capture helper), verify `uvcvideo` binds and creates a `/dev/videoN` (exclude N3 camera `vdev*` nodes), capture bounded frames, and test an overlay/OMX presentation path separately from input cadence/latency.

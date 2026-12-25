@@ -49,9 +49,14 @@ and `09:43` that must be ignored while waiting for replies.
 - **Session-root scan negative on this build:** the Toolya-style `0x07/0x60..0x6F`
   scan (payload `[0x01]`) produced ACKs only — no disconnect, no ADB. The ZV900 path
   is the marker file + reboot, not the session command.
-- **Next:** power-cycle the goggles (physical), then ADB should enumerate rooted
+- **Next (historical):** power-cycle the goggles (physical), then ADB should enumerate rooted
   (GxVRX's diagnostic PID `2ca3:0021`); then identity XML, partition map, radio-die
   family dump (Sparrow2 generation or newer), and the LK methodology port.
+- **Later status (2026-12-25):** the subsequent bench work live-verified the Pigeon
+  die root/recovery, analog NTSC and Route C `VIDEO0`; recovery to stock `01.12`
+  left root ADB absent (Pigeon is not Sparrow2-generation). The 15-build static
+  identity/config/policy inventory and remaining G2 gaps are in the
+  [cross-device static audit](../firmware/cross-device-static-audit.md#1-g2--zv900-15-public-builds).
 
 ## 3. Mapping to this repository
 
@@ -59,9 +64,11 @@ and `09:43` that must be ignored while waiting for replies.
   speaks the frame format; porting `getVersion`/`getSsid`/`setSsid` is three commands.
 - Persistence model differs from N3/G3: no `sys_perf`/blackbox dance — the marker file
   IS the persistence (`/data/enable_uvc`).
-- Unknowns for the bench day: (1) does the ZV900 radio carry a Sparrow2-generation die
-  (the LK/brload methodology may port) or something newer; (2) which fw builds are on
-  current retail units; (3) whether `/data/enable_uvc` survives firmware updates.
+- Historical bench-day unknowns: (1) does the ZV900 radio carry a Sparrow2-generation die
+  (now known to be Pigeon, not Sparrow2); (2) which fw builds are on current retail
+  units (all 15 public builds are now in the static matrix); (3) whether
+  `/data/enable_uvc` survives firmware updates (still untested; do not update over a
+  rooted unit).
 - Ethics/safety note (their own words, agreed): brick risk is real; firmware updates
   from a rooted unit are unverified — do not update over a rooted goggle.
 

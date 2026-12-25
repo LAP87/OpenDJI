@@ -69,7 +69,13 @@ to the O4 Air Unit.
 - O4 Air Unit Pro: USB `iProduct`, DUML destination (does `0x1D` hold?),
   `19/31` filter state, ADB composition, build/antirollback, partition table,
   SELinux `selinux_state` address, modem pins (`gpio1`/`89`/`2` or other),
-  LK console behavior, KEK table/container addresses.
+  LK console behavior, KEK table/container addresses. **Local-reference
+  update (EXTERNAL, 2026-12-25):** the bundled `dji-goggles3-display-unit` kit
+  reports `iProduct` `O4 Pro-<serial>`, engine/module `za5305`/`ZA5305_E3T`,
+  the same `2ca3:0020` composition/interfaces/DUML pipe as the Lite,
+  `antirollback=2`, and cfg.sig names for `01.00.0600`/`01.00.0700`; these are
+  prior third-party measurements, not OpenDJI live verification. See the
+  [cross-device static audit](../firmware/cross-device-static-audit.md#2-o4-air-unit--pro-and-sdr-transmission-2-dt501).
 - Whether the `60/80/100 MHz` codes are reachable in stock O4 link negotiation
   or only in the air-side `l1c` tables.
 - Whether any AP-side hook can reach the air unit's radio die without an
@@ -314,6 +320,10 @@ Do not put an experimental RF configuration on a flying drone.
 ---
 
 ## 5. O4 Pro first-session questions to settle
+
+Local-reference external evidence now answers parts of questions 1 and 4 for the
+tested Pro kit (see §1.4 and the [cross-device static audit](../firmware/cross-device-static-audit.md#2-o4-air-unit--pro-and-sdr-transmission-2-dt501));
+re-confirm them on the owned unit together with the remaining items.
 
 1. `iProduct` / `iSerial` / PID / interface map vs Lite.
 2. `dji_blackbox` handler at `dst 0x1D`? unfiltered? same reply codes?
