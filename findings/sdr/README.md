@@ -41,6 +41,7 @@ The [transient tests](rx-transients.md) cover synchronization within a damaged p
 | [`sdr/rxdfe-and-iq-streaming.md`](rxdfe-and-iq-streaming.md) | Volatile AP hook (`0x00051000`, `usb0bulk10` `27.37 MB/s`), `RXDFE2/3` → `0x50020000` Ch1 DMA → `0x731d8000`, `15.36/30.72/61.44 MSPS` 2×2 MIMO I/Q, Band 4 expansion (`5470.5–5969.5 MHz`), L1C `bw_code` & `g_link_ctx`, zero-copy `CMD_IQ_STREAM_RAW` | ✅ / ⚠️ |
 | [`sdr/dump-engine-cfg.md`](dump-engine-cfg.md) | What the dump engine cfg word actually selects: stock writes only `0x00103100` (post) and `0x00130001` (raw); no stride/divider/window register; sweep plan and recovery | ⚠️ static |
 | [`sdr/field-aligned-capture.md`](field-aligned-capture.md) | Capture-then-slice V-sync alignment, why arm-after-detection cannot work (1 ms tick vs 15.36 MSPS), timing budget and correlation test | ⚠️ offline |
+| [`sdr/n3-0900-static.md`](n3-0900-static.md) | N3 `0900` static layout derivation: dual-word search-hold (`0x73029d70`/`0x73029de4`), clamp `0x73030650`, guarded gain `0x7127da2c` and fail-closed DC `0x731d1ba8`; AP MPU table audit (byte-identical to 1000/1300, non-cacheable, R13 free), quiet-window status, older `0900` L1C/pwr layout and four `pwr.bin` payloads; no-reflash rationale and hardware-only checks | ⚠️ STATIC/HOST; live `0900` D-cache/hold/DC/pwr read optional |
 
 ## Antennas and gain
 
