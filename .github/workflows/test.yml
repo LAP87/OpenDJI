@@ -53,6 +53,10 @@ jobs:
       - name: n3_selinux host and module build tests (offline)
         run: |
           python3 -m unittest discover -s tools/root/tests -p 'test_n3_selinux*.py' -v
+      - name: N3 persistence and vendor-push host tests (offline)
+        run: |
+          python3 -m unittest discover -s tools/root/tests -p 'test_vendor_push.py' -v
+          python3 -m unittest discover -s tools/root/tests -p 'test_n3_persistence_static.py' -v
       - name: rescue tool host tests (offline)
         run: |
           python3 -m unittest discover -s tools/rescue -p 'test_*.py' -v

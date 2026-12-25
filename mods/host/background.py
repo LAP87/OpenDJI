@@ -27,8 +27,9 @@ import subprocess
 import sys
 import tempfile
 
-BG_DIR = "/data/local/tmp/odji/bg"
-BG_CONF = "/data/local/tmp/odji/bg.conf"
+DEV_STATE = os.environ.get("ODJI_STATE_DIR", "/data/local/tmp/odji")
+BG_DIR = f"{DEV_STATE}/bg"
+BG_CONF = f"{DEV_STATE}/bg.conf"
 HOME_SIZE = (1920, 1080)
 IDLE_SIZE = (2304, 1080)
 

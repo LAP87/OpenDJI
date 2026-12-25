@@ -40,9 +40,9 @@
 
 #include "../../api.h"
 
-#define BG_DIR  "/data/local/tmp/odji/bg"
-#define BG_CONF "/data/local/tmp/odji/bg.conf"
-#define BG_LOG  "/data/local/tmp/odji/background.log"
+#define BG_DIR_NAME "bg"
+#define BG_CONF_NAME "bg.conf"
+#define BG_LOG_NAME  "background.log"
 
 #define BG_MAX 1024
 
@@ -172,7 +172,9 @@ static void bg_put(int fd, const char *s)
 
 static void bg_log(const char *what, const char *path)
 {
-    int fd = (int)syscall(SYS_openat, AT_FDCWD_, BG_LOG,
+    char logp[512];
+    if (odji_state_path(logp, sizeof logp, BG_LOG_NAME) != 0) return;
+    int fd = (int)syscall(SYS_openat, AT_FDCWD_, logp,
                           O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
     if (fd < 0) return;
     bg_put(fd, what);
@@ -193,18 +195,39 @@ static void bg_append(char *buf, size_t n, const char *s)
 /* Read bg.conf with the "drop a file and it works" defaults. */
 static void bg_load_conf(char *buf, size_t n)
 {
+    char conf[512], dir[512], home[600], idle[600];
     buf[0] = 0;
-    int fd = (int)syscall(SYS_openat, AT_FDCWD_, BG_CONF, O_RDONLY | O_CLOEXEC, 0);
-    if (fd >= 0) {
-        long got = syscall(SYS_read, fd, buf, n - 1);
-        close(fd);
-        if (got < 0) got = 0;
-        buf[got] = 0;
+    if (odji_state_path(conf, sizeof conf, BG_CONF_NAME) == 0) {
+        int fd = (int)syscall(SYS_openat, AT_FDCWD_, conf,
+                              O_RDONLY | O_CLOEXEC, 0);
+        if (fd >= 0) {
+            long got = syscall(SYS_read, fd, buf, n - 1);
+            close(fd);
+            if (got < 0) got = 0;
+            buf[got] = 0;
+        }
     }
-    if (!bg_has_key(buf, "home") && access(BG_DIR "/home.jpg", R_OK) == 0)
-        bg_append(buf, n, "home=" BG_DIR "/home.jpg\n");
-    if (!bg_has_key(buf, "idle") && access(BG_DIR "/idle.jpg", R_OK) == 0)
-        bg_append(buf, n, "idle=" BG_DIR "/idle.jpg\n");
+    if (odji_state_path(dir, sizeof dir, BG_DIR_NAME) != 0) return;
+    {
+        size_t l = strlen(dir);
+        if (l + sizeof "/home.jpg" > sizeof home ||
+            l + sizeof "/idle.jpg" > sizeof idle)
+            return;
+        memcpy(home, dir, l);
+        memcpy(home + l, "/home.jpg", sizeof "/home.jpg");
+        memcpy(idle, dir, l);
+        memcpy(idle + l, "/idle.jpg", sizeof "/idle.jpg");
+    }
+    if (!bg_has_key(buf, "home") && access(home, R_OK) == 0) {
+        bg_append(buf, n, "home=");
+        bg_append(buf, n, home);
+        bg_append(buf, n, "\n");
+    }
+    if (!bg_has_key(buf, "idle") && access(idle, R_OK) == 0) {
+        bg_append(buf, n, "idle=");
+        bg_append(buf, n, idle);
+        bg_append(buf, n, "\n");
+    }
 }
 
 static int bg_should_serve(const char *path, char *out, size_t n)
@@ -275,8 +298,9 @@ static int bg_init(void)
 
 static void bg_exit(void)
 {
-    int fd = (int)syscall(SYS_openat, AT_FDCWD_,
-                          "/data/local/tmp/odji/background.state",
+    char statep[512];
+    if (odji_state_path(statep, sizeof statep, "background.state") != 0) return;
+    int fd = (int)syscall(SYS_openat, AT_FDCWD_, statep,
                           O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) return;
     bg_put(fd, "served=");

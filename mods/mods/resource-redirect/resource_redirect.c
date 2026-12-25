@@ -113,7 +113,7 @@ static const char *conf_path(void)
 static const char *log_path(void)
 {
     const char *p = getenv("ODJI_REDIRECT_LOG");
-    return (p && *p) ? p : "/data/local/tmp/odji/resource-redirect.log";
+    return (p && *p) ? p : odji_state_file("resource-redirect.log");
 }
 
 /* Returns the replacement path, or NULL to keep the stock path. */

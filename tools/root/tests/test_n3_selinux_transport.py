@@ -402,3 +402,31 @@ class StartShell(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunShellCommand(unittest.TestCase):
+    def test_run_shell_command_sends_marker_and_strips_done(self):
+        sock = FakeSocket(steps=[b"hello\n__ODJI_DONE__\n"])
+        with mock.patch.object(spt.socket, "create_connection",
+                               return_value=sock) as cc:
+            out = spt.run_shell_command("127.0.0.1", 41234, "echo hi", idle=2.0)
+        cc.assert_called_once_with(("127.0.0.1", 41234), timeout=5)
+        self.assertEqual(out, "hello\n")
+        self.assertIn(b"exec 2>&1\necho hi\nprintf '__ODJI_DONE__\\n'\n",
+                      sock.sent[0])
+        self.assertEqual(sock.shutdowns, [])
+        self.assertTrue(sock.closed)
+
+    def test_run_shell_checked_parses_exit_code_and_output(self):
+        sock = FakeSocket(steps=[b"out\n__ODJI_RC=0\n__ODJI_DONE__\n"])
+        with mock.patch.object(spt.socket, "create_connection", return_value=sock):
+            rc, out = spt.run_shell_checked("127.0.0.1", 41234, "true", idle=2.0)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, "out\n")
+        self.assertIn(b"(true); echo __ODJI_RC=$?", sock.sent[0])
+
+    def test_run_shell_checked_failure_and_missing_marker(self):
+        with mock.patch.object(spt, "run_shell_command", return_value="bad\n__ODJI_RC=7\n"):
+            self.assertEqual(spt.run_shell_checked("h", 1, "cmd"), (7, "bad\n"))
+        with mock.patch.object(spt, "run_shell_command", return_value="no marker"):
+            self.assertEqual(spt.run_shell_checked("h", 1, "cmd")[0], 1)

@@ -181,3 +181,18 @@ build `29024`, zero recording triggers, zero beeps; stock eMMC
 - The `/dev/codec-h264e` ioctl numbers/arguments and legacy ION/GET_PA ABI are
   mapped in [N3 display/VSync, input/PWM and codec ABI](../mods-and-ui/n3-display-vsync-input-dvr.md#5-devcodec-h264e-ioctl-abi-iondmabuf-and-dvr-userspace-plan);
   zero-copy dmabuf import into `codec_h264e_e3t.ko` remains a hypothesis.
+
+
+## 2026-12-25 persistence/OS follow-up (host-only)
+
+No new recording was run. The static persistence/mods follow-up changed
+`mods/api.h` state-dir helpers and mod state paths (default
+`/data/local/tmp/odji`, `/data/local/odji` on N3 `1300`/G3 via
+`ODJI_STATE_DIR`) and added `vendor_push` sys_perf/base64 transport; it did not
+change the stock `BackgroundRecord` hardcoded `/mnt/media_rw/emulated`,
+`RecordStreamSink`, or the disproven RAM bind-mount result. Remaining live
+gates: short stock `BackgroundRecord` start/landing with `/sys/class/block/mmcblk0p24/stat`
+and `mmcblk1p3/stat` deltas, `RecordStreamSink` behavior, codec ioctl/ION/dmabuf
+capture, SD-OS media alias/vold + custom analog DVR to SD, and on-device
+NormalRecord playback / real analog source. Restore UI/radio/recorder and delete
+test clips after any live run.

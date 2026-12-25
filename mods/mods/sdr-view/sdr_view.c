@@ -44,13 +44,13 @@
 #define SV_CANVAS_W     640u
 #define SV_CANVAS_H     360u
 
-#define SV_DIR          "/data/local/tmp/odji"
-#define SV_CANVAS_PATH  SV_DIR "/sdr-canvas.bin"
-#define SV_CANVAS_SHM   SV_DIR "/sdr-canvas.shm"
-#define SV_ANALOG_ON    SV_DIR "/analog-on"
-#define SV_DISABLE_FLAG SV_DIR "/sdr-view-off"
-#define SV_G2_FULL_FLAG SV_DIR "/g2-fullscreen"
-#define SV_LOG_PATH     SV_DIR "/sdr-view.log"
+#define SV_DIR          odji_state_dir()
+#define SV_CANVAS_PATH  odji_state_file("sdr-canvas.bin")
+#define SV_CANVAS_SHM   odji_state_file("sdr-canvas.shm")
+#define SV_ANALOG_ON    odji_state_file("analog-on")
+#define SV_DISABLE_FLAG odji_state_file("sdr-view-off")
+#define SV_G2_FULL_FLAG odji_state_file("g2-fullscreen")
+#define SV_LOG_PATH     odji_state_file("sdr-view.log")
 
 typedef struct {
     uint32_t magic;

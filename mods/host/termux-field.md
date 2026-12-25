@@ -53,7 +53,9 @@ python3 mods/host/odji_ctl.py start --apply
 python3 mods/host/odji_ctl.py logs --lines 40
 ```
 
-`apply --apply` writes only under `/data/local/tmp/odji`. For writes to
+`apply --apply` writes only under `<state>` (`/data/local/tmp/odji` by
+default; export `ODJI_STATE_DIR=/data/local/odji` on N3 1300 / G3 where
+`/data/local/tmp` is denied to `su`). For writes to
 `/vendor`, `install --apply` uses the existing two-domain procedure in
 `tools/vendor_push.py`. The `su` domain handles the remount and verification,
 and `dji_services` performs the write. This remains **UNVERIFIED in Termux**.

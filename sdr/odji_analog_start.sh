@@ -20,7 +20,7 @@
 #                       mimo01..13 | div01..13 | combine01..13 | 0xNN
 #   ODJI_TARGET=n3      n3 | g3 (auto-detected from ro.product.device if unset)
 #   ODJI_STAGE_DIR=...  On-device staging dir for helpers (default /data/local/tmp;
-#                       e.g. /data/local/odji on enforcing builds)
+#                       e.g. /data/local/odji on N3 1300 / G3 enforcing builds)
 #   ODJI_DIR=...        On-device ODJI IPC/mods dir (default $ODJI_STAGE_DIR/odji)
 #   ODJI_MODEM_VARIANT  Override Sparrow2 modem variant passed to s2_ap_bringup.py
 #   ODJI_PRODUCT=...    Override E3T product passed to s2_ap_bringup.py
@@ -301,9 +301,11 @@ Active IPC files on goggles ($ODJI_DIR/):
   sdr-canvas.bin  Live 640x360 ARGB FFT + waterfall + FM discriminator canvas
 
 To load the UI mods inside dji_glasses (requires dji_services context, see
-findings/mods-and-ui/display-compositor-and-ui.md):
+findings/mods-and-ui/display-compositor-and-ui.md; on N3 1300 / G3 pass
+--stage-dir /data/local/odji --dir /data/local/odji because su/adbd cannot
+reach /data/local/tmp, and keep ODJI_STATE_DIR aligned with the mod state):
+  ODJI_STATE_DIR=$ODJI_DIR ODJI_MODS_DIR=$ODJI_DIR/mods \\
   LD_PRELOAD=$UI_PRELOAD \\
-  ODJI_MODS_DIR=$ODJI_DIR/mods \\
     setsid /system/bin/dji_glasses -g -f >$ODJI_DIR/ui.log 2>&1 &
 
 Controls once UI is loaded:

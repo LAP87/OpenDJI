@@ -37,10 +37,9 @@
 
 #include "../../api.h"
 
-#define IG_STATE_DIR "/data/local/tmp/odji"
-#define IG_FLAG      IG_STATE_DIR "/overlay-on"
-#define IG_LOG       IG_STATE_DIR "/input-guard.log"
-#define IG_STATE     IG_STATE_DIR "/input-guard.state"
+#define IG_FLAG_NAME  "overlay-on"
+#define IG_LOG_NAME   "input-guard.log"
+#define IG_STATE_NAME "input-guard.state"
 
 #define IG_JUMP_LEN 16
 
@@ -100,8 +99,10 @@ static ew_process_fn g_touch_real;
 
 static void ig_log(const char *fmt, ...)
 {
+    char path[512];
     va_list ap;
-    FILE *f = fopen(IG_LOG, "a");
+    if (odji_state_path(path, sizeof path, IG_LOG_NAME) != 0) return;
+    FILE *f = fopen(path, "a");
     if (!f) return;
     va_start(ap, fmt);
     vfprintf(f, fmt, ap);
@@ -112,7 +113,9 @@ static void ig_log(const char *fmt, ...)
 
 static int ig_flag_on(void)
 {
-    return access(IG_FLAG, F_OK) == 0;
+    char path[512];
+    if (odji_state_path(path, sizeof path, IG_FLAG_NAME) != 0) return 0;
+    return access(path, F_OK) == 0;
 }
 
 /* Resolve the next definition (the real libew_gls C function). Lazy because
@@ -171,7 +174,9 @@ void natartos_EwBspKeyEventProcess(void *a, void *b, void *c, void *d)
 
 static void ig_write_state(void)
 {
-    FILE *f = fopen(IG_STATE, "w");
+    char path[512];
+    if (odji_state_path(path, sizeof path, IG_STATE_NAME) != 0) return;
+    FILE *f = fopen(path, "w");
     if (!f) return;
     fprintf(f, "key_calls=%lu touch_calls=%lu suppressed=%lu forwarded=%lu "
                "key_real=%d touch_real=%d flag=%d\n",

@@ -231,6 +231,22 @@ class ManifestTests(unittest.TestCase):
         for entry in m.mods.values():
             self.assertTrue((REPO / entry.path).is_dir(), entry.path)
 
+    def test_state_dir_env_relocates_manifest_state_paths(self):
+        mod = load_module()
+        old = os.environ.pop("ODJI_STATE_DIR", None)
+        try:
+            os.environ["ODJI_STATE_DIR"] = "/data/local/odji"
+            m = mod.load_manifest(MANIFEST)
+            self.assertEqual(m.state_dir, "/data/local/odji")
+            self.assertEqual(m.preload_file, "/data/local/odji/preload.list")
+            self.assertEqual(m.intent_file, "/data/local/odji/mods.enabled")
+            self.assertEqual(m.index_file, "/data/local/odji/mods.index")
+        finally:
+            if old is None:
+                os.environ.pop("ODJI_STATE_DIR", None)
+            else:
+                os.environ["ODJI_STATE_DIR"] = old
+
 
 class DeviceDetectionTests(unittest.TestCase):
     def setUp(self):
@@ -411,6 +427,26 @@ class AgentTests(unittest.TestCase):
         self.assertIn("# <<< odji-mods persist END", text)
         self.assertIn("uninstall-persist", text)
         self.assertIn("DISABLED", text)
+
+    def test_agent_install_persist_dry_run_uses_configured_state(self):
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="odji-agent-") as td:
+            boot = Path(td) / "boot-adb.sh"
+            boot.write_text("#!/system/bin/sh\n")
+            env = dict(os.environ)
+            env.update({
+                "ODJI_STATE_DIR": "/data/local/odji",
+                "ODJI_MODS_DIR": "/vendor",
+                "ODJI_LOADER": "/vendor/libodji_loader.so",
+                "ODJI_BOOT_SH": str(boot),
+            })
+            r = subprocess.run(["sh", str(AGENT), "install-persist", "--dry-run"],
+                               capture_output=True, text=True, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("ODJI_STATE_DIR='/data/local/odji'", r.stdout)
+            self.assertIn("sh '/data/local/odji/odji_agent.sh' boot", r.stdout)
+            self.assertNotIn("/data/local/tmp/odji", r.stdout)
+            self.assertFalse((Path(td) / "boot-adb.sh.odji-manager-bak").exists())
 
 
 if __name__ == "__main__":

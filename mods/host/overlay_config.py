@@ -36,9 +36,10 @@ import tempfile
 
 FRAME_W, FRAME_H = 1920, 1080
 MIN_W, MIN_H = 240, 120
-DEV_CONF = "/data/local/tmp/odji/overlay.conf"
-DEV_FLAG = "/data/local/tmp/odji/overlay-on"
-DEV_HEALTH = "/data/local/tmp/odji/overlay-health"
+DEV_STATE = os.environ.get("ODJI_STATE_DIR", "/data/local/tmp/odji")
+DEV_CONF = f"{DEV_STATE}/overlay.conf"
+DEV_FLAG = f"{DEV_STATE}/overlay-on"
+DEV_HEALTH = f"{DEV_STATE}/overlay-health"
 
 # The schema mirrors mods/mods/overlay-panel/overlay_panel.c: ovr_config_t
 # (x/y/w/h ints, mode[24], bitrate_kbps int) and its normaliser.

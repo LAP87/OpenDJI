@@ -13,6 +13,8 @@ lifecycle, use the framework report.
 | [`mods-and-ui/mod-framework-and-bionic.md`](mod-framework-and-bionic.md) | `odji-mods` loader (`flock` crash guard, `0.02` load delta), bionic API 28 `LD_PRELOAD` deadlock rule, render health signal, `aw99703-bl` powersave | ✅ |
 | [`mods-and-ui/g3-1600-mods-audit.md`](g3-1600-mods-audit.md) | G3 1600 mod/host-tool port: SELinux `/data/local/odji` staging, symbol/PLT audit vs 1400, `menu-inject` guard, N3-only mods, keep-awake 1600 evidence; **complete 2026-12-23 live runtime** (8 mods loaded, display-hook target, input-guard/clip-poll/sounds/background/resource-redirect, background override, stock restore) | ✅ LIVE + ⚠️ static |
 
+**2026-12-25 static follow-up (host-only):** `mods/api.h` state-dir helpers and loader/mod paths now honor `ODJI_STATE_DIR` and fall back to `/data/local/odji` when `/data/local/tmp/odji` is absent/denied (N3 `1300` denies `su` `/data/local/tmp`; G3 has no `shell_data_file` rules); host tools accept `--dev-state`/`ODJI_STATE_DIR`, `install_mods.py`/`odji_ctl.py`/`odji_agent.sh` fall back to base64 root-shell pushes, and `vendor_push.py` selects `19/31` or the stock `sys_perf` hook shell (`--transport auto|rce|sys_perf`). `mod_sounds` v0.1.0 remains host-tested (historical N3 buzzer-mute live 2026-12-04 is separate). Live N3 `0900`/`1300` flat `/vendor` mod bring-up remains gated; see [N3 root and persistence](../root-and-security/n3-root-and-persistence.md) §4 and [mods/README](../../mods/README.md).
+
 ## Related reports
 
 - [G2 video display](../../mods/mods/g2-video0/README.md)

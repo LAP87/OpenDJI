@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 
+DEV_STATE = os.environ.get("ODJI_STATE_DIR", "/data/local/tmp/odji")
 COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 REQUIRED_NUM = ("bg_alpha", "font_scale")
 PANEL_KEYS = ("x", "y", "w", "h")
@@ -179,7 +180,7 @@ def install(theme_dir: str) -> int:
         return 1
     if check(os.path.join(theme_dir, "theme.json")) != 0:
         return 1
-    dst = f"/data/local/tmp/odji/themes/{name}"
+    dst = f"{DEV_STATE}/themes/{name}"
     subprocess.run(["adb", "shell", "mkdir", "-p", dst], check=True)
     subprocess.run(["adb", "push", theme_dir + "/.", dst], check=True)
     print(f"installed -> {dst}")

@@ -41,8 +41,8 @@ import subprocess
 import sys
 import time
 
-DEV_ROOT = "/vendor/odji"
-DEV_STATE = "/data/local/tmp/odji"
+DEV_ROOT = os.environ.get("ODJI_MODS_DIR", "/vendor")
+DEV_STATE = os.environ.get("ODJI_STATE_DIR", "/data/local/tmp/odji")
 UI_SVC_GUESS = "dji_glasses"
 BACKLIGHT = "/sys/class/backlight/aw99703-bl/brightness"
 DIM_RESTORE = f"{DEV_STATE}/brightness-restore"
@@ -131,7 +131,8 @@ def inject(serial):
                              serial=serial) or 0)
     # stderr goes to m1-launch.log: a failed launch shows up as
     # "CANNOT LINK EXECUTABLE" there (e.g. wrong --root for the device)
-    shell(f"ODJI_MODS_DIR={DEV_ROOT}/mods LD_PRELOAD={ld} "
+    shell(f"ODJI_STATE_DIR={DEV_STATE} ODJI_MODS_DIR={DEV_ROOT} "
+          f"LD_PRELOAD={ld} "
           f"nohup {exe} -g -f >{DEV_STATE}/m1-launch.log 2>&1 & sleep 1",
           serial=serial)
     # 3. verify: NEW loader.log lines since the launch must report loaded
@@ -276,10 +277,19 @@ def detect_root(serial):
     global g_root_detected
     if g_root_detected:
         return
-    for cand in ("/data/local/tmp/odji", "/vendor/odji"):
+    candidates = []
+    if os.environ.get("ODJI_MODS_DIR"):
+        candidates.append(os.environ["ODJI_MODS_DIR"])
+    candidates += ["/vendor", DEV_STATE, "/data/local/tmp/odji",
+                   "/data/local/odji", "/vendor/odji"]
+    seen = set()
+    for cand in candidates:
+        if cand in seen:
+            continue
+        seen.add(cand)
         if shell(f"ls {cand}/libodji_loader.so 2>/dev/null", serial=serial):
-            set_roots(cand, "/data/local/tmp/odji")
-            print(f"  mod root auto-detected: {cand}")
+            set_roots(cand, DEV_STATE)
+            print(f"  mod root auto-detected: {cand} (state {DEV_STATE})")
             break
     g_root_detected = True
 
@@ -401,7 +411,9 @@ def main():
                          "(default: auto-detect — /data/local/tmp/odji on N3, "
                          "/vendor/odji on G3; wrong root = CANNOT LINK at "
                          "launch, see m1-launch.log)")
-    ap.add_argument("--state", default="/data/local/tmp/odji",
+    ap.add_argument("--state",
+                    default=os.environ.get("ODJI_STATE_DIR",
+                                           "/data/local/tmp/odji"),
                     help="device state dir (kill switch, markers, logs)")
     ap.add_argument("--dim", action="store_true",
                     help="dark screens after successful injection (field use)")
@@ -411,8 +423,10 @@ def main():
                     help="dump the UI process' fds + socket map (read-only)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
+    global g_root_detected
     if args.root:
         set_roots(args.root, args.state)
+        g_root_detected = True
 
     if args.undim:
         undim(args.serial)
@@ -429,7 +443,9 @@ def main():
                "--yes", "--i-own-this-device"]
         if args.serial:
             cmd += ["--serial", args.serial]
-        cmd += ["--dev-root", args.root, "--dev-state", args.state]
+        if args.root:
+            cmd += ["--dev-root", args.root]
+        cmd += ["--dev-state", args.state]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             print(r.stdout + r.stderr)

@@ -25,8 +25,8 @@
 #include "../../api.h"
 #include "../../hookkit.h"
 
-#define DP_LOG  "/data/local/tmp/odji/duss-probe.log"
-#define DP_BIN  "/data/local/tmp/odji/duss-0x510003.bin"
+#define DP_LOG  odji_state_file("duss-probe.log")
+#define DP_BIN  odji_state_file("duss-0x510003.bin")
 #define DP_HDR  20
 #define DP_MAX  0x4000
 

@@ -31,9 +31,8 @@ host PC (Linux/Windows)                       goggles (Android 9, aarch64)
 ───────────────────────                       ────────────────────────────
 mods/host/*.py                                N3: /vendor/libodji_loader.so + mod_*.so,
   ├── install_mods.py    ── adb root ──►          state /data/local/tmp/odji/
-  ├── field_daemon.py                           G3 1400/1600: /data/local/odji/
-  └── odji_ctl.py                                   (flat loader + mod_*.so + state;
-                                                     system_data_file, su:s0)
+  ├── field_daemon.py                           N3 1300 / G3 1400/1600:
+  └── odji_ctl.py                                   /data/local/odji/ (ODJI_STATE_DIR)
 ```
 
 - **Loader (`loader/loader.c`):** constructor → flock crash guard → scan mods
@@ -43,22 +42,27 @@ mods/host/*.py                                N3: /vendor/libodji_loader.so + mo
 - **Mod API (`api.h`, `hookkit.h`):** exports `odji_mod_t`, `odji_flag_enabled()`,
   `odji_health_frame()`, state-dir helpers (`odji_state_dir()`,
   `odji_state_path()`, `odji_state_file()`), and inline-hook helpers.
-  Mods honor `ODJI_STATE_DIR`; when it is unset they auto-detect G3
+  Mods honor `ODJI_STATE_DIR`; when it is unset they auto-detect
   `/data/local/odji` (when it exists and `/data/local/tmp/odji` is
-  absent/inaccessible), otherwise legacy `/data/local/tmp/odji`.
+  absent/inaccessible — N3 `1300` denies `su` `/data/local/tmp`, G3 has no
+  `shell_data_file` rules), otherwise legacy `/data/local/tmp/odji`. Prefer an
+  explicit `ODJI_STATE_DIR=/data/local/odji` on 1300/G3; host helpers accept
+  `--dev-state` or `ODJI_STATE_DIR`.
 - **`mods.list` / `mods.available`:** the loader publishes the loaded set
   (`so name version`) and every `.so` plus its enable-marker state. The
   `analog-menu` MODS page toggles `enabled/<so>` markers (self-disable is
   refused) and prompts for a UI restart; the loader applies the new set on
   the next start.
-- **Write scope:** N3 `/data/local/tmp/odji/` (zero partition writes; used by
-  `sdr/odji_analog_start.sh`) or flat files in `/vendor/` via
-  `tools/root/vendor_push.py` when running inside the `dji_services` SELinux
-  domain. G3 1400/1600 uses `/data/local/odji/` (system_data_file) because
-  `su`/`dji_services` have no rules on `shell_data_file`, `adbd` cannot write
-  `system_data_file`, and `dji_blackbox 19/31` is closed. Never `/system`
-  (dm-verity), never OTP/RPMB. See
-  [`../findings/mods-and-ui/g3-1600-mods-audit.md`](../findings/mods-and-ui/g3-1600-mods-audit.md).
+- **Write scope:** N3 `0900`/`1000` uses `/data/local/tmp/odji/`; N3 `1300`
+  and G3 `1400`/`1600` use `/data/local/odji/` (`system_data_file`) because
+  `su`/`dji_services` lose reachable `shell_data_file` access there and `adbd`
+  cannot write `system_data_file`. Flat files in `/vendor/` are written via
+  `tools/root/vendor_push.py` as `dji_services`: `--transport auto` selects
+  `19/31` on 0900 or the stock `sys_perf` hook shell on 1000+/1300/G3, with
+  base64 root-shell staging fallback when `adb push` to `/data/dji` is denied.
+  Zero partition writes; never `/system` (dm-verity), never OTP/RPMB. See
+  [`../findings/mods-and-ui/README.md`](../findings/mods-and-ui/README.md) and
+  [`../findings/root-and-security/n3-root-and-persistence.md`](../findings/root-and-security/n3-root-and-persistence.md) §4.
 
 > **Bionic API 28 constraint:** An `LD_PRELOAD`ed `.so` that references
 > `stdio`/`pthread`/`dirent` symbols can deadlock `dji_glasses` at startup
@@ -129,7 +133,7 @@ mods/
 │   ├── menu-inject/       Injects native "ODJI" row into DJI's left sidebar (fw 0900)
 │   ├── input-guard/       Mutes EwBspKey/TouchEventProcess (PLT) while overlay is open
 │   ├── sounds/            Mutable buzzer policy (off / UI-only / all) via buzzer_* interposition
-│   ├── background/        Home background + screensaver from /data/local/tmp/odji/bg
+│   ├── background/        Home background + screensaver from <state>/bg
 │   └── clip-poll/         Answers DJI's 1 Hz O4 background-clip query from cache in analog
 └── host/                  Host-side Python helpers
     ├── install_mods.py    Read-only --probe + guarded installer (--yes --i-own-this-device)
@@ -144,17 +148,19 @@ mods/
 `display-hook`, `sounds`, `background`, `input-guard` and `clip-poll` interpose
 host symbols, so `install_mods.py` adds them to `LD_PRELOAD` (`INTERPOSING_MODS`)
 as well as the loader's scan directory. `analog-menu` creates/removes
-`/data/local/tmp/odji/overlay-on` with its panel, which is the switch
-`input-guard` uses to mute the stock EW input path.
+`<state>/overlay-on` with its panel, which is the switch `input-guard` uses
+to mute the stock EW input path.
 
 ## Per-Mod Enable Markers & Runtime Flags
 
-- If `/data/local/tmp/odji/enabled/` exists, the loader only loads mods with a
-  matching marker file (`enabled/mod_analog_menu.so`). Manage with
-  `python3 mods/host/mod_toggle.py --list|--enable|--disable`.
-- Runtime flags (`rt-*` under `/data/local/tmp/odji/`) are cleared by the loader
-  at init; persistent flags (`<mod-id>`) survive reboots; `DISABLED` disables
-  everything.
+- If `<state>/enabled/` exists, the loader only loads mods with a matching
+  marker file (`enabled/mod_analog_menu.so`). Manage with
+  `python3 mods/host/mod_toggle.py --state <state> --list|--enable|--disable`
+  (or `ODJI_STATE_DIR`).
+- Runtime flags (`rt-*` under `<state>`) are cleared by the loader at init;
+  persistent flags (`<mod-id>`) survive reboots; `DISABLED` disables
+  everything. `<state>` is `/data/local/tmp/odji` on N3 0900/1000 and
+  `/data/local/odji` on N3 1300 / G3 (`ODJI_STATE_DIR` overrides).
 
 ## Render Health
 
@@ -189,18 +195,17 @@ When N3 and G3 are both attached they can share the same adb serial; pass
 every host tool. Never rely on implicit first-device selection.
 
 ```sh
-# N3 (defaults: flat /vendor + state /data/local/tmp/odji)
+# N3 0900/1000 (defaults: flat /vendor + state /data/local/tmp/odji)
 python3 mods/host/install_mods.py --probe --transport 34
 python3 mods/host/install_mods.py --transport 34 --yes --i-own-this-device
-python3 mods/host/install_mods.py --dev-root /data/local/tmp/odji \
-    --transport 34 --yes --i-own-this-device
 
-# G3 1600 (auto-detects G3 and defaults dev-root + dev-state to /data/local/odji;
-# adb push falls back to base64-over-adb-shell for system_data_file)
-python3 mods/host/install_mods.py --probe --transport 27
-python3 mods/host/install_mods.py --transport 27 --yes --i-own-this-device
-python3 mods/host/install_mods.py --only analog-menu --transport 27 \
-    --yes --i-own-this-device --no-restart
+# N3 1300 / G3 1400/1600 (state on system_data_file; adb push falls back to
+# base64-over-root-shell and /vendor uses vendor_push auto/sys_perf)
+python3 mods/host/install_mods.py --probe --dev-state /data/local/odji --transport 27
+python3 mods/host/install_mods.py --dev-state /data/local/odji \
+    --transport 27 --yes --i-own-this-device
+python3 mods/host/install_mods.py --only analog-menu --dev-state /data/local/odji \
+    --transport 27 --yes --i-own-this-device --no-restart
 ```
 
 Or use the one-command internal SDR + UI launcher (owned by the SDR track;
@@ -212,9 +217,13 @@ pass `--stage-dir /data/local/odji --dir /data/local/odji` on G3 1600):
 ```
 
 Kill switch: `adb shell 'touch <state>/DISABLED'` + restart UI, or power-cycle
-the goggles. `<state>` is `/data/local/tmp/odji` on N3 and `/data/local/odji`
-on G3 1400/1600. On G3 the UI must be launched from the root `su` shell (session
-injection); `dji_services` cannot map `system_data_file` `.so` files.
+the goggles. `<state>` is `/data/local/tmp/odji` on N3 `0900`/`1000` and
+`/data/local/odji` on N3 `1300` / G3 `1400`/`1600` (`ODJI_STATE_DIR` overrides
+in the loader and mods). On G3 the UI must be launched from the root `su` shell
+(session injection); `dji_services` cannot map `system_data_file` `.so` files.
+On N3 `1300`, `su` is denied `/data/local/tmp`, so use `/data/local/odji` for
+state/stage paths and keep `ODJI_STATE_DIR` aligned with `--dir` in
+`sdr/odji_analog_start.sh`.
 
 G3 1600 mod support/limits are documented in
 [`../findings/mods-and-ui/g3-1600-mods-audit.md`](../findings/mods-and-ui/g3-1600-mods-audit.md)

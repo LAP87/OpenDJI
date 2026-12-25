@@ -226,3 +226,67 @@ class InstallerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Base64PushFallbackTests(unittest.TestCase):
+    def test_push_file_uses_plain_adb_push_first(self):
+        import types
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory) / "x.bin"
+            src.write_bytes(b"abc")
+            calls = []
+            def fake_adb(*args, **kwargs):
+                calls.append((args, kwargs))
+                return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+            with patch.object(install_mods, "adb", side_effect=fake_adb):
+                self.assertEqual(install_mods.push_file(src, "/data/local/odji/x"), "push")
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][0][0], "push")
+
+    def test_push_file_falls_back_to_base64_root_shell(self):
+        import base64
+        import types
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory) / "x.bin"
+            payload = b"mod-bytes\x00\xff"
+            src.write_bytes(payload)
+            calls = []
+            def fake_adb(*args, **kwargs):
+                calls.append((args, kwargs))
+                if args[0] == "push":
+                    return types.SimpleNamespace(
+                        returncode=1, stdout="", stderr="adb: push denied")
+                return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+            with patch.object(install_mods, "adb", side_effect=fake_adb):
+                self.assertEqual(
+                    install_mods.push_file(src, "/data/local/odji/x.so",
+                                           serial="SER"), "base64")
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0][0][0], "push")
+            shell_args, shell_kw = calls[1]
+            self.assertEqual(shell_args[0], "shell")
+            script = shell_args[1]
+            self.assertIn("mkdir -p /data/local/odji", script)
+            self.assertIn("base64 -d >", script)
+            self.assertIn("chmod 0755", script)
+            self.assertIn("mv -f", script)
+            self.assertEqual(shell_kw["serial"], "SER")
+            self.assertEqual(base64.b64decode(shell_kw["input_text"]), payload)
+
+    def test_write_remote_file_quotes_paths_and_uses_stdin(self):
+        import base64
+        import types
+        calls = []
+        def fake_adb(*args, **kwargs):
+            calls.append((args, kwargs))
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        with patch.object(install_mods, "adb", side_effect=fake_adb):
+            install_mods.write_remote_file(
+                "line1\nline2\n", "/data/local/odji dir/preload.list",
+                mode="0640")
+        script = calls[0][0][1]
+        self.assertIn("'/data/local/odji dir'", script)
+        self.assertIn("'/data/local/odji dir/preload.list'", script)
+        self.assertIn("chmod 0640", script)
+        self.assertEqual(base64.b64decode(calls[0][1]["input_text"]),
+                         b"line1\nline2\n")

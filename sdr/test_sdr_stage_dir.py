@@ -201,6 +201,10 @@ class TestSdrStageDir(unittest.TestCase):
                     for c in shell_cmds
                 )
             )
+            # Printed UI launch example must align the mods/loader state dir
+            # with the selected ODJI_DIR (N3 1300 / G3 use /data/local/odji).
+            self.assertIn("ODJI_STATE_DIR=/data/local/odji", res.stdout)
+            self.assertIn("ODJI_MODS_DIR=/data/local/odji/mods", res.stdout)
 
     def test_start_script_passes_bringup_env(self) -> None:
         with tempfile.TemporaryDirectory() as td:

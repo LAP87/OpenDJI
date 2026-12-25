@@ -53,26 +53,26 @@
 #define AM_FRAME_H 1080
 #define AM_MAX_SURF 8
 
-#define AM_DIR        "/data/local/tmp/odji"
-#define AM_FLAG_ON    AM_DIR "/analog-on"
-#define AM_FLAG_TOUCH AM_DIR "/analog-touch"
-#define AM_FLAG_OVERLAY AM_DIR "/overlay-on"
-#define AM_CONF_FILE  AM_DIR "/analog.conf"
-#define AM_CMD_FILE   AM_DIR "/analog.cmd"
-#define AM_STATUS     AM_DIR "/analog.status"
-#define AM_MODS_FILE  AM_DIR "/mods.list"
-#define AM_MODS_AVAIL AM_DIR "/mods.available"
-#define AM_ENABLED_DIR AM_DIR "/enabled"
+#define AM_DIR        odji_state_dir()
+#define AM_FLAG_ON    odji_state_file("analog-on")
+#define AM_FLAG_TOUCH odji_state_file("analog-touch")
+#define AM_FLAG_OVERLAY odji_state_file("overlay-on")
+#define AM_CONF_FILE  odji_state_file("analog.conf")
+#define AM_CMD_FILE   odji_state_file("analog.cmd")
+#define AM_STATUS     odji_state_file("analog.status")
+#define AM_MODS_FILE  odji_state_file("mods.list")
+#define AM_MODS_AVAIL odji_state_file("mods.available")
+#define AM_ENABLED_DIR odji_state_file("enabled")
 #define AM_SCREEN_SYSFS "/sys/class/backlight/aw99703-bl/brightness"
 #define AM_SCREEN_STOCK 1453   /* stock N3 level */
 #define AM_SCREEN_MIN   300    /* never go black from the menu */
-#define AM_LOG_FILE   AM_DIR "/analog-menu.log"
-#define AM_THEME_DIR  AM_DIR "/themes"
-#define AM_BG_DIR     AM_DIR "/bg"
-#define AM_BG_CONF    AM_DIR "/bg.conf"
-#define AM_SND_MODE   AM_DIR "/sounds.mode"
-#define AM_FLAG_SHOT  AM_DIR "/analog-shot"
-#define AM_SHOT_FILE  AM_DIR "/analog-shot.ppm"
+#define AM_LOG_FILE   odji_state_file("analog-menu.log")
+#define AM_THEME_DIR  odji_state_file("themes")
+#define AM_BG_DIR     odji_state_file("bg")
+#define AM_BG_CONF    odji_state_file("bg.conf")
+#define AM_SND_MODE   odji_state_file("sounds.mode")
+#define AM_FLAG_SHOT  odji_state_file("analog-shot")
+#define AM_SHOT_FILE  odji_state_file("analog-shot.ppm")
 #define AM_DEFAULT_THEME "dji-dark"
 #define AM_TRIAL_MS   15000
 #define AM_VERSION    "0.4.0"
@@ -952,8 +952,8 @@ static am_rowdesc_t am_row_desc(int id)
     case R_MENU_SIDE: return (am_rowdesc_t){"MENU SIDE", "Put the menu on the left or right edge.", 0};
     case R_BRIGHT: return (am_rowdesc_t){"BRIGHTNESS", "Panel brightness, -100 to 100.", 0};
     case R_SOUNDS: return (am_rowdesc_t){"SOUNDS", "OFF, UI (keep warnings) or ALL. Applies live.", 0};
-    case R_BACKGROUND: return (am_rowdesc_t){"BACKGROUND", "Home picture from " AM_BG_DIR ". Applies at next UI start.", 0};
-    case R_SCREENSAVER: return (am_rowdesc_t){"SCREENSAVER", "Idle picture from " AM_BG_DIR ". Applies on the next cycle.", 0};
+    case R_BACKGROUND: return (am_rowdesc_t){"BACKGROUND", "Home picture from the ODJI bg directory. Applies at next UI start.", 0};
+    case R_SCREENSAVER: return (am_rowdesc_t){"SCREENSAVER", "Idle picture from the ODJI bg directory. Applies on the next cycle.", 0};
     case R_DEBUG: return (am_rowdesc_t){"DEBUG INFO", "Show a diagnostic line in the footer.", 0};
     case R_SCREEN: return (am_rowdesc_t){"SCREEN", "Hardware backlight 0-100 (100 = stock). Read-only if sysfs is denied.", 0};
     case R_DVR_SOURCE: return (am_rowdesc_t){"DVR SOURCE", "Record the screen with HUD or the clean FPV stream.", 0};
@@ -967,7 +967,7 @@ static am_rowdesc_t am_row_desc(int id)
     case R_MODS: return (am_rowdesc_t){"MODS", "Show the loaded mods and versions.", 1};
     case R_STATS: return (am_rowdesc_t){"STATS", "Open the live stats page.", 1};
     case R_DIAG: return (am_rowdesc_t){"DIAGNOSTIC CAPTURE", "Save 1 s of raw SDR data + state for a bug report.", 1};
-    case R_SCREENSHOT: return (am_rowdesc_t){"SCREENSHOT", "Save this frame to /data/local/tmp/odji/analog-shot.ppm.", 1};
+    case R_SCREENSHOT: return (am_rowdesc_t){"SCREENSHOT", "Save this frame to analog-shot.ppm in the ODJI state dir.", 1};
     case R_MODE: return (am_rowdesc_t){"MODE", "Switch DIGITAL <-> ANALOG. Refused while armed.", 0};
     case R_BAND: return (am_rowdesc_t){"BAND", "Analog band A,B,E,F,R,L,D,U,O,H,X.", 0};
     case R_CHANNEL: return (am_rowdesc_t){"CHANNEL", "Channel 1-8 in the band.", 0};
@@ -2517,7 +2517,7 @@ static void am_seed_bg(void)
                  (am_bg_name_ok(base) ? base : "stock"));
     } else {
         snprintf(g_set.bg_home, sizeof g_set.bg_home, "%s",
-                 access(AM_BG_DIR "/home.jpg", R_OK) == 0 ? "home.jpg" : "stock");
+                 access(odji_state_file("bg/home.jpg"), R_OK) == 0 ? "home.jpg" : "stock");
     }
     if (have && am_get_str(buf, "idle", v, sizeof v) == 0) {
         const char *base = am_path_base(v);
@@ -2526,7 +2526,7 @@ static void am_seed_bg(void)
                  (am_bg_name_ok(base) ? base : "stock"));
     } else {
         snprintf(g_set.bg_idle, sizeof g_set.bg_idle, "%s",
-                 access(AM_BG_DIR "/idle.jpg", R_OK) == 0 ? "idle.jpg" : "stock");
+                 access(odji_state_file("bg/idle.jpg"), R_OK) == 0 ? "idle.jpg" : "stock");
     }
 }
 

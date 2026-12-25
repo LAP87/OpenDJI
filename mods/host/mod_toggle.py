@@ -19,11 +19,12 @@ MIT, original code.
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 
-DEV_STATE = "/data/local/tmp/odji"
-DEFAULT_MODS = "/data/local/tmp/odji/mods"
+DEV_STATE = os.environ.get("ODJI_STATE_DIR", "/data/local/tmp/odji")
+DEFAULT_MODS = os.environ.get("ODJI_MODS_DIR", f"{DEV_STATE}/mods")
 
 
 def adb(*args: str, serial=None, timeout=30):

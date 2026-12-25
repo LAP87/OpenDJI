@@ -243,3 +243,52 @@ class LiveGateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PayloadCardDriftTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="opendji-drift-test-")
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+        self.payload = self.root / "payload"
+        files = make_payload(self.payload)
+        self.card = self.root / "card"
+        self.n3boot = self.card / ".n3-boot"
+        self.n3boot.mkdir(parents=True)
+        for rel in ("Image", "bootargs"):
+            (self.n3boot / rel).write_bytes(files[rel])
+        (self.n3boot / "DISABLED").write_text("disabled\n")
+        # card manifest mirrors the staged payload entries present on card
+        _write_hash_manifest(self.n3boot, "payload.sha256", {
+            "Image": files["Image"], "bootargs": files["bootargs"]})
+
+    def test_matching_image_passes_but_missing_entries_report_drift(self):
+        results = pf.check_payload_card_match(self.payload, self.card)
+        status = {g: s for s, g, _d in results}
+        self.assertEqual(status["card_payload_match_image"], "PASS")
+        # staged payload.sha256 has extra entries the card .n3-boot does not.
+        self.assertEqual(status["card_payload_match_manifest"], "FAIL")
+
+    def test_same_manifest_passes_and_drifted_image_fails(self):
+        shutil_files = {"Image": (self.payload / "Image").read_bytes(),
+                        "bootargs": (self.payload / "bootargs").read_bytes()}
+        _write_hash_manifest(self.payload, "payload.sha256", shutil_files)
+        results = pf.check_payload_card_match(self.payload, self.card)
+        self.assertEqual([r for r in results if r[0] == "FAIL"], [])
+        (self.n3boot / "Image").write_bytes(b"drifted-card-image")
+        results = pf.check_payload_card_match(self.payload, self.card)
+        fails = {g for s, g, _d in results if s == "FAIL"}
+        self.assertIn("card_payload_match_image", fails)
+        self.assertNotIn("card_payload_match_manifest", fails)
+        _write_hash_manifest(self.n3boot, "payload.sha256", {
+            "Image": b"drifted-card-image",
+            "bootargs": (self.n3boot / "bootargs").read_bytes()})
+        results = pf.check_payload_card_match(self.payload, self.card)
+        fails = {g for s, g, _d in results if s == "FAIL"}
+        self.assertIn("card_payload_match_manifest", fails)
+
+    def test_missing_image_reports_fail(self):
+        (self.n3boot / "Image").unlink()
+        results = pf.check_payload_card_match(self.payload, self.card)
+        self.assertIn("card_payload_match_image",
+                      [g for s, g, _d in results if s == "FAIL"])

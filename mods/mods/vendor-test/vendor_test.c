@@ -11,7 +11,7 @@
 #include <sys/stat.h>
 #include "../../api.h"
 
-#define VT_LOG "/data/local/tmp/odji/vendor-test.log"
+#define VT_LOG odji_state_file("vendor-test.log")
 static volatile int g_started;
 
 static void vt_log(const char *fmt, ...)

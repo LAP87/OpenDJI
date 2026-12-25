@@ -24,6 +24,7 @@ MIT, original code. Own hardware only.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import importlib.util
 import json
@@ -242,6 +243,29 @@ class Manifest:
         return [m for m in self.mods.values() if m.supports(model)]
 
 
+def _override_state_dir(manifest: Manifest, new_state: str) -> None:
+    """Relocate manifest state paths when ODJI_STATE_DIR is set.
+
+    The manifest default stays /data/local/tmp/odji (N3 0900/1000). On N3 1300
+    and G3 1400/1600 su/adbd lose shell_data_file; exporting
+    ODJI_STATE_DIR=/data/local/odji moves state_dir and any preload/intent/index
+    paths that lived under the old state dir."""
+    old = manifest.state_dir.rstrip("/")
+    new = new_state.rstrip("/")
+    if not new or new == old:
+        return
+
+    def remap(path: str) -> str:
+        if path == old or path.startswith(old + "/"):
+            return new + path[len(old):]
+        return path
+
+    manifest.state_dir = new
+    manifest.preload_file = remap(manifest.preload_file)
+    manifest.intent_file = remap(manifest.intent_file)
+    manifest.index_file = remap(manifest.index_file)
+
+
 def load_manifest(path: Path | str = DEFAULT_MANIFEST) -> Manifest:
     p = Path(path)
     if not p.is_file():
@@ -302,7 +326,7 @@ def load_manifest(path: Path | str = DEFAULT_MANIFEST) -> Manifest:
             for dep in m.deps:
                 if dep not in mods:
                     raise ValueError(f"{m.id}: unknown dep {dep!r}")
-        return Manifest(
+        manifest = Manifest(
             path=p,
             schema=int(data.get("schema", 1)),
             loader=str(data.get("loader", "/vendor/libodji_loader.so")),
@@ -318,6 +342,10 @@ def load_manifest(path: Path | str = DEFAULT_MANIFEST) -> Manifest:
             devices=dict(data.get("devices", {})),
             mods=mods,
         )
+        override = os.environ.get("ODJI_STATE_DIR", "").strip()
+        if override:
+            _override_state_dir(manifest, override)
+        return manifest
     except KeyError as exc:
         raise CtlError(EXIT_PARTIAL, f"manifest missing key: {exc}") from exc
     except ValueError as exc:
@@ -361,7 +389,29 @@ class Adb:
         return r.returncode, ((r.stdout or "") + (r.stderr or ""))
 
     def push(self, local: Path | str, remote: str) -> subprocess.CompletedProcess:
-        return self.run(["push", str(local), remote], timeout=120)
+        r = self.run(["push", str(local), remote], timeout=120)
+        if r.returncode == 0:
+            return r
+        # adbd cannot write system_data_file on N3 1300/G3; stream base64 via
+        # the root su shell instead.
+        data = Path(local).read_bytes()
+        encoded = base64.b64encode(data).decode("ascii")
+        remote_dir = os.path.dirname(remote) or "/"
+        tmp = f"{remote}.odji-tmp.{os.getpid()}"
+        mode = "0755" if remote.endswith(".so") else "0644"
+        script = (
+            f"mkdir -p {shlex.quote(remote_dir)} && "
+            f"base64 -d > {shlex.quote(tmp)} && "
+            f"chmod {mode} {shlex.quote(tmp)} && "
+            f"mv -f {shlex.quote(tmp)} {shlex.quote(remote)}"
+        )
+        fb = self.run(["shell", script], timeout=120, input_text=encoded)
+        if fb.returncode != 0:
+            detail = (r.stdout + r.stderr + " | fallback: " +
+                      fb.stdout + fb.stderr).strip()
+            return subprocess.CompletedProcess(
+                fb.args, fb.returncode, fb.stdout, detail)
+        return fb
 
 
 def stable_device_key(serial: str) -> str:
@@ -1273,6 +1323,22 @@ def cmd_adapters(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]
 # ---------------------------------------------------------------------------
 # Persistence (opt-in, removable)
 # ---------------------------------------------------------------------------
+def _persist_block(manifest: Manifest) -> str:
+    s = manifest.state_dir.rstrip("/")
+    agent = f"{s}/odji_agent.sh"
+    return "\n".join([
+        "# >>> odji-mods persist BEGIN (managed by odji_ctl.py install-persist)",
+        f"# One self-healing start per boot; respects {s}/DISABLED and {s}/persist-off.",
+        "# Remove with: odji_ctl.py uninstall-persist --apply",
+        f"if [ -f '{agent}' ] && [ ! -f '{s}/persist-off' ]; then",
+        f"  ODJI_STATE_DIR='{s}' ODJI_MODS_DIR='{manifest.mods_dir}' "
+        f"ODJI_LOADER='{manifest.loader}' \\",
+        f"    sh '{agent}' boot >> '{s}/agent.log' 2>&1",
+        "fi",
+        "# <<< odji-mods persist END",
+    ])
+
+
 def _persist_command(manifest: Manifest, args, apply_mode: bool,
                      install: bool) -> tuple[int, dict]:
     cmd = "install-persist" if install else "uninstall-persist"
@@ -1307,17 +1373,8 @@ def _persist_command(manifest: Manifest, args, apply_mode: bool,
         if r.returncode != 0:
             raise CtlError(EXIT_PARTIAL, f"{cmd} failed", out[-2000:])
         actions.append(out)
-    else:
-        try:
-            script = AGENT_SRC.read_text(encoding="utf-8")
-            # Anchor at line start: the script also has BLOCK_BEGIN='...'
-            # assignments near the top, which must not match.
-            m = re.search(
-                r"(?m)^# >>> odji-mods persist BEGIN.*?^# <<< odji-mods persist END\s*$",
-                script, re.S)
-            block = m.group(0).rstrip() if m else ""
-        except OSError:
-            block = ""
+    elif install:
+        block = _persist_block(manifest)
     res["data"] = {"mode": "apply" if apply_mode else "dry-run",
                    "actions": actions, "block": block}
     return EXIT_OK, res

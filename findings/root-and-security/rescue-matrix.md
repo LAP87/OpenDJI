@@ -45,7 +45,13 @@ and [`tools/safe-restore/safe_restore.py`](../../tools/safe-restore/safe_restore
    back to the `dji_blackbox` `19/31` RCE (fw 0900), chunking the image through
    `/data/local/tmp`; `--via-services` forces it. Live-verified on inactive `vendor`
    (144 MiB) and `system` (624 MiB). On fw 1000+ `19/31` is closed — the `0x54/0x30`
-   md-upgrade sink is the replacement transport.
+   md-upgrade sink is the replacement transport; `safe_restore.py --auto` is still
+   `19/31`-only. `vendor_push.py --transport auto|sys_perf` now writes flat
+   `/vendor` files through the stock `sys_perf` hook shell on 1000+/1300/G3, with
+   base64 root-shell staging; that transport is vendor-file only, not a restore
+   path. `rearm` now pushes assets with a base64 fallback, arms the exact
+   `ktop.log.9999901..04` names (the old `99999001..04` typo in `n3_rescue.py`
+   is fixed), and `boot-adb.sh` falls back to `/data/local/odji` state on 1300.
 
 ## 1. Entry surfaces (what is reachable, per state)
 
@@ -84,8 +90,8 @@ it has the `acm,adb` trigger (that is toolya's path) and the branch matters ther
 
 | # | Mode (host view) | Ways in | Recovery | Risk / notes |
 |---|---|---|---|---|
-| 1 | Stock, ADB off, boots fine (`2ca3:0020`) | DUML session root | N3 fw 0900: `exp_blackbox_rce.py`. N3 fw 1000+: `0x54/0x30` md-upgrade (zip planted in `/blackbox/system/` beforehand). G3 1400: `adb_enable.py`. Host daemon: `n3_auto_root.sh` (N3) | 19/31 chain is closed on fw 1000+ (parse + async whitelist gates) |
-| 2 | Root lost after reboot | armed `sys_perf` hooks self-root at boot | nothing (wait); else `rearm --yes` | ✅ **fully live-verified (N3, 2026-12-11/12):** rearm → physical power-cycle → hook fired in the new boot (`perma.log`, new `boot_id`, `usb_switched` marker) → unit up with root adb + DUML, no host action. `reboot` stays denied from the adb context on BOTH units (N3: "Success" printed, LSM blocks the act) — end every recovery procedure with a physical power-cycle. Kill switch: `/data/dji/perma_off` |
+| 1 | Stock, ADB off, boots fine (`2ca3:0020`) | DUML session root | N3 fw 0900: `exp_blackbox_rce.py`. N3 fw 1000+: `0x54/0x30` md-upgrade (zip planted in `/blackbox/system/` beforehand) or the live DCS tar entry (`0x8e` `msg_send` + `0x50/0x10`). G3 1400: `adb_enable.py`. Host daemon: `n3_auto_root.sh` (**fw 0900 only**; probes `19/31` and backs off when closed) | 19/31 chain is closed on fw 1000+ (parse + async whitelist gates) |
+| 2 | Root lost after reboot | armed `sys_perf` hooks self-root at boot | nothing (wait); else `rearm --yes` | ✅ **N3 0900 live (2026-12-08/11/12):** all four `sys_perf` dirs × 4 hooks armed → physical power-cycle → hook fired in the new boot (`perma.log`, new `boot_id`, `usb_switched` marker) → root adb + DUML with no host action. **Static bug fixed 2026-12-25:** `n3_rescue.py rearm` armed `99999001..04` instead of `9999901..04`; path now matches `boot-adb.sh`/`perma_root_fast.py` (host-tested, not yet live re-run). Pre-armed boot on N3 `1000` slot 1 and `1300` slot 2 remains a gate (their 2026-12-23/24 roots were host-planted DCS hooks). `reboot` stays denied from the adb context on BOTH units — end every recovery procedure with a physical power-cycle. Kill switch: `/data/dji/perma_off`; `perma_root_fast.py` now refuses to clear it without `--clear-kill-switch`. |
 | 3 | ADB on but gadget stuck / MI4 missing | adb root if alive | `sh /data/dji/usb_adb.sh force` (UDC re-cycle, auto-revert) | 2-3 s USB dropout by design |
 | 3b | **G3 in `acm,adb` composition, adbd dead** (`2ca3:0020`, interfaces `[0,1,2]`, no adb, no DUML) | none over USB | **power-cycle** — adb composition persists only while powered; stock composition returns (unless `/data/wifi_factory` exists — dead branch on N3, live on G3) | ✅ observed live 2026-12-11: replug restored 8-interface + DUML (`detect` classifies it) |
 | 4 | UI dead, ADB/DUML alive | adb root | restart `dji_glasses` (`setprop dji.glasses_service 0` then `1`); arm `keep_awake.sh` + `/data/sysmode/ac103_disable_shutdown` | never touch `dji.system_service`; idle suspend kills USB after ~5 min without GUI input |
@@ -96,7 +102,7 @@ it has the `acm,adb` trigger (that is toolya's path) and the branch matters ther
 | 9 | Radio die dead (no `2ca3:1020`) | die BootROM after AP-driven `gpio0` pulse | `rescue_die.py` (BootROM → LK → flash) | AP independent of the die; die rescue proven |
 | 10 | No USB at all, unit powered | nothing on the bus | hardware-level: teardown/UART; capture boot reason; post-mortem later: `panic` (p3) holds kexec crash-kernel dumps (`Image_k2` via `dji_crashdump.sh`) readable from the next live session | highest severity |
 | 11 | Interrupted OTA | verified power-cut matrix (`update-engine-repair.md` §6): target slot is marked unbootable **before** any write, EXT_CSD/env flip only after updater success → the active slot survives a cut at every stage | (A) cut during transfer → reboot normally, restart the upgrade; (B) cut mid-flash → boots the OLD slot, upcenter retries/aborts per `fail_repeat`; (C) env flipped, EXT_CSD not → hardware still boots the old partition, UE resyncs ("repeat ota upgrade detected"); (D) cut during `bootarea update` → old LK still selected, re-run completes the other partition; (E) leftover `boot.mode=recovery` → **recovery-loop risk**, clear with `unrd -s boot.mode none` | never interrupt a live flash — the MD5 readback prints "update ok" even on mismatch; retry bookkeeping = `crash_counter` (LK threshold ⚠️ unreadable) |
-| 12 | Post-exploit cleanup | adb root | delete `/blackbox/system/md_upgrade.zip`, `/data/upgrade/temp.zip`, `/data/upgrade/upgrade.sh`; `perma_off` if the hooks should stay silent | reverse of the n3-permaroot-hunt vector |
+| 12 | Post-exploit cleanup | adb root | delete `/blackbox/system/md_upgrade.zip`, `/data/upgrade/temp.zip`, `/data/upgrade/upgrade.sh`; `perma_off` if the hooks should stay silent. **2026-12-25 audit note:** `/data/dji` still held DCS/test residue on the last snapshot (`b.sh`, `odji_adb_lock`, `rearm_hooks.sh`, `test.sh`, `toybox_test`, `cfg/`, `perma.log`) alongside approved `boot-adb.sh`/`usb_adb.sh`; verify `/data/export/{exist,exported,imported}` and `/blackbox/upgrade/odji_*` empty and confirm DCS re-entry on demand before removing helpers. No live cleanup was performed by the offline track | reverse of the n3-permaroot-hunt vector |
 
 ## 3. Post-recovery verification
 
@@ -122,3 +128,10 @@ verifies the readback; no brick vector touched).
   self-host (`0x1c01`); `duss_event_shell msg_send` cannot route to it (`-1007`/`e0`) and a
   raw DUML set answers `e0`. Needs `duss_event_send_self` or a loopback route. The
   `sys_perf` hooks remain the working perma-root.
+- Pre-armed cold-boot/kill-switch/OTA survival on `1000`/`1300`; `/data/dji` DCS residue
+  cleanup audit; live flat `/vendor` mod bring-up on `0900` then `1300` (`vendor_push.py
+  --transport sys_perf`); SD-OS stress/card-absent/restore; BackgroundRecord/DVR live checks.
+- Static/host follow-up landed 2026-12-25: `boot-adb.sh` state fallback, `mute-ui.sh`/
+  `odji-ui.sh` `ODJI_STATE_DIR`, `n3_auto_root.sh` closed-`19/31` back-off, perma-root
+  hook-name consistency, `vendor_push.py` sys_perf/base64/mount parsing, `n3_sdos_preflight.py`
+  payload-vs-card drift check, and tests under `tools/root/tests/` + `tools/rescue/test_n3_rescue.py`.

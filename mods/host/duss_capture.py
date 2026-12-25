@@ -26,9 +26,10 @@ import subprocess
 import sys
 import time
 
-STATE = "/data/local/tmp/odji"
-LOADER = f"{STATE}/libodji_loader.so"
-PROBE = f"{STATE}/mods/mod_duss_probe.so"
+STATE = os.environ.get("ODJI_STATE_DIR", "/data/local/tmp/odji")
+MODS = os.environ.get("ODJI_MODS_DIR", f"{STATE}/mods")
+LOADER = f"{MODS}/libodji_loader.so"
+PROBE = f"{MODS}/mod_duss_probe.so"
 LOG = f"{STATE}/duss-probe.log"
 BIN = f"{STATE}/duss-0x510003.bin"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -99,7 +100,7 @@ def run(serial=None, target="dji_sys", timeout=25.0):
         shell(f"rm -f {LOG} {BIN}; "
               f"ODJI_STATE_DIR={STATE} ODJI_MODS_DIR={STATE}/mods "
               f"LD_PRELOAD={LOADER} ODJI_DUSS_AUTOSTART=1 "
-              f"nohup /system/bin/{target} >/data/local/tmp/{target}-duss.log "
+              f"nohup /system/bin/{target} >{STATE}/{target}-duss.log "
               f"2>&1 &", serial=serial)
         ok, log = _wait_for_capture(serial, timeout)
         if not ok:

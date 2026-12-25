@@ -95,6 +95,16 @@ are present.
 | `/vendor/*.so` | `vendor_file` | `dji_services` has execute/read/map; `su` can read but cannot write `vendor_file`; flat `/vendor` files are the proven Enforcing mod surface ([selinux-and-injection](../root-and-security/selinux-and-injection.md) §1-§2). |
 | tmpfs | `/tmp`: tmpfs `rw,seclabel,relatime,size=32768k` (no `noexec`) | Live N3 Phase 3: files created by `dji_services` under `/tmp` are `u:object_r:dji_services_tmpfs:s0`; `su` cannot create files under `/tmp` under Enforcing; under runtime Permissive `dji_services` loaded `LD_PRELOAD` `.so`s from `/tmp` and executed them (AVC `execute ... dji_services_tmpfs permissive=1`); no `/vendor` write. |
 
+**N3 `1300` state-dir note (STATIC/LIVE, 2026-12-25):** the 2026-12-25 `1300`
+final-state capture shows root `su` gets `ls: /data/local/tmp: Permission
+denied`; live SDR bring-up therefore used `ODJI_STAGE_DIR=/data/local/odji`.
+The mods loader/mods now resolve state via `odji_state_dir()` (`ODJI_STATE_DIR`,
+then `/data/local/odji` when present and legacy absent/denied, else
+`/data/local/tmp/odji`), host tools accept `--dev-state`/`ODJI_STATE_DIR`, and
+`vendor_push.py` selects `19/31` or the stock `sys_perf` hook shell (`1000+`,
+`1300`, G3) with base64 root-shell staging when `adb push` is denied. This is
+host-tested; live `/vendor` mod bring-up on 1300 remains a gate.
+
 **Corrections to existing notes:** Label claims are build/context-scoped. G3
 `38460` CIL rules name `shell_data_file` for `/data/local/tmp`, but on stock N3
 `0900` (Phase 3 live `ls -laZ`) `/data/local/tmp` and adb/`su`-created files there
@@ -232,9 +242,10 @@ From [n3-dvr-media-storage](../firmware/n3-dvr-media-storage.md) and
   `dji_sys` domain and logs the result. It has no `mod.json`, is not in the Makefile
   MODS, and [mods/manifest.toml](../../mods/manifest.toml) marks it non-installable;
   no live result is recorded (and the bind path is disproven here).
-- The existing `sounds`/`buzzer-mute` LD_PRELOAD interposition is live-confirmed
-  for UI beeps and is the lower-risk option; a kernel PWM module would be a
-  separate system-wide path (not yet verified).
+- The historical `buzzer-mute` LD_PRELOAD interposition is live-confirmed for
+  N3 UI beeps; `mod_sounds` v0.1.0 is host-tested and awaits live
+  `ui`/`off` verification. A kernel PWM module would be a separate system-wide
+  path (not yet verified).
 
 ### 4.4 Live N3 SD-OS evidence (2026-12-21/22)
 

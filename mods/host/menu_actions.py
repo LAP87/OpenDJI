@@ -27,11 +27,12 @@ MIT, original code.
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import time
 
-DEV_STATE = "/data/local/tmp/odji"
+DEV_STATE = os.environ.get("ODJI_STATE_DIR", "/data/local/tmp/odji")
 CMD = f"{DEV_STATE}/menu.cmd"
 OVERLAY = f"{DEV_STATE}/overlay-on"
 CAPTURE = f"{DEV_STATE}/capture-on"

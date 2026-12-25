@@ -38,10 +38,10 @@
 #define G2V_PLANE_VIDEO0  4
 #define G2V_FMT_ARGB8_I32 20014u
 
-#define G2V_DIR           "/data/local/tmp/odji"
-#define G2V_SHM_PATH      G2V_DIR "/sdr-canvas.shm"
-#define G2V_DISABLE_FLAG  G2V_DIR "/g2-video0-off"
-#define G2V_LOG_PATH      G2V_DIR "/g2-video0.log"
+#define G2V_DIR           odji_state_dir()
+#define G2V_SHM_PATH      odji_state_file("sdr-canvas.shm")
+#define G2V_DISABLE_FLAG  odji_state_file("g2-video0-off")
+#define G2V_LOG_PATH      odji_state_file("g2-video0.log")
 
 /* Exact 3x full-screen upscale: 640x360 -> 1920x1080 ARGB8888.
  * Exported for host unit testing. */

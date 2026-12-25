@@ -1022,3 +1022,32 @@ confirmed gone in the next read-only snapshot ~43 s later, `16-post-cleanup-read
 N3 1100 awaits live validation. The complete N3 1300 SDR evidence is in
 [N3 SDR baseline §10](../sdr/n3-sdr-baseline.md#10-n3-1300-radio-plaintext-parity-bring-up-and-active-pwr-block-2026-12-25)
 and [§13](../sdr/n3-sdr-baseline.md#13-n3-1300-sdr-parity-daemon-ab-poolgate-cadence-and-privileged-metrics-live-2026-12-25).
+
+
+## 14. N3 persistence, OS and UI-mod static follow-up (HOST/STATIC, 2026-12-25)
+
+**Scope:** offline/host changes only (no device, no adb, no writes); the live
+sessions above remain the evidence baseline. **Changes:** `mods/api.h` now
+implements `odji_state_dir()`/`odji_state_path()`/`odji_state_file()` with
+`ODJI_STATE_DIR` + `/data/local/odji` fallback when `/data/local/tmp/odji` is
+absent/denied; loader and active mods use the helpers. Host scripts accept
+`ODJI_STATE_DIR`/`--dev-state`; `install_mods.py`, `odji_ctl.py` and
+`odji_agent.sh` gained base64 root-shell push/configured persist blocks.
+`vendor_push.py` selects `19/31` or the stock `sys_perf` dji_services shell
+(`--transport auto|rce|sys_perf`), stages with base64 fallback when `adb push`
+to `/data/dji` is denied, and parses both toybox and `/proc/mounts` options.
+`safe_restore.py --auto` remains `19/31`-only (the `0x54/0x30` replacement is
+still open). `perma_root_fast.py` now points at `tools/rescue/assets/` and
+requires `--clear-kill-switch` to remove `perma_off`; `n3_rescue.py` now arms
+the exact `ktop.log.9999901..04` names (fixing an extra `0` that would have
+missed the `boot-adb.sh`/DCS hooks); `boot-adb.sh`/`mute-ui.sh`/`odji-ui.sh`
+honor `ODJI_STATE_DIR` and fall back to `/data/local/odji`; `n3_auto_root.sh`
+probes `19/31` and backs off when the handler is closed on 1000+.
+`n3_sdos_preflight.py` adds a host-only staged-payload vs card `.n3-boot`
+Image/`payload.sha256` drift check. **Tests:** mods `make test-host`,
+`tools/root/tests` (`test_vendor_push.py`, `test_n3_persistence_static.py`),
+`tools/rescue/test_n3_rescue.py`, `tools/kernel/test_n3_sdos_preflight.py`.
+**Live gates still open:** pre-armed boot/kill-switch/OTA survival on `1000`
+slot 1 and `1300` slot 2; `/data/dji` DCS residue cleanup audit; flat `/vendor`
+mod bring-up on `0900` then `1300`; SD-OS cold-boot/kill/cancel/card-absent/
+restore/eMMC delta; BackgroundRecord/DVR and `RecordStreamSink`; `1100` unit.

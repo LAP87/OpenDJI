@@ -195,6 +195,23 @@ leak, either reproduce the inline refcount semantics using the target headers'
 documented one-shot leak; calling `__put_cred` directly requires correct refcount
 handling.
 
+## 2.3 N3 `1300`/G3 state-dir and transport follow-up (STATIC/HOST, 2026-12-25)
+
+The live `1300` final-state capture shows `ls: /data/local/tmp: Permission
+denied` from root `su`; live SDR bring-up used `ODJI_STAGE_DIR=/data/local/odji`.
+`mods/api.h` now implements `odji_state_dir()`/`odji_state_path()`/
+`odji_state_file()` (`ODJI_STATE_DIR`, then `/data/local/odji` when present and
+legacy absent/denied, else `/data/local/tmp/odji`), the loader and mods use
+them, and host tools accept `--dev-state`/`ODJI_STATE_DIR`. `vendor_push.py`
+now selects `19/31` or the stock `sys_perf` hook shell (`--transport auto|rce|
+sys_perf`, base64 root-shell staging when `adb push` is denied, fixed mount
+option parsing); `safe_restore.py --auto` remains `19/31`-only. These are
+host-tested changes; live `/vendor` mod bring-up and permissive tests on `1300`
+remain gated. `boot-adb.sh`/`mute-ui.sh`/`odji-ui.sh` honor the same state dir
+and fall back to `/data/local/odji`; `n3_rescue.py` hook names and
+`perma_root_fast.py` asset/kill-switch handling are covered by
+`tools/root/tests/test_n3_persistence_static.py`.
+
 ## 3. Kernel-module ABI and tooling
 
 ### 3.1 PR #92 module pattern
