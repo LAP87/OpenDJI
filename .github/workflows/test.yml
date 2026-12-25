@@ -25,6 +25,8 @@ jobs:
           gcc -O2 -Wall -Wextra usb_bulk.c usb_async.c test_usb_async.c -o /tmp/t_ua && /tmp/t_ua
           gcc -O2 -Wall -Wextra test_tx_guard.c -o /tmp/t_txguard && /tmp/t_txguard
           gcc -O2 -Wall -Wextra test_capture_diag.c -o /tmp/t_capdiag && /tmp/t_capdiag
+          gcc -O2 -Wall -Wextra -I . test_m7_cache.c -o /tmp/t_m7cache && /tmp/t_m7cache
+          python3 n3_ap_mpu_audit.py --selftest
           gcc -O2 -Wall test_video_state.c -o /tmp/t_vs && /tmp/t_vs
           gcc -O2 -Wall test_search_hold.c -o /tmp/t_sh && /tmp/t_sh
           gcc -O2 -Wall -DTARGET_N3_1000 test_search_hold.c -o /tmp/t_sh_n3_1000 && /tmp/t_sh_n3_1000

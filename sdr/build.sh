@@ -274,6 +274,12 @@ if [ -f m7_cache.h ] && [ -f test_m7_cache.c ] && command -v gcc >/dev/null 2>&1
     rm -f "$BUILD_TMP"/test_m7_cache_build
 fi
 
+# Static N3 1000/1300 AP MPU table fixture (byte-identical to N3 0900, all
+# non-cacheable, R13 free).  Offline only; no firmware binaries are checked in.
+if [ -f n3_ap_mpu_audit.py ] && command -v python3 >/dev/null 2>&1; then
+    python3 n3_ap_mpu_audit.py --selftest
+fi
+
 # Quiet-window bench probe: only the verdict logic runs here.  The device run that
 # actually samples 0x73340000 while stock runs is a bench step, not a host test.
 if [ -f quiet_window_probe.py ] && command -v python3 >/dev/null 2>&1; then

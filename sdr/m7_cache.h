@@ -77,9 +77,10 @@
 #define M7C_SUBFRAME   122880u
 
 /* Targets, for m7c_range_ok(). */
-#define M7C_TARGET_N3_0900  0
-#define M7C_TARGET_G3_1400  1
-#define M7C_TARGET_G3_1600  2
+#define M7C_TARGET_N3_0900       0
+#define M7C_TARGET_G3_1400       1
+#define M7C_TARGET_G3_1600       2
+#define M7C_TARGET_N3_1000_1300  3  /* N3 1000/1300: AP plaintext/MPU table identical to 0900 */
 
 struct m7_cache_hw {
     void     (*wr)(uint32_t addr, uint32_t val);
@@ -191,6 +192,16 @@ static inline int m7c_within(uint32_t base, uint32_t len, uint32_t lo, uint32_t 
  * is why the ring move is a correctness fix that stands on its own and why the bench
  * probe (sdr/quiet_window_probe.py) samples the window before anything is cached.
  *
+ * N3 1000/1300: same 512 KiB window policy as N3 0900.  Their AP plaintexts are
+ * byte-identical (md5 7496ace034dd2190b26c8501306b7697), and the 12-entry stock AP
+ * MPU table at VA 0x37570 is byte-identical to N3 0900's table at VA 0x46f00:
+ * every enabled stock region is Normal non-cacheable, Device or Strongly ordered,
+ * stock uses R0..R11, R13 is free, and stock AP never writes CCR.DC or performs
+ * cache maintenance.  The separate L1C core runs its own D-cache with a cacheable
+ * write-through region over this window, which is a coherence caveat covered by
+ * the quiet-window probe, not a blocker for the AP cache.  This is static evidence
+ * only: live MPU/CCR preflight and a gated A/B are still required before enabling.
+ *
  * G3 1400 and G3 1600: the M7 images in the archive are PRAK/TBIE encrypted and
  * decrypted only on-device, so no G3 image can be analysed for constants.  The bench
  * probe settled it empirically instead: on Goggles 3 (e3t_zv902, fw 01.00.1600,
@@ -203,6 +214,7 @@ static inline int m7c_range_ok(uint32_t target, uint32_t base, uint32_t len)
     uint32_t rb, rl, srd;
     if (!m7c_window_valid(base, len)) return M7C_ERR_ALIGN;
     if (target == M7C_TARGET_N3_0900 ||
+        target == M7C_TARGET_N3_1000_1300 ||
         target == M7C_TARGET_G3_1600) {
         if (!m7c_within(base, len, M7C_QUIET_BASE, M7C_QUIET_LEN)) return M7C_ERR_RANGE;
         return m7c_plan(base, len, &rb, &rl, &srd);
