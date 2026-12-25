@@ -2,6 +2,8 @@
 
 **Date:** 2026-12-21 · **Target:** DJI Goggles N3 (`e3t_zv300`, primary root target fw `01.00.0900` / build `29024`) · **Method:** consolidated audit of repository findings, host unit tests, and source code (no live USB/device writes performed in this pass).
 
+> **2026-12-25 update:** live `1300` SDR parity/active pwr/SELinux validation and the remaining open-track audit are recorded in [N3 remaining coverage tracks](n3-remaining-tracks.md).
+
 Evidence labels follow [`../README.md#reading-the-evidence`](../README.md#reading-the-evidence): **LIVE** (physical measurement), **REPLAY** (recorded or synthetic input), **STATIC** (code/binary analysis), **EXTERNAL** (third-party reports), and **HYPOTHESIS** (untested proposal).
 
 ---

@@ -122,7 +122,7 @@ Compact reference of protocol terms, wire formats, addresses, hardware IDs, devi
 | `/vendor/modem_firmware/sparrow2/` | Encrypted Sparrow2 images (`bootarea`, `ap`, `cp`, `dsp`, `l1c`, `scp`, `pwr`, `ipc`) | ✅ |
 | `/dev/dji_display` / `/dev/unrd` | Display driver (51 `'D'` ioctls) / UNR0 driver (`10:120`, `u:object_r:device:s0`) | ✅ |
 | `/dev/fmem` | N3 read-only physical-memory device (`crw------- root root`, `device:s0`); readable from `su:s0` and live from a `dji_services` `LD_PRELOAD` service; exposes System RAM `00000000-3b9fffff`; `/dev/mem` reads return `EPERM` (custom `devmem limit`) | N3 ✅ read-only |
-| `/mnt/media_rw/sdcard0` / `/mnt/media_rw/emulated` | N3 media volumes: microSD is logical `INTERNAL` master (`NormalRecord` DCF path on `sdcard0`); built-in 140 MiB eMMC exFAT partition (`p24`) is `EXTERNAL0` at `emulated`, and stock `BackgroundRecord` hardcodes it for rolling clips. See [N3 media and DVR storage](firmware/n3-dvr-media-storage.md). | N3 ⚠️ config + decomp; DVR live test pending |
+| `/mnt/media_rw/sdcard0` / `/mnt/media_rw/emulated` | N3 media volumes: microSD is logical `INTERNAL` master (`NormalRecord` DCF path on `sdcard0`); built-in 140 MiB eMMC exFAT partition (`p24`) is `EXTERNAL0` at `emulated`, and stock `BackgroundRecord` hardcodes it for rolling clips. See [N3 media and DVR storage](firmware/n3-dvr-media-storage.md). | N3 ⚠️ config + decomp; NormalRecord live, BackgroundRecord live test pending |
 
 ---
 

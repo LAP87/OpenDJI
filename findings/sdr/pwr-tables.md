@@ -105,14 +105,18 @@ byte-identical to the default payload. In `wa520`, enabled values in bands 0 and
 
 **STATIC** (archived N3 0900/1000 vendor trees) and **LIVE** (1300 pull):
 
-| Build | Distinct payloads | Assignment |
+| Build / source | Distinct payloads | Assignment |
 |---|---:|---|
-| N3 0900 / 1000 | 4 | default `02d8971c39a7bc55fab013272c79fed1`; A `00329298…` (`wa020`, `wa521`, `wa530`); B `b7032c1c…` (`wa520`); C `7f26df56…` (`za530_lite`, `za530_pro`) |
-| N3 1300 live | 2 | A `00329298…` (default and all variants except `wa520`); B `b7032c1c…` (`wa520`) |
+| N3 0900 static | 4 | default `02d8971c39a7bc55fab013272c79fed1`; A `00329298…` (`wa020`, `wa521`, `wa530`); B `b7032c1c…` (`wa520`); C `7f26df56…` (`za530_lite`, `za530_pro`) |
+| N3 1000/1100 static OTA | 3 | default `02d8971c…`; A `00329298…`; B `b7032c1c…` (`wa520`) |
+| N3 1300 static OTA | 3 | default `02d8971c…`; A `00329298…` (`universal`/`wa020`/`wa030`/`wa521`/`wa530`/`za530_lite`/`za530_pro`); B `b7032c1c…` (`wa520`) |
+| N3 1000/1300 live pull | 2 | top-level/`za530_lite` normalized to A `00329298…`; B `b7032c1c…` (`wa520`) |
 
-The live N3 1300 default payload is byte-identical to the 0900 Group A file; the 1300
-tree reassigns `za530_lite`/`za530_pro` and the top-level default to Group A. The files
-are regulatory/variant payloads, not per-unit calibration.
+The live N3 1300 top-level pull is byte-identical to the 0900 Group A file; the
+static 1300 OTA tree keeps `02d8971c…` at top-level and A in `za530_lite`/`za530_pro`
+and the other variants (live normalization is recorded separately above). N3 `1100`
+static OTA has the same three-payload layout; its live active block is untested. The
+files are regulatory/variant payloads, not per-unit calibration.
 
 ### Live active-block read and write (N3 1300)
 

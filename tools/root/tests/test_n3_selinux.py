@@ -819,7 +819,7 @@ class TargetCheck(unittest.TestCase):
         for name in ("n3-1000", "n3-1100", "n3-1300", "g3-1400", "g3-1600"):
             self.assertEqual(n3.tp.PROFILES[name].transport, "sys_perf")
         self.assertTrue(n3.tp.PROFILES["n3-1000"].live_selinux_tool)
-        self.assertTrue(n3.tp.PROFILES["n3-1100"].live_selinux_tool)
+        self.assertFalse(n3.tp.PROFILES["n3-1100"].live_selinux_tool)
         self.assertTrue(n3.tp.PROFILES["n3-1300"].live_selinux_tool)
         self.assertTrue(n3.tp.PROFILES["g3-1400"].live_selinux_tool)
         self.assertTrue(n3.tp.PROFILES["g3-1600"].live_selinux_tool)

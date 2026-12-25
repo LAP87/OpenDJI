@@ -123,8 +123,9 @@ container and address map. That is offline evidence only; no G2 live test was do
   [`vector.md`](vector.md) and [`examples.md`](examples.md) are the reference author's
   N3/G3 results, not re-run by us.
 - `0x4500131F` (version register) was not read live; it is from the source's device run.
-- The live N3 image's `.cells` regions and data/code boundary are not classified yet; that
-  is the next static step.
+- The live N3 image's `.cells` regions and data/code boundary were extended by the
+  2026-12-18 record-container deep dives (`592,688` code cells; `146,845` recognized;
+  `333,554` `.cells` remaining; see [deep dives](../firmware/zv300-post-closeout-deep-dives.md) §4).
 - The G2 Pigeon X164/X450/X451 live test remains open. The `0x73200000` vs
   `0x20730000` metadata discrepancy is reconciled statically above (§2); any
   DSP-side hardware bus-alias remapping remains unverified without live DSP

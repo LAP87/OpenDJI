@@ -14,6 +14,8 @@
 The [G3 scheduling test](analog-receive-cycle.md) found no visual gain.
 Keep that experiment separate from the receiver defaults.
 
+> **2026-12-25:** the consolidated remaining-track audit (analog field/panel gaps, D-cache, TX/POC 2.3, persistence/OS/mods, cross-device) is in [N3 remaining coverage tracks](../firmware/n3-remaining-tracks.md); N3 `1300` SDR parity closes radio/transport only.
+
 **Purpose:** the standing experiment queue for the Sparrow2 radio work. Scope decision
 (2026-12-10): transmit and receive experiments are both in scope; the earlier single-direction framing is retired.
 The bench rule of thumb stays an engineering practice, not a policy: lowest power first,
@@ -48,7 +50,7 @@ can reduce the transfer load.
 
 | # | POC | Goal | Approach | State |
 |---|---|---|---|---|
-| 2.1 | **TXDFE carrier bring-up** | first proof that the TX chain radiates at all | default N3/G3 hooks leave TXDFE writable (CP/TX release guarded); shared guard test + host-only attestation/backup gate landed (`tools/field/n3_tx_poc21_gate.py`). Live TX descriptor/DMA/power/FEM/restore facts remain missing; live run requires dummy load + attenuator, reference receiver, verified lowest `pwr.bin` step and explicit approval | 🔄 offline gate/tests; live blocked |
+| 2.1 | **TXDFE carrier bring-up** | first proof that the TX chain radiates at all | default N3/G3 hooks leave TXDFE writable (CP/TX release guarded); shared guard test + host-only attestation/backup gate landed (`tools/field/n3_tx_poc21_gate.py`, targets `n3-0900`/`n3-1000`/`n3-1300`/`g3-1400`/`g3-1600`). Live TX descriptor/DMA/power/FEM/restore facts remain missing; live run requires dummy load + attenuator, reference receiver, verified lowest `pwr.bin` step and explicit approval | 🔄 offline gate/tests; live blocked |
 | 2.2 | **FEM/PA GPIO map** | find the front-end enables `dji_sdrs_agent` holds | static half done: `fem_power_pin` G3/P0/I3 + `sys_power_pin` G3/P0/I0 from `dji.json` (`sa_rf_power_pin_ctrl`), plus the P1/S1/hub reset surface ([sdrs-agent-surface.md](radio-control-and-telemetry.md#radio-service-observations)); bench half pending | 🔄 |
 | 2.3 | **`pwr.bin` re-point** | establish TX power control granularity | write the active block at `0x73000000` (selected from 15 × 8192 int8 blocks, `-100` sentinel) and observe whether CP/L1C/TX consumes it; also analyze the 15 stock blocks | 🔄 live N3 1300 active block 0 read + volatile `w32batch` write/restore verified; index path (CP `0x802f` → AP loader → `0x73000000`) mapped; channel-disable test did not block RX tune ([pwr-tables.md](pwr-tables.md), [`sdr/pwr_tables.py`](../../sdr/pwr_tables.py)); RF/PA measurement and full unlock open |
 | 2.4 | **Cross-bench** | calibrate our RX against an independent TX and vice versa | replay `ODJI_DUMP_CVBS`/`ODJI_DUMP_IQ16` files (built for exactly this) on community TX hardware; run our TXDFE against `C5VRX`-class receivers | ☐ |
@@ -57,13 +59,13 @@ can reduce the transfer load.
 
 | # | POC | Goal | Approach | State |
 |---|---|---|---|---|
-| 3.1 | **ZV900 (Goggles 2) recon** | extend the stack to the third goggle | public root-ADB exists for fw `V01.05` (GxVRX browser tool); port the DUML client + LK methodology, dump the radio die, identify the Sparrow2 generation | 🔄 static recon done: SSID-injection vector + command table mapped (`zv900-goggles2-recon.md`); hardware pending |
+| 3.1 | **ZV900 (Goggles 2) recon** | extend the stack to the third goggle | public root-ADB exists for fw `V01.05` (GxVRX browser tool); port the DUML client + LK methodology, dump the radio die, identify the Sparrow2 generation | 🔄 live bench Pigeon root/die, analog NTSC and Route C `VIDEO0` verified; stock `01.12` recovery lost root and G2 media/runtime/persistence remain open ([recon](../root-and-security/zv900-goggles2-recon.md)) |
 
 ## 4. Record decoded video
 
 | # | POC | Goal | Approach | State |
 |---|---|---|---|---|
-| 4.1 | **DVR — record the decoded picture** | review a session without the radio: record what the user saw, not raw I/Q | design landed ([`analog-dvr-design.md`](analog-dvr-design.md)): field-boundary tap from the demod framebuffer (ring + drop policy), sanitized AUs, hardware H.264 via the firmware's `codec_h264e_e3t.ko` (bring-up via the existing `e3t_h264_testenc`), Annex-B on device + host-side MP4 mux, SAR-aware; pure helpers (`dvr_ring/_au/_mux`) host-test first | ☐ design landed, implementation pending |
+| 4.1 | **DVR — record the decoded picture** | review a session without the radio: record what the user saw, not raw I/Q | design landed ([`analog-dvr-design.md`](analog-dvr-design.md)): field-boundary tap from the demod framebuffer (ring + drop policy), sanitized AUs, hardware H.264 via the firmware's `codec_h264e_e3t.ko` (bring-up via the existing `e3t_h264_testenc`), Annex-B on device + host-side MP4 mux, SAR-aware; pure helpers (`dvr_ring/_au/_mux`) host-test first | 🔄 host helpers/e2e PASS; NormalRecord microSD and SD-OS H.264 PAL/NTSC encode live; raw codec ABI/BackgroundRecord/daemon integration pending |
 
 ---
 

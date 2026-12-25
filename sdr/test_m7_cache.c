@@ -18,6 +18,7 @@
  *   T9  the mapped window is exactly [0x73340000, 0x733c0000): first and last byte
  *       cacheable, the bytes either side not
  *   T10 the ring + frame buffer arithmetic that the hook's compile-time checks enforce
+ *   T11 whole-cache maintenance reaches the last set and last way CCSIDR names
  *
  * It cannot prove anything about the real core: no timing, no AXI behaviour, no
  * interaction with the radio's own tasks, and no guarantee that the modelled MPU
@@ -195,7 +196,8 @@ static void dma_write32(uint32_t addr, uint32_t v)
 
 static void maint_all(uint32_t reg)
 {
-    uint32_t sets = (m.ccsidr >> 13) & 0x7fffu, ways = (m.ccsidr >> 3) & 0x3ffu;
+    uint32_t sets = ((m.ccsidr >> 13) & 0x7fffu) + 1u;
+    uint32_t ways = ((m.ccsidr >> 3) & 0x3ffu) + 1u;
     for (uint32_t s = 0; s < sets; s++) {
         for (uint32_t w = 0; w < ways; w++) {
             struct line *l = &m.cache[s * NWAYS + w];
@@ -549,6 +551,44 @@ static void t10_ring_arithmetic(void)
           "frame buffer escapes the window");
 }
 
+static void t11_last_set_way_maintenance(void)
+{
+    printf("T11 whole-cache maintenance covers the last set and way\n");
+    /* CCSIDR reports (sets - 1) and (ways - 1); the highest set and way must
+     * still be invalidated before enable and cleaned before disable. */
+    const uint32_t addr = QUIET_BASE + ((NSETS - 1u) << 5);
+    const uint32_t stale = 0x11111111u, fresh = 0x22222222u;
+    CHECK((addr >> 5) % NSETS == NSETS - 1u, "fixture address is not in the last set");
+    reset();
+    memcpy(phys(addr), &fresh, 4);
+    struct line *last = &m.cache[(NSETS - 1u) * NWAYS + (NWAYS - 1u)];
+    memset(last->data, 0, LINESZ);
+    memcpy(last->data + (addr & (LINESZ - 1u)), &stale, 4);
+    last->tag = addr >> 5;
+    last->valid = 1;
+    last->dirty = 0;
+    int rc = m7c_on(&hw, M7C_TARGET_N3_0900, QUIET_BASE, QUIET_LEN);
+    CHECK(rc == M7C_OK, "m7c_on rc=%d", rc);
+    CHECK(cpu_read32(addr) == fresh,
+          "stale line in last set/way survived invalidate: 0x%08x", cpu_read32(addr));
+    m7c_off(&hw);
+
+    reset();
+    rc = m7c_on(&hw, M7C_TARGET_N3_0900, QUIET_BASE, QUIET_LEN);
+    CHECK(rc == M7C_OK, "m7c_on rc=%d", rc);
+    memcpy(phys(addr), &stale, 4);
+    last = &m.cache[(NSETS - 1u) * NWAYS + (NWAYS - 1u)];
+    memset(last->data, 0, LINESZ);
+    memcpy(last->data + (addr & (LINESZ - 1u)), &fresh, 4);
+    last->tag = addr >> 5;
+    last->valid = 1;
+    last->dirty = 1;
+    m7c_off(&hw);
+    uint32_t got;
+    memcpy(&got, phys(addr), 4);
+    CHECK(got == fresh, "dirty line in last set/way not written back: 0x%08x", got);
+}
+
 int main(void)
 {
     printf("m7_cache model test (simulated 8 KiB 4-way D-cache, 32-byte lines, 16-region MPU)\n");
@@ -562,6 +602,7 @@ int main(void)
     t8_off_restores_stock();
     t9_window_boundaries();
     t10_ring_arithmetic();
+    t11_last_set_way_maintenance();
     if (failures) {
         printf("m7_cache model test: %d FAILURE(S)\n", failures);
         return 1;

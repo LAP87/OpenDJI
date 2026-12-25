@@ -2,8 +2,10 @@
 
 [Jump to mobile field hosts](#mobile-field-hosts)
 
-**Status: ⚠️ host-side verified; the goggles link was observed once and is being
-re-established.**
+**Status: ⚠️ host-side verified; N3 goggles-side host role, xHCI enumeration
+and built-in `cdc_acm`/`cdc_ether`/`rndis_host` bindings are live-verified
+(2026-12-22; [N3 USB host/OTG baseline](../digital-video/n3-usb-host-otg-baseline.md)),
+while UVC capture, data throughput and exact VBUS limits remain open.**
 
 This page records how a small Linux host (Orange Pi 5, RK3588) can own the goggles over
 USB, what each USB composition exposes, and the field controller built on top

@@ -94,6 +94,8 @@ Live run (2026-12-23 00:0x CET, stock N3 `0900`/29024, `dji_services` Enforcing,
 3. **Privileged metrics:** N3 `1300` read `sched_rt_runtime_us`/`period_us`, `/proc/interrupts`, xHCI IRQ affinity, debugfs `rtmon`/`offcpu_trace` configs and xHCI debugfs register dumps via a temporary stock `sys_perf` `dji_services` shell under Enforcing (§13); no runtime permissive was needed. N3 `0900` SD-OS/permissive comparison remains optional if wider debugfs coverage is needed.
 4. **UVC/VBUS/data items** from Phase 4.3 remain separate active bench items; use the default hook build (TXDFE writable, CP/TX release guarded).
 
+The wider remaining queue (bootloader/TEE context, N3 `1100` readiness, `0900` decision, analog field/panel gaps, M7 D-cache audit, TX/POC 2.3, persistence/OS/mods and cross-device tracks) is consolidated in [N3 remaining coverage tracks](../firmware/n3-remaining-tracks.md).
+
 ## 7. Daemon depth-N async opt-in (host-verified)
 
 - **Files:** [`sdr/usb_async.h`](../../sdr/usb_async.h), [`sdr/usb_async.c`](../../sdr/usb_async.c), [`sdr/test_usb_async.c`](../../sdr/test_usb_async.c); daemon wiring in [`sdr/s2_sdr_daemon.c`](../../sdr/s2_sdr_daemon.c); launcher env in [`sdr/odji_analog_start.sh`](../../sdr/odji_analog_start.sh); build/CI/test wiring in `sdr/build.sh`, `sdr/test_n3_ap8.sh`, `.github/workflows/test.yml`.

@@ -12,6 +12,7 @@ Start with the [recovery matrix](rescue-matrix.md) to find the relevant failure 
 | [Boot chain overview](lk-boot-and-slot-fallback.md#boot-chain-overview) | GPT & `mmcblk0boot0/1`, `UNR0` dual-copy KV spec, `dji_update_engine` `unrd` + `MMC_IOC_CMD` slot flip, 9-gate `safe_restore` & BootROM rescue | ✅ / ⚠️ |
 | [`root-and-security/lk-boot-and-slot-fallback.md`](lk-boot-and-slot-fallback.md) | AP LK A/B (boot0=fw1000/boot1=fw0900 LK, doubly encrypted), UNR0 env key census (30 keys live), `crash_counter` fallback machinery, EXT_CSD[179] mapping, `unrd`/`mmc_utils bootarea` repair, 4 rescue procedures | ⚠️ static |
 | [`root-and-security/update-engine-repair.md`](update-engine-repair.md) | `dji_update_engine` = AOSP recovery (CLI + `/cache/recovery/command`, no DUML), 2-layer verify (TEE fw_verify skipped for unsigned; RPMB anti-rollback never), interrupted-OTA power-cut matrix, `boot_control -m/-c/-e`, safe rewrite procedures | ⚠️ static |
+| [`root-and-security/tee-and-bootloader-external.md`](tee-and-bootloader-external.md) | Black Alps 2026 external context: DJI Mini 4 Pro DUML/TEE chain reaching AMT TA code execution and ~26 keys while Secure Boot stays green; local N3/G3/G2/O4/SDR 2 applicability map, bootloader-unlock requirements and safe owned-hardware research gates | ⚠️ EXTERNAL + STATIC applicability; no bootloader unlock |
 
 ## Device comparisons
 

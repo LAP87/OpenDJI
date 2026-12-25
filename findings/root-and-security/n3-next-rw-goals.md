@@ -6,6 +6,8 @@ recovery kit is `~/goggles-backup/n3-<date>-full` (26 targets, live-verified);
 see [`rescue-matrix.md`](rescue-matrix.md) and
 [`tools/safe-restore/README.md`](../../tools/safe-restore/README.md).
 
+> **2026-12-25:** the remaining persistence/OTA/mod validation queue and gates are consolidated in [N3 remaining coverage tracks](../firmware/n3-remaining-tracks.md) §7; bootloader/TEE context is in [tee-and-bootloader-external](tee-and-bootloader-external.md).
+
 ---
 
 ## A. Does the `sys_perf` perma-root survive an OTA (0900 → 1000/1100)?

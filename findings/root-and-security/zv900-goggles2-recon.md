@@ -1,8 +1,9 @@
 # ZV900 (Goggles 2) Recon — Public Root Vector
 
-**Status: ✅ live on the bench ZV900 (2026-12-10): device identified, vector executed,
-marker planted — reboot to root ADB pending.** Static analysis came first (below), then
-the bench day confirmed it (§2b).
+**Status: historical (2026-12-10): device identified and GxVRX vector executed; later
+bench work live-verified Pigeon root/analog and Route C `VIDEO0`, and recovery to stock
+`01.12` left root ADB absent. G2 media/runtime/persistence remain open.** Static
+analysis came first (below), then the bench day confirmed it (§2b).
 Everything below is verified against the public GxVRX source (`Twotoz/GxVRX`, MIT-free
 to *read*; their tooling is a WebUSB browser app) — mapped onto our DUML client so the
 ZV900 track can start the moment a Goggles 2 lands on the bench.

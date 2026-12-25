@@ -55,7 +55,7 @@ class SchemaAndAttestationTests(unittest.TestCase):
                 self.assertTrue(gate.validate_plan_schema(plan))
 
     def test_targets_map_to_hook_builds_and_real_repo_guard_passes(self):
-        self.assertEqual(set(gate.TARGETS), {"n3-0900", "n3-1000", "g3-1400", "g3-1600"})
+        self.assertEqual(set(gate.TARGETS), {"n3-0900", "n3-1000", "n3-1300", "g3-1400", "g3-1600"})
         for target, (_dev, binary, macro) in gate.TARGETS.items():
             with self.subTest(target=target):
                 self.assertEqual(gate.check_hook_sources(target), [])

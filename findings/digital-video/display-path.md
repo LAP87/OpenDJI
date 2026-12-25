@@ -25,8 +25,11 @@ can exceed that interval even while throughput stays at 60 frames/s.
 
 [USB host drivers and external modules](usb-host-driver-options.md) surveys the
 evidence for external UVC, USB network/serial and Wi-Fi drivers on N3 and G3,
-the USB-C host-role and VBUS open questions, and the scope boundary. None of
-those external driver options is live-verified on N3 or G3. External UVC,
+the USB-C host-role and VBUS open questions, and the scope boundary. Generic
+N3 host role, external xHCI enumeration and built-in
+`cdc_acm`/`cdc_ether`/`rndis_host` bindings are **LIVE** (2026-12-22); UVC
+binding/capture, data throughput, external chip drivers, Wi-Fi monitor mode
+and G3 host mode remain unverified. External UVC,
 HDMI/AVIN and external-receiver routes were temporarily set aside during
 internal Sparrow2 analog bring-up so that track stayed focused rather than
 permanently barred; they remain valid separate optional tracks

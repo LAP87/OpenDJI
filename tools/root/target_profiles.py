@@ -84,7 +84,7 @@ PROFILES = {
         build="35808",
         vermagic="5.4.123-rt59-g9f5c230d0af7-ab35808 SMP preempt_rt mod_unload aarch64",
         transport="sys_perf",
-        live_selinux_tool=True,
+        live_selinux_tool=False,
         sys_perf_monitor_sha256=(
             "85bd05f08bee5db35769611c1d09e4c113a027b23ef5f621d59a2acc851418fb"
         ),
