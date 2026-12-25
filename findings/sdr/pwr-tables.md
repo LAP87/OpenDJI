@@ -39,8 +39,8 @@ The companion tool is [`sdr/pwr_tables.py`](../../sdr/pwr_tables.py).
 
 ## 2. Container format
 
-**STATIC**, measured on stock N3 0900/1000/1300 and G3 1400/1600 files and on the live
-N3 1300 pull. All stock `pwr.bin` files inspected have size **123,248 B** (`0x1e170`).
+**STATIC**, measured on stock N3 0900/1000/1100/1300 and G3 1400/1600 files and on
+the live N3 1300 pull. All stock `pwr.bin` files inspected have size **123,248 B** (`0x1e170`).
 
 ```text
 0x000  "SDRH"  u32 0x000000fe  u32 0  u32 0x1e170          file header
