@@ -515,9 +515,15 @@ started it logged `save cp-nvram info result: 0` and the active hardlinked
 not recoverable from local files; a 12 Dec 2026 full `cali.img` backup holds an
 older wa020 CP-NVRAM image (md5 `2bba7a71045a6a7349fd1306a0f45d7c`). This is a
 live variant-mismatch hazard: starting the stock service with another staged
-radio set writes that radio's CP NVRAM over the active type's file. The active
-variant itself was left as found (`wa020`); a restore decision belongs to the
-operator.
+radio set writes that radio's CP NVRAM over the active type's file. The
+operator subsequently switched the UI target back to **O4 Air Unit**, which
+re-linked `/vendor/modem_firmware/sparrow2/ap.img` and `l1c.img` to
+`za530_lite` (`pigeon_current_type=za530_lite`, root AP md5 `fd48d154…`, L1C
+md5 `1d3c9e2b…`) and made active `/cali/sdr/nvram/cp_nvram.bin` hardlink to
+`nvram_za530_lite/cp_nvram.bin`; the altered `nvram_wa020` copy remains inactive.
+Evidence: `16-post-target-switch-readonly.txt` and `final-readonly.txt` in the
+same directory. A restore of the old `wa020` bytes still belongs to the
+operator if that target is used again.
 
 **Read-only MPU/CCR preflight.** `CCR=0x00040200` (DC bit 16 clear),
 `MPU_TYPE=0x00001000` (16 regions), `MPU_CTRL=0x00000001`, `MPU_RNR=0x0c`,

@@ -300,3 +300,36 @@ product C5, `dji.sdrs_agent_service=1`, removed `/data/local/odji`, kept
 no hooks/listener/forward; stock UI was untouched and PWM buzzer stayed disabled
 (`enable=0`, `duty_cycle=0`). Daemon bit-25 route and 30-minute soak remain
 follow-ups; `ODJI_M7_DCACHE` remains off by default.
+
+## 15. N3 1300 all Sparrow2 variant plaintexts + read-only telemetry (LIVE, 2026-12-25)
+
+After the operator switched the UI target back to O4 Air Unit
+(`pigeon_current_type=za530_lite`, root AP/L1C hardlinked to `za530_lite`,
+active CP NVRAM linked to `nvram_za530_lite`), all eight Sparrow2 variant sets
+on N3 `1300` were staged volatilely through LK and dumped over UART:
+`universal`, `wa020`, `wa030`, `wa520`, `wa521`, `wa530`, `za530_lite` and
+`za530_pro`. Every AP and L1C chunk matches its `IM*H` container `plain_cksum`;
+the full per-variant sizes, MD5s, load addresses and archive comparisons are in
+[`zv300-1100-1300-plaintext.md` §7](../firmware/zv300-1100-1300-plaintext.md#7-n3-1300-sparrow2-variant-plaintexts-live-2026-12-25).
+`wa020`/`wa520`/`wa521` are identical to the 0900 P5 plaintexts, `wa530`
+changed, `universal`/`wa030` are new in `1300`, `za530_lite` equals the prior
+live `1300` dump, and `za530_pro` differs from `za530_lite` by 66 AP + 8 L1C
+BLLK bytes with identical L1C2 (no live hook validation yet; only
+`za530_lite` has the verified `TARGET_N3_1000` profile). Each LK session restored
+stock `2ca3:1020`; no `/vendor`, `/cali` or flash writes were issued by the
+dumps. Evidence: `/home/lenny/.opendji-safe/n3-all-variants-20261225/`
+(`SUMMARY.txt`, `plaintext/`, `logs/`, `telemetry/`).
+
+A read-only `omc-v1` snapshot on stock `1300` decoded cleanly with
+`n3_telemetry.py` (`start=4`, median SoC `55.0 °C`, pack `6569.44 mV` from
+`voltage1=304 mV`, key `release`, diopter `1372/1170 mV`; one stock-state
+sample; M7 `0x0d/0x1a`/`0x0d/0x02` payloads still need a `dji_services`
+query). Read-only SD-OS preflight confirmed slots `slot_1 0/1/1` (1000
+fallback), `slot_2 1/1/1` active, SD labels
+`N3BOOT/N3ROOT/N3VIDEO/N3VENDOR`, `kexec_loaded=0`/`crash_loaded=1`; its two
+`FAIL`s are expected old-`0900` build/vendor-count assertions
+(`38448`/29 entries), not device faults. Because the pack read ~6.57 V (low),
+reboot/flash/slot-switch/SD-OS kexec and RF/TX gates were not attempted in this
+session. The PWM buzzer was kept muted via an on-device `pwm1` unexport loop
+plus host reconnect watchdog; no beeps were triggered by the automation and the
+loop remains active until the operator ends the session.

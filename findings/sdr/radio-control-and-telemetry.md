@@ -134,11 +134,27 @@ write was performed for this section.
   `python3 tools/field/n3_telemetry.py selftest`,
   `python3 tools/field/n3_telemetry.py parse-omc <dir>`,
   `parse-raw-hex <hex>`, `parse-combined-hex <hex>`.
+- **LIVE read-only `omc-v1` snapshot (N3 `1300`, 2026-12-25).** Read directly
+  through root ADB from `/sys/bus/platform/drivers/omc-v1/f8046000.omc/` with no
+  writes: `start=4`, `time_interval=50`, `temp0..4` = `56333, 55000, 54334,
+  55250, 54000` m°C (median `55.0 °C`, all five valid), `voltage1=304 mV` →
+  decoded pack `6569.44 mV` (low 2S state; the tool's expected band is
+  6000–9400 mV), `voltage5=1740 mV` → analog key `release`, `voltage7=1372 mV`
+  / `voltage8=1170 mV` → diopter left/right, and unnamed rails `voltage0=407`,
+  `voltage2=806`, `voltage3=490`, `voltage4=486`, `voltage6=1379`,
+  `voltage9=200`, `voltage10=174`, `voltage11=174` mV. `tools/field/n3_telemetry.py
+  parse-omc` decoded the snapshot with `temperature_valid=true` and no missing
+  or invalid fields. Evidence:
+  `/home/lenny/.opendji-safe/n3-all-variants-20261225/telemetry/omc_snapshot/`
+  and `omc_parsed.json`. The M7 `0x0d/0x1a` / `0x0d/0x02` payloads were not
+  captured (needs a `dji_services` client/query path; no write command was
+  sent).
 - **Hardware/approval still needed.** An approved read-only N3 bench (no
   writes) to capture live `dji_charger`/M7 `0x0d/0x1a` and `0x0d/0x02`
   payloads and compare them against the parser, plus read-only `omc-v1`
   snapshots across idle/analog/digital states with raw units, sample age and
-  `start` state recorded. Validate `voltage1` pack scaling, `voltage5` key
+  `start` state recorded (one stock-state `1300` snapshot is now captured
+  above). Validate `voltage1` pack scaling, `voltage5` key
   bands and `voltage7/8` diopter values live, and identify the remaining
   unmapped rails. Do not send `0x0d/0xc0`/`0x0d/0xeb`, change `time_interval`
   or charging state, or write eMMC/card media without separate approval.
