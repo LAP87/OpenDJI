@@ -50,7 +50,7 @@ can reduce the transfer load.
 |---|---|---|---|---|
 | 2.1 | **TXDFE carrier bring-up** | first proof that the TX chain radiates at all | default N3/G3 hooks leave TXDFE writable (CP/TX release guarded); shared guard test + host-only attestation/backup gate landed (`tools/field/n3_tx_poc21_gate.py`). Live TX descriptor/DMA/power/FEM/restore facts remain missing; live run requires dummy load + attenuator, reference receiver, verified lowest `pwr.bin` step and explicit approval | 🔄 offline gate/tests; live blocked |
 | 2.2 | **FEM/PA GPIO map** | find the front-end enables `dji_sdrs_agent` holds | static half done: `fem_power_pin` G3/P0/I3 + `sys_power_pin` G3/P0/I0 from `dji.json` (`sa_rf_power_pin_ctrl`), plus the P1/S1/hub reset surface ([sdrs-agent-surface.md](radio-control-and-telemetry.md#radio-service-observations)); bench half pending | 🔄 |
-| 2.3 | **`pwr.bin` re-point** | establish TX power control granularity | write a custom power table at `0x73000000 + k*0x2000` (15 × 8192 int8, `-100` sentinel) and observe whether CP loads it; also dump/analyze the 15 stock tables | ☐ |
+| 2.3 | **`pwr.bin` re-point** | establish TX power control granularity | write a custom power table at `0x73000000 + k*0x2000` (15 × 8192 int8, `-100` sentinel) and observe whether CP loads it; also dump/analyze the 15 stock tables | 🔄 offline format/tool done and live N3 1300 table readable read-only ([pwr-tables.md](pwr-tables.md), [`sdr/pwr_tables.py`](../../sdr/pwr_tables.py)); live re-point not run |
 | 2.4 | **Cross-bench** | calibrate our RX against an independent TX and vice versa | replay `ODJI_DUMP_CVBS`/`ODJI_DUMP_IQ16` files (built for exactly this) on community TX hardware; run our TXDFE against `C5VRX`-class receivers | ☐ |
 
 ## 3. New hardware track

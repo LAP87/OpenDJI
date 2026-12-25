@@ -85,6 +85,7 @@ Start with [M7 throughput](m7-usb-throughput.md), then compare the host and devi
 | [`sdr/pigeon-sdr-command-map.md`](pigeon-sdr-command-map.md) | Pigeon SDR command map: `0xFEEDFACE` hdvt AP→CP frame, all 27 `SDR_AP_CMD_*` set/id values (debug read 3/0x06, write 3/0x07), `hdvt_sdr_debug_read/write` payloads, DUSS route tables, `dji_amt` `popen(cmdstr)` at `vt_gnd/2`, shared status block, live LK path | ⚠️ static + ✅ LK live |
 | [`sdr/sparrow2-architecture.md`](sparrow2-architecture.md) | Internal `2ca3:1020` C5 die, `gpio0` → BootROM `2ca3:0040` → `usbfs` `brload` → LK `18d1:d00d` (`eagle-fpga`), `/dev/ttyS1` 20-cmd console, plaintext decryption of all 6 die images (`1.77 MB`) | ✅ |
 | [`sdr/radio-control-and-telemetry.md`](radio-control-and-telemetry.md) | `dji_sdrs_agent` (`0x8e`), `hdvt_gnd` (`0x0e`), `set 0x09` gating (`09/0d`, `09/45`, `09/2c`, `09/55`), WLM (`0xee`), `/dev/ttyS1` telemetry, `S2Whole`, GFSK `1403` RE; Pigeon power-off decoded (`0x0049xx` = `dst_host`+`attrib`, `0x0904` = `vt_air:4`), relay path proven dead on stock | ✅ / ❌ |
+| [`sdr/pwr-tables.md`](pwr-tables.md) | `pwr.bin` SDRH format (15 × 8192 signed int8 at `0x73000000 + k*0x2000`, `-100` sentinel), live N3 1300 variant read-only access (2 payloads), N3 0900/1300 comparison, L1C 8-band consumer layout, CP/AP search and `CMD_W32_BATCH` re-point cost | LIVE + STATIC; live re-point open |
 
 ## Sparrow2 build comparisons
 

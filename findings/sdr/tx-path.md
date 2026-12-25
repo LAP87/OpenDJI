@@ -43,7 +43,7 @@ default guard also refused `TXDFE` writes with `0xe0000001`.
 | TX DMA | `0x52081000` (single ref `0x71018b0c`) | stride `0x3000`, trigger `+0x64` |
 | IRQ masks | `+0x10/+0x14`, `+0x24/+0x28`, `+0x38/+0x3c` | enable/disable per group |
 | Per-path status | `+0x1c` | 4 nibbles, one per TX path |
-| Power tables | `pwr.bin` → `0x73000000 + k*0x2000` | 15 tables × 8192 signed int8, per variant |
+| Power tables | `pwr.bin` → `0x73000000 + k*0x2000` | 15 tables × 8192 signed int8, per variant; format, live N3 1300 read access and re-point cost in [`pwr-tables.md`](pwr-tables.md) |
 | FEM/PA enables | GPIO pins held by `dji_sdrs_agent` | mapped 2026-12-10: `fem_power_pin` G3/P0/I3, `sys_power_pin` G3/P0/I0 (`dji.json`, `sa_rf_power_pin_ctrl`) — see [sdrs-agent-surface.md](radio-control-and-telemetry.md#radio-service-observations) §1 |
 | CP/TX release | `0x50013150..0x5001315f` | guarded in every build |
 
@@ -86,9 +86,12 @@ lowest power step, explicit user approval, and an operator-owned volatile bench 
 
 ## 4. Open questions
 
-1. **Power calibration is per unit.** `pwr.bin` holds the factory tables, and the die loads
-   them through CP at boot. Whether the AP can re-point the TX path at them without CP
-   cooperation is not established.
+1. **Power calibration is per unit.** `pwr.bin` holds the variant regulatory tables, and
+   the die loads them at boot; per-unit calibration is separate in the `cali` partition
+   (`amt.bin`/`rf_nvram.bin`/`cp_nvram.bin`). The AP hook maps the table window RW, but
+   whether the AP can re-point the TX path at rewritten tables without CP cooperation is
+   not established. Live N3 1300 read-only access and the offline format/re-point tool are
+   in [`pwr-tables.md`](pwr-tables.md).
 2. **The CP schedules airtime.** The protocol core owns TDD framing, channel occupancy and
    PA enable timing, so TXDFE writes from an idle CP have no defined effect.
 3. **FEM enables are agent-owned.** `dji_sdrs_agent` holds the front-end GPIOs; they are
@@ -103,6 +106,7 @@ has been demonstrated yet.
 ## 5. Related
 
 - [`sparrow2-firmware-map.md`](sparrow2-firmware-map.md) §5 — TXDFE functions and descriptor builder.
+- [`pwr-tables.md`](pwr-tables.md) — `pwr.bin` format, live N3 1300 access and re-point cost.
 - [`sparrow2-firmware-map.md`](sparrow2-firmware-map.md) §6 — `pwr.bin` table format.
 - [`rxdfe-and-iq-streaming.md`](rxdfe-and-iq-streaming.md) — the receive side this mirrors.
 - [`radio-control-and-telemetry.md`](radio-control-and-telemetry.md) — `1403` GFSK control link.

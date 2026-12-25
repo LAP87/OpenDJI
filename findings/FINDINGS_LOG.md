@@ -4,6 +4,14 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-25
+
+See [25 December 2026](log/2026-12-25.md).
+
+| Finding | Status | Source |
+|---|---|---|
+| **N3 `1300` `pwr.bin` transmit-power tables readable live; format, variants and consumer search corrected.** Rooted `e3t_zv300` build `38448` (2026-10-19) exposes `/vendor/modem_firmware/sparrow2/pwr.bin` read-only: default `00329298b325e19d5d820b1c877c1616` (hardlinked to `za530_lite`; same bytes in `universal`/`wa020`/`wa030`/`wa521`/`wa530`/`za530_pro`) and `wa520` = `b7032c1cb51d33a820e0c5bc1e9b2142` — 2 payloads across 8 variant directories. The default equals N3 0900 Group A; 1300 folds the 0900 default/Group C assignments into it. Format: 15 × 8192 signed int8 at `0x73000000 + k*0x2000`, `-100` sentinel, XOR header/record checksums, 16-byte `SDRH`+zero trailer (the two bytes before it are table-14 data). `sdr/pwr_tables.py` validates and byte-round-trips 118 stock files plus both live 1300 pulls; L1C N3 0900 has one `0x73000000` literal at `0x7102951e` with an 8-band/10-row layout (band starts/counts at file offset `0x4b050`), CP BLLK is ARMv7-M with no table-bank offset reference, and the two `#0x73000000` immediates are shared-memory bases. No writes or RF measurements; live re-point/full unlock remain open. | LIVE + STATIC | [Power tables](sdr/pwr-tables.md), [25 December 2026](log/2026-12-25.md) |
+
 ## 2026-12-24
 
 See [24 December 2026](log/2026-12-24.md).

@@ -181,13 +181,14 @@ unverified are listed in tx-path.md.
 ## 6. TX power tables — `pwr.bin` decoded
 
 `pwr.bin` (inside the `SDRH` container of each radio-module variant) is a set of **15
-tables × 8192 bytes of signed int8** loaded to `0x73000000 + k*0x2000`; per-table header
-records `{crc24=0x014a42, seq, dst, len=0x2000}`. Value `−100` (0x9c) is the
-*disabled* sentinel. These are the per-channel TX-power/EIRP limit tables that back the
-AP's `eirp_power_tab` (§3.1).
+tables × 8192 bytes of signed int8** loaded to `0x73000000 + k*0x2000`; `-100` (0x9c)
+is the *disabled* sentinel. The record block uses `(seq << 24) | 0x014a42` and XOR
+checksums, and is identical across the stock files measured; the 16-byte trailer is
+`SDRH` plus 12 zero bytes. Full format, the L1C 8-band consumer layout, live N3 1300
+access and re-point cost are in [`pwr-tables.md`](pwr-tables.md).
 
-Across the 9 module variants shipped with G3 `1400` there are only **5 distinct tables**
-(md5 groups) — i.e. regulatory-domain variants, not per-hardware calibration:
+Across the 9 module variants shipped with G3 `1400` there are only **5 distinct payloads**
+(md5 groups) — regulatory-domain variants, not per-hardware calibration:
 
 | Group | Variants |
 |---|---|
@@ -196,6 +197,12 @@ Across the 9 module variants shipped with G3 `1400` there are only **5 distinct 
 | C | `wa520` |
 | D | `wa521` = `za530_lite` = `za530_pro` |
 | E | `wm1695` |
+
+On a live N3 `1300` build `38448`, the eight variant directories collapse to **2 distinct
+payloads**: default/`universal`/`wa020`/`wa030`/`wa521`/`wa530`/`za530_lite`/`za530_pro`
+= `00329298b325e19d5d820b1c877c1616`, and `wa520` =
+`b7032c1cb51d33a820e0c5bc1e9b2142`. The default file is readable through root ADB; it is
+byte-identical to the N3 0900 Group A payload, not a new table program.
 
 ## 7. Interrupts & IPC
 
