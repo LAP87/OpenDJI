@@ -150,3 +150,40 @@ Async bytes were exact multiples of the 1,966,080 B host16 window; no async arm 
 **Post-stream stall follow-up (LIVE):** after a fresh hook, an async `host16` daemon was forced to execute synchronous `set-mode digital` immediately after the first async streams (`usb_calls` 4 -> 7), then switched back to analog (`usb_calls` 24) and digital again (`usb_calls` 25). All four status snapshots showed `usb_errors=0`, `usb_fallbacks=0`, `captures_short=0`, `captures_empty=0`, `stall=0`; `ps` showed the daemon in `R`/`hrtimer_nanosleep` (never `D`/`usb_start_wait_urb`), and after stopping the daemon the synchronous `s2_usb3_ctl ping` returned PONG. The N3 `0900` post-stream stall was therefore not reproduced on N3 `1000` across two 20 s async arms (148–152 streams each) and this forced-synchronous follow-up; the underlying trigger remains open. No TX/RF command was issued and `pool widen` was not used.
 
 **Caveats and cleanup (LIVE):** AP `r32` on L1C ITCM `0x71047424` reset the AP hook (radio re-enumerated; no persistent change); L1C ITCM is only read/patch-checked through LK `dw`/`mw`, while scan/DTCM addresses are AP-readable. `CMD_SEARCH_HOLD`/`CMD_SET_GAIN` remain fail-closed `ODJI_ERR_UNSUPPORTED_LAYOUT` (L1C2 hold/gain/DC layout not derived for N3 `1000`). After stopping the daemon and running `odji_analog_start.sh --stop`, `/data/local/tmp/odji` was removed, stock radio `2-1 2ca3:1020` returned at 5000M, `dji.sdrs_agent_service=1`, `gpio0=1`, boot_id unchanged `12a92066…`, slot 1, `/vendor` `ro` 14 entries with `build.prop` SHA-256 `57552aca…`, dmslice/b.sh/lock/hooks/TCP 4444/adb-forward absent; pre-existing `/data/local/tmp` files were untouched.
+
+## 10. N3 1300 radio plaintext parity, bring-up and active pwr block (2026-12-25)
+
+**LIVE**, N3 `e3t_zv300` build `38448` (fw `01.00.1300` generation), root ADB `u:r:su:s0`.
+Read-only LK session A verified the 32-byte `tbb` table at `0x6110bcc0` matches N3
+0900/1000 and dumped `lk_bllk.bin` 87,088 B (md5 `a3c175886e22c5c9ddac47d8e591a4d4`).
+Session B patched `mb 0x6110bcc9 0x57` / `mb 0x6110bccf 0x57`, staged
+`modem-pub_key`/`modem-sparrow-l1c`/`modem-sparrow-ap` from `za530_lite`, and dumped
+via LK UART:
+
+| Image | Size | md5 | Parity |
+|---|---:|---|---|
+| `ap_bllk.bin` | 316,716 B | `7496ace034dd2190b26c8501306b7697` | byte-identical to N3 1000; sum32 `0x97e58c22` |
+| `l1c_bllk.bin` | 314,476 B | `99238098df74f8905437de275448bc29` | byte-identical to N3 1000; sum32 `0xd84dc0d1` |
+| `l1c_l1c2.bin` | 331,920 B | `084556fd476a7cf29ad80449233f63b3` | byte-identical to N3 1000; sum32 `0xc705052f` |
+
+Combined L1C sum32 `0x9f52c600` matches the container header. The 1300 `IM*H` signed
+wrappers differ from 1000 (`ap.img` md5 `fd48d1548bf3c4db636fd6114f100e86`, `l1c.img`
+md5 `1d3c9e2b2aaa2ddb7c53164fa2484ab8`), but plaintext is unchanged, so a strict
+`e3t_zv300_1300` profile shares `s2_ap_hook_n3_1000.bin` (`TARGET_N3_1000`). Volatile
+bring-up succeeded twice (`[ODJI-AP] omc_hook ret=0`, `usb0bulk10 OPEN OK`, pre/post
+`PONG`). Evidence: `/home/lenny/.opendji-safe/n3-1300-live-20261225/` (raw dumps,
+`logs/03-bringup-1300*.log`, `NOTES.md`).
+
+**Active power table (LIVE):** AP log prints `cp request change power table, index: 0`
+at boot; AP RAM `0x20002bec` reads `0`; live `/cali/sdr/nvram/share_info.bin` byte 13
+is `01` (stock archive `06`). `read 0x73000000 0x1e000` matches stock `00329298…`
+block 0 for bytes `0x0000..0x1cd3`; the sub-GHz region is normalized to 448 u32 records
+`00 00 00 9c` through `0x730023d3`. L1C2 is at `0x73018000`, `rf_nvram` at `0x73002800`
+and `amt` at `0x73005000`; blocks 1–14 are not resident stock tables. `CMD_W32` /
+`CMD_W32_BATCH` (`w32batch` added to `s2_usb3_ctl`) wrote and restored block 0
+volatilely; disabling all selector rows for `nf = 0xa36` did not block `tune 0xa36`
+(`status=0`) and the baseline block md5 was restored byte-exactly. A read length of
+`0x1e8000` reset the AP hook (safe limit `0x1e000`); the radio re-enumerated stock.
+No flash writes; `/data/local/odji` was removed and stock `2ca3:1020` restored.
+Mechanism, consumer layout and open RF blockers:
+[`pwr-tables.md`](pwr-tables.md).

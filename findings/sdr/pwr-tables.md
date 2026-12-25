@@ -2,9 +2,9 @@
 
 [Receiver research](README.md) · [Transmit path](tx-path.md) · [Sparrow2 firmware map](sparrow2-firmware-map.md) · [Experiment queue](poc-backlog.md)
 
-**Scope:** `pwr.bin` container format, stock variants, live read-only access on a rooted
-Goggles N3 (`e3t_zv300`, build `38448`, 2026-10-19) and static consumer search.
-No table writes, RF radiation or live transmit-power measurement were performed.
+**Scope:** `pwr.bin` container format, stock variants, live N3 1300 access and volatile
+RAM write test, active-table selection path, L1C/CP/AP consumers, and what remains open
+for transmit power control. No RF radiation or transmit-power measurement was performed.
 The companion tool is [`sdr/pwr_tables.py`](../../sdr/pwr_tables.py).
 
 ---
@@ -12,19 +12,28 @@ The companion tool is [`sdr/pwr_tables.py`](../../sdr/pwr_tables.py).
 ## 1. Summary
 
 - **LIVE:** `/vendor/modem_firmware/sparrow2/pwr.bin` is readable from a rooted N3
-  (`u:r:su:s0`) without stopping any service. The 1300-generation unit carries 123,248 B
-  tables; the default file is `00329298b325e19d5d820b1c877c1616`. Only two distinct
-  `pwr.bin` payloads exist across its eight variant directories: the default payload
+  (`u:r:su:s0`) without stopping any service. The 1300-generation unit (build `38448`)
+  carries 123,248 B tables; the default file is `00329298b325e19d5d820b1c877c1616`. Only
+  two distinct payloads exist across its eight variant directories: the default payload
   (`universal`, `wa020`, `wa030`, `wa521`, `wa530`, `za530_lite`, `za530_pro`, and the
   top-level hardlink to `za530_lite`) and `b7032c1cb51d33a820e0c5bc1e9b2142` (`wa520`).
-- **STATIC:** `pwr.bin` is an SDRH container holding **15 tables × 8192 signed int8**
-  loaded at `0x73000000 + k*0x2000`; `-100` (`0x9c`) is the disabled sentinel. The values
-  are small indices (16..62 in the enabled high-power tables on the live unit), not dBm.
-- **HYPOTHESIS / open:** the AP hook can write the table window through
-  `CMD_W32_BATCH`, but no live re-point has been run. Whether L1C/CP/TX consumes
-  rewritten bytes, which table index is active, and whether raising an entry raises
-  radiated power are not established. Per-unit calibration is separate, in the `cali`
-  partition (`amt.bin`, `rf_nvram.bin`, `cp_nvram.bin`).
+- **STATIC:** `pwr.bin` is an SDRH container holding **15 selectable 8,192-byte blocks**.
+  On N3 1000/1300 the AP loads **one selected block at a time** to `0x73000000`; the
+  blocks are not 15 simultaneously resident tables. `-100` (`0x9c`) is the disabled
+  sentinel. Values are small power/backoff codes (16..62 in the enabled high-power
+  blocks), not dBm.
+- **LIVE + STATIC:** the active block on the live N3 1300 is index `0`
+  (`0x73000000`), matching stock table 0 for bands 0–5. AP/CP select the block through
+  CP IPC message `0x802f`; AP loads it at `offset = index << 13` and writes
+  `share_info` byte 13 to `index + 1`.
+- **LIVE:** the AP hook can read and rewrite the active 8 KiB block in volatile RAM.
+  No-op `w32`/`w32batch`, readback and byte-exact restore were verified. Disabling all
+  rows for one channel (`nf = 0xa36`) in table 0 did not block RX `tune`/`restore`.
+- **HYPOTHESIS / open:** editing table 0 has not been shown to change radiated output.
+  The active table is not the only power control: CP applies fine-tune/subtraction and
+  signed `/2` scaling and caches derived rows; L1C post-processes the lookup result; PA /
+  FEM, TXDFE, CP-owned TDD/airtime and per-unit calibration are separate. Full unlock is
+  not established.
 
 ---
 
@@ -40,27 +49,27 @@ N3 1300 pull. All stock `pwr.bin` files inspected have size **123,248 B** (`0x1e
 0x034  15 x record[20]:
          u32 (seq << 24) | 0x014a42  u32 load address
          u32 offset (k * 0x2000)     u32 length (0x2000)   u32 checksum
-0x160  15 x 8192 bytes of signed int8 tables
+0x160  15 x 8192 bytes of signed int8 blocks
 +0x1e000  trailer: 16 bytes = "SDRH" + 12 zero bytes
 ```
 
 - Both header checksums are XORs of the preceding words (`code ^ addr ^ off ^ len`).
-  The 0x014a42 field is the low 24 bits of the record code word, not a per-table CRC.
+  The 0x014a42 field is the low 24 bits of the record code word, not a per-block CRC.
   The header and record block are byte-identical across the stock files measured
   (md5 `b7260ac6b2bdfc49ce69bf7ec9e2997b`).
 - The trailer is only `"SDRH"` plus 12 zero bytes. The two bytes immediately before it
-  belong to table 14: they are `06 87` (`6`, `-121`) in the N3 0900 default file and
-  `cd a5` (`-51`, `-91`) in the live N3 1300 file. There is no u16 trailer checksum.
-- Table values are signed int8 with `-100` as the disabled sentinel. Sentinel density is
-  about 30–45 % in tables 0–10 and 4 % in tables 11–14.
+  belong to block 14: they are `06 87` in the N3 0900 default file and `cd a5` in the
+  live N3 1300 file. There is no u16 trailer checksum.
+- Blocks 11–13 are identical in each stock file and contain only value `0` plus a fixed
+  channel mask; block 14 is identical except its final two bytes (a per-payload u16).
+  Blocks 0, 6 and 10 are identical in the N3 0900 default file but differ on N3 1300
+  Group A; block 6 and block 10 are always identical.
 
 ---
 
 ## 3. Live N3 1300 access
 
 **LIVE**, 2026-12-25, `e3t_zv300` build `38448` (2026-10-19), root ADB `u:r:su:s0`.
-Read-only `md5sum` and `adb pull` of `/vendor/modem_firmware/sparrow2/pwr.bin` and its
-variant directories. No service was stopped and nothing was written to the unit.
 
 | Path | md5 | Note |
 |---|---|---|
@@ -68,9 +77,9 @@ variant directories. No service was stopped and nothing was written to the unit.
 | `universal`, `wa020`, `wa030`, `wa521`, `wa530`, `za530_lite`, `za530_pro` | `00329298b325e19d5d820b1c877c1616` | same bytes as top level |
 | `wa520` | `b7032c1cb51d33a820e0c5bc1e9b2142` | only other payload |
 
-Default live file (md5 `00329298b325e19d5d820b1c877c1616`, 15 tables):
+Default live file (md5 `00329298b325e19d5d820b1c877c1616`, 15 blocks):
 
-| Table | Address | md5 | Sentinel | Enabled range | Distinct |
+| Block | File address | md5 | Sentinel | Enabled range | Distinct |
 |---:|---|---|---:|---:|---:|
 | 0 | `0x73000000` | `c0554a1367095f1e27d4cb80fda192de` | 3061 | 16..62 | 42 |
 | 1 | `0x73002000` | `e5d9fcfb4262a8c01a574472c9f3dce2` | 3372 | 25..43 | 3 |
@@ -88,9 +97,9 @@ Default live file (md5 `00329298b325e19d5d820b1c877c1616`, 15 tables):
 | 13 | `0x7301a000` | `0b9499c4dcce1b74be456aff967b8bd6` | 1142 | 0..0 | 1 |
 | 14 | `0x7301c000` | `1558586978cdac1790e45e402eae49e6` | 1140 | -91..0 | 3 |
 
-`wa520` differs only in tables 0, 6, 8, 10 and 14; the other ten tables are byte-identical
-to the default payload. Tables 0, 6 and 10 are identical to each other in the default
-file; tables 11–13 are identical to each other.
+`wa520` differs only in blocks 0, 6, 8, 10 and 14; the other ten blocks are
+byte-identical to the default payload. In `wa520`, enabled values in bands 0 and 4 are
+5 lower than the default (e.g. `58→53`, `62→57`).
 
 ### N3 release comparison
 
@@ -105,23 +114,74 @@ The live N3 1300 default payload is byte-identical to the 0900 Group A file; the
 tree reassigns `za530_lite`/`za530_pro` and the top-level default to Group A. The files
 are regulatory/variant payloads, not per-unit calibration.
 
+### Live active-block read and write (N3 1300)
+
+**LIVE**, 2026-12-25, volatile AP hook with the N3 1000/1300 plaintext layout:
+
+- `read 0x73000000 0x1e000` returned 122,880 B. Bytes `0x0000..0x1cd3` equal stock
+  block 0 (`00329298…`). From `0x1cd4` through `0x730023d3`, the two sub-GHz regions
+  are normalized in RAM to 448 u32 records `00 00 00 9c` (`start=0, len=0, power=-100`)
+  — 2 bands × 7 rows × 32 records × 4 B.
+- The rest of the nominal 15-block range is not stock table data: `0x73018000`,
+  `0x7301a000`, `0x7301c000` match `l1c_l1c2.bin` at offsets 0, `0x2000`, `0x4000`
+  (L1C2 code); `rf_nvram` is loaded at `0x73002800` and `amt` at `0x73005000`. Only the
+  active selected block at `0x73000000` is addressed by L1C/CP at runtime.
+- `CMD_W32` and `CMD_W32_BATCH` (`w32batch`) wrote same-value words and read them back;
+  ping remained healthy and full-block md5 was unchanged. A channel-disable test set
+  all selector rows for `nf = 0xa36` in block 0 to `-100`, ran `tune 0xa36` (status 0),
+  `restore` (status 0), then restored the original words byte-exactly (md5 equal to
+  baseline). Basic RX tune does not depend on that table entry.
+- Safety note: `CMD_READ_MEM` with length `0x1e8000` (above the safe `0x1e000` read)
+  produced a bulk IN error and reset the AP hook; the radio re-enumerated stock and the
+  hook was reloaded. Use reads ≤ `0x1e000`.
+
 ---
 
-## 4. Consumer search
+## 4. Active-block selection (CP → AP)
 
-### L1C
+**STATIC** from N3 1300 AP/L1C/CP plaintext and **LIVE** confirmation:
 
-**STATIC**, N3 0900 `l1c_bllk.bin` (322,636 B, md5 `2f5b169dbbf84897a6404b5408d639ff`):
+1. CP sends message id `0x802f` with a one-byte `index` payload (`cp request change
+   power table, index: %d`). On the live N3 1300 the AP log repeats
+   `cp request change power table, index: 0` and AP RAM `0x20002bec` reads `0`.
+2. AP receives it in the dispatcher at `0x2067c` (case `0x802f`) → handler `0x166e4`,
+   which stores the index at `0x20002bec` and queues worker `0x5b90`. The worker
+   requires `index < 15`, calls `0x2040c(index)` → `0x2c210(index)`, and logs
+   `load pwr info device_type:(%d) result: %d`.
+3. `0x2c210` issues `storage_ext_read(file=3, type=2, offset=index<<13,
+   dest=0x73000000, len=0x2000)` via `0x2bd20`: the index selects the source 8 KiB
+   block, always copied to `0x73000000`.
+4. On success AP writes `index + 1` to byte 13 of the SBHJ `share_info` record via
+   `0x2af14`. Live `/cali/sdr/nvram/share_info.bin` has byte 13 = `01` (byte 12 =
+   `01`); the stock archive has byte 13 = `06`.
+5. At AP boot, `0x1c1b0` reads `share_info[13] - 1` and loads that block (stock
+   `share_info` would attempt index `5`). CP then overrides the selection: CP function
+   `0x7003f260()` returns `5` if `*(u8*)0x61000829 == 0`, `0` if
+   `*(u8*)0x7003dc58() == 1`, otherwise maps the device type to indices `0,4,6,…`.
+   The live unit settles on index `0`.
+6. CP's `rrm_pwr_table` full-table getter `0x7000fd38` reads CP-local `0x20000bbc`
+   (scatter value `0x73000000` on N3 1300). L1C reads the same `0x73000000` base.
+   No N3 1000/1300 consumer computes `0x73000000 + k*0x2000` at runtime.
 
-- Exactly one literal reference to `0x73000000` exists in the image: the word at file
-  offset `0x29718`, loaded at `0x7102951e` inside `fcn.710294d8`. No immediate encodes
-  the `0x2000` table stride or the `0x1e000` area length.
-- The function switches on an 8-way band index (`cmp r7, #8` plus a table branch). It
-  reads signed int8 entries per band; the band start/count arrays sit at file offset
-  `0x4b050` (starts `1001, 2084, 2184, 2284, 2539, 2689, 30, 590`; counts
-  `83, 100, 100, 255, 150, 50, 551, 401`).
-- The six 1 MHz-step bands occupy contiguous 10-row sections in each 8192-byte table,
-  with row widths equal to their channel counts:
+---
+
+## 5. Consumer layout
+
+### L1C, N3 1000/1300
+
+**STATIC**, `l1c_bllk.bin` (314,476 B, md5 `99238098df74f8905437de275448bc29`):
+
+- `0x7102b604` is the main power lookup. It is called from L1C2 through veneer
+  `0x730623aa`; callers include `0x7302ee74`, `0x730403e8`/`0x73040416`/`0x73040540`/
+  `0x7304055c`/`0x7304057e`/`0x73040636`, `0x73055492`/`0x7305566a`/`0x73056442`/
+  `0x73056558`. Arguments: `r0` link/context `0..1`, `r1` row selector, `r2` channel
+  `nf`, `r3` mode word, plus adjustment flags/offset/output pointer on the stack.
+- Row selector: `10 → row 0`; `0..8 → rows 1..9`; `9` is invalid (L1C logs/falls back
+  to row 0; CP skips selector 9 and returns `-100` for bands 0–5).
+- Band table at low aliases `0x49798` (starts) / `0x497aa` (counts): starts
+  `1001, 2084, 2184, 2284, 2539, 2689, 30, 590`, counts
+  `83, 100, 100, 255, 150, 50, 551, 401`. Bands 0–5 are 10 rows × band-width signed
+  int8:
 
 | Band | Row stride | Section offset | Rows |
 |---|---:|---:|---:|
@@ -132,67 +192,93 @@ are regulatory/variant payloads, not per-unit calibration.
 | 4 | 150 | `0x1504` | 10 |
 | 5 | 50 | `0x1ae0` | 10 |
 
-The two sub-GHz bands use separate 18-byte-stride helpers (`0x1cd4`, `0x1d52`) and are
-not decoded. The row selector is derived from the function's first argument; its exact
-meaning and how tables 1–14 are selected are not established from this site.
+- Bands 6–7 (sub-GHz) on N3 1000/1300 are **7 rows × 32 packed u32 records**
+  `{start_off:12, len:12, power:s8}` at `0x1cd4` (band 6) and `0x2054` (band 7),
+  row stride `0x80`; the second band starts at `0x1cd4 + 7*0x80`. This spans into
+  `0x73002000..0x730023d3` at runtime (see live note above).
+- If the entry is `-100`, the lookup either returns a context fallback byte or sets the
+  output flag and calls `0x7102ca20`, which scans neighbor channels (+1/−1 direction)
+  for the first non-sentinel entry. A second lookup `0x7102b864` exists for a compact
+  per-link table at `0x733c3238 + link*0x1410` (bands 0,1,4,6,7 only).
+- The older N3 0900 `l1c_bllk.bin` (322,636 B, md5 `2f5b169dbbf84897a6404b5408d639ff`)
+  has the 0900 layout: one `0x73000000` literal at file offset `0x29718` / vaddr
+  `0x7102951e` in `fcn.710294d8`, same bands 0–5, and sub-GHz bands as 18-byte blocks
+  (`0x1cd4`/`0x1d52`, 7 rows × 3 × 6-byte range records per band).
 
 ### CP and AP
 
-**STATIC**, N3 0900 `cp_bllk.bin` (431,892 B, md5 `29698ed852d46d147feb100166dec962`):
+**STATIC**:
 
-- CP BLLK is ARMv7-M Thumb (vector table SP `0x20068300`, reset `0x5d9`), not a CEVA-X
-  image.
-- Literal-pool scan finds 12 SHARERAM constants loaded by code, none in the
-  `0x73000000..0x7301dfff` table bank. Two `mov.w #0x73000000` uses exist
-  (`0x70003410`, `0x7001b9ac`): the first passes the address and region arguments to
-  `0x700259cc` during memory/MPU setup; the second stores it as a base pointer in a
-  56-byte object. Neither computes a `0x2000` table offset.
-- Word-aligned byte hits such as `0x7001b4a8` (`0x730130b0`) and `0x70032284`
-  (`0x73011184`) are Thumb opcode bytes (`strb r1,[r0,#12]`), not literal pointers; no
-  literal load targets them.
-
-AP `ap_bllk.bin` (330,212 B, md5 `2bf735095bc32df537dc399576adc7be`) has a word-aligned
-`0x73000000` at file offset `0x46ba4` that is not referenced by a Thumb literal load.
-The loader/selector role beyond the L1C site remains open.
-
----
-
-## 5. Re-point path and what remains open
-
-**STATIC**, from the AP hook and firmware geometry:
-
-- The hook maps `0x73000000..0x733fffff` RW through MPU region R12
-  ([`sdr/s2_ap_hook.c`](../../sdr/s2_ap_hook.c)). The table bank
-  `0x73000000..0x7301dfff` lies inside that window and does not overlap the capture ring
-  (`0x731d8000`), streaming ring (`0x73340000`), or `shminfo` (`0x731b6850`).
-- `CMD_W32_BATCH` accepts 64 `(address, value)` pairs per request; one 8192-byte table
-  is 2048 words = **32 requests**, and the full 15-table bank is **480 requests**. The
-  main-branch write guard only refuses the CP/TX release window
-  (`0x50013150..0x5001315f`), so the table window is not blocked.
-  `python3 sdr/pwr_tables.py plan <pwr.bin> --table K` emits the exact requests.
-- `write` and `lowest` produce byte-compatible SDRH containers (verified round-trip on
-  all 118 stock files available offline and the two live N3 1300 pulls). `lowest` is a
-  minimum-value bench choice; lower values are not proven to mean lower power.
-
-**HYPOTHESIS / not run:** writing a modified table at `0x73000000 + k*0x2000` or staging
-a modified `pwr.bin` through the LK `modem-sparrow-pwr` path. Full unlock requires at
-least:
-
-1. identify the active table index, row selector and band mapping used at runtime;
-2. verify that L1C/CP reads the rewritten bytes rather than a copy or cached value;
-3. measure PA output with a dummy load, attenuator and reference receiver, and check
-   TXDFE per-path status;
-4. account for per-unit calibration in `amt.bin`, `rf_nvram.bin` and `cp_nvram.bin`
-   (the `pwr.bin` file itself is variant-wide, not per unit);
-5. respect the separate transmit-path blockers in [tx-path.md](tx-path.md): CP owns
-   TDD/airtime, FEM/PA GPIOs are held by `dji_sdrs_agent`, and live TX radiation has not
-   been demonstrated.
-
-No claim is made that editing `pwr.bin` unlocks full transmit power.
+- CP BLLK is ARMv7-M Thumb (N3 0900 vector SP `0x20068300`, reset `0x5d9`), not CEVA-X.
+  Its `rrm_pwr_table.c` helpers use the same band offsets/strides and selector mapping
+  as L1C (`0x7003f294` for bands 0–5, `0x7003f338` for bands 6–7); `0x70035c88` builds
+  per-band max arrays over selectors 0..10 and skips selector 9 for bands 0–5.
+- CP applies a signed `/2` (`0x7003c1ee`) and fine-tune clamps/subtractions before
+  returning power values; the exact physical unit (possibly 0.5 dB) is not proven.
+  CP also builds compact per-link caches (`0x7004a028`/`0x7004bfd4`).
+- AP `eirp_power_tab` is a separate 3-byte-entry IPC message parsed at `0x2aa88`
+  (`eirp_power_level`, `fine_tune_min`, `fine_tune_max`), not stored in `pwr.bin`.
+  AP `pwr_cfg` handlers (`0x1a084`/`0x1a1cc`, string `hd_user_eirp_pwr_cfg_push`)
+  exchange it with the SDR side.
+- The N3 0900 literal-pool scan finds 12 SHARERAM constants loaded by code, none in
+  the table range; the two `mov.w #0x73000000` uses (`0x70003410`, `0x7001b9ac`) are
+  shared-memory/MPU setup bases. AP's word `0x73000000` at 0900 file offset `0x46ba4`
+  is unreferenced data.
 
 ---
 
-## 6. Tool
+## 6. Table semantics and calibration files
+
+- **STATIC/measured** across the 9 unique stock payloads: bands 0–5 enabled values form
+  channel/row masks plus power/backoff codes. Common plateaus are 25/37/43/51/62;
+  values are non-monotonic across rows/channels, so they are not a single linear power
+  ladder. Blocks 11–13 are zero-valued channel masks; block 14 is the same mask plus a
+  per-payload trailing u16.
+- Per-unit calibration is separate and loaded/overlapped in SHARERAM: `rf_nvram.bin`
+  (10,336 B, md5 `87e17ead…`, loads `0x73002800`, dense calibration rows at payload
+  `0x354 + band*0xb8`), `amt.bin` (428,128 B, md5 `b45fa6a1…`, loads `0x73005000`,
+  sparse per-band tables in the first `0x1260`), `cp_nvram.bin` (1,120 B, md5
+  `703b3861…`, loads `0x61000800`, almost all zero in vendor defaults). L1C reads
+  `amt` via `0x7100e320` and `rf_nvram` via `0x7100e34e`.
+- Archived vendor `amt`/`rf_nvram`/`cp_nvram` are identical across N3 0900/1300 and G3
+  1400 variants; they are vendor defaults, not proof of per-unit live calibration.
+
+---
+
+## 7. Re-point path and what remains open
+
+**LIVE-verified mechanics:**
+
+- The AP hook maps `0x73000000..0x733fffff` RW through MPU region R12
+  ([`sdr/s2_ap_hook.c`](../../sdr/s2_ap_hook.c)). The active table block is `0x2000` B;
+  `CMD_W32_BATCH` accepts 64 `(address, value)` pairs per request → **32 requests per
+  block**. The write guard only refuses the CP/TX release window
+  (`0x50013150..0x5001315f`), not the table.
+- Full-block write/restore through `w32batch` is available; `sdr/pwr_tables.py plan`
+  emits the exact requests, and `write`/`lowest` produce byte-compatible containers
+  (round-trip verified on 118 stock files plus both live N3 1300 pulls).
+
+**HYPOTHESIS / open:**
+
+1. **Radiated effect not measured.** No transmit-path measurement was made with a
+   dummy load, attenuator and reference receiver. Raising a code above 62, enabling a
+   sentinel or changing a row has not been shown to raise PA output; PA limits, CP
+   scaling/fine-tune and L1C post-processing may clamp or reinterpret values.
+2. **Stock block 0 is the highest stock profile** (max 62) among the 15 source blocks;
+   switching index to another stock block is regulatory/lower-power selection, not a
+   higher-power unlock. Index selection is controlled by CP (`0x7003f260`) and
+   `share_info[13]`, not by a user-visible power setting.
+3. **Full unlock needs more than the table:** CP/L1C policy patches (row selection,
+   fine-tune subtraction, `/2` scaling, caches, L1C adjustments), TXDFE/PA/FEM/GPIO and
+   CP-owned TDD/airtime remain separate blockers in [tx-path.md](tx-path.md); per-unit
+   calibration lives in `cali` (`amt.bin`/`rf_nvram.bin`/`cp_nvram.bin`).
+4. **Do not write blocks 1–14 in RAM:** they are overlapped at runtime by `rf_nvram`
+   (`0x73002800`), `amt` (`0x73005000`) and L1C2 (`0x73018000`). Only the active block
+   at `0x73000000` is safe to experiment on (still volatile RAM only).
+
+---
+
+## 8. Tool
 
 [`sdr/pwr_tables.py`](../../sdr/pwr_tables.py) is stdlib-only and never touches a device:
 
@@ -207,14 +293,15 @@ python3 sdr/pwr_tables.py selftest
 ```
 
 `selftest` covers parsing, checksum validation, exact container round-trip, the
-table-14 tail/trailer boundary, diff isolation, minimum-value table and the 32-request
+block-14 tail/trailer boundary, diff isolation, minimum-value block and the 32-request
 re-point arithmetic.
 
 ---
 
-## 7. Related
+## 9. Related
 
 - [`tx-path.md`](tx-path.md) — TXDFE map, guard and live blockers.
 - [`sparrow2-firmware-map.md`](sparrow2-firmware-map.md) — radio image census and L1C band table.
 - [`poc-backlog.md`](poc-backlog.md) — POC 2.3 experiment entry.
 - [`sparrow2-architecture.md`](sparrow2-architecture.md) — SDRH containers and boot chain.
+- [`n3-sdr-baseline.md`](n3-sdr-baseline.md) — N3 1000/1300 volatile hook and radio dump.

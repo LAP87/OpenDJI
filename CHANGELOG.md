@@ -2,18 +2,21 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
-- **N3 1300 `pwr.bin` transmit-power tables readable live; format and tool landed.**
-  Added `sdr/pwr_tables.py` (SDRH parser/validator, variant diff, byte-compatible
-  container writer, `CMD_W32_BATCH` re-point planner, selftest) and
-  `findings/sdr/pwr-tables.md`. Read-only root-ADB pulls on `e3t_zv300` build `38448`
-  confirmed `/vendor/modem_firmware/sparrow2/pwr.bin` is readable: default
-  `00329298…` (top-level/`universal`/`wa020`/`wa030`/`wa521`/`wa530`/`za530_lite`/
-  `za530_pro`) and `wa520` = `b7032c1c…` — two payloads. Format corrected: 15 × 8192
-  signed int8 at `0x73000000 + k*0x2000`, `-100` sentinel, XOR header/record checksums,
-  16-byte `SDRH`+zero trailer (the two bytes before it are table-14 data). L1C N3 0900
-  reads the bank at `0x7102951e` (8-band/10-row layout); CP BLLK is ARMv7-M with no
-  table-bank offset reference. No writes or RF measurements; live re-point/full unlock
-  remain open.
+- **N3 1300 `pwr.bin` transmit-power table mechanism mapped; live RAM re-point/restore
+  verified.** Added `sdr/pwr_tables.py` (SDRH parser/validator, variant diff,
+  byte-compatible container writer, `CMD_W32_BATCH` re-point planner, selftest) and
+  `findings/sdr/pwr-tables.md`. Root-ADB pulls on `e3t_zv300` build `38448` confirm the
+  live `pwr.bin` (`00329298…`, `wa520` `b7032c1c…`). Live LK dump showed N3 1300
+  AP/L1C plaintext is byte-identical to N3 1000 (AP sum32 `0x97e58c22`, L1C `0x9f52c600`),
+  enabling an `e3t_zv300_1300` bring-up profile sharing `s2_ap_hook_n3_1000.bin`, and
+  `s2_usb3_ctl` gained `w32batch` for `CMD_W32_BATCH`. CP IPC `0x802f` selects one of 15
+  8192-byte source blocks; AP loads `index<<13` to `0x73000000` and writes
+  `share_info[13]=index+1` (live `01` vs stock `06`); only the active block is resident
+  (blocks 1–11 overlap runtime/`rf_nvram`/`amt`, blocks 12–14 are L1C2 at `0x73018000`).
+  L1C `0x7102b604`/`0x7102ca20` and CP `rrm_pwr_table` read the same base; N3 1000/1300
+  bands 6–7 use 7 rows × 32 packed u32 records at `0x1cd4`/`0x2054`. Active block 0 was
+  read, volatile-written and restored byte-exactly; disabling one channel's rows did not
+  block RX tune. No RF/PA measurement or flash write; full unlock remains open.
 - **Phase 6 offline target profiles, exact-vermagic builds and sys_perf transport
   prep (host/offline verified, no hardware).** Added `tools/root/target_profiles.py`
   for N3 `0900`/`1000` and G3 `1400`/`1600`, `tools/root/sys_perf_transport.py`

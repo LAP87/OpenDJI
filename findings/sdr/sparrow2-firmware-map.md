@@ -181,11 +181,13 @@ unverified are listed in tx-path.md.
 ## 6. TX power tables — `pwr.bin` decoded
 
 `pwr.bin` (inside the `SDRH` container of each radio-module variant) is a set of **15
-tables × 8192 bytes of signed int8** loaded to `0x73000000 + k*0x2000`; `-100` (0x9c)
-is the *disabled* sentinel. The record block uses `(seq << 24) | 0x014a42` and XOR
-checksums, and is identical across the stock files measured; the 16-byte trailer is
-`SDRH` plus 12 zero bytes. Full format, the L1C 8-band consumer layout, live N3 1300
-access and re-point cost are in [`pwr-tables.md`](pwr-tables.md).
+selectable 8,192-byte blocks**; on N3 1000/1300 the AP loads one selected block at a time
+to `0x73000000` (`-100` / 0x9c is the *disabled* sentinel). CP selects the index through
+IPC message `0x802f`; AP reads `offset = index << 13` and writes `share_info` byte 13 to
+`index + 1`. The record block uses `(seq << 24) | 0x014a42` and XOR checksums, and is
+identical across the stock files measured; the 16-byte trailer is `SDRH` plus 12 zero
+bytes. Full format, active-block selection, the L1C/CP consumer layout and live N3 1300
+access/write tests are in [`pwr-tables.md`](pwr-tables.md).
 
 Across the 9 module variants shipped with G3 `1400` there are only **5 distinct payloads**
 (md5 groups) — regulatory-domain variants, not per-hardware calibration:
@@ -202,7 +204,9 @@ On a live N3 `1300` build `38448`, the eight variant directories collapse to **2
 payloads**: default/`universal`/`wa020`/`wa030`/`wa521`/`wa530`/`za530_lite`/`za530_pro`
 = `00329298b325e19d5d820b1c877c1616`, and `wa520` =
 `b7032c1cb51d33a820e0c5bc1e9b2142`. The default file is readable through root ADB; it is
-byte-identical to the N3 0900 Group A payload, not a new table program.
+byte-identical to the N3 0900 Group A payload, not a new table program. Live N3 1300
+AP/L1C plaintext is byte-identical to N3 1000 (LK dump), so the same N3 1000 hook layout
+applies to 1300; active block 0 at `0x73000000` was read and volatile-written/restored.
 
 ## 7. Interrupts & IPC
 

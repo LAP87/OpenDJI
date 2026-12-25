@@ -262,6 +262,41 @@ class S2ApBringupTests(unittest.TestCase):
         )
         self.assertFalse(ok_bad)
 
+    def test_n3_1300_profile_metadata_and_selection(self) -> None:
+        prof = bringup.PROFILES["e3t_zv300_1300"]
+        self.assertEqual(prof["hook_bin"], bringup.ROOT / "s2_ap_hook_n3_1000.bin")
+        self.assertEqual(prof["omc_check_addr"], 0x89C)
+        self.assertEqual(prof["omc_slot"], 0x8A0)
+        self.assertEqual(prof["expected_omc"], "00022d91")
+        self.assertEqual(prof["expected_ap_size"], 317344)
+        self.assertEqual(prof["expected_l1c_size"], 647072)
+        self.assertEqual(prof["expected_ap_md5"], "fd48d1548bf3c4db636fd6114f100e86")
+        self.assertEqual(prof["expected_l1c_md5"], "1d3c9e2b2aaa2ddb7c53164fa2484ab8")
+        self.assertEqual(prof["l1c_band4_check"], 0x71047430)
+        self.assertEqual(dict(prof["l1c_band4_patches"]),
+                         dict(bringup.PROFILES["e3t_zv300_1000"]["l1c_band4_patches"]))
+
+        self.assertIs(
+            bringup.select_profile(
+                "e3t_zv300", ap_size=317344, l1c_size=647072,
+                ap_md5=prof["expected_ap_md5"], l1c_md5=prof["expected_l1c_md5"],
+            ),
+            prof,
+        )
+        self.assertIs(
+            bringup.select_profile(
+                "e3t_zv300", ap_size=317344, l1c_size=647072,
+                ap_md5=bringup.PROFILES["e3t_zv300_1000"]["expected_ap_md5"],
+                l1c_md5=bringup.PROFILES["e3t_zv300_1000"]["expected_l1c_md5"],
+            ),
+            bringup.PROFILES["e3t_zv300_1000"],
+        )
+        # Missing md5 metadata keeps the historical size-based fallback.
+        self.assertIs(
+            bringup.select_profile("e3t_zv300", ap_size=317344, l1c_size=647072),
+            bringup.PROFILES["e3t_zv300_1000"],
+        )
+
     def test_push_device_file_routing_and_fallback(self) -> None:
         local = Path("/tmp/dummy.bin")
         with mock.patch.object(bringup, "push_via_shell_b64") as b64_mock, mock.patch(
