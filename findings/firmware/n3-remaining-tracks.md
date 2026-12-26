@@ -1,6 +1,6 @@
 # N3 remaining coverage tracks and hardware gate queue
 
-[N3 coverage roadmap](n3-coverage-roadmap.md) · [SDR baseline §13](../sdr/n3-sdr-baseline.md#13-n3-1300-sdr-parity-daemon-ab-poolgate-cadence-and-privileged-metrics-live-2026-12-25) · [Phase 6 targets](../root-and-security/phase6-offline-targets.md) · [TEE/bootloader context](../root-and-security/tee-and-bootloader-external.md) · [Cross-device static audit](cross-device-static-audit.md)
+[N3 coverage roadmap](n3-coverage-roadmap.md) · [Minimal reboot/flash schedule](n3-minimal-reboot-flash-schedule.md) · [SDR baseline §13](../sdr/n3-sdr-baseline.md#13-n3-1300-sdr-parity-daemon-ab-poolgate-cadence-and-privileged-metrics-live-2026-12-25) · [Phase 6 targets](../root-and-security/phase6-offline-targets.md) · [TEE/bootloader context](../root-and-security/tee-and-bootloader-external.md) · [Cross-device static audit](cross-device-static-audit.md)
 
 | Field | Value |
 |---|---|

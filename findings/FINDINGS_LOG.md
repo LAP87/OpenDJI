@@ -4,6 +4,17 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-26
+
+See [26 December 2026](log/2026-12-26.md).
+
+| Finding | Status | Source |
+|---|---|---|
+| **N3 minimal reboot/flash campaign schedule prepared (no hardware actions).** Host-only plan for remaining N3 tracks ending on stock `1300` build `38448` slot 2. Current baseline from the 2026-12-26 00:21 GMT audit (slot 2 `1300`/38448 active `1/1/1`, slot 1 `1000`/32056 fallback `0/1/1`, `Enforcing`, `/vendor` ro 29 = 14 stock + 15 Tinkerglass files, `/cache/upgrade_test` trigger planted, `EXT_CSD=0x50`, radio `2ca3:1020` 5000M C5, mute loop alive; N3 now absent from USB/ADB, only `G3SDADB` transport 30 present). Optimal budget: zero-reboot/no-flash work first on current `1300` slot 2 (**0 R/0 F**); optional perma-root cold boot + kill switch **2 R/0 F**; optional `1100` Path A into inactive slot 1 **1 F + 2 R** (or **1 F + 3 R** folding persistence into the return boot), preserving slot 2/`1300`; optional restore slot 1 `1000` fallback **+1 F/0 R**; never flash slot 2. `1100` requires live verification of all five `mirror/*_2` inactive-slot links (predicted p13/p15/p11/p9/p7 from `init_part` evidence); mismatch defers `1100` rather than Path B. Tinkerglass trigger pair must be snapshot/removed before slot switches and restored afterwards; kill-switch boot (no root ADB) is the no-extra-reboot window for Tinkerglass PR #334 `tg adb` and optional card-absent check. Existing 2026-12-25 kit has only env/boot0/boot1/panic (`--complete` missing 22 targets); fresh full slot-chain/26-target backup required before flash or `/vendor`/runtime-permissive writes. Host validation: 19 `n3_1100_update` mocked tests OK; 1100 OTA/image/modules and 1300 OTA sizes/SHA-256 rechecked; host free 1.6 TiB. No flash/reboot/`/vendor` write/RF/TX/audio action. | ⚠️ PLAN/STATIC/HOST; awaiting N3 reconnect + approvals | [Minimal reboot/flash schedule](firmware/n3-minimal-reboot-flash-schedule.md), [N3 remaining tracks](firmware/n3-remaining-tracks.md), [26 December 2026](log/2026-12-26.md) |
+| **Cross-thread N3 firmware answers (STATIC + existing LIVE metadata).** Replied to active N3 threads. Coverage thread: live 1300 metadata shows `dji.interconnect_service=1`, `interconnect_service` running, normal `dji_glasses` running and IC UI inactive (`dji.glasses_service=1`, no `dji.glasses_service_ic`/`dji_glasses_ic`); rearm cold-boot self-root and `su` block write/`rehearse panic` under runtime Permissive remain open live gates on 1300 (live proof only 0900/G3); `upgrade_test` byte-identical 0900/1100/1300 (`8a8ba687…`); `dji_ftpd_service=1`/`init.svc.dji_ftpd=running` with `/etc/ftp.conf` absent (static 530); packaged 1300 TAs no live smoke; `dji_sdrs_agent` `0x0676`/`0x0679` strings mapped. Tinkerglass thread: PR #312 static evidence predicts `1300` liveview `buffer_size=456` (`app_liveview_pipe.json` `750b1287…` and `libOmxMdcSenderSink.so` `9b830437…` identical 0900/1100/1300; AVC constructor sets `0x1c8`; `libOmxMdc.so` identical `1ac7110a…`), live log confirmation pending; PR #334 full install/stock `tg adb` schedulable on return with DCS root recovery and Tinkerglass trigger preservation. C920 thread contacted; no reply at write time. | ⚠️ STATIC + existing LIVE; live confirmations pending | [ZV300 plaintext §8](firmware/zv300-1100-1300-plaintext.md#8-live-1300-service-defaults-and-cross-thread-firmware-answers-2026-12-26), [26 December 2026](log/2026-12-26.md) |
+
+---
+
 ## 2026-12-25
 
 See [25 December 2026](log/2026-12-25.md).
