@@ -1,6 +1,7 @@
 # Neo 2 RC spoof — live Bumblebee HID mapping and Motion 3 / Neo 2 goggles baseline
 
-**Date:** 2026-12-24/25 · **Status:** ✅ live captures + ⚠️ static RE; mod not yet tested on N3.
+**Date:** 2026-12-24/25 · **Status:** ✅ live captures + ⚠️ static RE; B1 identity/observer/spoof
+live-tested on N3 2026-12-26 (see §5), air-stick relay still open.
 
 Companion to [`docs/neo2-rc-spoof-workplan.md`](../../docs/neo2-rc-spoof-workplan.md) and the
 `neo2-rc-spoof` mod scaffold (`mods/mods/neo2-rc-spoof/`, `tools/controllers/bumblebee_hid.py`).
@@ -113,3 +114,33 @@ channel/band (`09/a4` still `0000`, unreliable link flag). **N3 goggles remained
 connection** with the same `uav disconnected` / WLM ret 7 log flood. Caveat: user notes N3 was
 likely not properly paired to Neo 2, so N3+RC-N3 coexistence remains untested; docs list N3 for
 Motion 3 / FPV RC3, not RC-N3.
+
+## 5. B1 deploy + Bumblebee live test on N3 (2026-12-26)
+
+Deployed and launched through DCS/`dji_services`: `/vendor/libodji_loader.so` (md5
+`df00a80624df0a693fd9b5de286f136a`) + `/vendor/mod_neo2_rc_spoof.so` (md5
+`dd13d19ceffec095dd43a69d28532c5c`), state dir `/data/local/tmp/odji`, spoof flag
+`neo2-rc-spoof-spoof`; stock init `dji.glasses_service=0`, manual `dji_glasses` PID 12960 alive
+through the test. DCS sys_perf hooks were removed afterwards (`hooks=0`). `/vendor` left `ro`.
+
+- **B1 identity spoof works:** loader log `mod loaded: neo2-rc-spoof v0.1.0-observer`; N3 log
+  repeatedly `RCProductTypeManager: rc product type from unknown type to RC_TYPE_RC171` (516 hits
+  by 21:09), `RCSignalPercent: ... isGfskSupported 1, StandardRCConnected 0,
+  isStandardRcOwnFlightAuth 0`. User confirmed the goggles still had live Neo 2 image and the
+  Remote Controller settings page appeared, auto-populating everything except **C1 Double Press =
+  Nothing** (expected: that value comes from RC3 button-config DUML `06/2E` / `06/8E` and our
+  observer mod does not synthesize `0x06/0x05`/config replies).
+- **Bumblebee enumerates directly on N3 OTG:** `/dev/input/event4`, name
+  `OpenTX Jumper Bumblebee Joystick`; unplug caused `poll error/hangup; closing evdev`. Mod log:
+  `opened /dev/input/event4 ...`, then `spoof injection started`.
+- **Throttle reached `SpecialManager`/EW:** N3 system.log (internal clock) shows
+  `SpecialManager:stick mode changed from 255 to 3`, then channel 0/1/3/4 `0->1024` and
+  `SpecialManager: channel_2 value 365->561 ... 1081->369 ...` matching the mod's logged throttle
+  movement (`t=0.149..0.533..0.001`, `valid=1 fs=0`, r/p/y=0, buttons=0 because user only moved
+  throttle). This proves HID → `rc_core` → 13-byte `0x01/0x02` payload → `specialRemoteControl` →
+  EW channel push end-to-end inside the goggles.
+- **Not yet proven:** (1) roll/pitch/yaw/SB/SF/C1/C2 mapping live on N3 (only throttle was
+  exercised); (2) whether injected stick channels reach the Neo 2 aircraft — the W2 relay blocker
+  is unchanged, and this test only observed goggle-side `SpecialManager`/EW state. After this test
+  N3 log ended in `DevNotify: disconnect with 801` / `uav disconnected` (aircraft state at that
+  moment not recorded).
