@@ -110,10 +110,23 @@ static void test_arm_interlock_and_failsafe(void)
     rc_core_set_abs(&c, RC_AXIS_RY, 2048, 140);
     rc_core_update(&c, 140, &st);
     assert(st.arm_switch && !st.armed);
-    /* stale input -> failsafe neutral, disarmed */
-    rc_core_update(&c, 500, &st);
+    /* evdev emits events only on change: a long event gap while the HID link
+     * stays open (sticks held / idle) must NOT trip failsafe. */
+    rc_core_update(&c, 5000, &st);
+    assert(!st.failsafe && st.valid);
+    /* explicit HID loss/unplug -> failsafe neutral, disarmed */
+    rc_core_set_link(&c, 0);
+    rc_core_update(&c, 5010, &st);
     assert(st.failsafe && !st.armed && !st.valid);
     assert(feq(st.roll, 0) && feq(st.throttle, 0));
+    /* link restored, next feed works, kill also forces neutral */
+    rc_core_set_link(&c, 1);
+    rc_core_set_abs(&c, RC_AXIS_Z, 0, 5020);
+    rc_core_update(&c, 5020, &st);
+    assert(!st.failsafe);
+    rc_core_set_kill(&c, 1);
+    rc_core_update(&c, 5030, &st);
+    assert(st.failsafe && !st.armed && !st.valid);
 }
 
 static void test_payload_golden(void)

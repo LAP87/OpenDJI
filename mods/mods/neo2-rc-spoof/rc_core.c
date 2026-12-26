@@ -35,6 +35,7 @@ void rc_core_init(rc_core_t *c, const rc_config_t *cfg)
     else rc_config_default(&c->cfg);
     c->mode_stable = RC_MODE_NORMAL;
     c->mode_candidate = RC_MODE_NORMAL;
+    c->link_ok = 1;
 }
 
 void rc_core_reset_state(rc_core_t *c)
@@ -100,6 +101,12 @@ void rc_core_set_kill(rc_core_t *c, int kill)
     c->kill = kill ? 1 : 0;
 }
 
+void rc_core_set_link(rc_core_t *c, int alive)
+{
+    if (!c) return;
+    c->link_ok = alive ? 1 : 0;
+}
+
 static int get_axis(const rc_core_t *c, int axis, int def)
 {
     if (axis < 0 || axis >= RC_AXIS_COUNT) return def;
@@ -140,9 +147,10 @@ void rc_core_update(rc_core_t *c, uint32_t now_ms, rc_state_t *out)
         c->mode_stable = cand;
     }
 
-    int stale = c->cfg.failsafe_timeout_ms > 0 &&
-                (!c->have_feed ||
-                 (uint32_t)(now_ms - c->last_feed_ms) > (uint32_t)c->cfg.failsafe_timeout_ms);
+    /* evdev only emits events when values change, so held sticks / idle HID
+     * produce long event gaps. Failsafe is driven by explicit HID-link loss
+     * (fd error/ENODEV/poll error) or kill, not by event inactivity. */
+    int stale = !c->link_ok || !c->have_feed;
     int failsafe = stale || c->kill;
 
     int arm_switch = a >= c->cfg.arm_threshold;

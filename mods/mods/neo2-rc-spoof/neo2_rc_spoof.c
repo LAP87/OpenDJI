@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include <time.h>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <linux/input.h>
 #include <dlfcn.h>
@@ -229,6 +230,14 @@ static void *worker(void *arg)
             fd = open_bumblebee(devname, sizeof devname);
         }
         if (fd >= 0) {
+            struct pollfd pfd = { .fd = fd, .events = POLLIN };
+            int pr = poll(&pfd, 1, 0);
+            if (pr < 0 || (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+                n2_log("poll error/hangup; closing evdev");
+                close(fd); fd = -1;
+            }
+        }
+        if (fd >= 0) {
             struct input_event evs[32];
             ssize_t nr = read(fd, evs, sizeof evs);
             if (nr < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
@@ -247,6 +256,7 @@ static void *worker(void *arg)
                 }
             }
         }
+        rc_core_set_link(&g_core, fd >= 0);
         rc_core_update(&g_core, now, &prev);
         /* log on change (~100 ms rate) or 1 s heartbeat */
         static rc_state_t last;

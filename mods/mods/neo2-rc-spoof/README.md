@@ -36,4 +36,6 @@ goggle RC pipeline — no hardware modification, no real RC3.
 - Logs: `/data/local/tmp/odji/neo2-rc-spoof.log`, `.state`
 
 Safety: no auto-arm, ARM requires SF rising edge with throttle low, failsafe
-neutral on stale HID (>200 ms), physical props off for all bench gates.
+neutral on HID link loss/unplug (`fd` error/ENODEV/poll error) or `rc-kill`;
+idle/held sticks do not time out (evdev only emits on value changes), physical
+props off for all bench gates.

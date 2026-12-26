@@ -81,6 +81,7 @@ typedef struct {
     int armed;
     int kill;
     int saw_input;
+    int link_ok;
 } rc_core_t;
 
 void rc_config_default(rc_config_t *cfg);
@@ -89,6 +90,7 @@ void rc_core_reset_state(rc_core_t *c);
 void rc_core_set_abs(rc_core_t *c, int axis, int value, uint32_t now_ms);
 void rc_core_set_key(rc_core_t *c, uint32_t button_mask, int down);
 void rc_core_set_kill(rc_core_t *c, int kill);
+void rc_core_set_link(rc_core_t *c, int alive);
 void rc_core_update(rc_core_t *c, uint32_t now_ms, rc_state_t *out);
 
 /* Pure conversion helpers. */
