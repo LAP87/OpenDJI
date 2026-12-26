@@ -4,6 +4,12 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-26
+
+| Finding | Status | Source |
+|---|---|---|
+| **N3 liveview MDC `buffer_size` is 456 on all ten `01.00.0112`–`1300` builds, matching tinkerglass `402af3fe`.** `libOmxMdcSenderSink.so` selects `buffer_size` by component name, not JSON: `avc`/`hevc.mdc_sender` (allocator type 1, StreamAllocator) = 456 (`0x1c8`), `yuv.mdc_sender` (type 0, FrameAllocator) = 816, `dcam.mdc_sender` (type 2, MtContainerAllocator) = 856; `updateChlCfg` parses `buffer_size2` but has no `buffer_size` key. The N3 `app_liveview_pipe.json` sink for `zv900_app_liveview_chn` is `avc.mdc_sender`; the JSON and the relevant `.text`/`.rodata` are identical across all ten N3 builds (two file hashes: `c84428e5…` for `0112`–`0600`, `9b830437…` for `0900`–`1300`; `1100`/`1300` from on-device plaintext extraction). Therefore `liveview.buffer_size=456` applies to every N3 version; `liveview_clean=816` matches the YUV sender. G3's logged `buf_size:816` is the YUV `zv900_liveview_lcdc_chn` sender, not the AVC `zv900_app_liveview_chn` sender (which statically also resolves to 456), while G3 Screen Cast was hardware-validated with 816 — an open equality question. No N3 receiver has tried 456 yet. G2 (all 15 builds) is static only: YUV default 536, AVC/HEVC override 200. | ⚠️ static all N3 + logged 0900; no N3 receiver live | [liveview-buffer-size](firmware/liveview-buffer-size.md) |
+
 ## 2026-12-25
 
 | Finding | Status | Source |
