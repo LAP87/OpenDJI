@@ -127,7 +127,43 @@ with a correct `timeout=` read helper, and the LogicLink wrapper on the upper po
   excluding inactivity alert), cancel each alert by moving a stick/pressing a button, or power off
   when not in use. Whether mere host DUML traffic keeps the timer away is untested.
 
-## 5. Bench notes for next session
+## 5. 2026-12-26 live: RC-N3 on both USB-C ports + Alioth / DJI Fly
+
+Setup: RC-N3 powered ON, upper USB-C → Alioth USB-C, lower USB-C → PC; DJI Fly running on
+Alioth; N3 also attached to PC.
+
+- **Host PC lower port unchanged:** still enumerates as full `2ca3:1020` `C5` 6-interface
+  composite (2 vendor bulk + 2 CDC ACM pairs). Passive 4 s read on `/dev/ttyACM0` (read-only,
+  termios untouched) returned 45 B = five 9-byte frames `06 0a 01 00 20 06 1e 28 0a`
+  (~1.25 Hz); `/dev/ttyACM1` silent. Using the upper port with Alioth does not suppress the
+  lower-port raw stream.
+- **Alioth upper port (accessory role):** M2012K11AG, LineageOS 24, rooted; ADB TLS
+  `adb-2e8bb420-TAv5Ta._adb-tls-connect._tcp`. `dumpsys usb`: `current_functions=ACCESSORY`,
+  `connected=true`, `configured=true`, `host_connected=false`, `sink_power=true` (phone
+  charging), `current_accessory`: manufacturer `DJI`, model `com.dji.logiclink`,
+  description `DJI RC-N2/3` (logcat; dumpsys prints `DJI`), serial `123456789abcdef`.
+- **DJI Fly attach handling:** logcat `USB_ACCESSORY_ATTACHED` at 14:48:01 →
+  `DJILauncherActivity`; `entering USB accessory mode` + `USB_ACCESSORY_ATTACHED` at
+  14:48:24 and 14:48:35 (re-attach) → `DJIAoaActivity` with description `DJI RC-N2/3`.
+  At 14:48:36 DJI Fly attempted `persist.rc.country=SE` and `persist.rc.country.is_in_eu=1`
+  (denied by SELinux for `untrusted_app`; harmless), consistent with RC attach data being
+  processed.
+- **DJI Fly has the accessory open:** `dji.go.v5` pid 4463 (uid `u0_a174`) holds fd 377 →
+  `/dev/usb_accessory` (`fdinfo` flags `02400002`, O_RDWR). Foreground screen (14:50) is the
+  home page with **Connect to Aircraft**; no aircraft/RC link shown, BLE scanner continues
+  ~every 20 s.
+- **Not captured yet:** phone↔RC LogicLink DUML payloads. In this topology Alioth is the USB
+  gadget/accessory (not host), so host-side `usbmon` cannot see the traffic, and
+  `/dev/usb_accessory` is held by DJI Fly (do not hijack). Possible next capture: tracefs/kprobe
+  on f_accessory read/write, `strace -p 4463` if ptrace is permitted, or a USB analyzer.
+  DJI Fly's live `sand1.log`/`cmd_record/*.csdk` fds are deleted-but-open on FUSE and reading
+  through `/proc/4463/fd/N` returns ENOENT; no `LOG` directory remains on disk.
+- **Beep implication:** manual condition for inactivity alert excludes "connected to DJI Fly";
+  with the accessory recognized and open, verify audibly whether RC-N3 still beeps. If it does,
+  accessory attach alone is not treated as "connected" by the RC MCU (or the timer lives in
+  another path).
+
+## 6. Bench notes for next session
 
 - For sniffing the intended phone↔RC conversation (DJI Fly settings/params), use the **upper port**
   with Alioth as USB host (usbmon/logcat/strace) and LogicLink-wrapped DUML; `SET_INTERFACE` alt1.
