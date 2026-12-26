@@ -194,6 +194,12 @@ toybox tools present on the N3. Commands: `status`, `reconcile`, `start`,
 
 ### Boot hook: exactly what `install-persist` writes
 
+**N3 `1300` warning:** the `install-persist` hook in `/data/dji/boot-adb.sh`
+depends on the `sys_perf` perma-root path, which failed the 2026-12-26 `1300`
+cold-boot test. Use the stock `upgrade_test`/`ctl.loadrc` carrier
+(`tools/root/n3_mods_boot.py`, see
+`findings/mods-and-ui/n3-mods-boot-carrier.md`) for permanent boot start there.
+
 It appends this block to `/data/dji/boot-adb.sh` (the already-proven perma-root
 primitive; the manager never creates it):
 

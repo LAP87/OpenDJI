@@ -1,0 +1,20 @@
+# odji standalone-mod boot start (N3 fw 1300, Enforcing, flat /vendor layout).
+# Loaded at runtime by init after the stock /cache/upgrade_test saved-command
+# trigger sets ctl.loadrc /vendor/odji_boot.rc and odji.mods.boot=1.
+#
+# The service starts /system/bin/dji_glasses, labelled dji_services_exec, so
+# init's existing transition runs it in u:r:dji_services:s0. Only the service
+# carries ODJI_BOOT=1; /vendor/odji_boot_hook.so then execs /vendor/odji_boot.sh.
+# No stock library, /system file or /vendor/default.prop is modified.
+
+on property:odji.mods.boot=1
+    start odji_mods_boot
+
+service odji_mods_boot /system/bin/dji_glasses
+    user root
+    group root system input
+    disabled
+    oneshot
+    setenv PATH /system/bin:/system/xbin:/vendor/bin
+    setenv LD_PRELOAD /vendor/odji_boot_hook.so
+    setenv ODJI_BOOT 1

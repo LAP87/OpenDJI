@@ -60,9 +60,15 @@ mods/host/*.py                                N3: /vendor/libodji_loader.so + mo
   `tools/root/vendor_push.py` as `dji_services`: `--transport auto` selects
   `19/31` on 0900 or the stock `sys_perf` hook shell on 1000+/1300/G3, with
   base64 root-shell staging fallback when `adb push` to `/data/dji` is denied.
-  Zero partition writes; never `/system` (dm-verity), never OTP/RPMB. See
-  [`../findings/mods-and-ui/README.md`](../findings/mods-and-ui/README.md) and
-  [`../findings/root-and-security/n3-root-and-persistence.md`](../findings/root-and-security/n3-root-and-persistence.md) §4.
+  Zero partition writes; never `/system` (dm-verity), never OTP/RPMB. **N3
+  `1300` boot start:** the `odji_agent.sh install-persist` hook in
+  `/data/dji/boot-adb.sh` depends on the `sys_perf` perma-root path, which does
+  not survive `1300` cold-boot rotation. Use the prepared stock
+  `upgrade_test`/`ctl.loadrc` carrier in
+  [`../tools/root/n3_mods_boot.py`](../tools/root/n3_mods_boot.py) instead (see
+  [`../findings/mods-and-ui/n3-mods-boot-carrier.md`](../findings/mods-and-ui/n3-mods-boot-carrier.md)).
+  See [`../findings/mods-and-ui/README.md`](../findings/mods-and-ui/README.md)
+  and [`../findings/root-and-security/n3-root-and-persistence.md`](../findings/root-and-security/n3-root-and-persistence.md) §4.
 
 > **Bionic API 28 constraint:** An `LD_PRELOAD`ed `.so` that references
 > `stdio`/`pthread`/`dirent` symbols can deadlock `dji_glasses` at startup

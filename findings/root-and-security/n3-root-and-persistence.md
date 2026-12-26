@@ -137,6 +137,23 @@ The December 8 observations below are retained as a snapshot, with corrections:
 
 ---
 
+## 3b. Permanent mod boot carrier without `sys_perf` (prepared 2026-12-26)
+
+The stock `/cache/upgrade_test` saved-command trigger (`upgrade_test load_cmd`)
+is an alternative boot-time privileged path on `1300` that does not depend on
+`sys_perf` rotation. Setting `ctl.loadrc /vendor/<rc>` loads an init rc from
+flat `/vendor` at runtime and can start a `dji_services_exec` carrier (the
+stock `/system/bin/dji_glasses`) with an `LD_PRELOAD` library from `/vendor`.
+Tinkerglass's flat layout already uses it on `1300` with
+`/vendor/tg_boot.rc`; its live log records `tgd boot: started in
+u:r:dji_services:s0` (6.75 s and 11.23 s after power-on), before its own
+attempt ladder paused boot start. A standalone-mod carrier using the same
+trigger is prepared in `tools/root/n3_mods_boot.py` and
+`tools/root/assets/odji_boot*`; see
+[the carrier finding](../mods-and-ui/n3-mods-boot-carrier.md). Both carriers
+share the single saved-command slot and refuse to overwrite a foreign payload;
+running both automatically in one boot needs a unified dispatcher.
+
 ## 4. Pre-armed perma-root, OTA survival and cleanup status (2026-12-25 static follow-up)
 
 **Live evidence carried forward:** all-4-dir armed `sys_perf` cold boot/re-arm was live on `0900` (2026-12-08/12). `1000` slot 1 and `1300` slot 2 roots in 2026-12-23/24 sessions came from host-planted DCS tar hooks/root entry, not from a pre-armed cold boot. `1300` is slot 2 build `38448` Enforcing with `/vendor` `ro` (29 entries, `build.prop` `4169a1c4…`) and `su` denied `/data/local/tmp`; `/data/dji` still held DCS/test residue (`b.sh`, `odji_adb_lock`, `rearm_hooks.sh`, `test.sh`, `toybox_test`, `cfg/`, `perma.log`) alongside approved `boot-adb.sh`/`usb_adb.sh` at the 16:41 snapshot.
