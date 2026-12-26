@@ -114,11 +114,18 @@ available by restoring its own trigger and not arming this carrier.
 
 Host-side verification at preparation time:
 
-- `python3 -m unittest tools.root.tests.test_n3_mods_boot` — 8 tests OK.
+- `python3 -m unittest tools.root.tests.test_n3_mods_boot` — 8 tests OK;
+  `tools/root/tests` full discovery — 197 tests OK (1 skipped).
 - `sh -n tools/root/assets/odji_boot.sh` — syntax OK.
 - NDK r27c build of `odji_boot_hook.c` — AArch64 ELF64 ET_DYN with
   `SONAME=odji_boot_hook.so`, `NEEDED libdl.so`/`libc.so`, no glibc symbols or
-  `TEXTREL`.
+  `TEXTREL`; SHA-256
+  `67fcbb8ef34a07edeca323fefbf40a33c37c2eace85fe211114edeee68f07c30`.
+- Asset hashes: `odji_boot.rc`
+  `6802cb5c2facce80b3c73fa24be7858be69b32b068a893ae163e11e472288336`,
+  `odji_boot.sh`
+  `3e3d507acb01e5f62d9806ff5b05bc1c7b06d47f348fc190e9240f51c9ac6eb8`.
+- `check_docs.py` — 222 Markdown files and flow snapshot OK.
 
 Live checklist (pending exclusive N3):
 
