@@ -125,7 +125,8 @@ with a correct `timeout=` read helper, and the LogicLink wrapper on the upper po
   firmware patch and `battery_type_0 0` tricks do not apply to RC-N3.
 - Practical no-hardware workaround: keep RC connected to aircraft or DJI Fly (documented condition
   excluding inactivity alert), cancel each alert by moving a stick/pressing a button, or power off
-  when not in use. Whether mere host DUML traffic keeps the timer away is untested.
+  when not in use. Whether mere host DUML traffic keeps the timer away is untested; on 2026-12-26
+  RC-N3 stayed alive/streaming >22 min idle with DJI Fly accessory open (see §5/§6).
 
 ## 5. 2026-12-26 live: RC-N3 on both USB-C ports + Alioth / DJI Fly
 
@@ -133,10 +134,11 @@ Setup: RC-N3 powered ON, upper USB-C → Alioth USB-C, lower USB-C → PC; DJI F
 Alioth; N3 also attached to PC.
 
 - **Host PC lower port unchanged:** still enumerates as full `2ca3:1020` `C5` 6-interface
-  composite (2 vendor bulk + 2 CDC ACM pairs). Passive 4 s read on `/dev/ttyACM0` (read-only,
-  termios untouched) returned 45 B = five 9-byte frames `06 0a 01 00 20 06 1e 28 0a`
-  (~1.25 Hz); `/dev/ttyACM1` silent. Using the upper port with Alioth does not suppress the
-  lower-port raw stream.
+  composite (2 vendor bulk + 2 CDC ACM pairs). A naive read with default tty line discipline
+  mangled the 19-byte DUML frames (XON/XOFF etc.); with raw termios (12 s passive read, termios
+  restored) `/dev/ttyACM0` returned 11 complete frames `06->0a seq=0001 t=0x20 06/1e
+  payload=280a00006401` (~1 Hz), matching the phone's `06->02 06/1e` exactly; `/dev/ttyACM1`
+  silent. Using the upper port with Alioth does not suppress the lower-port raw stream.
 - **Alioth upper port (accessory role):** M2012K11AG, LineageOS 24, rooted; ADB TLS
   `adb-2e8bb420-TAv5Ta._adb-tls-connect._tcp`. `dumpsys usb`: `current_functions=ACCESSORY`,
   `connected=true`, `configured=true`, `host_connected=false`, `sink_power=true` (phone
@@ -152,21 +154,89 @@ Alioth; N3 also attached to PC.
   `/dev/usb_accessory` (`fdinfo` flags `02400002`, O_RDWR). Foreground screen (14:50) is the
   home page with **Connect to Aircraft**; no aircraft/RC link shown, BLE scanner continues
   ~every 20 s.
-- **Not captured yet:** phone↔RC LogicLink DUML payloads. In this topology Alioth is the USB
-  gadget/accessory (not host), so host-side `usbmon` cannot see the traffic, and
-  `/dev/usb_accessory` is held by DJI Fly (do not hijack). Possible next capture: tracefs/kprobe
-  on f_accessory read/write, `strace -p 4463` if ptrace is permitted, or a USB analyzer.
-  DJI Fly's live `sand1.log`/`cmd_record/*.csdk` fds are deleted-but-open on FUSE and reading
-  through `/proc/4463/fd/N` returns ENOENT; no `LOG` directory remains on disk.
+- **AOA capture done afterwards:** phone↔RC LogicLink DUML payloads were captured on Alioth via
+  kernel kprobes (`aoacap`) at ~15:07 — see §6. Alioth is the USB gadget/accessory (not host), so
+  host-side `usbmon` cannot see the traffic and `/dev/usb_accessory` is held by DJI Fly (do not
+  hijack). DJI Fly's live `sand1.log`/`cmd_record/*.csdk` fds are deleted-but-open on FUSE and
+  reading through `/proc/4463/fd/N` returns ENOENT; no `LOG` directory remains on disk.
 - **Beep implication:** manual condition for inactivity alert excludes "connected to DJI Fly";
-  with the accessory recognized and open, verify audibly whether RC-N3 still beeps. If it does,
-  accessory attach alone is not treated as "connected" by the RC MCU (or the timer lives in
-  another path).
+  RC-N3 remained powered and streaming `06/05`/`06/1e` >22 min idle (14:48–15:10) with the
+  accessory open on Alioth, so no auto-power-off occurred. Audible buzzer silence still needs
+  human confirmation.
 
-## 6. Bench notes for next session
+## 6. 2026-12-26 AOA kernel capture: DJI Fly ↔ RC-N3 LogicLink
 
-- For sniffing the intended phone↔RC conversation (DJI Fly settings/params), use the **upper port**
-  with Alioth as USB host (usbmon/logcat/strace) and LogicLink-wrapped DUML; `SET_INTERFACE` alt1.
-- For direct read-only DUML probing, use the **lower port** + `/dev/ttyACM0` raw DUML; restore
-  termios. Verify `09/a4=0`, `09/55 0002` Search, `09/45` band 0 before/after.
+Method (Alioth only; no controller writes): loaded `/data/local/tmp/aoacap.ko` (source
+`/home/lenny/Projekt/alioth-kernel/aoacap/aoacap.c`; kprobes `usb_ep_queue` and
+`acc_complete_out`, debugfs `/sys/kernel/debug/aoacap/log`). The original module's `%*ph`
+format capped lines at 64 bytes, so a rebuilt `aoacap_full.ko` (manual hex + monotonic ns
+timestamps; `maxdump=512`) was loaded instead. Raw capture (`2026-12-26_aoacap_fly_rcn3_15s.txt`)
+and summary are under `analysis/subagents/rc-n3-probe/` (ignored); parser + tests are
+`tools/controllers/rcn3_aoacap_parse.py` / `test_rcn3_aoacap_parse.py` (12 controller tests pass).
+
+15.24 s window, DJI Fly active on home screen (no aircraft linked), RC-N3 untouched/neutral:
+1212 log lines -> 1484 complete LogicLink-wrapped DUML frames = 449 `R` (RC→app) + 586 genuine
+app writes `W` + 449 stale `W 10240` duplicates (f_accessory OUT-request requeues). A single
+write can coalesce multiple LogicLink frames; parser walks concatenated frames and excludes stale
+`W 10240`.
+
+**Genuine app→RC traffic (all small/periodic; no config/beep/sleep/power writes):**
+
+- `02->0e 00/00` ping x152 (~10 Hz); `02->0e 00/0e` t=0x80 reply `000100` x51 (~3.3 Hz) to
+  RC `0e->02 00/0e` t=0x40 request x46 (~3 Hz).
+- `02->0e 06/07` `uav_rc_get_machine_mode` x15 (~1 Hz) -> reply `0e->02 06/07` `20` x10.
+- `02->0e 09/21` `uav_ofdm_get_sdr_conf` x40 (~2.6 Hz, no reply captured); `02->0e 09/09`
+  `uav_ofdm_frequency_power_push` `00` occasional; `02->09 09/26` `uav_ofdm_read_sdr_param`
+  `00026300ffff` x60 (~4 Hz, no reply); `ee->0e 09/a0` `uav_ofdm_get_sssfn` -> `0015e01100`.
+- `ce->0e 07/19` `uav_wifi_get_country_code` x1 -> `0e->ce 07/19` **`00 53 45 00` = `\0SE\0`**;
+  explains DJI Fly's `persist.rc.country=SE` attempt in §5.
+- `02->28 00/51` `uav_general_get_fetch_serial_number` `06` x15 (~1 Hz, no reply);
+  `02->88 00/e5` `uav_general_get_secure_binding` `040401` x60 (~4 Hz, no reply);
+  `02->07 12/0c` `uav_bt_get_bt_mac_addr` empty x60 (~4 Hz, no reply).
+- `02->2d 00/82` identity ack `00` x15 (~1 Hz). `02->03 03/20` 13 B varying x15 (~1 Hz) and
+  `02->03 11/4a` 21 B varying x30 (~2 Hz) (old-table/unknown; no reply).
+- `ee->0e 51/0c` 16 B `01010101010000000000010f00000000` x19 (~1.25 Hz);
+  `ee->0e 51/34` / `ee->e9 51/34` 74 B x2 each (contains UUID-ish
+  `237e9af1-b7d5-4758-…` + `8RXUNBR00281QR`).
+- `ce->c8 18/36,18/37,18/3c` x16 each (~1 Hz): IPv6 `666580::7ba3:7816:61fc:44d4%rmnet_data0`
+  plus network state (Android network info forwarding; not RC control).
+
+**RC→app traffic:**
+
+- **`06->02 06/05` x101 (~9 Hz, median 110 ms), 13 B `00040004000400040004001000`** = five
+  LE u16 channels all 1024 (`0x0400`) + `00 10 00`. Old RC table names `0x06/0x05` "RC Parameter
+  Get/Push"; this is the RC-N3 input/state stream candidate (distinct 13 B shape from the
+  goggles' 25 B DUSS `06/05`). Constant because RC was untouched; field mapping of final 3 bytes
+  and stick/mode/button response still need a physical stick/mode test.
+- **`06->02 06/1e` x11 (~0.7 Hz), 6 B `280a00006401`** = RC battery info push (old table
+  `0x06/0x1e`). Values fit remaining capacity/percent: here `0x0a28`=2600 / `0x64`=100% / `01`;
+  earlier PC-upper `f40900006200`=2548 / 98% / `00`; lower `da0900006101`=2522 / 97% / `01`
+  (all match 2600 mAh percentage rounding; byte5 state/charging unknown). Lower `ttyACM0`
+  mirrors this frame exactly.
+- `0e->02 06/07` `20` x10; `06->02 00/f1` `00000000` x12; `06->02 00/77`
+  `0004ba000000000000` x11; `0e->02 06/84` `0100` x11; `09/08` `00` x14; `09/43` `0200` x24;
+  `19/67` `000200000102080100` x7; `09/36` `00000000` x5.
+- `2d->02 00/11` x48, 266 B each, unique: begins `00 "rclog"` and contains RC internal log
+  strings (`search`, `idle`, `wireless`, `Android`, `SDR_LOG`, `usbh_evts WARNING:200e03`);
+  no beep/buzz/sound/audio/mute/idle-timeout strings found in this window.
+- `0e->ee 51/29` x135 (120×11 B `ebfeefbe03000300000100` + 15×56 B with `8RXUNBR00281QR`);
+  `51/34` 74 B x8 + 34 B x2; `51/2a` `000300000701` x2; `09/a0` `0015e01100` x1.
+
+**Conclusions:** (1) DJI Fly's live conversation with RC-N3 (no aircraft) contains **no**
+beep/buzzer/mute/inactivity/sleep/reboot/config command; only ping/heartbeat, status queries,
+identity ack, network info and OFDM/RC queries. This agrees with the APK/DUML static finding of
+no software mute. (2) The mystery input stream is `06->02 06/05` at ~9 Hz, available passively
+while DJI Fly is attached; earlier 3 s PC-host passive upper capture did not show it (possibly
+needs app handshake). (3) RC-N3 stayed powered >22 min idle with DJI Fly accessory active, so
+auto-power-off did not trigger; audible beep remains to be confirmed by ear.
+
+## 7. Bench notes for next session
+
+- For sniffing phone↔RC traffic, the working method is Alioth gadget-side `aoacap` kprobes
+  (`usb_ep_queue`/`acc_complete_out`, debugfs log) — not host usbmon. Rebuild full-line module
+  (`maxdump<=512`, manual hex + timestamp) since `%*ph` caps at 64 B; unload/remove module after.
+- For direct read-only DUML probing, use the **lower port** + `/dev/ttyACM0` raw DUML with raw
+  termios (restore after). Verify `09/a4=0`, `09/55 0002` Search, `09/45` band 0 before/after.
+- Next input mapping: with DJI Fly + Alioth capture active, move RC-N3 sticks/mode/buttons and
+  diff `06->02 06/05` (13 B) + rclog/battery fields; no controller writes required.
 - Full matrix with Neo 2 + N3 + RC-N3 ± phone/DJI Fly is in the 2026-12-25 test plan.
