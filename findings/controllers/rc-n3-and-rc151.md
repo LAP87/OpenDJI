@@ -243,3 +243,20 @@ sitting idle a long time in this state (practical no-hardware mute confirmed).
 - Next input mapping: with DJI Fly + Alioth capture active, move RC-N3 sticks/mode/buttons and
   diff `06->02 06/05` (13 B) + rclog/battery fields; no controller writes required.
 - Full matrix with Neo 2 + N3 + RC-N3 ± phone/DJI Fly is in the 2026-12-25 test plan.
+
+## 8. 2026-12-26 live: Neo 2 USB unplug → RC-N3 links to DJI Fly; N3 stays waiting
+
+- While Neo 2 was USB-connected, N3 log showed `uav disconnected` / WLM ret 7. Immediately after
+  unplugging Neo 2 USB, **video started in DJI Fly on Alioth** (through RC-N3 upper accessory +
+  DJI Fly), confirming the O4 RF link resumed on the RC-N3 path.
+- Read-only RC-N3 lower-port (`/dev/ttyACM0`) queries in this state: `09/55 0002` reply
+  **`00 01 02`** (no longer `00 01 07` Search) and `09/45` reply **`01 00 02 2a 03 00 00 00 00 00`**
+  (channel/band `0x2a`/`03` active, vs all-zero unlinked); `09/a4` still `0000` — so `09/a4` is
+  not a reliable link indicator; use `09/55 0002`/`09/45` instead.
+- Meanwhile the N3 goggles remained at "waiting for connection": `/blackbox/system/system.log`
+  continued `GimbalManager: ... uav disconnected`, `DevNotify: disconnect with 801 >5 s`,
+  `wlm_link_state_manage_task ... failed to get target dev, ret 7`, and `gfsk rc-sta[0]`.
+- **Conclusion:** with RC-N3 as standard controller it owns the Neo 2 O4 link (phone/DJI Fly
+  video works); N3 cannot join the same Neo 2 in this configuration / unsupported combo. Official
+  docs list Goggles N3 with RC Motion 3 or FPV RC3, and say only one remote controller controls
+  the aircraft at a time. For N3 liveview/control use the Motion 3/FPV RC3 path (not RC-N3).

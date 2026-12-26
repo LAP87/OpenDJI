@@ -103,3 +103,12 @@ Neo 2 linked (aircraft powered):
   itself was USB-connected during its earlier successful Motion 3/Neo 2 baseline, so this
   behavior is specific to Neo 2 USB data mode). No USB writes were sent to Neo 2; IF4 gives
   a direct read-only telemetry/identity bench channel while attached.
+
+### After Neo 2 USB unplug (same session)
+
+Immediately after unplugging Neo 2 USB, **DJI Fly on Alioth (via RC-N3) started receiving live
+video**, confirming the O4 RF link resumed on the RC-N3 path. RC-N3 lower-port read-only queries
+then showed `09/55 0002` → `00 01 02` (not Search `07`) and `09/45` → `01 00 02 2a 03 ...` active
+channel/band (`09/a4` still `0000`, unreliable link flag). **N3 goggles remained waiting for
+connection** with the same `uav disconnected` / WLM ret 7 log flood. So RC-N3 and N3 cannot both
+own/link the same Neo 2; N3 is documented for Motion 3 / FPV RC3, not RC-N3.
