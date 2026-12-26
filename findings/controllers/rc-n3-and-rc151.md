@@ -256,7 +256,10 @@ sitting idle a long time in this state (practical no-hardware mute confirmed).
 - Meanwhile the N3 goggles remained at "waiting for connection": `/blackbox/system/system.log`
   continued `GimbalManager: ... uav disconnected`, `DevNotify: disconnect with 801 >5 s`,
   `wlm_link_state_manage_task ... failed to get target dev, ret 7`, and `gfsk rc-sta[0]`.
-- **Conclusion:** with RC-N3 as standard controller it owns the Neo 2 O4 link (phone/DJI Fly
-  video works); N3 cannot join the same Neo 2 in this configuration / unsupported combo. Official
-  docs list Goggles N3 with RC Motion 3 or FPV RC3, and say only one remote controller controls
-  the aircraft at a time. For N3 liveview/control use the Motion 3/FPV RC3 path (not RC-N3).
+- **Observation vs caveat:** with RC-N3 as standard controller the phone/DJI Fly video works,
+  while N3 stayed waiting. **User notes N3 had likely not been properly paired with Neo 2**, so
+  this is **not a fair N3+RC-N3 coexistence test** and does not prove N3 cannot receive O4 while
+  RC-N3 controls. Fair retest: with RC-N3 off, pair N3 to Neo 2 and confirm `uav connect`/video;
+  then power on RC-N3 and observe whether N3 stays linked. Official docs still list Goggles N3
+  only with RC Motion 3 / FPV RC3 and say only one remote controller controls the aircraft at a
+  time.

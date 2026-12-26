@@ -110,5 +110,6 @@ Immediately after unplugging Neo 2 USB, **DJI Fly on Alioth (via RC-N3) started 
 video**, confirming the O4 RF link resumed on the RC-N3 path. RC-N3 lower-port read-only queries
 then showed `09/55 0002` → `00 01 02` (not Search `07`) and `09/45` → `01 00 02 2a 03 ...` active
 channel/band (`09/a4` still `0000`, unreliable link flag). **N3 goggles remained waiting for
-connection** with the same `uav disconnected` / WLM ret 7 log flood. So RC-N3 and N3 cannot both
-own/link the same Neo 2; N3 is documented for Motion 3 / FPV RC3, not RC-N3.
+connection** with the same `uav disconnected` / WLM ret 7 log flood. Caveat: user notes N3 was
+likely not properly paired to Neo 2, so N3+RC-N3 coexistence remains untested; docs list N3 for
+Motion 3 / FPV RC3, not RC-N3.
