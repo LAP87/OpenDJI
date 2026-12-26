@@ -75,3 +75,31 @@ Neo 2 linked (aircraft powered):
   WLM/Sparrow2/die path needs live capture (power-off-goggles test). Official Neo 2 manual says
   Manual mode is RC3-only, enabled in goggles menu, max distance ≥30 m, entry-level limits.
 - No real FPV RC3 is available on the bench; B1 spoof + Motion 3 baseline are the comparison path.
+
+## 4. Neo 2 USB PC/data mode vs O4 link (2026-12-26, read-only)
+
+- With Neo 2 powered and USB-C connected to the Linux host it enumerates as **`2ca3:0020`,
+  product `DJI-1581FA6QC25C500CDJKA`**, bcdDevice `0x0504`, serial `123456789ABCDEF`,
+  config string **`rndis,mass_storage,bulk,acm`**, 8 interfaces:
+  - IF0 `e0/01/03` RNDIS control, IF1 CDC data (`EP 0x01/0x81`) → RNDIS host driver;
+  - IF2 `08/06/50` Mass Storage (`EP 0x02/0x83`) → usb-storage;
+  - IF3–IF7 five vendor bulk `ff/43/01` `"BULK Interface"` interfaces:
+    IF3 `0x03/0x84`, IF4 `0x04/0x85`, IF5 `0x05/0x86`, IF6 `0x06/0x87`, IF7 `0x07/0x88`.
+  (No kernel driver bound on IF3–IF7; no ADB/ACM interface despite config string.)
+- **IF4 (`0x04`/`0x85`) is a live DUML pipe**: passive 6 s read-only capture (no writes) got
+  **429 frames / 25,962 B**. Routes: `04->2a t=00 04/05` 50 B x253 (~42 Hz); `03->0a t=00
+  03/43` 85 B x51 (~8.5 Hz); `92->2a 03/ce` 28 B x50 (~8.3 Hz); `04->8a` + `04->2a`
+  `00/f1` 8 B zeros x25 each (~4 Hz); `48->2a t=40 00/82` 64 B x25 (~4 Hz) containing ASCII
+  `WA020` identity/model string. IF3/5/6/7 timed out silently in this window.
+  Raw capture: `analysis/subagents/neo2-rc-spoof/2026-12-26_neo2-if4-passive-6s.jsonl`
+  (ignored); descriptors `2026-12-26_neo2-usb-lsusb.txt`.
+- **While Neo 2 USB was attached, N3 showed no aircraft link** (`/blackbox/system/system.log`
+  16:07): `wlm_link_state_manage_task(460): failed to get target dev, ret 7`,
+  `DevNotify: disconnect with 801 more than 5 seconds, reconnect`,
+  `GimbalManager: ... uav disconnected`, `report_pigeon_state_2_wlm ... state = 0`, with
+  repeated `DevNotify: register to 0x801 failed, result is -1002`. User also observed Neo 2
+  does not link to DJI Fly or N3 while USB is connected. So Neo 2's USB-C PC/data mode
+  appears to take priority over / prevent the O4 RF link (unplug USB for RF link tests; N3
+  itself was USB-connected during its earlier successful Motion 3/Neo 2 baseline, so this
+  behavior is specific to Neo 2 USB data mode). No USB writes were sent to Neo 2; IF4 gives
+  a direct read-only telemetry/identity bench channel while attached.
