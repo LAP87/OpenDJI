@@ -125,8 +125,10 @@ with a correct `timeout=` read helper, and the LogicLink wrapper on the upper po
   firmware patch and `battery_type_0 0` tricks do not apply to RC-N3.
 - Practical no-hardware workaround: keep RC connected to aircraft or DJI Fly (documented condition
   excluding inactivity alert), cancel each alert by moving a stick/pressing a button, or power off
-  when not in use. Whether mere host DUML traffic keeps the timer away is untested; on 2026-12-26
-  RC-N3 stayed alive/streaming >22 min idle with DJI Fly accessory open (see §5/§6).
+  when not in use. **Confirmed 2026-12-26:** user reports RC-N3 has been sitting idle connected to
+  DJI Fly for a long time and is **audibly silent** (no inactivity beep); it also stayed
+  powered/streaming >22 min in this state (see §5/§6). So merely keeping the DJI Fly accessory
+  link open prevents the inactivity alert — no software mute or hardware mod is needed.
 
 ## 5. 2026-12-26 live: RC-N3 on both USB-C ports + Alioth / DJI Fly
 
@@ -161,8 +163,8 @@ Alioth; N3 also attached to PC.
   reading through `/proc/4463/fd/N` returns ENOENT; no `LOG` directory remains on disk.
 - **Beep implication:** manual condition for inactivity alert excludes "connected to DJI Fly";
   RC-N3 remained powered and streaming `06/05`/`06/1e` >22 min idle (14:48–15:10) with the
-  accessory open on Alioth, so no auto-power-off occurred. Audible buzzer silence still needs
-  human confirmation.
+  accessory open on Alioth, so no auto-power-off occurred. **User confirmed 2026-12-26 it is
+  audibly silent** after sitting idle a long time in this state.
 
 ## 6. 2026-12-26 AOA kernel capture: DJI Fly ↔ RC-N3 LogicLink
 
@@ -228,7 +230,8 @@ identity ack, network info and OFDM/RC queries. This agrees with the APK/DUML st
 no software mute. (2) The mystery input stream is `06->02 06/05` at ~9 Hz, available passively
 while DJI Fly is attached; earlier 3 s PC-host passive upper capture did not show it (possibly
 needs app handshake). (3) RC-N3 stayed powered >22 min idle with DJI Fly accessory active, so
-auto-power-off did not trigger; audible beep remains to be confirmed by ear.
+auto-power-off did not trigger; user confirmed 2026-12-26 the RC-N3 is audibly silent after
+sitting idle a long time in this state (practical no-hardware mute confirmed).
 
 ## 7. Bench notes for next session
 
