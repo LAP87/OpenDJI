@@ -47,8 +47,10 @@ remains self-host and unreachable today (`n3-permaroot-hunt.md` §7).
 `safe_restore.py --auto` itself is still `19/31`-only. **1100/1300 are separate profiles.** The on-device `dji_fw_verify` oracle
 produced verified plaintext `1100`/`1300` trees; `1300`/38448 was live-validated
 for A/B flash, DCS root, runtime-permissive and radio parity (Phase 6 §11), while
-`1100`/35808 is offline-prepared with `ab35808` modules/update scripts (Phase 6 §12)
-and awaits a live unit.
+`1100`/35808 was live-validated on slot 1 on 2026-12-26 (Path A flash, boot,
+DCS root, full `n3_selinux` closure with `ab35808`; Phase 6 §12); the campaign
+returned to `1300` slot 2 and restored slot 1 to `1000`. LK/SDR/pwr live checks
+remain blocked by the absent host UART serial device.
 
 ### Proposed plan (ranked)
 
@@ -73,8 +75,11 @@ and awaits a live unit.
    and is the active slot 2 (`/vendor` `ro`, 29 entries, `build.prop`
    `4169a1c4…`); `su` is denied `/data/local/tmp` there, so state/stage paths
    use `/data/local/odji` (`ODJI_STAGE_DIR`/`ODJI_STATE_DIR`/`--dev-state`).
-   Pre-armed boot-time perma-root on `1000`/`1300`, kill-switch boot test, OTA
-   survival on `1000`/`1300` and `0x54/0x30` md-upgrade remain untested. See
+   The 2026-12-26 `1300` perma-root cold-boot attempt failed (active
+   `sys_perf` dir cleared; prior dir packed; non-active hooks not executed),
+   while the `perma_off` kill-switch guard passed live; pre-armed cold boot on
+   `1000`, OTA survival on `1000`/`1300` and `0x54/0x30` md-upgrade remain
+   untested. See
    [N3 SDR baseline §12](../sdr/n3-sdr-baseline.md#12-n3-1000--0900-rollback-and-sys_perf-hook-ordering-2026-12-23).
 5. **OTA runbook:** after each of the 2–3 OTA reboots check
    `tail -5 /data/dji/perma.log` for a new boot_id. If root is missing on 1000,

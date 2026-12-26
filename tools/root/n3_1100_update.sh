@@ -1,7 +1,10 @@
 #!/system/bin/sh
-# n3_1100_update.sh - corrected manual N3 01.00.1100 updater script (offline-tested).
+# n3_1100_update.sh - corrected manual N3 01.00.1100 updater script.
 #
-# NOT live-validated on an N3 01.00.1100 unit. Run only after explicit approval,
+# Live-validated on 2026-12-26 (slot 2/1300 -> inactive slot 1/1100, Path A):
+# rc=0, target slot1 active/bootable, EXT_CSD 0x48, panic restored. The live
+# run used the "$BUSYBOX" awk change below because the dji_services shell lacks
+# a standalone awk. Re-run only after explicit approval,
 # fresh verified backups (env, boot0/boot1, panic, vendor/vendor_2) and the
 # Stage 0-2 preflight in findings/root-and-security/phase6-offline-targets.md.
 #
@@ -87,7 +90,7 @@ abort() {
 }
 
 get_unrd() {
-	"$UNRD" 2>/dev/null | tr -d '\000' | awk -v k="$1" '$1==k {print $2; exit}'
+	"$UNRD" 2>/dev/null | tr -d '\000' | "$BUSYBOX" awk -v k="$1" '$1==k {print $2; exit}'
 }
 
 show_unrd_filtered() {
@@ -130,7 +133,7 @@ restore_panic() {
 	echo "=== restoring panic $(date)"
 	"$BUSYBOX" dd if="$BAK" of="$PANIC" bs=4096 count=4096 2>&1 | tail -2
 	"$BUSYBOX" sync
-	got=$("$BUSYBOX" sha256sum "$PANIC" 2>/dev/null | awk '{print $1}')
+	got=$("$BUSYBOX" sha256sum "$PANIC" 2>/dev/null | "$BUSYBOX" awk '{print $1}')
 	echo "panic_sha256_after=$got"
 	if [ -n "$want_sha" ] && [ "$got" != "$want_sha" ]; then
 		echo "PANIC_SHA_MISMATCH expected=$want_sha got=$got"
@@ -257,7 +260,7 @@ verify_file() {
 		echo "$label size mismatch: expected=$want_size got=$sz"
 		return 1
 	fi
-	got=$("$BUSYBOX" sha256sum "$path" 2>/dev/null | awk '{print $1}')
+	got=$("$BUSYBOX" sha256sum "$path" 2>/dev/null | "$BUSYBOX" awk '{print $1}')
 	if [ "$got" != "$want_sha" ]; then
 		echo "$label sha256 mismatch: expected=$want_sha got=$got"
 		return 1
@@ -276,14 +279,14 @@ bsz=$("$BUSYBOX" stat -c %s "$BAK" 2>/dev/null)
 if [ "$bsz" != "$PANIC_SIZE" ]; then
 	abort 10 "bad panic backup size=$bsz"
 fi
-want_sha=$("$BUSYBOX" sha256sum "$BAK" 2>/dev/null | awk '{print $1}')
+want_sha=$("$BUSYBOX" sha256sum "$BAK" 2>/dev/null | "$BUSYBOX" awk '{print $1}')
 if [ -z "$want_sha" ]; then
 	abort 10 "could not hash panic backup"
 fi
 if [ ! -e "$PANIC" ]; then
 	abort 10 "missing panic partition node: $PANIC"
 fi
-orig_sha=$("$BUSYBOX" sha256sum "$PANIC" 2>/dev/null | awk '{print $1}')
+orig_sha=$("$BUSYBOX" sha256sum "$PANIC" 2>/dev/null | "$BUSYBOX" awk '{print $1}')
 echo "panic_backup_sha256=$want_sha size=$bsz"
 echo "panic_before_sha256=$orig_sha"
 if [ "$orig_sha" != "$want_sha" ]; then

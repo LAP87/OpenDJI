@@ -3,7 +3,8 @@
 The scripts are never run against a device here. A temporary mock root supplies
 fake busybox/unrd/mmc_utils, mirror/by-name symlinks, staging files and a mock
 mount/update-binary so every refusal, cleanup and post-step path can be checked
-offline. The corrected scripts themselves remain live-untested on 1100.
+offline. n3_1100_update.sh was live-validated on slot 2/1300 -> slot 1/1100 on
+2026-12-26 (see Phase 6 §12).
 """
 from __future__ import annotations
 
@@ -194,6 +195,23 @@ if applet == "sha256sum":
     if ov is None:
         ov = hashlib.sha256(open(path, "rb").read()).hexdigest()
     print(ov + "  " + path)
+    sys.exit(0)
+if applet == "awk":
+    log("busybox awk " + " ".join(args))
+    key = None
+    if "-v" in args:
+        i = args.index("-v")
+        key = args[i + 1].split("=", 1)[1]
+    for line in sys.stdin.read().splitlines():
+        fields = line.split()
+        if not fields:
+            continue
+        if key is not None:
+            if fields[0] == key:
+                print(fields[1] if len(fields) > 1 else "")
+                break
+        else:
+            print(fields[0])
     sys.exit(0)
 if applet == "readlink":
     path = args[-1]

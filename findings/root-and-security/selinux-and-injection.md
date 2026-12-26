@@ -130,8 +130,9 @@ After a reboot the mode is Enforcing again. Run `enable` again (no new writes).
   (`sys_perf` transport, target `ab38448` modules, 2026-12-24; [Phase 6 §11](phase6-offline-targets.md#11-n3-1300-live-validation-ab-flash-dcs-root-permissive-toggle-live-2026-12-24)),
   G3 `1600` (`sys_perf` transport, target `ab38460` modules, 2026-12-24) and
   G3 `1400` (`sys_perf` transport, target `ab32055` modules, slot-2 boot,
-  2026-12-24) are live-validated; N3 `1100` is offline-prepared pending a live
-  unit ([Phase 6 §12](phase6-offline-targets.md#12-n3-1100-preparation-offline-2026-12-24-live-pending-charge)). A G3 `1600` SD-OS (Permissive) read-only
+  2026-12-24) and N3 `1100` (`sys_perf` transport, target `ab35808` modules,
+  slot-1 boot, 2026-12-26) are live-validated
+  ([Phase 6 §12](phase6-offline-targets.md#12-n3-1100-preparation-and-live-closure-offline-2026-12-24-live-2026-12-26)). A G3 `1600` SD-OS (Permissive) read-only
   audit and harmless `su`→`sys_perf` pivot succeeded live on 2026-12-23 (§6),
   the follow-up stock G3 `1600` **Enforcing** carrier audit (§7) live-verified
   the access matrix, `sys_perf` shell, two-domain `/vendor` flat write,

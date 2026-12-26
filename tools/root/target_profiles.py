@@ -15,8 +15,11 @@ Values are static offline checks unless marked otherwise in the findings:
 * N3 ``1100``/``35808``: kernel branch ``g9f5c230d0af7``, ``kheaders.ko`` from
   the decrypted 1100 OTA gives vermagic ``-ab35808``; SELinux policy,
   ``dji_config_store`` and ``sys_perf_monitor`` are byte-identical to ``1000``,
-  so it uses the same ``sys_perf`` transport and permissive module mechanism
-  (offline-prepared; live validation pending on an 1100 unit).
+  so it uses the same ``sys_perf`` transport and permissive module mechanism.
+  Live-validated on stock Enforcing (2026-12-26) after a slot-1 flash:
+  sys_perf transport/shell, dmslice install, permissive/enforcing module load
+  and restore; runtime ``dji.prop.external_version`` was stale
+  ``01.00.09.00`` on the live build, so identity is device + build.
 * N3 ``1300``/``38448``: kernel branch ``g4d0cc6697013`` (same base as G3
   ``1600``), ``kheaders.ko`` from the decrypted 1300 OTA gives vermagic
   ``-ab38448``; ``dji_config_store`` and ``sys_perf_monitor`` are byte-identical
@@ -84,7 +87,7 @@ PROFILES = {
         build="35808",
         vermagic="5.4.123-rt59-g9f5c230d0af7-ab35808 SMP preempt_rt mod_unload aarch64",
         transport="sys_perf",
-        live_selinux_tool=False,
+        live_selinux_tool=True,
         sys_perf_monitor_sha256=(
             "85bd05f08bee5db35769611c1d09e4c113a027b23ef5f621d59a2acc851418fb"
         ),

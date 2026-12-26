@@ -819,7 +819,7 @@ class TargetCheck(unittest.TestCase):
         for name in ("n3-1000", "n3-1100", "n3-1300", "g3-1400", "g3-1600"):
             self.assertEqual(n3.tp.PROFILES[name].transport, "sys_perf")
         self.assertTrue(n3.tp.PROFILES["n3-1000"].live_selinux_tool)
-        self.assertFalse(n3.tp.PROFILES["n3-1100"].live_selinux_tool)
+        self.assertTrue(n3.tp.PROFILES["n3-1100"].live_selinux_tool)
         self.assertTrue(n3.tp.PROFILES["n3-1300"].live_selinux_tool)
         self.assertTrue(n3.tp.PROFILES["g3-1400"].live_selinux_tool)
         self.assertTrue(n3.tp.PROFILES["g3-1600"].live_selinux_tool)
@@ -893,18 +893,16 @@ class TargetCheck(unittest.TestCase):
         self.assertIn("not enabled for live SELinux commands", str(cm.exception))
         self.assertIsNone(n3.ACTIVE_PROFILE)
 
-    def test_n3_1100_selects_profile_but_refuses_until_live_validated(self):
-        # N3 1100's immutable identity maps to the offline-prepared n3-1100
-        # profile (vermagic ab35808, sys_perf transport), but the target gate
-        # stays closed until the full live status/enable/disable/restore run.
+    def test_auto_selects_n3_1100_after_live_validation(self):
+        # N3 1100's immutable identity maps to the live-enabled n3-1100 profile
+        # (vermagic ab35808, sys_perf transport) after the 2026-12-26 live
+        # status/enable/disable/restore closure on slot 1.
         with mock.patch.object(n3.vp, "shell",
                                side_effect=self.props("e3t_zv300", "01.00.11.00", "35808")):
-            with self.assertRaises(SystemExit) as cm:
-                n3.check_target("SER")
-        self.assertIn("n3-1100", str(cm.exception))
-        self.assertIn("not enabled for live SELinux commands", str(cm.exception))
-        self.assertIsNone(n3.ACTIVE_PROFILE)
-        self.assertFalse(n3.tp.PROFILES["n3-1100"].live_selinux_tool)
+            profile = n3.check_target("SER")
+        self.assertEqual(profile.name, "n3-1100")
+        self.assertIs(n3.ACTIVE_PROFILE, profile)
+        self.assertTrue(n3.tp.PROFILES["n3-1100"].live_selinux_tool)
         self.assertEqual(n3.tp.PROFILES["n3-1100"].transport, "sys_perf")
         self.assertEqual(n3.tp.PROFILES["n3-1100"].build, "35808")
 
