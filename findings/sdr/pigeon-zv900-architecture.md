@@ -10,7 +10,11 @@ This is the Goggles 2 (`ZV900`) counterpart to
 Sparrow2: it enumerates as `2ca3:5002` **`pigeon`**, runs its own ARMv7 Linux,
 and carries a different firmware container set. The boot ROM / LK USB IDs are
 the same family (`2ca3:0040` → `18d1:d00d`), so the Sparrow2 volatile-bringup
-methodology ports; the payloads, partitions and core layout do not.
+methodology ports; the payloads, partitions and core layout do not. For
+per-aircraft `cp.img` swaps across O3 (`pigeon_wm169_unit`) and O4
+(`pigeon_za530`), the `0x08/0x41` paths, and the `0xFFFC119B` off-by-one bug,
+see [`pigeon-o3-vs-o4-firmware.md`](pigeon-o3-vs-o4-firmware.md) (the single
+`cp.img` analyzed below was pulled in DJI Avata `pigeon_wm169` mode).
 
 > **Scope:** personally owned hardware; both TX and RX are supported. Nothing here
 > writes flash or touches OTP/efuse. The live experiments in this document are

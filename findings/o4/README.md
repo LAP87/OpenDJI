@@ -7,6 +7,7 @@
 | Which goggles list the Air Units? | [O3 and O4 matrix](../firmware/o3-compat-on-goggles.md) | Manufacturer documentation |
 | What hardware, USB, DUML and modem firmware does the SDR 2 receiver run? | [SDR 2 (`DT501` RX) hardware](sdr2-dt501-hardware.md) | `LIVE` + `STATIC` (`eagle4_dt501`, build `35728`) |
 | What hardware, USB, DUML and modem firmware does the O4 Air Unit run? | [O4 Air Unit (`ZA530_LITE`) hardware](o4-air-unit-hardware.md) | `LIVE` + `STATIC` (`e3t_za530`, build `29696`) |
+| Can a stock O4 Air Unit switch its live RF stream to H.264, and which DUSS command triggers it? | [O4 H.264 codec negotiation](o4-h264-codec-negotiation.md) | `LIVE` + `STATIC` (`ZA530_LITE` `29696` ↔ G2 `19109`) + `EXTERNAL` (`#103`) |
 | What are the O4 TDD numerology, bandwidth codes, framing and cross-device matrix? | [O4 TDD and baseband tables](o4-tdd-and-baseband.md) | `STATIC` + `LIVE` (G3 / N3 / O4 AU / SDR 2) |
 | How do we prepare owned O4 / O4 Pro bench and drone tests? | [O4 drill-down and drone test plan](o4-drone-test-plan.md) | Preparation (no new live O4 Pro run yet) |
 | What else is in scope: Motion 3 / RC-N3, G3 non-binding aircraft, O4+/Avata 360? | [Scope additions](scope-additions.md) | Scope and test questions only |

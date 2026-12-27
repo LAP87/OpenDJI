@@ -1,6 +1,6 @@
 # O4 Air Unit (`ZA530_LITE`) — hardware, USB, DUML and Sparrow2 modem
 
-[O4 research](README.md) · [O4 TDD and baseband](o4-tdd-and-baseband.md) · [O4 air-unit attack plan](../root-and-security/o4-airunit-attack-plan.md) · [Sparrow2 architecture](../sdr/sparrow2-architecture.md)
+[O4 research](README.md) · [O4 H.264 codec negotiation](o4-h264-codec-negotiation.md) · [O4 TDD and baseband](o4-tdd-and-baseband.md) · [O4 air-unit attack plan](../root-and-security/o4-airunit-attack-plan.md) · [Sparrow2 architecture](../sdr/sparrow2-architecture.md)
 
 **Scope:** Measurements and static analysis of a retail DJI O4 Air Unit (non-Pro, `ZA530_LITE`, platform `e3t_za530`, fw `01.00.0400` / internal `10.00.17.07` / build `29696`), observed 2026-12-08 and 2026-12-09. Do not extrapolate unverified details to the O4 Air Unit Pro (`za530_pro` / `za5305`) or other firmware builds.
 
