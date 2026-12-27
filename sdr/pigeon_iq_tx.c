@@ -16,7 +16,11 @@
  *   3. Polls /tmp/pigeon_stop for clean exit and /tmp/pigeon_nf for CMD_SET_NF.
  *
  * Usage on Pigeon:
- *   /tmp/pigeon_iq_tx [halves_per_chunk] [7m] [ch0|ch1|0xADDR] [--sync-usb]
+ *   /tmp/pigeon_iq_tx [halves_per_chunk|cont] [7m] [ch0|ch1|0xADDR] [wake]
+ *                    [budget=N] [wakecont=MS] [--sync-usb]
+ *
+ * `cont` programs a 0x7fffffff-half limit (requires the raised hook limit);
+ * with `budget=N` and `wake`, a 10 ms wake continuation is enabled by default.
  */
 
 #include "fm_s8_ap.h"
@@ -578,6 +582,38 @@ static void maybe_apply_nf(volatile u32 *mb, u32 *cur_nf) {
     }
 }
 
+static void emit_tx_log(u32 sent_halves, u32 out_half_b, u32 overruns,
+                        volatile u32 *mb, u32 acc_gap, u32 acc_copy,
+                        u32 acc_lut, u32 acc_usb, int use_wake,
+                        u32 *last_wr_us, int threaded, u32 *win_t0) {
+    u32 now = now_us();
+    u32 dt_ms = (now - *win_t0) / 1000U;
+    if (dt_ms == 0U) dt_ms = 1U;
+    u32 kbps = (sent_halves * out_half_b) / dt_ms;
+    log_str_err("[pigeon_iq_tx] halves="); log_u32_err(sent_halves);
+    log_str_err(" dt_ms="); log_u32_err(dt_ms);
+    log_str_err(" kBps="); log_u32_err(kbps);
+    log_str_err(" ovr="); log_u32_err(overruns);
+    log_str_err(" sh="); log_i32_err((i32)mb[10]);
+    log_str_err(" pk="); log_u32_err(mb[11]);
+    log_str_err(" zw="); log_u32_err(mb[12]);
+    log_str_err(" dup="); log_u32_err(g_dup_halves);
+    log_str_err(" gap_ms="); log_u32_err(acc_gap / 1000U);
+    log_str_err(" copy_ms="); log_u32_err(acc_copy / 1000U);
+    log_str_err(" lut_ms="); log_u32_err(acc_lut / 1000U);
+    if (threaded) {
+        u32 wr_us = __atomic_load_n(&g_usb_writer_us, __ATOMIC_RELAXED);
+        log_str_err(" usb_wait_ms="); log_u32_err(acc_usb / 1000U);
+        log_str_err(" usb_wr_ms="); log_u32_err((wr_us - *last_wr_us) / 1000U);
+        *last_wr_us = wr_us;
+    } else {
+        log_str_err(" usb_ms="); log_u32_err(acc_usb / 1000U);
+    }
+    if (use_wake) { log_str_err(" wake_err="); log_u32_err(g_wake_err); }
+    log_str_err("\n");
+    *win_t0 = now;
+}
+
 int c_main(int argc, char **argv) {
     u32 chunk_halves = 120U;
     u32 call_budget = 0U;
@@ -616,11 +652,14 @@ int c_main(int argc, char **argv) {
         } else if (starts_with(argv[i], "wakecont=")) {
             wake_cont_ms = parse_u32_auto(argv[i] + 9);
             wakecont_set = 1;
+        } else if (streq(argv[i], "cont")) {
+            chunk_halves = 0x7FFFFFFFU;
+            chunk_set = 1;
         } else if (argv[i][0] == '0' && (argv[i][1] == 'x' || argv[i][1] == 'X')) {
             src_addr = parse_u32_auto(argv[i]) & ~3U;
         } else if (argv[i][0] >= '0' && argv[i][0] <= '9') {
             u32 v = parse_u32_auto(argv[i]);
-            if (v >= 4U && v <= 600U) { chunk_halves = v; chunk_set = 1; }
+            if (v >= 4U && v <= 0x7FFFFFFFU) { chunk_halves = v; chunk_set = 1; }
         }
     }
     if (raw_mode) {
@@ -781,7 +820,17 @@ int c_main(int argc, char **argv) {
         } else {
             u32 idle_spins = 0U;
             u32 chunk_seen_first = 0U;
+            u32 log_tick = 0U;
             for (;;) {
+                if ((log_tick++ & 63U) == 0U &&
+                    (u32)(now_us() - win_t0) >= 2500000U) {
+                    emit_tx_log(sent_halves, out_half_b, overruns, mb,
+                                acc_gap, acc_copy, acc_lut, acc_usb, use_wake,
+                                &last_wr_us, threaded, &win_t0);
+                    sent_halves = overruns = 0U;
+                    acc_copy = acc_lut = acc_usb = 0U;
+                    acc_gap = gap_n = 0U;
+                }
                 if (wake_cont_ms != 0U && use_wake) {
                     u32 wn = now_us();
                     if ((u32)(wn - last_wake_us) >= wake_cont_ms * 1000U) {
@@ -862,33 +911,11 @@ int c_main(int argc, char **argv) {
 
         chunks++;
         if (chunks >= 8U) {
-            u32 dt_ms = (now_us() - win_t0) / 1000U;
-            if (dt_ms == 0U) dt_ms = 1U;
-            u32 kbps = (sent_halves * out_half_b) / dt_ms;
-            log_str_err("[pigeon_iq_tx] halves="); log_u32_err(sent_halves);
-            log_str_err(" dt_ms="); log_u32_err(dt_ms);
-            log_str_err(" kBps="); log_u32_err(kbps);
-            log_str_err(" ovr="); log_u32_err(overruns);
-            log_str_err(" sh="); log_i32_err((i32)mb[10]);
-            log_str_err(" pk="); log_u32_err(mb[11]);
-            log_str_err(" zw="); log_u32_err(mb[12]);
-            log_str_err(" dup="); log_u32_err(g_dup_halves);
-            log_str_err(" gap_ms="); log_u32_err(acc_gap / 1000U);
-            if (use_wake) { log_str_err(" wake_err="); log_u32_err(g_wake_err); }
-            log_str_err(" copy_ms="); log_u32_err(acc_copy / 1000U);
-            log_str_err(" lut_ms="); log_u32_err(acc_lut / 1000U);
-            if (threaded) {
-                u32 wr_us = __atomic_load_n(&g_usb_writer_us, __ATOMIC_RELAXED);
-                log_str_err(" usb_wait_ms="); log_u32_err(acc_usb / 1000U);
-                log_str_err(" usb_wr_ms="); log_u32_err((wr_us - last_wr_us) / 1000U);
-                last_wr_us = wr_us;
-            } else {
-                log_str_err(" usb_ms="); log_u32_err(acc_usb / 1000U);
-            }
-            log_str_err("\n");
+            emit_tx_log(sent_halves, out_half_b, overruns, mb,
+                        acc_gap, acc_copy, acc_lut, acc_usb, use_wake,
+                        &last_wr_us, threaded, &win_t0);
             chunks = sent_halves = overruns = acc_copy = acc_lut = acc_usb = 0U;
             acc_gap = gap_n = 0U;
-            win_t0 = now_us();
         }
     }
 }

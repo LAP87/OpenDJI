@@ -1773,3 +1773,72 @@ re-tested live in this pass.
   AP0 buffer snapshots tear across AGC states and halves and were not used
   for state classification; mailbox telemetry and the USB phase stream are
   reliable.
+
+## 2026-12-27 night: next-live test suite, continuous stream prep and cached-AP0 route
+
+**Device/build:** Goggles 2 (`e3t_zv900`) battery died at ~22:54 CET, so this
+pass is HOST/OFFLINE/STATIC only (no live device attached).  No firmware,
+partition, `/system` or `/vendor` write was made; N3 was not touched.
+
+- **Live bench suite prepared (`HOST`):** `sdr/g2_live_suite.py` drives the
+  next charged session against one `e3t_zv900` transport and is strictly
+  receive-only.  Subcommands:
+  - `status` prints G2 CPU target, Pigeon node/uptime, sender/daemon state,
+    `analog.status` and display health.
+  - `gate` restarts or uses the daemon, starts one sender config, runs the
+    on-G2 `g2_canvas_mon` tool (`sdr/g2_canvas_mon.c`, built by
+    `sdr/build.sh`) for N seconds and reports unique canvas fps, update-gap
+    median/p95/max, anomaly count, minimum mean luma and top/bottom black-row
+    runs; exit 0 requires zero anomalies.
+  - `matrix` A/B tests sender configs with canvas + status-delta + sender-log
+    metrics (`baseline200`, `c600_b8_wc10`, `c600_b8_wc0`,
+    `cont_b8_wc10`).  It is intended to settle the clean-sender build,
+    wake-continuation default, and chunk vs continuous behavior in one run.
+  - `agc` pushes `sdr/pigeon_mb_poll.c` and classifies the RTA7 mailbox
+    `pk/sh` stream into WEAK `pk<16` / MID / SAT `pk>=3500` duty percentages,
+    segment medians and cycle period.
+  - `kmod` pushes an unsigned `pigeon_analog_dma.ko` (`--kmod PATH`),
+    loads it on Pigeon AP0, runs `sdr/pigeon_kmod_probe.c` against
+    `/dev/analog_iq` (geometry ioctls, slot-follow read throughput, duplicate
+    hash count) and `/dev/analog_fm`, then unloads unless `--keep-kmod`.
+  `sdr/build.sh` now builds `g2_canvas_mon` (AArch64 E3T),
+  `pigeon_mb_poll` + `pigeon_kmod_probe` (ARMv7 Pigeon) and runs the suite's
+  parser self-test.
+- **Continuous stream prep (`HOST`/`STATIC`, live pending):**
+  `pigeon_rta7_hook.c` raised `MAX_STREAM_HALVES` from 600 to
+  `0x7FFFFFFF`; the hook still returns after every `mb[25]` budget (8 halves
+  ≈ 12 ms) so the CP DMI task keeps running.  `pigeon_iq_tx.c` accepts
+  `cont` (0x7FFFFFFF-half limit) and logs telemetry on a 2.5 s wall-clock
+  window while a chunk is still open, and defaults `wakecont` to 10 ms when
+  `budget>0` with `wake`.  A volatile v38 image was prepared offline by
+  replacing only the RTOS hook bytes in the v37 Antigravity image (same
+  5658 MHz tables/X164 limits) and recomputing the plaintext checksums;
+  live A/B against v37 is pending battery charge.  Expected win: remove the
+  900 ms chunk rearm boundary (the chunk-600 live run still lost ~5-6 % of
+  wall time and dropped V-syncs at chunk gaps), increasing clean field
+  delivery without changing the CP hook call budget.
+- **Cached AP0 kernel reader route (`STATIC`, live pending):** the untracked
+  `sdr/pigeon_kmod/` tree in the main checkout contains the offline-built
+  unsigned `pigeon_analog_dma.ko` (G2 4.9.130-rt125 vermagic/ABI checked;
+  `ioremap_cache` + `v7_flush_kern_dcache_area`, default 15.36 MSPS
+  `3 × 61,440 B` 1 ms slots, settable to 30.72 MSPS `3 × 122,880 B`,
+  `/dev/analog_iq` with `FOLLOW_SLOTS` and `/dev/analog_fm`).  It has not
+  been loaded live; `sdr/g2_live_suite.py kmod` is the first safe hardware
+  check (insmod, query geometry, follow-slot read throughput/freshness,
+  dmesg, rmmod).  If the cached read confirms multi-hundred MB/s at 1.2 GHz,
+  it bypasses RTA7 hook pacing/duplication/chunking and makes a fresh
+  AMT fixed-manual-gain capture test viable (AMT previously failed only
+  because RTA7 copy time was too slow and alternating stale blocks confounded
+  the capture; AMT entry still risks a CP reset/stock recovery, so use a
+  fresh volatile bringup and never while another live session matters).
+- **AGC-lock follow-up (`STATIC` prior evidence):** the residual 3-state
+  cycle (WEAK/MID/SAT, ~150 ms each, WEAK 31.7 % duty) is the main 60 fps
+  blocker.  Earlier runtime pins targeted derived gain fields and did not
+  stop it; the handover notes a single-byte RFIC SPI gain writer path
+  (`0x1140aaa6`, registers `0x25`/`0x2d`, codes `0x16`/`0x0c..0x0e`/
+  `0x45`/`0x69`, still HYPOTHESIS) and the kernel-module + AMT path removes
+  the sweep without needing that patch.  Priority order for the next live
+  session: (1) `kmod` + AMT fixed-gain capture (biggest 60 fps unlock),
+  (2) `cont` continuous-stream A/B, (3) tightened gate verification and
+  sender matrix, (4) X164 3-state differential snapshot/pin if AMT remains
+  unusable.

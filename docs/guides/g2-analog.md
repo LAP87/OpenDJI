@@ -444,6 +444,32 @@ the residual limit is the X164 3-step SEARCH AGC: three ~150 ms states
 SAT `pk=4095` clipped), bounding clean fields near two-thirds of 60 Hz until
 the AGC is locked or the cached AP0 DMA/AMT capture path works.
 
+### Prepared next-live bench suite
+
+`sh sdr/build.sh` also builds the on-device bench tools and checks the host
+suite parser:
+
+- `sdr/g2_canvas_mon.c` → `g2_canvas_mon` (E3T): reads `sdr-canvas.shm`,
+  reports unique canvas fps, gap median/p95/max, mean/dark anomalies and
+  top/bottom black-row runs.
+- `sdr/pigeon_mb_poll.c` → `pigeon_mb_poll` (Pigeon): polls `mb[8]/mb[10]/
+  mb[11]` and classifies the SEARCH AGC cycle into WEAK (`pk<16`), MID and
+  SAT (`pk>=3500`).
+- `sdr/pigeon_kmod_probe.c` → `pigeon_kmod_probe` (Pigeon): queries
+  `/dev/analog_iq` geometry, optionally sets 15.36/30.72 MSPS, enables
+  `FOLLOW_SLOTS` and measures slot-read throughput/freshness, plus a
+  `/dev/analog_fm` read check.
+- `sdr/g2_live_suite.py`: `status`, `gate`, `matrix`, `agc` and optional
+  `kmod` subcommands (one explicit `e3t_zv900` transport, receive-only).
+
+The sender accepts `cont` (continuous stream limit; requires a volatile
+image built with the updated hook) and logs every 2.5 s while the chunk is
+open; `wakecont=<ms>` defaults to 10 ms when a `budget` is set.  The kernel
+module route (`sdr/pigeon_kmod/pigeon_analog_dma.ko`, runtime load only, no
+flash writes) is the next live check for cached AP0 capture and a fixed-gain
+AMT re-test; loading the module and entering AMT remain untested live and
+must be done on a fresh volatile bringup because AMT can reset the CP.
+
 Still open: runtime CEVA `X164` frequency-change path without LK reload, a
 stable gain/AGC mode without CP resets, live verification of CP
 `0xFEEDFACE` frames on `/dev/dmi_msg_remote_cmd`, and the stock

@@ -18,6 +18,9 @@ sdr/pigeon_iq_tx
 sdr/pigeon_adb
 sdr/pigeon_sdr_daemon
 sdr/pigeon_amt_rx
+sdr/g2_canvas_mon
+sdr/pigeon_mb_poll
+sdr/pigeon_kmod_probe
 sdr/die-usb/die_probe
 sdr/.build/
 

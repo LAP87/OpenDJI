@@ -60,7 +60,7 @@ typedef unsigned char u8;
 #define CMD_WATCH       15U      /* set CP watch=1 and send type96 action3 on current freq */
 #define CMD_DBG_WRITE   16U      /* mb[3]=addr, mb[4]=val, mb[18]=source, mb[19]=type: send type26 */
 #define CMD_X164_BATCH  17U      /* mb[3]=n; MB_OUT_BASE[0..2n) = addr,val pairs: n type26 writes */
-#define MAX_STREAM_HALVES 600U
+#define MAX_STREAM_HALVES 0x7FFFFFFFU /* bounded only by u32 seq; each call stays capped by mb[25] budget */
 #define DEF_STREAM_HALVES 200U
 #define NF_MIN_58G   0x08ECU
 #define NF_MAX_58G   0x0ADFU

@@ -311,6 +311,12 @@ if [ -f pigeon_iq_tx.c ] && command -v arm-none-eabi-gcc >/dev/null 2>&1; then
     arm-none-eabi-gcc -mcpu=cortex-a7 -marm -O3 -ffreestanding -nostdlib -fno-builtin -static -Wl,--build-id=none -Wl,-e,_start -Wall -Wextra pigeon_iq_tx.c -o pigeon_iq_tx
     echo "Built pigeon_iq_tx ($(stat -c%s pigeon_iq_tx) bytes)"
 fi
+for t in pigeon_mb_poll pigeon_kmod_probe; do
+    if [ -f "$t.c" ] && command -v arm-none-eabi-gcc >/dev/null 2>&1; then
+        arm-none-eabi-gcc -mcpu=cortex-a7 -marm -O3 -ffreestanding -nostdlib -fno-builtin -static -Wl,--build-id=none -Wl,-e,_start -Wall -Wextra "$t.c" -o "$t"
+        echo "Built $t ($(stat -c%s "$t") bytes)"
+    fi
+done
 if command -v clang >/dev/null 2>&1; then
     AARCH64_LD_G2=""
     if ! command -v aarch64-linux-gnu-ld >/dev/null 2>&1 && command -v ld.lld >/dev/null 2>&1; then
@@ -331,4 +337,12 @@ if command -v clang >/dev/null 2>&1; then
         clang $G2_AARCH64_FLAGS $G2_DAEMON_OPT -DODJI_CVBS_NEON -DODJI_CVBS_WORKER -I. pigeon_sdr_daemon.c fm_cvbs_demod.c -o pigeon_sdr_daemon
         echo "Built pigeon_sdr_daemon ($(stat -c%s pigeon_sdr_daemon) bytes)"
     fi
+    if [ -f g2_canvas_mon.c ]; then
+        clang $G2_AARCH64_FLAGS g2_canvas_mon.c -o g2_canvas_mon
+        echo "Built g2_canvas_mon ($(stat -c%s g2_canvas_mon) bytes)"
+    fi
+fi
+if [ -f g2_live_suite.py ] && command -v python3 >/dev/null 2>&1; then
+    python3 g2_live_suite.py --self-test >/dev/null
+    echo "g2_live_suite self-test: OK"
 fi
