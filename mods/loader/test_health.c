@@ -45,11 +45,11 @@ int main(void)
         fail = 1;
     }
 
-    /* enabled/ marker filter: no dir -> all; dir -> marker only */
+    /* enabled/ marker filter (fail-closed): no dir -> none; dir -> marker only */
     char d[] = "/tmp/odji_marker_XXXXXX";
     if (!mkdtemp(d)) { perror("mkdtemp"); return 1; }
-    if (!odji_marker_enabled(d, "x.so")) {
-        printf("test_health: FAIL missing enabled dir must allow all\n");
+    if (odji_marker_enabled(d, "x.so")) {
+        printf("test_health: FAIL missing enabled dir must skip (fail-closed)\n");
         fail = 1;
     }
     char ed[512];
@@ -60,8 +60,16 @@ int main(void)
         fail = 1;
     }
     char mk[1024];
-    snprintf(mk, sizeof mk, "%s/x.so", ed);
+    snprintf(mk, sizeof mk, "%s/y.so", ed);
     FILE *mf = fopen(mk, "w");
+    if (!mf) { perror("fopen marker"); return 1; }
+    fclose(mf);
+    if (odji_marker_enabled(d, "x.so")) {
+        printf("test_health: FAIL other mod's marker must not enable x.so\n");
+        fail = 1;
+    }
+    snprintf(mk, sizeof mk, "%s/x.so", ed);
+    mf = fopen(mk, "w");
     if (!mf) { perror("fopen marker"); return 1; }
     fclose(mf);
     if (!odji_marker_enabled(d, "x.so")) {

@@ -236,7 +236,8 @@ def main():
     for src, dst, note in items:
         print(f"  {src}  ->  {dst}   [{note}]")
     print("  LD_PRELOAD=" + " ".join(preloads))
-    print("  then: mkdir -p %s; write marker; " % DEV_STATE
+    print("  then: mkdir -p %s; materialize enabled/ markers (fresh install); "
+          "write marker; " % DEV_STATE
           + ("skip UI restart (--no-restart)" if args.no_restart else
              "stop UI service, relaunch binary with the LD_PRELOAD list"))
 
@@ -276,6 +277,21 @@ def main():
                     print(f"   {line}")
         else:
             adb("push", src, dst, serial=args.serial)
+    # Fail-closed enabled/ markers (mods/loader/marker.h): the loader loads a
+    # mod only when <state>/enabled/<so> exists, and NO mod when the directory
+    # is absent or unreadable. Materialize a marker for every mod .so present
+    # on the device so a fresh install keeps the previous effective state (all
+    # installed mods load). Only when enabled/ does not exist yet: an existing
+    # directory is the user's explicit mod_toggle.py/odji_ctl.py configuration
+    # and is left untouched (a newly pushed mod then stays disabled until
+    # enabled, matching the previous semantics when the dir existed).
+    if shell(f"test -d {DEV_STATE}/enabled && echo yes || echo no").strip() != "yes":
+        shell("mkdir -p", f"{DEV_STATE}/enabled")
+        for path in shell(f"ls {MODS_DIR}/*.so 2>/dev/null || true").split():
+            so = path.rsplit("/", 1)[-1]
+            if so and so != "libodji_loader.so":
+                shell("touch", f"{DEV_STATE}/enabled/{so}")
+                print(f"enabled marker: {DEV_STATE}/enabled/{so}")
     # preload.list = the exact LD_PRELOAD list (flat /vendor paths), so
     # field_daemon.py re-injects with the same list this run verified.
     shell("echo", ":".join(preloads), ">", f"{DEV_STATE}/preload.list")

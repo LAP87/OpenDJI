@@ -47,7 +47,7 @@ Design rules:
 /data/local/tmp/odji/
   mods.enabled                         user intent, one id per line
   mods.index                           id -> device .so + preload/target map
-  enabled/<so>                         loader filter (absent dir = load all)
+  enabled/<so>                         loader filter (absent dir = load none)
   preload.list                         exact LD_PRELOAD list
   preload.<exe>.list                   per-process list (e.g. dji_sys)
   DISABLED                            kill switch: present => stock UI
@@ -134,11 +134,12 @@ failure.
 `--apply`). `apply` is the idempotent “make the device match intent” command
 you can run after an install, a reboot, or by hand. Both are safe to repeat.
 
-The loader's rule is: **if `enabled/` exists, only names with a marker load**.
-The manager always creates `enabled/` and touches exactly the desired
-`mod_<id>.so` names, so stale legacy files (`buzzer_mute.so`, `capture.so`, …)
-do not load by accident. Removing the directory restores “load everything”,
-which is why `stop` uses the kill switch instead.
+The loader's rule is fail-closed: **only names with a marker in `enabled/`
+load; when the directory is absent no mod loads**. The manager always creates
+`enabled/` and touches exactly the desired `mod_<id>.so` names, so stale
+legacy files (`buzzer_mute.so`, `capture.so`, …) do not load by accident.
+`stop` uses the DISABLED kill switch rather than removing the directory, so
+the intent markers survive a stop/start cycle.
 
 ### `install` and build artifacts
 
