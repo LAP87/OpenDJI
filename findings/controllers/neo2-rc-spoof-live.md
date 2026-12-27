@@ -222,9 +222,18 @@ injections.
   host `0x0e00` → Sparrow2 HIGH_TRA end-to-end. After the test `fswitch_selection_2_0` was
   restored to `0x07`, the original `/vendor/mod_neo2_rc_spoof.so` restored, `/vendor` left `ro`,
   and N3 returned to single mute-only UI.
-- `mod_rc_stream` only achieved ~10–11 Hz because `duss_event_send` to the bulk route blocks
-  ~80–90 ms per call; this is enough for bench mode changes but below the desired 50 Hz for
-  flight. A dedicated sender/queue or higher-rate injection path still needs measuring.
+- **Injection-rate root cause found and fixed (2026-12-27):** `duss_event_send` itself returned
+  in 0–1 ms wall time (one occasional 100 ms outlier), and thread timer slack was only 50 µs.
+  The real limiter was the **cgroup**: a `dji_glasses` launched from the `sys_perf` agent hook
+  inherits `cpu:/sys_perf` with `cpu.cfs_quota_us=10000` / `cpu.cfs_period_us=100000` (10 % of
+  one CPU). That capped the UI at ~12.7 fps and the mod at ~10–12 Hz, with 5 ms sleeps often
+  stretching to ~95–100 ms. Writing the UI PID to `/dev/cpuctl/cgroup.procs` (`cpu:/`, full CPU)
+  restored 5 ms sleeps and measured **~48–49 injected frames/s** (neutral injection loop: 36,
+  61, 109, 158, 206, 255, 304, 352 frames over 1 s intervals, `inj` counters in mod log).
+  The mod now also calls `prctl(PR_SET_TIMERSLACK, 1000)` and reports `inj=<ok> err=<err>` in its
+  periodic state log. **Deployment note:** when starting `dji_glasses` from a service/sys_perf
+  shell, move its PIDs to `/dev/cpuctl/cgroup.procs` after launch; otherwise injection is capped
+  at ~10 Hz and UI FPS at ~13.
 - Mode value mapping requires FC `fswitch_selection_2_0=0x00`; with the goggle UI's RC3 spoof
   and Custom Mode = Manual (or direct `0x03/F9` write) this is set. Restore to `0x07` when done.
 - Arm/start-stop and C1/C2/record/shutter button bits remain unverified; keep props off and

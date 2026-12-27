@@ -21,6 +21,7 @@
 #include <time.h>
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <sys/prctl.h>
 #include <linux/input.h>
 #include <dlfcn.h>
 
@@ -37,6 +38,7 @@ static pthread_t g_thread;
 static rc_core_t g_core;
 static int g_log_fd = -1;
 static int g_injected;
+static unsigned long g_inj_ok, g_inj_err;
 static float g_aux; /* centered -1..1 from Bumblebee S1/S2 dial (CH7/CH8) */
 
 static int spoof_active(void)
@@ -197,7 +199,10 @@ static int inject_stick(const uint8_t payload[13])
     ev.seq = ++seq;
     ev.len = 13;
     memcpy(ev.payload, payload, 13);
-    return send_fn(client, &ev);
+    int r = send_fn(client, &ev);
+    if (r == 0) g_inj_ok++;
+    else g_inj_err++;
+    return r;
 }
 
 static uint32_t mono_ms(void)
@@ -265,6 +270,9 @@ static void write_state_file(const rc_state_t *st)
 static void *worker(void *arg)
 {
     (void)arg;
+    /* Android applies large timer slack to UI threads; without this a 2-5 ms
+     * usleep() can sleep ~80-100 ms and cap injection at ~10 Hz. */
+    prctl(PR_SET_TIMERSLACK, 1000UL, 0, 0, 0);
     rc_config_t cfg;
     rc_config_default(&cfg);
     rc_core_init(&g_core, &cfg);
@@ -342,10 +350,11 @@ static void *worker(void *arg)
             last.aux != prev.aux;
         if (diff || now - last_state_log >= 1000) {
             n2_log("st valid=%d fs=%d armed=%d sw=%d mode=%d "
-                   "r=%.3f p=%.3f t=%.3f y=%.3f g=%.3f btn=%08x",
+                   "r=%.3f p=%.3f t=%.3f y=%.3f g=%.3f btn=%08x "
+                   "inj=%lu err=%lu",
                    prev.valid, prev.failsafe, prev.armed, prev.arm_switch,
                    prev.mode, prev.roll, prev.pitch, prev.throttle, prev.yaw,
-                   prev.aux, prev.buttons);
+                   prev.aux, prev.buttons, g_inj_ok, g_inj_err);
             write_state_file(&prev);
             last = prev;
             have_last = 1;
