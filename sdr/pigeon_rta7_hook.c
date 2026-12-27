@@ -373,6 +373,17 @@ void rta7_hook_body(void) {
         }
         mb[5] = faults;
         mb[2] = 0U;
+    } else if (cmd == CMD_CAP_184K) {
+        u32 src = mb[3] & ~3U;
+        inv_dcache_half(src);
+        inv_dcache_half(src + HALF_WORDS * 4U);
+        const volatile u32 *s = (const volatile u32 *)src;
+        volatile u32 *d = (volatile u32 *)MB_OUT_BASE;
+        for (u32 i = 0U; i < CAP_WORDS; i++) d[i] = s[i];
+        for (u32 off = 0U; off < CAP_WORDS * 4U; off += 64U)
+            dcache_clean_inv_line(MB_OUT_BASE + off);
+        mb[5] = 0U;
+        mb[2] = 0U;
     } else if (cmd == CMD_BURST || cmd == CMD_STREAM || cmd == CMD_STREAM_7M68) {
         u32 is_7m68 = (cmd == CMD_STREAM_7M68);
         u32 is_stream = (cmd == CMD_STREAM || is_7m68);

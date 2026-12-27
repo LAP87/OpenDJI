@@ -1470,3 +1470,66 @@ running the quick-fix configuration at the end.
   check-host test-host` (including NV12 2048-stride scaling tests) and all
   `tools/pigeon` unit tests (18) pass.  Optical G2G latency was not measured
   (no capture camera).
+
+## 2026-12-27 follow-up: good-field gate, antenna/AGC experiments and phase-stream duplication
+
+**Device/build:** Goggles 2 (`e3t_zv900`, transport 68 during this pass),
+Pigeon volatile v36 quick-fix image at R1 `5658 MHz` (`--lock-5g8-search`),
+ESP32-C5 synthetic scene on R1 backoff 80.  **Methods:** LIVE hardware
+observations plus HOST/STATIC analysis; N3 was not touched and all RF paths
+remained receive-only.  No firmware, partition, `/system` or `/vendor` write
+was made; Pigeon volatile images are restored by the stock `dji_sdrs_agent`
+on reset/re-enumeration.
+
+- **Good-field gate (LIVE):** with the default gate (`goodhold on`,
+  `goodsnr 22`, `goodtimeout 3000`), the canvas held clean frames across the
+  weak SEARCH bursts; `analog.status` reported `good_gate=1`,
+  `good_dropped` increasing, `fps` 14–18, `rows` 234–240 and `pq_snr_db`
+  25–34.  However, torn/shifted fields with high `pq_snr_db` still passed the
+  gate, so the gate improves but does not eliminate tearing.
+- **V-sync geometry observation (LIVE/DEBUG, not enabled):** per-field
+  logging showed `vsync_gap` and `lines_last` clustered around 256,226
+  samples / 262 lines plus integer multiples of 23,040 samples (1.5 ms, one
+  RXDFE half) in strong frames, and 302,xxx / 31x-line or 325,xxx / 33x-line
+  frames alternating with clean 262-line frames.  A geometry guard that
+  rejected the non-262-line fields dropped ~80 % of fields (and still did not
+  reliably separate torn from clean fields that shared the same line count),
+  so it was removed; the committed gate remains the SNR hold gate only.
+- **Antenna-mask experiment (LIVE, inconclusive for RF comparison):** fresh
+  AMT mode-3 entries at `ant=0x0F` and `ant=0x01` were used with the
+  `capdiff` mode added to `pigeon_amt_rx` (two 184 KiB `CMD_CAP_184K`
+  snapshots; compares 4800-byte blocks).  Changed (live) blocks were low-level
+  noise (`mean≈8`, `pk≈85–121`); frozen blocks held stale SEARCH data in some
+  boots (`mean≈3278`, `pk=4095`).  A live `CMD_APPLY_CFG` mask change
+  (`0x0F→0x01`) coincided with a CP reset and stock recovery; a gain probe at
+  fixed ant (`-25→-35→-45→-15`, CH0) changed the live-block mean only 8–11.
+  The AMT alternating-block artifact makes AMT captures unsuitable for an
+  antenna-mask sensitivity comparison.
+- **AGC/X164 state-pin experiment (LIVE, negative):** the prepared
+  `next_live_agc.py` test read AP `/dev/mem` windows `0xFAE90000..0xFAE94000`
+  (`0x0F0F0003`), `0xFAE95000` (`0xFAC62000`), `0xFAEA9000/9800`
+  (`0x00000780`) and `0xFAEC4000/5000` (`0x000F0100`); all values stayed
+  constant across strong/weak peaks.  X164 candidate pin groups
+  (`state_79`, `state_8b94`, `state_8bc4`, `state_bc`, `state_dba4`,
+  `ptr_dc`, `gain_3a9a`) wrote successfully via `CMD_X164_BATCH` (type-26;
+  pin rounds had `timeouts=0`) but none stopped the strong/weak cycle.
+  `SEARCH_REQ` (`set=1,id=0x3f`) mode 2 froze X164 at a constant peak
+  `3916`; mode 3 (type-96 action 0) and mode 1 restarted/continued the
+  five-state cycle.  Pigeon stayed alive.
+- **Phase-stream duplication investigation (LIVE/DEBUG):** a 12.6 MiB phase
+  capture (daemon USB ingest) contained ~43 KiB byte-identical segments
+  repeated at 46,080-byte (two phase half) spacing, and minimal one-URB USB
+  readers reproduced ~12–15 % consecutive-URB byte equality; raw-mode sender
+  captures showed the same in IQ8 halves.  By contrast, AP-side direct
+  `/dev/mem` scans of the RXDFE buffer showed hardware content changing on
+  every half/cycle (quantized sample equality ~0), and `CMD_SNAP` copies of
+  the RXDFE buffer were fresh between snapshots.  The hook copy path is
+  therefore the remaining suspect: per-64-half `CMD_STREAM` timing varied
+  ~107–232 ms (vs 96 ms of real-time halves), i.e. copy/pacing can fall
+  behind the DFE half cadence; cache descriptor (cacheable vs stock
+  non-cacheable), 32/64-byte cache-line invalidation, and ring cache clean
+  variants were tested without removing the duplication.  This likely
+  explains why torn/shifted fields appear with high `pq_snr_db`; a hook-side
+  copy-time/pacing fix (or DFE-side pacing) is needed before further display
+  tuning can remove them.  `pigeon_rta7_hook.c` now restores the
+  `CMD_CAP_184K` branch used by `pigeon_amt_rx cap/capdiff` (4078 B binary).

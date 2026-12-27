@@ -32,6 +32,7 @@ typedef unsigned short u16;
 typedef short          i16;
 typedef unsigned int   u32;
 typedef int            i32;
+typedef unsigned long long u64;
 
 /* ARM EABI Linux syscall numbers */
 #define SYS_read        3
@@ -376,6 +377,106 @@ static int cap_rxdfe(u32 src_addr, const char *out_path) {
     return 0;
 }
 
+static int cap_once(volatile u32 *mb, u32 src_addr) {
+    mb[3] = src_addr & ~3U;
+    mb[2] = 2U; /* CMD_CAP_184K */
+    for (int i = 0; i < 4000; i++) {
+        struct timespec ts = {0, 500000};
+        sc3(SYS_nanosleep, (i32)&ts, 0, 0);
+        if (mb[2] == 0U) return 0;
+    }
+    mb[2] = 0U;
+    return -1;
+}
+
+/* Capture two 184 KiB snapshots and compare 4800-byte (1200 complex sample)
+ * blocks; AMT mode 3 updates only alternating blocks, so only the changed
+ * blocks carry live RX data. */
+static u8 g_capdiff_a[CAP_BYTES];
+static u8 g_capdiff_b[CAP_BYTES];
+
+static u32 udiv32(u32 a, u32 b) {
+    u32 q = 0, r = 0;
+    if (!b) return 0;
+    for (int i = 31; i >= 0; i--) {
+        r = (r << 1) | ((a >> i) & 1U);
+        if (r >= b) { r -= b; q |= (1U << i); }
+    }
+    return q;
+}
+
+static int cap_diff(u32 src_addr, u32 gap_ms) {
+    i32 fd = sc3(SYS_open, (i32)"/dev/mem", O_RDWR | O_SYNC, 0);
+    if (fd < 0) { out_str("open /dev/mem failed\n"); return -1; }
+    i32 map = sc6(SYS_mmap2, 0, (i32)CAP_MAP_SIZE, PROT_READ | PROT_WRITE,
+                  MAP_SHARED, fd, (i32)(MB_PHYS >> 12));
+    sc3(SYS_close, fd, 0, 0);
+    if (map < 0 && map > -4096) { out_str("mmap2 failed\n"); return -2; }
+    volatile u32 *mb = (volatile u32 *)(u32)map;
+    if (mb[1] != 0x50494732U) {
+        out_str("RTA7 hook magic missing\n");
+        sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
+        return -3;
+    }
+    const u8 *out = (const u8 *)((u32)map + MB_OUT_OFF);
+    if (cap_once(mb, src_addr) != 0) {
+        out_str("CAP1 timeout\n");
+        sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
+        return -4;
+    }
+    for (u32 i = 0; i < CAP_BYTES; i++) g_capdiff_a[i] = out[i];
+    if (gap_ms) sleep_ms(gap_ms);
+    if (cap_once(mb, src_addr) != 0) {
+        out_str("CAP2 timeout\n");
+        sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
+        return -4;
+    }
+    for (u32 i = 0; i < CAP_BYTES; i++) g_capdiff_b[i] = out[i];
+    sc3(SYS_munmap, map, (i32)CAP_MAP_SIZE, 0);
+
+    const u32 blk = 4800U; /* 1200 complex i16 samples */
+    u32 nblk = CAP_BYTES / blk;
+    u32 nchg = 0;
+    u32 mean_chg_sum = 0, mean_frz_sum = 0;
+    u32 pk_chg = 0, pk_frz = 0;
+    out_str("CAPDIFF src=0x");
+    out_hex16((u16)(src_addr >> 16)); out_hex16((u16)(src_addr & 0xffff));
+    out_str(" gap_ms="); out_dec((i32)gap_ms);
+    out_str("\n");
+    for (u32 b = 0; b < nblk; b++) {
+        u32 off = b * blk;
+        int chg = 0;
+        for (u32 j = 0; j < blk; j++) {
+            if (g_capdiff_a[off + j] != g_capdiff_b[off + j]) { chg = 1; break; }
+        }
+        u32 sum = 0; u32 pk = 0;
+        const i16 *s = (const i16 *)(const void *)&g_capdiff_b[off];
+        for (u32 j = 0; j < blk / 2U; j++) {
+            i32 v = s[j];
+            if (v < 0) v = -v;
+            sum += (u32)v;
+            if ((u32)v > pk) pk = (u32)v;
+        }
+        u32 mean = udiv32(sum, blk / 2U);
+        if (chg) {
+            nchg++; mean_chg_sum += mean; if (pk > pk_chg) pk_chg = pk;
+            out_str("  b"); out_dec((i32)b); out_str(" chg m="); out_dec((i32)mean);
+            out_str(" p="); out_dec((i32)pk); out_str("\n");
+        } else {
+            mean_frz_sum += mean; if (pk > pk_frz) pk_frz = pk;
+        }
+    }
+    u32 nfrz = nblk - nchg;
+    out_str("CAPDIFF blocks="); out_dec((i32)nblk);
+    out_str(" chg="); out_dec((i32)nchg);
+    out_str(" mean="); out_dec(nchg ? (i32)udiv32(mean_chg_sum, nchg) : 0);
+    out_str(" pk="); out_dec((i32)pk_chg);
+    out_str(" frz_mean="); out_dec(nfrz ? (i32)udiv32(mean_frz_sum, nfrz) : 0);
+    out_str(" frz_pk="); out_dec((i32)pk_frz);
+    out_str("\n");
+    return 0;
+}
+
 /* Send CMD_STREAM against an arbitrary source and report the hook counters.
  * With a static source the hook burns its 600000-spin wait four times, which
  * calibrates the wait-loop iteration cost; with the live RXDFE source it
@@ -635,6 +736,20 @@ int c_main(int argc, char **argv) {
         return cap_rxdfe(src, opath) < 0 ? 1 : 0;
     }
 
+    if (argc >= 2 && xstreq(argv[1], "capdiff")) {
+        u32 src = 0xFAD40000U;
+        u32 gap = 80U;
+        if (argc >= 3 && parse_hex(argv[2], &src) != 0) {
+            out_str("bad src_hex\n");
+            return 1;
+        }
+        if (argc >= 4 && parse_int(argv[3], (i32 *)&gap) != 0) {
+            out_str("bad gap_ms\n");
+            return 1;
+        }
+        return cap_diff(src, gap) < 0 ? 1 : 0;
+    }
+
     if (argc < 2 || xstreq(argv[1], "status")) {
         i32 st = read_cp_state();
         out_str("cp_state=");
@@ -753,7 +868,7 @@ int c_main(int argc, char **argv) {
         return rc < 0 ? 1 : 0;
     }
 
-    out_str("usage: pigeon_amt_rx <status | rx [nf_hex=0a39] [bw=3] [ant=3] [gain_dbm] [p9=0] | cfg [nf_hex=0a3a] [bw=4] [ant=3] [gain_dbm=-25] | pin [gain_hex] [once] | unpin | mmu [va_hex] | peek [va_hex] [count_hex] | cap [va_hex] [out] | bench [src_hex] [n] | exit>\n");
+    out_str("usage: pigeon_amt_rx <status | rx [nf_hex=0a39] [bw=3] [ant=3] [gain_dbm] [p9=0] | cfg [nf_hex=0a3a] [bw=4] [ant=3] [gain_dbm=-25] | pin [gain_hex] [once] | unpin | mmu [va_hex] | peek [va_hex] [count_hex] | cap [va_hex] [out] | capdiff [va_hex] [gap_ms] | bench [src_hex] [n] | exit>\n");
     return 1;
 }
 

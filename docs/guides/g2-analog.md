@@ -358,6 +358,23 @@ Frequency, standard and received strength were not measured.
   all `tools/pigeon` tests pass.  N3 was not touched; G2 was left running this
   quick-fix session at 5658 MHz.
 
+- **2026-12-27 follow-up — gate A/B, antenna/AGC probes and torn-field
+  cause (`LIVE`/`DEBUG`):** the SNR good-field gate held clean canvas frames
+  but torn fields with high `pq_snr_db` still slipped through.  Per-field
+  V-sync gaps/lines vary in 1.5 ms (23,040-sample) steps, so a geometry guard
+  would reject most fields and was not kept.  Fresh AMT entries with
+  `capdiff` showed only low-level noise in live blocks (`mean≈8`), and live
+  `CMD_APPLY_CFG` antenna-mask changes reset CP; the AMT alternating-block
+  artifact makes AMT unusable for antenna comparison.  X164 pin groups and
+  `SEARCH_REQ` mode 2/3/1 tests left the strong/weak AGC cycle unchanged
+  (mode 2 merely froze X164 at peak 3916).  A 12.6 MiB phase capture showed
+  byte-identical ~43 KiB segments repeated at 46,080-byte spacing despite
+  AP-side RXDFE scans showing fresh hardware data; hook `CMD_STREAM` timing
+  varied 107–232 ms per 64 halves versus 96 ms real time, pointing at the
+  CP hook copy/pacing path rather than the RF source.  `pigeon_amt_rx` now
+  has a `capdiff` subcommand, and `pigeon_rta7_hook.c` restores the
+  `CMD_CAP_184K` branch (4078 B).  Full results are in the bench finding.
+
 Still open: runtime CEVA `X164` frequency-change path without LK reload, a
 stable gain/AGC mode without CP resets, live verification of CP
 `0xFEEDFACE` frames on `/dev/dmi_msg_remote_cmd`, and the stock
