@@ -566,11 +566,14 @@ static u8  g_bench_buf[USB_URB_SZ] __attribute__((aligned(4096)));
 static odji_canvas_shm_t g_bench_shm;
 
 static int run_bench_stdin(u32 freq_mhz, u32 sample_rate, int enable_color, cvbs_std_t std,
-                           cvbs_pq_mode_t pq_mode, u32 chroma_pct, int ntsc_setup) {
+                           cvbs_pq_mode_t pq_mode, u32 chroma_pct, int ntsc_setup,
+                           cvbs_deemph_t deemph_mode, cvbs_despiker_t despiker_mode) {
     fm_cvbs_init(&g_demod, sample_rate, enable_color);
     fm_cvbs_set_std(&g_demod, std);
     fm_cvbs_set_pq_mode(&g_demod, pq_mode);
     fm_cvbs_set_chroma_pct(&g_demod, chroma_pct);
+    fm_cvbs_set_deemph(&g_demod, deemph_mode);
+    fm_cvbs_set_despiker(&g_demod, despiker_mode);
     fm_cvbs_set_ntsc_setup(&g_demod, ntsc_setup);
 #ifdef ODJI_CVBS_WORKER
     int worker_ok = cvbs_start_worker();
@@ -711,7 +714,8 @@ int c_main(int argc, char **argv) {
     if (force_color) enable_color = 1;
 
     if (bench_stdin) {
-        return run_bench_stdin(freq_mhz, sample_rate, enable_color, std, pq_mode, chroma_pct, ntsc_setup);
+        return run_bench_stdin(freq_mhz, sample_rate, enable_color, std, pq_mode, chroma_pct,
+                               ntsc_setup, deemph_mode, despiker_mode);
     }
 
     if (!usb_path) {

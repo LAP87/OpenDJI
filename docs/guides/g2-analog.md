@@ -404,6 +404,22 @@ Frequency, standard and received strength were not measured.
   full-rate smoothness still needs demod optimisation/parallelism or lower
   CPU cost.  G2 was left running the session at 5658 MHz; N3 untouched.
 
+
+### 2026-12-27 night: CPU boost and V-sync guard
+
+The E3T `userspace` cpufreq target is 800 MHz at boot.  The launcher now saves
+that value and sets `scaling_setspeed=1200000` (restored on `--stop`), raising
+live demod throughput from ~10 to ~14.5–15 MB/s; combined with the relaxed
+early-V-sync guard (225 NTSC / 250 PAL lines) and SHARP NEON batching this
+lifted unique canvas updates from ~20.6/s to 38.1/s with `--pq auto` and
+~44/s with `--pq sharp`/`rescue`.  Run `sdr/g2_analog_start.sh --skip-bringup
+--transport 75 --phase-i8 --freq 5658 --pq auto --deemph off --despiker off
+--route video0 --halves 200` for the measured session; `analog.status` now
+also reports `vsync`, `free_wraps`, `rejected_vsync`, `lines_last` and
+`vsync_gap`.  Residual ~150 ms gaps remain when the CP SEARCH AGC drops the
+carrier (`pk<16` for ~30 % of halves); stable gain/AMT or a cached Pigeon AP
+capture path is still required for uninterrupted 60 fps.
+
 Still open: runtime CEVA `X164` frequency-change path without LK reload, a
 stable gain/AGC mode without CP resets, live verification of CP
 `0xFEEDFACE` frames on `/dev/dmi_msg_remote_cmd`, and the stock

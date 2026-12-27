@@ -181,6 +181,11 @@ typedef struct {
     i32 snr_db;
     u32 pq_clicks;
     u32 detected_std;
+    u32 vsync_count;
+    u32 free_wraps;
+    u32 rejected_vsync;
+    u32 lines_last;
+    u32 vsync_gap;
 } demod_snap_t;
 
 static demod_snap_t g_demod_snap;
@@ -214,6 +219,11 @@ static void demod_snap_write(void) {
     g_demod_snap.snr_db = g_demod.est_snr_db;
     g_demod_snap.pq_clicks = g_demod.pq_last_clicks;
     g_demod_snap.detected_std = (u32)g_demod.detected_std;
+    g_demod_snap.vsync_count = g_demod.vsync_count;
+    g_demod_snap.free_wraps = g_demod.free_wraps;
+    g_demod_snap.rejected_vsync = g_demod.rejected_vsync;
+    g_demod_snap.lines_last = (u32)g_demod.lines_last_field;
+    g_demod_snap.vsync_gap = g_demod.vsync_gap_samples;
     __atomic_store_n(&g_demod_snap_seq, s + 2U, __ATOMIC_RELEASE);
 }
 
@@ -493,6 +503,16 @@ static void write_status_file_raw(const char *dir, u32 freq_mhz, const demod_sna
     p = append_i32(p, end, g_good_min_pq_snr);
     p = append_str(p, end, "\ngood_dropped=");
     p = append_u32(p, end, g_good_dropped);
+    p = append_str(p, end, "\nvsync=");
+    p = append_u32(p, end, snap->vsync_count);
+    p = append_str(p, end, "\nfree_wraps=");
+    p = append_u32(p, end, snap->free_wraps);
+    p = append_str(p, end, "\nrejected_vsync=");
+    p = append_u32(p, end, snap->rejected_vsync);
+    p = append_str(p, end, "\nlines_last=");
+    p = append_u32(p, end, snap->lines_last);
+    p = append_str(p, end, "\nvsync_gap=");
+    p = append_u32(p, end, snap->vsync_gap);
     p = append_str(p, end, "\n");
     *p = '\0';
 
@@ -744,6 +764,9 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
             log_str(" raw_kBps="); log_u32(raw_kbps);
             log_str(" lock="); log_u32(snap.locked);
             log_str(" color="); log_u32(snap.color);
+            log_str(" vsync="); log_u32(snap.vsync_count);
+            log_str(" fw="); log_u32(snap.free_wraps);
+            log_str(" gap="); log_u32(snap.vsync_gap);
             log_str(" rows="); log_u32(snap.rows);
             log_str(" strips="); log_u32(g_raw_pub.bands_published);
             log_str(" srepair="); log_u32(g_raw_pub.bands_repair);

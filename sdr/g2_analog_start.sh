@@ -144,6 +144,8 @@ if [ "$MODE" = "status" ]; then
         [ -f "$d/bInterfaceClass" ] || continue
         echo "$(basename "$d"): $(cat "$d/bInterfaceClass")/$(cat "$d/bInterfaceSubClass")/$(cat "$d/bInterfaceProtocol")"
     done 2>/dev/null || true'
+    echo "=== E3T CPU frequency ==="
+    adb_sh "cat /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq 2>/dev/null || echo '(unknown)'"
     echo "=== analog.status ==="
     adb_sh "cat $ODJI_DIR/analog.status 2>/dev/null || echo '(none)'"
     echo "=== g2-video0.log ==="
@@ -162,6 +164,7 @@ if [ "$MODE" = "stop" ]; then
     echo "[2/3] Stopping pigeon_sdr_daemon..."
     adb_sh "echo stop > $ODJI_DIR/analog.cmd 2>/dev/null || true; sleep 0.4; for p in \$(pidof pigeon_sdr_daemon 2>/dev/null); do kill -9 \$p 2>/dev/null || true; done"
     echo "[3/3] Restoring 100% stock Pigeon & stock dji_glasses..."
+    adb_sh "p=\$(cat $ODJI_DIR/cpu_prev_freq 2>/dev/null || echo 800000); echo \"\$p\" > /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true; rm -f $ODJI_DIR/cpu_prev_freq"
     bringup_serial_args=()
     if [ -n "$RESOLVED_TRANSPORT" ]; then
         bringup_serial_args=(-t "$RESOLVED_TRANSPORT")
@@ -295,6 +298,12 @@ if [ -n "$STRIPS" ] && { [ "$RAW_IQ8" -eq 1 ] || [ "$PHASE_IQ8" -eq 1 ]; }; then
 fi
 TX_BUDGET_ARG=""
 [ -n "$TX_BUDGET" ] && TX_BUDGET_ARG="budget=$TX_BUDGET"
+
+# The stock userspace governor is pinned at 800 MHz, which caps the
+# single-thread phase demodulator near ~10 MB/s.  E3T supports 1.2 GHz at the
+# fixed 1.0 V ACPUs rail; save the boot value so --stop can restore it.
+echo "[CPU] Raising E3T cpufreq userspace target to 1.2 GHz for real-time demod..."
+adb_sh "p=\$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true); if [ -n \"\$p\" ] && [ \"\$p\" != 1200000 ] && [ ! -f $ODJI_DIR/cpu_prev_freq ]; then echo \"\$p\" > $ODJI_DIR/cpu_prev_freq; fi; echo 1200000 > /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true"
 
 STREAM_DAEMON_ARG="${RAW_DAEMON_ARG}${PHASE_DAEMON_ARG}"
 echo "[4/5] Starting pigeon_sdr_daemon (-d --${STD} ${DAEMON_RATE_FLAG} ${STREAM_DAEMON_ARG} ${DAEMON_STRIP_ARG} --freq ${FREQ_MHZ} ${DAEMON_PQ_ARGS}) and Pigeon pigeon_iq_tx ${HALVES} ${RAW_TX_ARG} ${WAKE_TX_ARG} ${TX_RATE_ARG} ${TX_CH_ARG} ${TX_BUDGET_ARG}..."

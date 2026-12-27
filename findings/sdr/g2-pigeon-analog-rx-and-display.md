@@ -1638,3 +1638,67 @@ replay; no firmware, partition, `/system` or `/vendor` write was made.
   daemon 155,072 B), `make -C mods check-host test-host` (15 tests) and
   `tools/pigeon` tests (18) pass; G2 was left running the new sender/hook/
   daemon + VIDEO0 session at 5658 MHz, N3 untouched.
+
+## 2026-12-27 night: E3T 1.2 GHz boost, V-sync guard margin and SHARP batching
+
+**Device/build:** Goggles 2 (`e3t_zv900`, build 19109, transport 75),
+fresh volatile v37 image at R1 `5658 MHz`, runtime Permissive
+(`0x12c85b4=0`), keepawake/audio mute active, modded `dji_glasses` on VIDEO0
+NV12 stride 2048.  ESP32-C5 synthetic scene on R1; N3 not attached or modified.
+**Methods:** LIVE telemetry/captures, HOST/OFFLINE replay; no firmware,
+partition, `/system` or `/vendor` write was made by this pass (stock recovery
+on a Pigeon reset restored stock Pigeon images before the next volatile LK
+bringup; the AMT/0x09 probes below are read-only RX configuration tests).
+
+- **CPU clock was the missing 1.5x (`LIVE`):** `/sys/devices/system/cpu/cpufreq/policy0/scaling_governor`
+  is `userspace` with `scaling_setspeed=800000` on the E3T A55 cores.  Writing
+  `1200000` to `scaling_setspeed` (supported 200–1200 MHz, fixed 1.0 V ACPU
+  rail) raised the live phase stream from ~10 to **14.5 MB/s** (`--pq auto`) /
+  **15.0 MB/s** (`--pq sharp`/`rescue`) and unique canvas field updates from
+  ~20.6/s to **32.9/s** (chunk 120, auto; median gap 20.5 ms, p95 ~149 ms) and
+  **38.1/s** (chunk 200, auto; median 20.5 ms, p95 72 ms, max 137 ms).  Live
+  `fields` rose to ~45/s (`vsync` ~46/s) at `raw_kBps` ~14–14.5 MB/s.  The
+  launcher now saves the boot value, sets 1200000 on start, reports it in
+  `--status`, and restores the saved value on `--stop`.
+- **Real V-syncs were rejected after chunk gaps (`LIVE` + `OFFLINE`):** the
+  sender chunk rearm / host drain gaps shorten the received-sample field
+  interval by ~1–2 ms (20–40 lines); the old early-pulse guard (250 NTSC /
+  298 PAL lines) rejected the real V-sync, then the 350-line free-run wrap
+  lost the field.  The guard now uses 225/250 lines (about 37/62 lines margin).
+  Live `rejected_vsync` fell from roughly 10/s to ≤1/s and fields increased;
+  `analog.status` now reports `vsync`, `free_wraps`, `rejected_vsync`,
+  `lines_last` and `vsync_gap`.  A chunk gap can still drop ~20–40 active rows
+  (observed `rows` 154–240), so row loss is reduced but not eliminated.
+- **SHARP batching (`LIVE` + `HOST`):** `decode_scanline()` now queues SHARP
+  rows to the NEON worker instead of falling back to the scalar path when
+  `chroma_stage > 0`.  With the 1.2 GHz clock, `--pq sharp` and `--pq rescue`
+  measured **~44.2/s** and **~44.6/s** unique canvas updates (median 15.5 ms,
+  p95 46–51 ms, max 159–193 ms) versus 38.1/s for `auto`; snapshots showed
+  `sharp` has more horizontal grain/striping while `auto` is visibly cleaner,
+  so `auto` remains the quality default and `sharp`/`rescue` are throughput
+  options.  `--bench-stdin` now honours `--deemph` and `--despiker`.
+- **Weak SEARCH AGC state is true signal loss (`LIVE` + `OFFLINE`):** paired
+  sender peak telemetry and offline line autocorrelation on fast captures show
+  ~30 % of halves at `pk < 16` with no line structure (`ac976` ≈ 0.03–0.07 vs
+  0.9+ in strong halves), i.e. the CP sweep drops the carrier for ~150 ms
+  windows rather than only quantizing it.  Those windows bound unique-field
+  delivery near ~70 % of 60 Hz and cause the residual ~150 ms canvas gaps;
+  host filtering cannot recover absent signal.
+- **Radio-mode probes (`LIVE`, negative/limited):** `SDR_AP_CMD_SET_VT_CONFIG_INFO`
+  (`set=3,id=0x09`) with the WM150-style 9-byte TLV `0300000a010001a809`
+  was accepted/ACKed on the G2 CP but did not stop the SEARCH gain/presence
+  cycle; `pigeon_dmi_cmd 3 0d` still returned the stock ACK.  The CP-native
+  `set=3,id=0x12` AMT frame (`0003000000e7ffa80900040300`) moved the CP state
+  byte from search to AMT (observed `0x...07` → `0x...06` in byte 1 of the
+  `0xFFFC111C` word) and the stream briefly ran (~13 MB at ~5.7 MB/s), then
+  stalled and the CP reset/re-enumerated; the stock agent restored stock
+  Pigeon and a fresh v37 bringup was required.  This is consistent with the
+  known AMT/DMA/hook timeout behaviour; AMT with a cached AP0 kernel reader
+  (handover `ioremap_cache`/`analog_dma.ko` path) remains the next experiment for
+  stable gain.
+- **Verification:** `sh sdr/build.sh` (hook 3858 B, sender 28,684 B, daemon
+  162,232 B), `make -C mods check-host test-host` (15 tests),
+  `tools/pigeon` unittest (18 tests) and docs checks pass; G2 was left on the
+  5658 MHz session with 1.2 GHz CPU, chunk-200 sender, AUTO PQ, temporal/hold
+  on and modded VIDEO0 `dji_glasses` healthy (`health=1`).  N3 was not
+  modified.

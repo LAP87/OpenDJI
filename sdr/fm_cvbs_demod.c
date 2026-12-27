@@ -1753,7 +1753,11 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
     cvbs_full_color += fast && use_chroma && !store_hist;
 #endif
 #ifdef ODJI_CVBS_NEON
-    if (batching && fast && (pq_on || !store_hist) && !d->line_unplaced &&
+    /* SHARP has no vertical chroma history dependency and the worker supports
+     * it directly; always batch it instead of falling back to the scalar row
+     * path whenever chroma_stage > 0. */
+    if (batching && fast && (pq_on || !store_hist ||
+                             d->pq_mode == CVBS_PQ_SHARP) && !d->line_unplaced &&
         d->px_min_len <= CVBS_BATCH_MAX) {
         queue_row(d, dst, use_blank, use_inv_span, burst_cos, burst_sin,
                   eff_chroma_gain, is_pal && d->pal_odd, use_chroma && !pq_rescue,
@@ -2343,10 +2347,14 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
         }
         /* Broad V-sync pulse detection (>= 13.5 us continuous sync) */
         /* A broad interference pulse can arrive after the 180-line
-         * cooldown but before either standard's vertical interval. */
+         * cooldown but before either standard's vertical interval.  Keep
+         * ~37 lines (NTSC) / ~62 lines (PAL) of margin for capture gaps that
+         * shorten the received-sample field interval by a few lines; the old
+         * 250/298 lines rejected real V-syncs whenever the G2 sender rearmed
+         * between chunks, losing fields until the 350-line free-run wrap. */
         if (d->sync_run == vsync_s && d->vsync_cooldown == 0 &&
             d->last_vsync_pos && d->sample_pos - d->last_vsync_pos <
-                (uint64_t)(fm_eff_line_samples(d) * (d->force_std == CVBS_STD_PAL ? 298 : 250))) {
+                (uint64_t)(fm_eff_line_samples(d) * (d->force_std == CVBS_STD_PAL ? 250 : 225))) {
             d->rejected_vsync++;
             d->vsync_cooldown = 3;
         }
