@@ -120,7 +120,11 @@ confirmed:
 5. Rollback cleanup: stock eMMC is unmodified and the `.n3-boot/DISABLED` /
    `/data/dji/n3sd_autoboot.off` guards keep the card from autobooting. If the
    runtime-permissive carrier was used, run `n3_selinux.py disable`/`restore`
-   and verify `/vendor` `ro` (14 entries), no dmslice/module and TCP 4444 closed.
+   with `--allow-lan` and verify `/vendor` `ro` (14 entries), no dmslice/module
+   and TCP 4444 closed. The tool refuses to start its dji_services root shell
+   listener without `--allow-lan`: stock busybox nc cannot bind loopback, so the
+   listener is an unauthenticated uid-0 shell on all interfaces at TCP 4444
+   (on a G3 with Wi-Fi enabled, reachable from the WLAN) while it runs.
 
 ## 6. Passive Phase 4.2 display/input probes
 

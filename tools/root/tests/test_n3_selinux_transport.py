@@ -257,8 +257,10 @@ class StartShell(unittest.TestCase):
                 mock.patch.object(spt, "cleanup_hooks", side_effect=cleanup) as clean, \
                 mock.patch.object(spt, "adb_forward_remove") as fwd_rm, \
                 mock.patch.object(spt.time, "monotonic", return_value=0.0), \
-                mock.patch.object(spt.time, "sleep") as sleep:
-            got = spt.start_sys_perf_shell("SER", timeout=10, poll_interval=1)
+                mock.patch.object(spt.time, "sleep") as sleep, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            got = spt.start_sys_perf_shell("SER", timeout=10, poll_interval=1,
+                                           allow_lan=True)
         self.assertEqual(got, ("127.0.0.1", 41234, 41234))
         self.assertEqual(events, ["arm", "cleanup"])
         root.assert_called_once_with("SER")
@@ -267,6 +269,9 @@ class StartShell(unittest.TestCase):
         sleep.assert_called_once_with(1)
         clean.assert_called_once_with("SER", command=spt.LISTENER_COMMAND)
         fwd_rm.assert_not_called()
+        # Opting in prints the all-interfaces exposure warning.
+        self.assertIn("WARNING", err.getvalue())
+        self.assertIn("ALL interfaces", err.getvalue())
 
     def test_timeout_cleans_hooks_and_forward_and_stops_listener(self):
         with mock.patch.object(spt, "check_root"), \
@@ -280,7 +285,7 @@ class StartShell(unittest.TestCase):
                 mock.patch.object(spt.time, "monotonic", side_effect=[0.0, 10.0]), \
                 contextlib.redirect_stderr(io.StringIO()) as err:
             with self.assertRaises(SystemExit) as cm:
-                spt.start_sys_perf_shell("SER", timeout=10, poll_interval=1)
+                spt.start_sys_perf_shell("SER", timeout=10, poll_interval=1, allow_lan=True)
         self.assertIn("timed out", str(cm.exception))
         self.assertIn("attempted to stop", str(cm.exception))
         self.assertIn("TCP 4444", str(cm.exception))
@@ -301,7 +306,7 @@ class StartShell(unittest.TestCase):
                 mock.patch.object(spt.time, "monotonic", side_effect=[0.0, 10.0]), \
                 contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as cm:
-                spt.start_sys_perf_shell("SER", timeout=10, poll_interval=1)
+                spt.start_sys_perf_shell("SER", timeout=10, poll_interval=1, allow_lan=True)
         stop_listener.assert_called_once_with("127.0.0.1", 41234)
         self.assertIn("may still be running on TCP 4444", str(cm.exception))
 
@@ -311,9 +316,10 @@ class StartShell(unittest.TestCase):
                 mock.patch.object(spt, "arm_hooks",
                                   side_effect=SystemExit("arm failed")), \
                 mock.patch.object(spt, "cleanup_hooks") as clean, \
-                mock.patch.object(spt, "adb_forward_remove") as fwd_rm:
+                mock.patch.object(spt, "adb_forward_remove") as fwd_rm, \
+                contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as cm:
-                spt.start_sys_perf_shell("SER")
+                spt.start_sys_perf_shell("SER", allow_lan=True)
         self.assertIn("arm failed", str(cm.exception))
         clean.assert_called_once_with("SER", command=spt.LISTENER_COMMAND)
         fwd_rm.assert_called_once_with(41234, serial="SER")
@@ -323,9 +329,10 @@ class StartShell(unittest.TestCase):
                 mock.patch.object(spt, "adb_forward_start",
                                   side_effect=SystemExit("forward failed")), \
                 mock.patch.object(spt, "arm_hooks") as arm, \
-                mock.patch.object(spt, "cleanup_hooks") as clean:
+                mock.patch.object(spt, "cleanup_hooks") as clean, \
+                contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):
-                spt.start_sys_perf_shell("SER")
+                spt.start_sys_perf_shell("SER", allow_lan=True)
         arm.assert_not_called()
         clean.assert_not_called()
 
@@ -335,9 +342,11 @@ class StartShell(unittest.TestCase):
                 mock.patch.object(spt, "arm_hooks"), \
                 mock.patch.object(spt, "probe_services_shell", return_value=True) as probe, \
                 mock.patch.object(spt, "cleanup_hooks"), \
-                mock.patch.object(spt, "adb_forward_remove") as fwd_rm:
+                mock.patch.object(spt, "adb_forward_remove") as fwd_rm, \
+                contextlib.redirect_stderr(io.StringIO()):
             got = spt.start_sys_perf_shell("SER", use_forward=False,
-                                           host="192.168.60.2", port=4444)
+                                           host="192.168.60.2", port=4444,
+                                           allow_lan=True)
         self.assertEqual(got, ("192.168.60.2", 4444, None))
         fwd.assert_not_called()
         probe.assert_called_once_with("192.168.60.2", 4444)
@@ -352,9 +361,10 @@ class StartShell(unittest.TestCase):
                                   side_effect=SystemExit("cleanup failed")) as clean, \
                 mock.patch.object(spt, "stop_remote_listener",
                                   return_value=True) as stop_listener, \
-                mock.patch.object(spt, "adb_forward_remove") as fwd_rm:
+                mock.patch.object(spt, "adb_forward_remove") as fwd_rm, \
+                contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as cm:
-                spt.start_sys_perf_shell("SER")
+                spt.start_sys_perf_shell("SER", allow_lan=True)
         self.assertIn("hooks may remain", str(cm.exception))
         self.assertIn("attempted to stop", str(cm.exception))
         self.assertGreaterEqual(clean.call_count, 1)
@@ -369,9 +379,10 @@ class StartShell(unittest.TestCase):
                 mock.patch.object(spt, "cleanup_hooks",
                                   side_effect=SystemExit("cleanup failed")), \
                 mock.patch.object(spt, "stop_remote_listener", return_value=False), \
-                mock.patch.object(spt, "adb_forward_remove"):
+                mock.patch.object(spt, "adb_forward_remove"), \
+                contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as cm:
-                spt.start_sys_perf_shell("SER")
+                spt.start_sys_perf_shell("SER", allow_lan=True)
         self.assertIn("may still be running", str(cm.exception))
 
     def test_custom_port_requires_matching_listener_command(self):
@@ -398,6 +409,49 @@ class StartShell(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()) as err:
             spt.cleanup_sys_perf_shell(41234, serial="SER")
         self.assertIn("could not remove adb forward", err.getvalue())
+
+
+class LanConsent(unittest.TestCase):
+    """The all-interfaces root listener requires explicit opt-in (review D1)."""
+
+    def test_require_lan_consent_helper(self):
+        spt.require_lan_consent(True)  # opt-in: no raise
+        spt.require_lan_consent(False, command="id > /blackbox/system/x")  # custom cmd
+        with self.assertRaises(SystemExit) as cm:
+            spt.require_lan_consent(False)
+        msg = str(cm.exception)
+        self.assertIn("--allow-lan", msg)
+        self.assertIn("ALL interfaces", msg)
+        self.assertIn("loopback", msg)
+
+    def test_default_listener_refused_before_any_device_io(self):
+        with mock.patch.object(spt, "check_root") as root, \
+                mock.patch.object(spt, "adb_forward_start") as fwd, \
+                mock.patch.object(spt, "arm_hooks") as arm, \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as cm:
+                spt.start_sys_perf_shell("SER")
+        self.assertIn("--allow-lan", str(cm.exception))
+        root.assert_not_called()
+        fwd.assert_not_called()
+        arm.assert_not_called()
+
+    def test_custom_command_is_not_gated(self):
+        # A caller-supplied command is explicit intent; the gate only covers the
+        # default all-interfaces listener. check_root raising proves we got past
+        # the gate.
+        with mock.patch.object(spt, "check_root",
+                               side_effect=SystemExit("reached check_root")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as cm:
+                spt.start_sys_perf_shell("SER", command="id > /blackbox/system/x")
+        self.assertIn("reached check_root", str(cm.exception))
+
+    def test_port_validation_still_precedes_the_gate(self):
+        with self.assertRaises(ValueError):
+            spt.start_sys_perf_shell("SER", port=5555)
+        with self.assertRaises(ValueError):
+            spt.start_sys_perf_shell("SER", port=0)
 
 
 if __name__ == "__main__":

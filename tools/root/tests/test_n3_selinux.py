@@ -576,23 +576,38 @@ class RemoteShell(unittest.TestCase):
     def test_start_uses_busybox_nc_without_unsupported_bind_option(self):
         with mock.patch.object(n3.vp, "rce_cmd") as rce, \
                 mock.patch.object(n3, "services_shell_run",
-                                  return_value="uid=0(root) gid=0\n") as run:
-            n3.services_shell_start(serial="SER")
+                                  return_value="uid=0(root) gid=0\n") as run, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            n3.services_shell_start(serial="SER", allow_lan=True)
         start_cmd = rce.call_args.args[0]
         self.assertIn("busybox nc -ll -p 4444 -e /system/bin/sh", start_cmd)
         self.assertNotIn(" -s ", start_cmd)
         self.assertEqual(rce.call_args.kwargs, {"serial": "SER", "timeout": 10})
         self.assertEqual(run.call_args.args[0], "id")
         self.assertEqual(run.call_args.kwargs, {"idle": 1.5})
+        # Opting in prints the all-interfaces exposure warning.
+        self.assertIn("WARNING", err.getvalue())
+        self.assertIn("ALL interfaces", err.getvalue())
+
+    def test_start_refused_without_allow_lan_before_any_device_io(self):
+        with mock.patch.object(n3.vp, "rce_cmd") as rce, \
+                mock.patch.object(n3, "services_shell_run") as run:
+            with self.assertRaises(SystemExit) as cm:
+                n3.services_shell_start(serial="SER")
+        self.assertIn("--allow-lan", str(cm.exception))
+        self.assertIn("ALL interfaces", str(cm.exception))
+        rce.assert_not_called()
+        run.assert_not_called()
 
     def test_start_retries_then_fails_cleanly(self):
         with mock.patch.object(n3.vp, "rce_cmd",
                                side_effect=RuntimeError("rce down")) as rce, \
                 mock.patch.object(n3, "services_shell_run",
                                   side_effect=OSError("refused")) as run, \
-                mock.patch.object(n3.time, "sleep") as sleep:
+                mock.patch.object(n3.time, "sleep") as sleep, \
+                contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as cm:
-                n3.services_shell_start()
+                n3.services_shell_start(allow_lan=True)
         self.assertEqual(rce.call_count, 3)
         self.assertEqual(run.call_count, 30)
         self.assertEqual(sleep.call_count, 30)
@@ -747,7 +762,7 @@ class Disable(unittest.TestCase):
 class MainCleanup(unittest.TestCase):
     def test_cleanup_steps_run_even_if_one_fails(self):
         profile = n3.tp.PROFILES["n3-0900"]
-        with mock.patch.object(sys, "argv", ["n3_selinux.py", "status"]), \
+        with mock.patch.object(sys, "argv", ["n3_selinux.py", "status", "--allow-lan"]), \
                 mock.patch.object(n3, "check_target", return_value=profile) as check, \
                 mock.patch.object(n3, "services_shell_start") as start, \
                 mock.patch.object(n3, "cmd_status", side_effect=RuntimeError("boom")), \
@@ -758,14 +773,34 @@ class MainCleanup(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 n3.main()
         check.assert_called_once_with(None, None)
-        start.assert_called_once_with(None, transport="rce")
+        start.assert_called_once_with(None, transport="rce", allow_lan=True)
         unmap.assert_called_once_with()
         mount_ro.assert_called_once_with(None)
         stop.assert_called_once_with(None, transport="rce")
 
+    def test_main_refuses_listener_without_allow_lan(self):
+        profile = n3.tp.PROFILES["n3-0900"]
+        with mock.patch.object(sys, "argv", ["n3_selinux.py", "status"]), \
+                mock.patch.object(n3, "check_target", return_value=profile), \
+                mock.patch.object(n3, "services_shell_start") as start, \
+                mock.patch.object(n3, "cmd_status") as status, \
+                mock.patch.object(n3, "vendor_slice_unmap") as unmap, \
+                mock.patch.object(n3, "mount_vendor_ro") as mount_ro, \
+                mock.patch.object(n3, "services_shell_stop") as stop:
+            with self.assertRaises(SystemExit) as cm:
+                n3.main()
+        self.assertIn("--allow-lan", str(cm.exception))
+        self.assertIn("ALL interfaces", str(cm.exception))
+        # Refusal happens before any listener or cleanup step touches the device.
+        start.assert_not_called()
+        status.assert_not_called()
+        unmap.assert_not_called()
+        mount_ro.assert_not_called()
+        stop.assert_not_called()
+
     def test_main_passes_sys_perf_transport_for_n3_1000(self):
         profile = n3.tp.PROFILES["n3-1000"]
-        with mock.patch.object(sys, "argv", ["n3_selinux.py", "status"]), \
+        with mock.patch.object(sys, "argv", ["n3_selinux.py", "status", "--allow-lan"]), \
                 mock.patch.object(n3, "check_target", return_value=profile) as check, \
                 mock.patch.object(n3, "services_shell_start") as start, \
                 mock.patch.object(n3, "cmd_status"), \
@@ -774,7 +809,7 @@ class MainCleanup(unittest.TestCase):
                 mock.patch.object(n3, "services_shell_stop") as stop:
             n3.main()
         check.assert_called_once_with(None, None)
-        start.assert_called_once_with(None, transport="sys_perf")
+        start.assert_called_once_with(None, transport="sys_perf", allow_lan=True)
         stop.assert_called_once_with(None, transport="sys_perf")
 
     def test_main_verifies_artifacts_before_starting_transport(self):
@@ -945,11 +980,20 @@ class SysPerfShellIntegration(unittest.TestCase):
         with mock.patch.object(n3.spt, "start_sys_perf_shell",
                                return_value=("127.0.0.1", 43210, 43210)) as start, \
                 mock.patch.object(n3.vp, "rce_cmd") as rce:
-            n3.services_shell_start("SER", transport="sys_perf")
-        start.assert_called_once_with(serial="SER")
+            n3.services_shell_start("SER", transport="sys_perf", allow_lan=True)
+        start.assert_called_once_with(serial="SER", allow_lan=True)
         rce.assert_not_called()
         self.assertEqual((n3._ACTIVE_SHELL_HOST, n3._ACTIVE_SHELL_PORT,
                           n3._ADB_FORWARD), ("127.0.0.1", 43210, 43210))
+
+    def test_start_sys_perf_refused_without_allow_lan(self):
+        with mock.patch.object(n3.spt, "start_sys_perf_shell") as start, \
+                mock.patch.object(n3.vp, "rce_cmd") as rce:
+            with self.assertRaises(SystemExit) as cm:
+                n3.services_shell_start("SER", transport="sys_perf")
+        self.assertIn("--allow-lan", str(cm.exception))
+        start.assert_not_called()
+        rce.assert_not_called()
 
     def test_start_rejects_unknown_transport(self):
         with self.assertRaises(SystemExit) as cm:

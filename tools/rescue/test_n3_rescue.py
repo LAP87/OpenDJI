@@ -217,8 +217,9 @@ class SlotSwitch(unittest.TestCase):
                 return 0, "\xe0", ""
 
         class FakeSel:
-            def services_shell_start(self, transport="rce"):
+            def services_shell_start(self, transport="rce", allow_lan=False):
                 state["start"] = transport
+                state["start_allow_lan"] = allow_lan
 
             def services_shell_checked(self, cmd, idle=30):
                 shell_cmds.append(cmd)
@@ -250,12 +251,38 @@ class SlotSwitch(unittest.TestCase):
                 contextlib.redirect_stdout(buf):
             rc = nr.cmd_slot_switch(types.SimpleNamespace(slot=slot, yes=True))
         self.assertEqual(rc, 0)
-        self.assertEqual(state, {"start": "sys_perf", "stop": "sys_perf"})
+        self.assertEqual(state, {"start": "sys_perf", "stop": "sys_perf",
+                                 "start_allow_lan": False})
         self.assertEqual(shell_cmds, nr.slot_switch_commands(slot))
         out = buf.getvalue()
         self.assertIn("transport: sys_perf", out)
         self.assertIn("PARTITION_CONFIG = 0x50", out)
         self.assertIn("boot partition bits=2", out)
+
+    def test_run_services_commands_passes_allow_lan_to_sys_perf_start(self):
+        calls = []
+
+        class FakeVp:
+            def rce_cmd(self, cmd, timeout=60):
+                return 0, "\xe0", ""  # RCE probe fails -> sys_perf fallback
+
+        class FakeSel:
+            def services_shell_start(self, transport="rce", allow_lan=False):
+                calls.append(("start", transport, allow_lan))
+
+            def services_shell_checked(self, cmd, idle=30):
+                return 0, ""
+
+            def services_shell_stop(self, transport="rce"):
+                calls.append(("stop", transport))
+
+        def fake_root_tool(name):
+            return FakeVp() if name == "vendor_push" else FakeSel()
+
+        with mock.patch.object(nr, "_root_tool", side_effect=fake_root_tool):
+            transport = nr.run_services_commands(["id"], allow_lan=True)
+        self.assertEqual(transport, "sys_perf")
+        self.assertEqual(calls, [("start", "sys_perf", True), ("stop", "sys_perf")])
 
     def test_extcsd_mismatch_fails_readback(self):
         slot = "1"

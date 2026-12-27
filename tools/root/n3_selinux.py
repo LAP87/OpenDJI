@@ -45,8 +45,13 @@ Root shell exposure. Commands run through a dji_services shell started as
 `busybox nc -ll -p 4444 -e /system/bin/sh`. The N3 fw 0900 busybox (v1.26.2) nc does
 not support `-s <bind-address>`; its help is:
   Usage: nc [-iN] [-wN] [-l] [-p PORT] [-f FILE|IPADDR PORT] [-e PROG]
-The listener therefore cannot be bound to the USB address (SHELL_HOST) and is an
-unauthenticated uid 0 shell on all interfaces at TCP 4444 while the tool runs. On N3
+The listener therefore cannot be bound to the USB address (SHELL_HOST) or to loopback
+and is an unauthenticated uid 0 shell on all interfaces at TCP 4444 while the tool
+runs — on a G3 with Wi-Fi enabled that includes the WLAN. Since the on-device tools
+cannot restrict the bind, every command refuses to start the listener unless
+`--allow-lan` is passed; with the flag a warning is printed and the listener starts as
+before. The host still reaches it through the host-loopback adb forward on the sys_perf
+transport, but that forward does not restrict the device-side bind. On N3
 1000 the sys_perf hook transport reaches it through a host-loopback adb forward and
 removes its exact /blackbox hook filenames after arming/waiting and on failure. Cleanup
 kills the listener and the handling shell, but an abrupt host crash or interrupted run
@@ -103,7 +108,7 @@ SECTOR = 512
 SHELL_HOST, SHELL_PORT = "192.168.60.2", 4444
 
 
-def services_shell_start(serial=None, transport: str = "rce") -> None:
+def services_shell_start(serial=None, transport: str = "rce", allow_lan: bool = False) -> None:
     """Start a dji_services shell on SHELL_PORT and wait until it answers.
 
     ``transport="rce"`` uses one blackbox 19/31 RCE call (N3 0900). On N3 1000
@@ -112,15 +117,21 @@ def services_shell_start(serial=None, transport: str = "rce") -> None:
     forward. Later commands go over TCP in both cases.
 
     The device's busybox nc (v1.26.2) has no -s bind-address option, so this root
-    listener is exposed on all interfaces; see the module docstring."""
+    listener is exposed on all interfaces; see the module docstring. Because it
+    cannot be bound to loopback with the on-device tools, starting it requires
+    explicit opt-in: without ``allow_lan=True`` this raises SystemExit before
+    anything is sent to the device (``--allow-lan`` on the CLI). With opt-in the
+    exposure warning is printed and the listener starts as before."""
     global _ACTIVE_SHELL_HOST, _ACTIVE_SHELL_PORT, _ADB_FORWARD
     _ACTIVE_SHELL_HOST = _ACTIVE_SHELL_PORT = _ADB_FORWARD = None
+    if transport not in ("rce", "sys_perf"):
+        raise SystemExit(f"unknown dji_services transport: {transport!r}")
+    spt.require_lan_consent(allow_lan)
     if transport == "sys_perf":
-        host, port, fwd = spt.start_sys_perf_shell(serial=serial)
+        host, port, fwd = spt.start_sys_perf_shell(serial=serial, allow_lan=allow_lan)
         _ACTIVE_SHELL_HOST, _ACTIVE_SHELL_PORT, _ADB_FORWARD = host, port, fwd
         return
-    if transport != "rce":
-        raise SystemExit(f"unknown dji_services transport: {transport!r}")
+    print(spt.LISTENER_EXPOSURE_WARNING, file=sys.stderr)
     start = f"(busybox nc -ll -p {SHELL_PORT} -e /system/bin/sh &)"
     last = ""
     for _ in range(3):
@@ -810,13 +821,22 @@ def main() -> None:
     ap.add_argument("--target", choices=list(tp.PROFILES),
                     help="explicit target profile; default: detect from device props")
     ap.add_argument("--yes", action="store_true", help="do not ask before the first write")
+    ap.add_argument("--allow-lan", action="store_true",
+                    help="accept the dji_services root shell listener binding ALL "
+                         "interfaces at TCP 4444 (default: refuse — stock busybox nc "
+                         "cannot bind loopback, so the listener is an unauthenticated "
+                         "uid-0 shell reachable from every interface, including the "
+                         "G3 WLAN when Wi-Fi is enabled)")
     a = ap.parse_args()
     profile = check_target(a.serial, a.target)
     if a.command in ("enable", "disable"):
         image_path(a.build)
         verify_build_vermagic(a.build)
+    # Refuse the all-interfaces root listener before any listener or cleanup
+    # step touches the device; --allow-lan accepts the exposure explicitly.
+    spt.require_lan_consent(a.allow_lan)
     try:
-        services_shell_start(a.serial, transport=profile.transport)
+        services_shell_start(a.serial, transport=profile.transport, allow_lan=a.allow_lan)
         {"status": cmd_status, "enable": cmd_enable, "disable": cmd_disable, "restore": cmd_restore}[a.command](a)
     finally:
         # Leave nothing behind, also on errors: no mapping, /vendor read-only, no shell.

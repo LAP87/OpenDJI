@@ -24,9 +24,13 @@ Scope and safety:
 * No ``/system`` access; the only device writes are the hook filenames under
   ``/blackbox/system/sys_perf`` and an adb forward on the host.
 * The listener is the same unauthenticated ``busybox nc`` root shell used by
-  ``n3_selinux.py`` (stock busybox v1.26.2 has no ``-s`` bind option). It stays
-  open until the caller stops it with ``pkill`` and closes the adb forward; an
-  interrupted run can leave it until reboot.
+  ``n3_selinux.py`` (stock busybox v1.26.2 has no ``-s`` bind option, so it
+  binds all interfaces and cannot be restricted to loopback). Starting it
+  requires explicit opt-in: ``start_sys_perf_shell`` refuses by default and
+  only arms the hooks with ``allow_lan=True``, printing
+  ``LISTENER_EXPOSURE_WARNING``. It stays open until the caller stops it with
+  ``pkill`` and closes the adb forward; an interrupted run can leave it until
+  reboot.
 * This module contains no CLI and never touches a device at import time. Live
   callers must check the target, own the hardware and ask before writing.
 """
@@ -57,6 +61,45 @@ LISTENER_COMMAND = "busybox nc -ll -p 4444 -e /system/bin/sh &"
 # write side before the shell writes its reply. Send this marker after each
 # command and close the socket only after it arrives (or the shell exits).
 SHELL_DONE_MARKER = "__ODJI_DONE__"
+
+# Stock busybox v1.26.2 nc has no -s bind-address option (usage quoted in
+# n3_selinux.py), so the listener below binds INADDR_ANY: an unauthenticated
+# uid-0 shell on every interface at TCP 4444, reachable from the G3 WLAN when
+# Wi-Fi is enabled. It cannot be restricted to loopback or the USB address
+# with the on-device tools; a host-side adb forward does not restrict the
+# device-side bind either. Starting it therefore requires explicit opt-in.
+LISTENER_EXPOSURE_WARNING = (
+    "WARNING: starting the dji_services root shell listener: an unauthenticated "
+    "uid-0 shell on ALL interfaces at TCP 4444 (stock busybox nc has no "
+    "bind-address option, so it cannot be restricted to loopback or the USB "
+    "address). Anyone with network reachability to the device - including the "
+    "G3 WLAN when Wi-Fi is enabled - gets a root shell while it runs. It is "
+    "killed on clean exit; an interrupted run can leave it until reboot. "
+    "Owned hardware and trusted networks only."
+)
+
+
+def require_lan_consent(allow_lan: bool, command: str = LISTENER_COMMAND) -> None:
+    """Refuse to start the all-interfaces root listener without explicit opt-in.
+
+    The default listener command binds every interface (see
+    ``LISTENER_EXPOSURE_WARNING``) and the on-device busybox nc cannot bind
+    loopback instead, so the safe default is to refuse. Callers accept the
+    exposure explicitly with ``allow_lan=True`` (the CLIs expose this as
+    ``--allow-lan``). A custom ``command`` is the caller's own responsibility
+    and is not gated here.
+    """
+    if allow_lan or command != LISTENER_COMMAND:
+        return
+    raise SystemExit(
+        "refusing to start the dji_services root shell listener: stock busybox "
+        "nc cannot bind to loopback (no -s option), so the listener would be an "
+        "unauthenticated uid-0 shell on ALL interfaces at TCP 4444 - on a G3 "
+        "with Wi-Fi enabled that includes the WLAN, and a host-side adb forward "
+        "does not restrict the device-side bind. Re-run with the tool's "
+        "--allow-lan flag (allow_lan=True for library callers) to accept this "
+        "exposure explicitly."
+    )
 
 
 def _shell_output(result):
@@ -290,12 +333,20 @@ def start_sys_perf_shell(
     use_forward: bool = True,
     host: str = "192.168.60.2",
     port: int = SHELL_PORT,
+    allow_lan: bool = False,
 ):
     """Arm the sys_perf hooks and wait for a uid-0 shell endpoint.
 
     Returns ``(host, port, forward_port)`` where ``forward_port`` is None when
     ``use_forward=False``. The caller owns the listener and the adb forward;
     call ``cleanup_sys_perf_shell()`` after its TCP stop command.
+
+    The default ``command`` is the all-interfaces root listener, so it
+    requires explicit opt-in: without ``allow_lan=True`` this raises
+    SystemExit before any hook is armed or forward created (see
+    ``require_lan_consent``). With ``allow_lan=True`` the exposure warning is
+    printed and the listener starts as before; the host still reaches it
+    through the loopback adb forward when ``use_forward`` is set.
     """
     if timeout <= 0:
         raise ValueError("timeout must be positive")
@@ -308,6 +359,9 @@ def start_sys_perf_shell(
             f"default listener command uses port {SHELL_PORT}; pass a matching "
             "command for a custom port"
         )
+    require_lan_consent(allow_lan, command)
+    if allow_lan and command == LISTENER_COMMAND:
+        print(LISTENER_EXPOSURE_WARNING, file=sys.stderr)
     check_root(serial)
     forward_port = None
     if use_forward:

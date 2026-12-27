@@ -539,10 +539,10 @@ def _rce_run_command(vp, cmd: str, timeout: int = 30) -> tuple[bool, str]:
     return False, "completion marker timeout"
 
 
-def _sys_perf_run_commands(commands, optional=()) -> None:
+def _sys_perf_run_commands(commands, optional=(), allow_lan: bool = False) -> None:
     sel = _root_tool("n3_selinux")
     try:
-        sel.services_shell_start(transport="sys_perf")
+        sel.services_shell_start(transport="sys_perf", allow_lan=allow_lan)
     except SystemExit as exc:
         raise RuntimeError(f"cannot start dji_services sys_perf shell: {exc}") from exc
     try:
@@ -559,10 +559,12 @@ def _sys_perf_run_commands(commands, optional=()) -> None:
                   file=sys.stderr)
 
 
-def run_services_commands(commands, optional=()) -> str:
+def run_services_commands(commands, optional=(), allow_lan: bool = False) -> str:
     """Run env/mmc_utils commands as dji_services (not su, which cannot write
     /dev/unrd/block devices under Enforcing). Uses RCE when available, else the
-    sys_perf hook shell."""
+    sys_perf hook shell. The sys_perf fallback starts the all-interfaces root
+    listener, so it needs allow_lan=True (--allow-lan on the CLI); without it
+    the start is refused before anything is sent to the device."""
     vp = None
     try:
         vp = _root_tool("vendor_push")
@@ -574,7 +576,7 @@ def run_services_commands(commands, optional=()) -> str:
             if not ok and cmd not in optional:
                 raise RuntimeError(f"dji_services RCE failed: {cmd}: {detail}")
         return "rce"
-    _sys_perf_run_commands(commands, optional=optional)
+    _sys_perf_run_commands(commands, optional=optional, allow_lan=allow_lan)
     return "sys_perf"
 
 
@@ -607,7 +609,8 @@ def cmd_slot_switch(args) -> int:
     optional = ("unrd -d slot_switched",)
     if not args.yes:
         print(f"DRY-RUN — slot switch to {slot} would (add --yes):")
-        print("  transport: dji_services (RCE 19/31 when open, else sys_perf shell)")
+        print("  transport: dji_services (RCE 19/31 when open, else sys_perf shell; "
+              "the sys_perf shell binds all interfaces and needs --allow-lan)")
         for cmd in commands:
             print("  " + cmd)
         print("  verify: unrd -g readback + EXT_CSD PARTITION_CONFIG boot-partition bits")
@@ -618,7 +621,8 @@ def cmd_slot_switch(args) -> int:
         print("refusing: needs root adb")
         return 2
     try:
-        transport = run_services_commands(commands, optional=optional)
+        transport = run_services_commands(
+            commands, optional=optional, allow_lan=getattr(args, "allow_lan", False))
     except RuntimeError as exc:
         print(f"slot switch failed: {exc}")
         return 2
@@ -771,6 +775,11 @@ def main() -> int:
     sw = ssub.add_parser("switch", help="WRITE slot state (env keys + EXT_CSD)")
     sw.add_argument("--slot", required=True, choices=["1", "2"])
     sw.add_argument("--yes", action="store_true")
+    sw.add_argument("--allow-lan", action="store_true",
+                    help="accept the sys_perf fallback root shell listener binding "
+                         "ALL interfaces at TCP 4444 (default: refuse — stock busybox "
+                         "nc cannot bind loopback; unauthenticated uid-0 shell, on a "
+                         "G3 with Wi-Fi enabled reachable from the WLAN)")
     rec = sub.add_parser("recovery", help="arm boot.mode=recovery + reboot into it")
     rec.add_argument("--yes", action="store_true")
     sub.add_parser("lk-logs", help="recover LK boot logs from env (read-only)")

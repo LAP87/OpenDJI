@@ -33,7 +33,10 @@ Modes (ALL dry-run by default; --send --yes required to transmit):
                     then verify via blackbox listing (00 reply = exec)
   --cmd "C"         arbitrary command; MUST start with "foo;", < 255 B
   --shell           spawn persistent root shell on RNDIS 192.168.60.2:4444
-                    (needs the RNDIS route up; connect with nc)
+                    (needs the RNDIS route up; connect with nc). The listener
+                    binds ALL interfaces (busybox nc has no bind-address
+                    option) with no authentication — a warning is printed when
+                    it is started
 
 Safety: own hardware only. Writes nothing outside /blackbox/system (marker)
 and the netcat listener; never touches /system, /vendor, OTP/RPMB/partitions.
@@ -271,6 +274,10 @@ def main():
         print("verify marker via ADB or blackbox export listing")
     if args.shell and args.send:
         print("connect root shell with:  nc 192.168.60.2 4444   (RNDIS route must be up)")
+        print("WARNING: that listener is an unauthenticated uid-0 shell bound to ALL "
+              "interfaces (stock busybox nc has no bind-address option), not just the "
+              "RNDIS link — anyone with network reachability to the device can connect "
+              "while it runs. Stop it with: pkill -9 -f 'nc -l -p 4444' (or reboot).")
     return 0
 
 
