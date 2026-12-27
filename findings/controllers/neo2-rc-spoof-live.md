@@ -208,7 +208,20 @@ injections.
 - `mods/mods/neo2-rc-spoof` now builds `payload[12]` mode bits (Normal=2, Manual=1, Sport=3)
   and sends `0x01/0x02` to **host `0x0e00`** through the GimbalManager DUSS client (instead of
   calling local `SpecialManager::specialRemoteControl`). Host tests updated; build verified
-  with NDK r27c; live N3 test of the patched mod with Bumblebee HID is next.
+  with NDK r27c.
+- **Patched mod live bench test (later 2026-12-27, props off, Motion 3 off):** only a single
+  `dji_glasses` instance must be running (an earlier extra instance left the new UI's
+  GimbalManager DUSS client unready). With one UI, `/vendor/mod_neo2_rc_spoof.so` test build
+  (same logic, state/log paths redirected to `/data/local/odji` because adb `su` cannot
+  traverse `/data/local/tmp/odji`) logged `opened /dev/input/event4 name=OpenTX Jumper
+  Bumblebee Joystick`, `Sparrow2 air client ready host=1c00`, `inject first ret=0`, `spoof
+  injection started`. Moving the Bumblebee SB switch produced mode lines `mode=0` (Normal),
+  `mode=1` (Sport), `mode=2` (Manual) in the mod log (243/8/22 samples); unplugging Bumblebee
+  logged `poll error/hangup`, `HID lost; sent neutral and stopped injection`. With
+  `fswitch_selection_2_0=0x00` this validates Bumblebee HID → `rc_core` → DUSS `0x01/0x02` →
+  host `0x0e00` → Sparrow2 HIGH_TRA end-to-end. After the test `fswitch_selection_2_0` was
+  restored to `0x07`, the original `/vendor/mod_neo2_rc_spoof.so` restored, `/vendor` left `ro`,
+  and N3 returned to single mute-only UI.
 - `mod_rc_stream` only achieved ~10–11 Hz because `duss_event_send` to the bulk route blocks
   ~80–90 ms per call; this is enough for bench mode changes but below the desired 50 Hz for
   flight. A dedicated sender/queue or higher-rate injection path still needs measuring.

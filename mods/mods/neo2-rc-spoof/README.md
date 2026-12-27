@@ -22,9 +22,8 @@ goggle RC pipeline — no hardware modification, no real RC3.
   `payload[12]` bits 2..3 encode flight mode: `1`=Manual, `2`=Normal,
   `3`=Sport (live-verified 2026-12-27; Manual requires FC
   `fswitch_selection_2_0=0x00`, which the goggle Custom Mode = Manual path
-  writes). `rc-kill` disables spoof and sends one neutral frame. **Air path
-  live-verified with a test stream; full patched Bumblebee mod live test is
-  the next gate.**
+  writes). `rc-kill` disables spoof and sends one neutral frame. **Air path and patched mod live-verified on N3 with Bumblebee HID (2026-12-27);
+  single `dji_glasses` instance required. See findings/controllers/neo2-rc-spoof-live.md §6.**
 
 ## Controls (verified live on Alioth, 2026-12-24)
 
