@@ -146,6 +146,7 @@ if [ -f fm_cvbs_demod.c ] && [ -f test_fm_cvbs.c ] && command -v gcc >/dev/null 
     "$BUILD_TMP"/test_fm_cvbs_build --n3-sync
     "$BUILD_TMP"/test_fm_cvbs_build --transients
     "$BUILD_TMP"/test_fm_cvbs_build --diversity
+    "$BUILD_TMP"/test_fm_cvbs_build --strips
     rm -f "$BUILD_TMP"/test_fm_cvbs_build
 fi
 
@@ -207,6 +208,14 @@ if [ -f canvas_shm.h ] && [ -f test_canvas_shm_race.c ] && command -v gcc >/dev/
     gcc -O2 -Wall -Wextra -I. test_canvas_shm_race.c -o "$BUILD_TMP"/test_canvas_race_build
     timeout 120 "$BUILD_TMP"/test_canvas_race_build
     rm -f "$BUILD_TMP"/test_canvas_race_build
+fi
+
+# Rolling-strip extension: per-band seqlock protocol, coverage/repair publication,
+# legacy full-frame compatibility and concurrent strip+legacy readers.
+if [ -f canvas_shm.h ] && [ -f canvas_strip_pub.h ] && [ -f test_canvas_shm_strips.c ] && command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -Wall -Wextra -I. test_canvas_shm_strips.c fm_cvbs_demod.c -lm -o "$BUILD_TMP"/test_canvas_strips_build
+    timeout 120 "$BUILD_TMP"/test_canvas_strips_build
+    rm -f "$BUILD_TMP"/test_canvas_strips_build
 fi
 
 if [ -f fm_sync_detect.c ] && command -v arm-none-eabi-gcc >/dev/null 2>&1; then
@@ -290,9 +299,13 @@ fi
 
 # Goggles 2 (ZV900 / Pigeon) volatile SDR targets
 if [ -f pigeon_rta7_hook.c ] && [ -f pigeon_rta7_hook.ld ] && command -v arm-none-eabi-gcc >/dev/null 2>&1; then
-    arm-none-eabi-gcc -mcpu=cortex-a7 -marm -O2 -ffreestanding -nostdlib -T pigeon_rta7_hook.ld pigeon_rta7_hook.c -o "$BUILD_TMP"/pigeon_rta7_hook.elf
+    arm-none-eabi-gcc -mcpu=cortex-a7 -marm -Os -ffreestanding -nostdlib -T pigeon_rta7_hook.ld pigeon_rta7_hook.c -o "$BUILD_TMP"/pigeon_rta7_hook.elf
     arm-none-eabi-objcopy -O binary "$BUILD_TMP"/pigeon_rta7_hook.elf pigeon_rta7_hook.bin
     echo "Built pigeon_rta7_hook.bin ($(stat -c%s pigeon_rta7_hook.bin) bytes)"
+    if [ "$(stat -c%s pigeon_rta7_hook.bin)" -gt 4096 ]; then
+        echo "ERROR: pigeon_rta7_hook.bin exceeds the 4 KiB hook window" >&2
+        exit 1
+    fi
 fi
 if [ -f pigeon_iq_tx.c ] && command -v arm-none-eabi-gcc >/dev/null 2>&1; then
     arm-none-eabi-gcc -mcpu=cortex-a7 -marm -O3 -ffreestanding -nostdlib -fno-builtin -static -Wl,--build-id=none -Wl,-e,_start -Wall -Wextra pigeon_iq_tx.c -o pigeon_iq_tx
@@ -309,7 +322,13 @@ if command -v clang >/dev/null 2>&1; then
         echo "Built pigeon_adb ($(stat -c%s pigeon_adb) bytes)"
     fi
     if [ -f pigeon_sdr_daemon.c ] && [ -f fm_cvbs_demod.c ]; then
-        clang $G2_AARCH64_FLAGS -DODJI_CVBS_NEON -DODJI_CVBS_WORKER $LTO_FLAG -I. pigeon_sdr_daemon.c fm_cvbs_demod.c -o pigeon_sdr_daemon
+        # The live G2 analog daemon needs the extra headroom for the internal
+        # 15.36 MSPS stream; host DSP tests keep strict IEEE semantics.
+        G2_DAEMON_OPT="-ffast-math"
+        if command -v ld.lld >/dev/null 2>&1; then
+            G2_DAEMON_OPT="$G2_DAEMON_OPT -flto -fuse-ld=lld -Wl,-u,c_main"
+        fi
+        clang $G2_AARCH64_FLAGS $G2_DAEMON_OPT -DODJI_CVBS_NEON -DODJI_CVBS_WORKER -I. pigeon_sdr_daemon.c fm_cvbs_demod.c -o pigeon_sdr_daemon
         echo "Built pigeon_sdr_daemon ($(stat -c%s pigeon_sdr_daemon) bytes)"
     fi
 fi

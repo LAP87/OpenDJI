@@ -32,6 +32,7 @@
  */
 
 typedef unsigned int u32;
+typedef unsigned char u8;
 
 #define MB_BASE      0x0F800000U
 #define MB_OUT_BASE  0x0F801000U
@@ -50,6 +51,13 @@ typedef unsigned int u32;
 #define CMD_MMU_INFO    7U       /* mb[3]=va -> mb[13]=TTBR0 mb[14]=TTBCR mb[15]=L1 desc mb[9]=TTBR1 */
 #define CMD_PIN_GAIN    8U       /* mb[3]=gain u16, mb[4]=1 on / 0 off: pin RX context gain fields */
 #define CMD_APPLY_CFG   9U       /* mb[3]=nf, mb[4]=bw, mb[18]=ant, mb[19]=gain: write puVar4 + send msg 0x1d */
+#define CMD_PEEK_FAST   10U      /* mb[3]=src, mb[4]=words (<=4096) -> MB_OUT_BASE (bench) */
+#define CMD_SAMPLE_PEAK 11U      /* sample RXDFE buffer peak without streaming (bench) */
+#define CMD_POKE32      12U      /* mb[3]=addr, mb[4]=value: guarded 32-bit write (bench) */
+#define CMD_SNAP        13U      /* mb[3]=src, mb[4]=len bytes -> RING_BASE scratch (bench) */
+#define CMD_CALL        14U      /* mb[3]=fn, mb[4]=a0, mb[18]=a1, mb[19]=a2 -> mb[13]=ret */
+#define CMD_WATCH       15U      /* set CP watch=1 and send type96 action3 on current freq */
+#define CMD_DBG_WRITE   16U      /* mb[3]=addr, mb[4]=val, mb[18]=source, mb[19]=type: send type26 */
 #define MAX_STREAM_HALVES 600U
 #define DEF_STREAM_HALVES 200U
 #define NF_MIN_58G   0x08ECU
@@ -74,7 +82,6 @@ static inline void dsb_sy(void) {
  * reads it, so DMA writes are not hidden behind stale cache lines. */
 __attribute__((naked))
 static void inv_dcache_half(u32 addr) {
-    (void)addr;
     __asm__ volatile(
         "mov  r3, r0\n"
         "mov  r12, #1440\n"
@@ -127,7 +134,6 @@ static u32 safe_read32_asm(u32 addr, u32 *faulted) {
 
 __attribute__((naked))
 static void safe_write16_asm(u32 addr, u32 val, u32 *faulted) {
-    (void)addr; (void)val; (void)faulted;
     __asm__ volatile(
         "push {r4-r7, lr}\n"
         "mov  r4, #0\n"
@@ -164,6 +170,60 @@ static void safe_write16_asm(u32 addr, u32 val, u32 *faulted) {
     );
 }
 
+__attribute__((naked))
+static void safe_write32_asm(u32 addr, u32 val, u32 *faulted) {
+    __asm__ volatile(
+        "push {r4-r7, lr}\n"
+        "mov  r4, #0\n"
+        "mrs  r5, cpsr\n"
+        "cpsid iaf\n"
+        "mrc  p15, 0, r6, c12, c0, 0\n"
+        "mrc  p15, 0, r7, c3, c0, 0\n"
+        "mvn  r3, #0\n"
+        "mcr  p15, 0, r3, c3, c0, 0\n"
+        "adr  r3, 30f\n"
+        "mcr  p15, 0, r3, c12, c0, 0\n"
+        "isb\n"
+        "dsb  sy\n"
+        "str  r1, [r0]\n"
+        "dsb  sy\n"
+        "mcr  p15, 0, r0, c7, c14, 1\n"
+        "dsb  sy\n"
+        "mcr  p15, 0, r6, c12, c0, 0\n"
+        "mcr  p15, 0, r7, c3, c0, 0\n"
+        "isb\n"
+        "msr  cpsr_c, r5\n"
+        "str  r4, [r2]\n"
+        "pop  {r4-r7, pc}\n"
+
+        "dabt_w32_trampoline:\n"
+        "mov  r4, #1\n"
+        "subs pc, lr, #4\n"
+
+        ".balign 32\n"
+        "30:\n"
+        "b .\n" "b .\n" "b .\n" "b .\n"
+        "b dabt_w32_trampoline\n"
+        "b .\n" "b .\n" "b .\n"
+        ".ltorg\n"
+    );
+}
+
+/* Bench-only fast block copy: caller guarantees the source range is mapped
+ * (use safe_read32_asm on the first/last word first).  Copies count 32-bit
+ * words from src to dst; count must be > 0. */
+__attribute__((naked))
+static void fast_copy32_asm(u32 src, u32 dst, u32 count) {
+    __asm__ volatile(
+        "1:\n"
+        "ldr r3, [r0], #4\n"
+        "str r3, [r1], #4\n"
+        "subs r2, r2, #1\n"
+        "bne 1b\n"
+        "bx lr\n"
+    );
+}
+
 /* The ring stores are coherent without a dcache clean on this build (bench:
  * removing the 720/360 DCCIMVAC loop cut the half copy from ~4.2 ms to
  * ~3.5 ms and the decoded canvas still advances).  Keep the loop behind
@@ -189,14 +249,13 @@ static void safe_write16_asm(u32 addr, u32 val, u32 *faulted) {
 #endif
 
 /* NEON copy: vldmia 64 B (16 IQ16 samples) into q0-q3, shift each 16-bit lane
- * right by SH using vshl.u16 with negative shift in q6 (logical right shift,
- * identical to vshr.u16 / ubfx #SH,#8), vmovn.u16 narrows to 8 bytes per q,
+ * right by SH using vqshl.s16 with negative shift in q6 (logical right shift,
+ * identical to vshr.u16 / ubfx #SH,#8), vqmovn.s16 narrows to 8 bytes per q,
  * then vstmia stores 32 B.  CPACR=0x00F00000 (cp10/cp11 full access) is already
  * set by the CP firmware; d0-d13 (including q6) are saved/restored around the
  * loop so no CP register state is clobbered. */
 __attribute__((naked))
 static void copy_half_iq8_sh(u32 src_addr, u32 dst_addr, int neg_sh) {
-    (void)src_addr; (void)dst_addr; (void)neg_sh;
     __asm__ volatile(
         ".fpu neon\n"
         "push {lr}\n"
@@ -205,14 +264,14 @@ static void copy_half_iq8_sh(u32 src_addr, u32 dst_addr, int neg_sh) {
         "mov  r2, #1440\n"
         "1:\n"
         "vldmia r0!, {d0-d7}\n"
-        "vshl.u16 q0, q0, q6\n"
-        "vshl.u16 q1, q1, q6\n"
-        "vshl.u16 q2, q2, q6\n"
-        "vshl.u16 q3, q3, q6\n"
-        "vmovn.u16 d8, q0\n"
-        "vmovn.u16 d9, q1\n"
-        "vmovn.u16 d10, q2\n"
-        "vmovn.u16 d11, q3\n"
+        "vqshl.s16 q0, q0, q6\n"
+        "vqshl.s16 q1, q1, q6\n"
+        "vqshl.s16 q2, q2, q6\n"
+        "vqshl.s16 q3, q3, q6\n"
+        "vqmovn.s16 d8, q0\n"
+        "vqmovn.s16 d9, q1\n"
+        "vqmovn.s16 d10, q2\n"
+        "vqmovn.s16 d11, q3\n"
         "vstmia r1!, {d8-d11}\n"
         "subs r2, r2, #1\n"
         "bne  1b\n"
@@ -227,7 +286,6 @@ static void copy_half_iq8_sh(u32 src_addr, u32 dst_addr, int neg_sh) {
  * vuzp.32 selects the even 32-bit complex IQ16 samples into q0 and q2. */
 __attribute__((naked))
 static void copy_half_iq8_7m_sh(u32 src_addr, u32 dst_addr, int neg_sh) {
-    (void)src_addr; (void)dst_addr; (void)neg_sh;
     __asm__ volatile(
         ".fpu neon\n"
         "push {lr}\n"
@@ -238,17 +296,17 @@ static void copy_half_iq8_7m_sh(u32 src_addr, u32 dst_addr, int neg_sh) {
         "vldmia r0!, {d0-d7}\n"
         "vuzp.32 q0, q1\n"
         "vuzp.32 q2, q3\n"
-        "vshl.u16 q0, q0, q6\n"
-        "vshl.u16 q2, q2, q6\n"
-        "vmovn.u16 d8, q0\n"
-        "vmovn.u16 d9, q2\n"
+        "vqshl.s16 q0, q0, q6\n"
+        "vqshl.s16 q2, q2, q6\n"
+        "vqmovn.s16 d8, q0\n"
+        "vqmovn.s16 d9, q2\n"
         "vldmia r0!, {d0-d7}\n"
         "vuzp.32 q0, q1\n"
         "vuzp.32 q2, q3\n"
-        "vshl.u16 q0, q0, q6\n"
-        "vshl.u16 q2, q2, q6\n"
-        "vmovn.u16 d10, q0\n"
-        "vmovn.u16 d11, q2\n"
+        "vqshl.s16 q0, q0, q6\n"
+        "vqshl.s16 q2, q2, q6\n"
+        "vqmovn.s16 d10, q0\n"
+        "vqmovn.s16 d11, q2\n"
         "vstmia r1!, {d8-d11}\n"
         "subs r2, r2, #1\n"
         "bne  1b\n"
@@ -261,28 +319,10 @@ static void copy_half_iq8_7m_sh(u32 src_addr, u32 dst_addr, int neg_sh) {
 /* Pin state lives in reserved mailbox words (mb[16]/mb[17]) because the hook
  * image has no writable .bss/.data: CP maps the hook code region read-only, and
  * an uninitialised .bss previously aliased unrelated cp_RTOS code bytes. */
-#define MB_PIN_STATE 16U
-#define MB_PIN_VALUE 17U
-#define PIN_MAGIC_OFF 0x50494E4FU /* "PINO" */
-#define PIN_MAGIC_ON  0x50494E31U /* "PIN1" */
-
-static u32 pin_gain_apply(u32 val) {
-    u32 f = 0U;
-    u32 ctx = safe_read32_asm(0x101D6A74U, &f);
-    if (ctx == 0U || (f & 0x80000000U)) return 0U;
-    /* RX config context: FUN_101d7b98() = ctx + 0x20F1C.  The AMT parser
-     * and reset path write the two manual-gain u16 fields at puVar4[6]/[7]
-     * (byte offsets 0x0C/0x0E), not 0x10/0x12 (which are frequency/band). */
-    u32 base = ctx + 0x20F1CU;
-    safe_write16_asm(base + 0x0CU, val, &f);
-    safe_write16_asm(base + 0x0EU, val, &f);
-    return f ? 0U : 1U;
-}
-
 static int pick_iq_shift_tier(const volatile u32 *s, u32 *peak_out) {
     u32 peak = 0U;
-    for (u32 i = 0U; i < 16U; i++) {
-        u32 w = s[i * 1400U];
+    for (u32 i = 0U; i < 256U; i++) {
+        u32 w = s[i * 90U];
         int vi = (short)(w & 0xFFFFU);
         int vq = (short)(w >> 16);
         u32 ai = (u32)(vi < 0 ? -vi : vi);
@@ -291,10 +331,7 @@ static int pick_iq_shift_tier(const volatile u32 *s, u32 *peak_out) {
         if (aq > peak) peak = aq;
     }
     *peak_out = peak;
-    /* Signed normalization: weak gain states need left shifts so the IQ8
-     * stream keeps ~6-7 bits of resolution instead of quantizing to 2-4 bits.
-     * Positive returns are right shifts, negative returns are left shifts; the
-     * NEON copy consumes -(shift) in vshl.u16. */
+    if (peak < 4U) return 0;
     if (peak <= 7U) return -4;
     if (peak <= 15U) return -3;
     if (peak <= 31U) return -2;
@@ -308,42 +345,10 @@ static int pick_iq_shift_tier(const volatile u32 *s, u32 *peak_out) {
     return 6;
 }
 
-typedef struct {
-    u32 base;
-    u32 count;
-} nf_span_t;
-
-static const nf_span_t g_rtos_nf_spans[] = {
-    {0x102DEBF6U,  8U}, {0x102DEC0AU,  2U}, {0x102DEC12U, 12U}, {0x102DEC2CU,  2U},
-    {0x102DEC34U,  6U}, {0x102DEDD4U,  4U}, {0x102DEDDEU,  4U}, {0x102DEE3AU, 14U},
-    {0x102DEE70U,  7U}, {0x102DEF4CU,  6U}, {0x102DEF5AU, 11U}, {0x10395AD4U,  3U},
-    {0x10395B0CU,  6U}, {0x10395F4EU,  4U},
-};
-
-static const nf_span_t g_x164_nf_spans[] = {
-    {0x128E292CU,  4U}, {0x128ECAB8U, 12U}, {0x128ECBE4U,  4U}, {0x128ECC3CU,  4U},
-    {0x128ECC46U,  4U}, {0x128ECDC4U, 11U}, {0x128EF7C8U,  4U},
-};
-
-static u32 write_nf_spans(const nf_span_t *spans, u32 n_spans, unsigned short nf) {
-    u32 faults = 0U;
-    for (u32 i = 0; i < n_spans; i++) {
-        u32 addr = spans[i].base;
-        u32 cnt  = spans[i].count;
-        for (u32 k = 0; k < cnt; k++) {
-            u32 f = 0U;
-            safe_write16_asm(addr + k * 2U, (u32)nf, &f);
-            faults += f;
-        }
-    }
-    return faults;
-}
-
 void rta7_hook_body(void) {
-    ((void (*)(void))0x100747fcU)();
-
     volatile u32 *mb = (volatile u32 *)MB_BASE;
     dcache_inv_line(MB_BASE);
+    dcache_inv_line(MB_BASE + 64U);
     dsb_sy();
 
     mb[0] = mb[0] + 1U;
@@ -366,18 +371,6 @@ void rta7_hook_body(void) {
         }
         mb[5] = faults;
         mb[2] = 0U;
-    } else if (cmd == CMD_CAP_184K) {
-        u32 src = mb[3] & ~3U;
-        volatile u32 *s = (volatile u32 *)src;
-        volatile u32 *d = (volatile u32 *)MB_OUT_BASE;
-        for (u32 i = 0; i < CAP_WORDS; i++) {
-            d[i] = s[i];
-        }
-        for (u32 off = 0; off < CAP_WORDS * 4U; off += 64U) {
-            dcache_clean_inv_line(MB_OUT_BASE + off);
-        }
-        mb[5] = 0U;
-        mb[2] = 0U;
     } else if (cmd == CMD_BURST || cmd == CMD_STREAM || cmd == CMD_STREAM_7M68) {
         u32 is_7m68 = (cmd == CMD_STREAM_7M68);
         u32 is_stream = (cmd == CMD_STREAM || is_7m68);
@@ -392,7 +385,7 @@ void rta7_hook_body(void) {
 
         const volatile u32 *s = (const volatile u32 *)src;
         u32 h0_a, h0_b, h1_a, h1_b;
-        u32 seq, total_wait, timeouts, zero_wait;
+        u32 seq, total_wait, timeouts, zero_wait, last_half;
         if (is_stream && mb[20] == 0x53545231U) {
             /* Resume a long stream across RTA7 message-loop iterations. */
             h0_a = mb[21]; h0_b = mb[22];
@@ -401,11 +394,16 @@ void rta7_hook_body(void) {
             total_wait = mb[6];
             timeouts = mb[7];
             zero_wait = mb[12];
+            last_half = mb[28] & 1U;
         } else {
+            dcache_inv_line((u32)(s + HALF_WORDS - 2U));
+            dcache_inv_line((u32)(s + CAP_WORDS - 2U));
+            dsb_sy();
             h0_a = s[HALF_WORDS - 2U]; h0_b = s[HALF_WORDS - 1U];
             h1_a = s[CAP_WORDS - 2U];  h1_b = s[CAP_WORDS - 1U];
             seq = 0U; total_wait = 0U; timeouts = 0U; zero_wait = 0U;
-            if (is_stream) mb[20] = 0x53545231U;
+            last_half = 1U;
+            if (is_stream) { mb[20] = 0x53545231U; mb[28] = last_half; }
         }
         /* mb[25] caps the halves copied per RTA7 loop iteration, so short
          * chunks keep serving channel-27 messages instead of starving them
@@ -416,31 +414,37 @@ void rta7_hook_body(void) {
         u32 stride = is_7m68 ? HALF_IQ8_7M : HALF_IQ8_B;
 
         for (u32 n = 0; n < budget; n++) {
-            u32 half = n & 1U;
+            u32 half = 0U, advanced = 0U;
             u32 w = 0U;
-            /* SEARCH mode ping-pongs both DMA halves; AMT continuous RX
-             * updates only one of them and leaves the other static.  Take
-             * whichever half advanced instead of waiting on a fixed
-             * alternation: a static half would spin past the CP watchdog and
-             * reset Pigeon the moment the stream starts in AMT. */
+            u32 first = last_half ^ 1U;
             for (;;) {
-                if (s[HALF_WORDS - 2U] != h0_a || s[HALF_WORDS - 1U] != h0_b) {
-                    half = 0U;
-                    h0_a = s[HALF_WORDS - 2U]; h0_b = s[HALF_WORDS - 1U];
-                    break;
+                dcache_inv_line((u32)(s + HALF_WORDS - 2U));
+                dcache_inv_line((u32)(s + CAP_WORDS - 2U));
+                dsb_sy();
+                u32 a0 = s[HALF_WORDS - 2U], a1 = s[HALF_WORDS - 1U];
+                u32 b0 = s[CAP_WORDS - 2U], b1 = s[CAP_WORDS - 1U];
+                int c0 = (a0 != h0_a || a1 != h0_b);
+                int c1 = (b0 != h1_a || b1 != h1_b);
+                if (first == 0U ? c0 : c1) {
+                    if (first == 0U) { half = 0U; h0_a = a0; h0_b = a1; }
+                    else             { half = 1U; h1_a = b0; h1_b = b1; }
+                    advanced = 1U; break;
                 }
-                if (s[CAP_WORDS - 2U] != h1_a || s[CAP_WORDS - 1U] != h1_b) {
-                    half = 1U;
-                    h1_a = s[CAP_WORDS - 2U]; h1_b = s[CAP_WORDS - 1U];
-                    break;
+                if (first == 0U ? c1 : c0) {
+                    if (first == 0U) { half = 1U; h1_a = b0; h1_b = b1; }
+                    else             { half = 0U; h0_a = a0; h0_b = a1; }
+                    advanced = 1U; break;
                 }
                 if (++w >= 600000U) break;
             }
-            if (w == 0U) zero_wait++;
-            if (w >= 600000U) {
+            if (!advanced) {
                 timeouts++;
+                mb[7] = timeouts;
                 if (timeouts >= 4U) break;
+                continue;
             }
+            if (w == 0U) zero_wait++;
+            last_half = half;
             total_wait += w;
             u32 slot = seq & (RING_SLOTS - 1U);
             u32 dst = RING_BASE + slot * stride;
@@ -464,10 +468,12 @@ void rta7_hook_body(void) {
             mb[7] = timeouts;
             mb[12] = zero_wait;
             dcache_clean_inv_line(MB_BASE);
+            dcache_clean_inv_line(MB_BASE + 64U);
             dsb_sy();
 
             if (is_stream) {
                 dcache_inv_line(MB_BASE);
+                dcache_inv_line(MB_BASE + 64U);
                 dsb_sy();
                 if (mb[2] != cmd) break;
             }
@@ -484,111 +490,132 @@ void rta7_hook_body(void) {
                 mb[20] = 0x53545231U;
                 mb[21] = h0_a; mb[22] = h0_b;
                 mb[23] = h1_a; mb[24] = h1_b;
+                mb[28] = last_half;
             }
         } else {
             mb[2] = 0U;
         }
-    } else if (cmd == CMD_MMU_INFO) {
-        u32 ttbr0, ttbr1, ttbcr, mask;
-        __asm__ volatile("mrc p15, 0, %0, c2, c0, 0" : "=r"(ttbr0));
-        __asm__ volatile("mrc p15, 0, %0, c2, c0, 1" : "=r"(ttbr1));
-        __asm__ volatile("mrc p15, 0, %0, c2, c0, 2" : "=r"(ttbcr));
-        u32 n = ttbcr & 7U;
-        u32 va = mb[3];
-        u32 table = ttbr0;
-        mask = 0x3FFFU;
-        if (n != 0U) {
-            if ((va >> (32U - n)) == 0U) {
-                table = ttbr0;
-                mask = ~((1U << (14U - n)) - 1U);
-            } else {
-                table = ttbr1;
-                mask = 0x3FFFU;
+    } else if (cmd == CMD_PEEK_FAST) {
+        u32 src = mb[3] & ~3U;
+        u32 cnt = mb[4];
+        if (cnt > MAX_WORDS) cnt = MAX_WORDS;
+        if (cnt > 0U) {
+            u32 f = 0U;
+            u32 first = safe_read32_asm(src, &f);
+            u32 last = safe_read32_asm(src + (cnt - 1U) * 4U, &f);
+            if (f == 0U) {
+                (void)first; (void)last;
+                fast_copy32_asm(src, MB_OUT_BASE, cnt);
             }
-        }
-        u32 f = 0U;
-        u32 l1 = safe_read32_asm((table & mask) + ((va >> 20) << 2), &f);
-        u32 cpacr;
-        __asm__ volatile("mrc p15, 0, %0, c1, c0, 2" : "=r"(cpacr));
-        mb[13] = ttbr0;
-        mb[14] = ttbcr;
-        mb[15] = l1 | (f ? 0x80000000U : 0U);
-        mb[9] = ttbr1;
-        mb[12] = cpacr;
-        mb[2] = 0U;
-    } else if (cmd == CMD_PIN_GAIN) {
-        u32 val = mb[3] & 0xFFFFU;
-        u32 mode = mb[4];
-        mb[MB_PIN_VALUE] = val;
-        if (mode == 2U) {
-            mb[MB_PIN_STATE] = PIN_MAGIC_OFF;
-            mb[13] = pin_gain_apply(val);
+            mb[5] = f;
+            for (u32 off = 0; off < cnt * 4U; off += 64U) {
+                dcache_clean_inv_line(MB_OUT_BASE + off);
+            }
         } else {
-            mb[MB_PIN_STATE] = mode ? PIN_MAGIC_ON : PIN_MAGIC_OFF;
-            mb[13] = mode ? 1U : 0U;
+            mb[5] = 0U;
         }
-        mb[14] = val;
         mb[2] = 0U;
-    } else if (cmd == CMD_APPLY_CFG) {
-        u32 f = 0U;
-        u32 ctx = safe_read32_asm(0x101D6A74U, &f);
-        mb[13] = 0U;
-        if (ctx != 0U && !(f & 0x80000000U)) {
-            u32 base = ctx + 0x20F1CU;
-            u32 cfg0 = safe_read32_asm(base, &f);
-            /* Only update an already-configured AMT RX context (field 0 == 1
-             * from the CP 0x12 parser); in SEARCH all fields are 0x7fff and a
-             * bare msg 0x1d send corrupts the state machine. */
-            if (!(f & 0x80000000U) && (cfg0 & 0xFFFFU) == 1U &&
-                mb[3] >= 0x0824U && mb[3] <= 0x0AB2U &&
-                mb[4] >= 3U && mb[4] <= 5U &&
-                mb[18] >= 1U && mb[18] <= 3U) {
-                safe_write16_asm(base + 0x00U, 1U, &f);
-                safe_write16_asm(base + 0x06U, 0x7FFFU, &f);
-                safe_write16_asm(base + 0x0CU, mb[19] & 0xFFFFU, &f);
-                safe_write16_asm(base + 0x0EU, mb[19] & 0xFFFFU, &f);
-                safe_write16_asm(base + 0x10U, mb[3] & 0xFFFFU, &f);
-                safe_write16_asm(base + 0x12U, mb[4] & 0xFFFFU, &f);
-                safe_write16_asm(base + 0x14U, mb[18] & 0xFFFFU, &f);
-                safe_write16_asm(base + 0x2EU, 0U, &f);
-                if (!f) {
-                    ((void (*)(u32))0x1019C2F8U)(base);
-                    mb[13] = 1U;
+    } else if (cmd == CMD_SAMPLE_PEAK) {
+        u32 src = mb[3] & ~3U;
+        if (src == 0U) src = 0xFAD40000U;
+        u32 peak = 0U;
+        u32 faults = 0U;
+        for (u32 half = 0U; half < 2U; half++) {
+            u32 base = src + half * HALF_WORDS * 4U;
+            u32 hpeak = 0U;
+            for (u32 i = 0U; i < 8U; i++) {
+                u32 f = 0U;
+                dcache_inv_line(base + i * 2800U * 4U);
+                dsb_sy();
+                u32 w = safe_read32_asm(base + i * 2800U * 4U, &f);
+                if (f != 0U) { faults++; continue; }
+                int vi = (short)(w & 0xFFFFU);
+                int vq = (short)(w >> 16);
+                u32 ai = (u32)(vi < 0 ? -vi : vi);
+                u32 aq = (u32)(vq < 0 ? -vq : vq);
+                if (ai > hpeak) hpeak = ai;
+                if (aq > hpeak) hpeak = aq;
+            }
+            if (half == 0U) mb[13] = hpeak; else mb[14] = hpeak;
+            if (hpeak > peak) peak = hpeak;
+        }
+        mb[11] = peak;
+        if (peak <= 80U) mb[10] = 0U;
+        else if (peak <= 320U) mb[10] = 2U;
+        else if (peak <= 1280U) mb[10] = 4U;
+        else if (peak <= 5120U) mb[10] = 6U;
+        else mb[10] = 8U;
+        mb[5] = faults;
+        mb[2] = 0U;
+    } else if (cmd == CMD_SNAP) {
+        u32 src = mb[3] & ~3U;
+        u32 len = mb[4] & ~3U;
+        u32 words = len >> 2;
+        u32 p0 = 0U, p1 = 0U;
+        pick_iq_shift_tier((const volatile u32 *)0xFAD40000U, &p0);
+        pick_iq_shift_tier((const volatile u32 *)(0xFAD40000U + HALF_WORDS * 4U), &p1);
+        u32 pk = p0 > p1 ? p0 : p1;
+        mb[13] = p0; mb[14] = p1; mb[11] = pk;
+        if (pk <= 80U) mb[10] = 0U;
+        else if (pk <= 320U) mb[10] = 2U;
+        else if (pk <= 1280U) mb[10] = 4U;
+        else if (pk <= 5120U) mb[10] = 6U;
+        else mb[10] = 8U;
+        if (words > 0U && len <= 0x200000U) {
+            u32 f = 0U;
+            u32 first = safe_read32_asm(src, &f);
+            u32 last = safe_read32_asm(src + len - 4U, &f);
+            if (f == 0U) {
+                (void)first; (void)last;
+                u32 a = src & ~3U;
+                u32 total = len;
+                while (total > 0U) {
+                    u32 inv = total > HALF_WORDS * 4U ? HALF_WORDS * 4U : total;
+                    inv_dcache_half(a);
+                    a += inv;
+                    total -= inv;
                 }
+                fast_copy32_asm(src, RING_BASE, words);
             }
-        }
-        mb[2] = 0U;
-    } else if (cmd == CMD_SET_NF) {
-        u32 nf = mb[3];
-        u32 mask = mb[4];
-        if (mask == 0U) mask = 3U;
-        if (nf >= NF_MIN_58G && nf <= NF_MAX_58G) {
-            u32 faults = 0U;
-            if (mask & 1U) {
-                faults += write_nf_spans(g_rtos_nf_spans,
-                                         sizeof(g_rtos_nf_spans) / sizeof(g_rtos_nf_spans[0]),
-                                         (unsigned short)nf);
-            }
-            if (mask & 2U) {
-                faults += write_nf_spans(g_x164_nf_spans,
-                                         sizeof(g_x164_nf_spans) / sizeof(g_x164_nf_spans[0]),
-                                         (unsigned short)nf);
-            }
-            if (faults == 0U) mb[9] = nf;
-            mb[5] = faults;
+            mb[5] = f;
         } else {
             mb[5] = 0xFFFFFFFFU;
         }
         mb[2] = 0U;
-    }
-
-    if (mb[MB_PIN_STATE] == PIN_MAGIC_ON) {
-        pin_gain_apply(mb[MB_PIN_VALUE] & 0xFFFFU);
-    } else if (mb[MB_PIN_STATE] != PIN_MAGIC_OFF) {
-        mb[MB_PIN_STATE] = PIN_MAGIC_OFF;
+    } else if (cmd == CMD_CALL) {
+        u32 (*fn)(u32, u32, u32) = (u32 (*)(u32, u32, u32))mb[3];
+        mb[13] = fn(mb[4], mb[18], mb[19]);
+        mb[2] = 0U;
+    } else if (cmd == CMD_WATCH) {
+        u32 ctx = ((u32 (*)(void))0x102146BCU)();
+        mb[13] = 0U;
+        if (ctx != 0U) {
+            u32 freq = ((u32 (*)(u32))0x10213C0CU)(ctx);
+            ((void (*)(u32))0x101D6E10U)(1U);
+            ((void (*)(u32, u32, u32))0x102149D8U)(ctx, freq, 1U);
+            mb[13] = freq;
+        }
+        mb[2] = 0U;
+    } else if (cmd == CMD_DBG_WRITE) {
+        u8 buf[12];
+        u32 addr = mb[3], val = mb[4];
+        for (u32 i = 0U; i < 12U; i++) buf[i] = 0U;
+        buf[1] = (u8)(addr); buf[2] = (u8)(addr >> 8); buf[3] = (u8)(addr >> 16); buf[4] = (u8)(addr >> 24);
+        buf[5] = (u8)(val); buf[6] = (u8)(val >> 8); buf[7] = (u8)(val >> 16); buf[8] = (u8)(val >> 24);
+        buf[9] = (u8)mb[18]; buf[10] = (u8)mb[19];
+        ((void (*)(u32))0x1019C4C0U)((u32)buf);
+        mb[13] = 1U;
+        mb[2] = 0U;
+    } else if (cmd == CMD_POKE32) {
+        u32 addr = mb[3] & ~3U;
+        u32 f = 0U;
+        safe_write32_asm(addr, mb[4], &f);
+        mb[5] = f;
+        mb[2] = 0U;
     }
 
     dcache_clean_inv_line(MB_BASE);
+    dcache_clean_inv_line(MB_BASE + 64U);
     dsb_sy();
 }
 

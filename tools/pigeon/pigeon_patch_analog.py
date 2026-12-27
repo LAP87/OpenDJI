@@ -11,7 +11,9 @@ Takes the user's own stock `/vendor/modem_firmware/pigeon/` containers
   - `cp.img`: installs the read-only RTA7 IQ-ring mailbox hook (`pigeon_rta7_hook.bin`)
     at `0x10230c00`, widens 5.8 GHz Band 4 to 5470.5-5969.5 MHz (`0x08ec..0x0adf`),
     and locks the initial search tables to the requested 5.8 GHz channel
-    (`cp_analog_plain.img`).
+    (`cp_analog_plain.img`). With `--lock-5g8-search`, also locks the X164
+    5.8 GHz scan tuples, hop/racing/channel lists, the six RTOS frequency-plan
+    descriptor blocks, and the tail search lists.
   - `info.img`: repacks plaintext `info_plain.img`.
 
 Output containers are plaintext (`--plaintext`) for volatile LK mode-0 bringup via
@@ -74,6 +76,7 @@ RTOS_NF_SLOTS: tuple[int, ...] = (
 # cp_X164.bin patch points (ZV900 Pigeon fw 10.00.81.84)
 X164_BAND4_DESC_OFF = 0x09A010
 X164_BAND4_ORIG_PREFIX = struct.pack("<HH", 0x09EB, 0x0A80)
+X164_BAND4_ORIG_BASE_KHZ = 5725500  # stock Band 4 is 5725.5-5874.5 MHz (500 kHz offset!)
 X164_BAND4_LIMIT_OFFS = (0x0E8A90, 0x0E8BB0)
 X164_BAND4_LIMIT_PAIRS = 5
 
@@ -124,6 +127,20 @@ RTOS_INIT_MOVW_SITES: tuple[tuple[int, bytes], ...] = (
     (0x1B8F2C, bytes.fromhex("f20300e3")),
 )
 
+# FUN_10216a74 hardcoded dual-band / 5.8G-only channel list.  The previous
+# band-mode patch forced band_support=2, which enters this function and uses
+# movw immediates 0x0A00 (5746.5 MHz) and 0x0A42 (5812.5 MHz), bypassing all
+# static search tables.  Patch those movw sites to target_nf and collapse the
+# slot count (0x1f6a80, mov r0, #2) to 1.
+RTOS_FUN_10216A74_COUNT_OFF = 0x1F6A80
+RTOS_FUN_10216A74_COUNT_ORIG = bytes.fromhex("0200a0e3")
+RTOS_FUN_10216A74_COUNT_PATCH = bytes.fromhex("0100a0e3")
+RTOS_FUN_10216A74_MOVW_SITES: tuple[tuple[int, bytes], ...] = (
+    (0x1F6A98, bytes.fromhex("000a00e3")),
+    (0x1F6AC8, bytes.fromhex("000a00e3")),
+    (0x1F6AD0, bytes.fromhex("420a00e3")),
+)
+
 RTOS_5G8_SEARCH_NF_SLOTS: tuple[int, ...] = (
     *range(0x2BEDEE, 0x2BEE3A, 2),  # 38 slots
     # 132 x 8-byte (start_nf, step, count, end_nf) tuples: patch +0 and +6 (264 slots)
@@ -133,13 +150,62 @@ RTOS_5G8_SEARCH_NF_SLOTS: tuple[int, ...] = (
     # 56 remaining 5.8 GHz min/max slots after the widened limits
     # (0x2BF418..0x2BF488; trailing 0x0824/0x0888 2.4 GHz pairs stay stock)
     *range(0x2BF418, 0x2BF488, 2),
+    # Complete the 7-entry tail 5.8 GHz list at 0x375ACE (count=7).  The base
+    # table already patches the middle three; the ends stayed stock.
+    0x375AD0, 0x375AD2, 0x375AD4, 0x375AD6, 0x375AD8, 0x375ADA, 0x375ADC,
+    # Adjacent 6-entry list at 0x375AF8 (all values in the 5.8 GHz Band 4
+    # range); lock it for the full-search test.
+    *range(0x375AF8, 0x375B04, 2),
 )
+
+# Six 5.8 GHz frequency-plan descriptor blocks selected by CP routine
+# 0x10224d9c (bases at file 0x2bf4a0..0x2bf8d8; half offset +0x6c).  Each
+# record is {u32 count; u32 values[count]; padding}; only the values are
+# rewritten.  (record offset, expected count).
+RTOS_5G8_PLAN_RECORDS: tuple[tuple[int, int], ...] = (
+    (0x2BF50C, 1), (0x2BF530, 3), (0x2BF554, 3),
+    (0x2BF5E4, 1), (0x2BF608, 2), (0x2BF62C, 2),
+    (0x2BF6BC, 4), (0x2BF6E0, 8), (0x2BF704, 8),
+    (0x2BF794, 1), (0x2BF7B8, 3), (0x2BF7DC, 3),
+    (0x2BF86C, 1), (0x2BF890, 2), (0x2BF8B4, 2),
+    (0x2BF944, 3), (0x2BF968, 7), (0x2BF98C, 7),
+)
+RTOS_5G8_PLAN_VALUES = sum(count for _, count in RTOS_5G8_PLAN_RECORDS)
+
+# X164 5.8 GHz scan/hop tables missed by the original lock-5g8-search slots.
+X164_5G8_SCAN_TUPLES_OFF = 0x0E90C4
+X164_5G8_SCAN_TUPLES_ORIG = bytes.fromhex(
+    "1900ed09650a05002900f009650a03003c00ee09640a0200"
+)
+X164_5G8_SCAN_TUPLE_NF_SLOTS = (
+    0x0E90C6, 0x0E90C8, 0x0E90CE, 0x0E90D0, 0x0E90D6, 0x0E90D8,
+)
+X164_5G8_HOP_OFF = 0x0EB7D0
+X164_5G8_HOP_ORIG = bytes.fromhex("0a0a1e0a320a460a")
+X164_5G8_HOP_SLOTS = tuple(range(0x0EB7D0, 0x0EB7D8, 2))
+X164_5G8_RACING_SLOTS = tuple(range(0x0EB8BC, 0x0EB8DC, 2))
+X164_5G8_CHANNEL5_SLOT = 0x0DE934
+X164_5G8_CHANNEL5_ORIG = bytes.fromhex("4304")
+
+# Hold-experiment scan tuple counts (start=end=nf alone still leaves count>1,
+# so a loop driven by count can step away from the target).  Tuple layouts:
+# RTOS 0x2BEF70: {u16 start, u16 step, u16 count, u16 end} x132;
+# X164 0xE8AD0:  {u16 count, u16 start, u16 end, u16 step} x18;
+# X164 0xE90C4:  same 5.8 layout x3 (the preceding 2.4 GHz tuples stay stock).
+RTOS_5G8_TUPLE_BASE = 0x2BEF70
+RTOS_5G8_TUPLE_COUNT = 132
+X164_5G8_TUPLE_BASE = 0xE8AD0
+X164_5G8_TUPLE_COUNT = 18
+X164_5G8_TUPLE2_BASE = 0xE90C4
+X164_5G8_TUPLE2_COUNT = 3
 
 # Verified 5.8 GHz search-lock slots for cp_X164.bin (ZV900 Pigeon 10.00.81.84).
 X164_5G8_SEARCH_NF_SLOTS: tuple[int, ...] = (
     # 4 default channel slots
     0x0B3C38, 0x0B3C40, 0x0B3C48, 0x0B3C50,
-    # 5.8 GHz 20 MHz channel list adjacent to the 2.4 GHz list at 0x0DE92C..
+    # 5-entry 5.8 GHz channel list at 0xDE92C: first four came from the base
+    # slots; include the fifth (0xDE934, stock 0x0443) for a complete lock.
+    X164_5G8_CHANNEL5_SLOT,
     *range(0x0DE936, 0x0DE946, 2),
     # 2.4G / 5.2G / 5.8G 0x20-entry scan tables (skip count 0x0020 and padding/0x0303)
     0x0E4CD0, 0x0E4CD2, *range(0x0E4CD6, 0x0E4D16, 2),
@@ -159,6 +225,12 @@ X164_5G8_SEARCH_NF_SLOTS: tuple[int, ...] = (
     *range(0x0E8C56, 0x0E8CA4, 2),
     # 6 band-min slots (starts at 0x0E8D48; preserves 08 09 0a 0b at 0x0E8D44)
     *range(0x0E8D48, 0x0E8D54, 2),
+    # Second 5.8 GHz scan-tuple block (3 tuples, 5747-5867 MHz, 5/3/2 MHz steps).
+    *X164_5G8_SCAN_TUPLE_NF_SLOTS,
+    # Adjacent 4-entry 5.8 GHz hop-frequency list at 0xEB7D0.
+    *X164_5G8_HOP_SLOTS,
+    # 16-entry racing/channel list at 0xEB8BC (all values in Band 4).
+    *X164_5G8_RACING_SLOTS,
 )
 
 
@@ -174,6 +246,7 @@ def patch_cp_rtos(
     nf: int,
     lock_all_tables: bool = False,
     lock_5g8_search: bool = False,
+    hold_5g8_search: bool = False,
 ) -> bytes:
     if len(hook_bin) > RTOS_HOOK_MAX_BYTES:
         raise ValueError(f"hook binary too large ({len(hook_bin)} > {RTOS_HOOK_MAX_BYTES})")
@@ -206,6 +279,32 @@ def patch_cp_rtos(
                     f"unexpected cp_RTOS bytes at {off:#x}: {actual.hex()} (expected {orig.hex()})"
                 )
             buf[off : off + len(patch)] = patch
+        # Keep count=2: patching the count immediate to 1 caused Pigeon to
+        # reset to BootROM shortly after boot on live G2 (2026-12-25).  Both
+        # 5.8G-only slots (0x1f6ac8/0x1f6ad0) are set to target_nf below.
+        actual = bytes(
+            buf[
+                RTOS_FUN_10216A74_COUNT_OFF : RTOS_FUN_10216A74_COUNT_OFF
+                + len(RTOS_FUN_10216A74_COUNT_ORIG)
+            ]
+        )
+        if actual != RTOS_FUN_10216A74_COUNT_ORIG:
+            raise ValueError(
+                f"unexpected cp_RTOS FUN_10216a74 count at {RTOS_FUN_10216A74_COUNT_OFF:#x}: "
+                f"{actual.hex()} (expected {RTOS_FUN_10216A74_COUNT_ORIG.hex()})"
+            )
+        # ARM32 movw r0, #nf (nf < 0x1000 here, general encoding retained).
+        fun_movw_patch = struct.pack(
+            "<I", 0xE3000000 | ((nf & 0xF000) << 4) | (nf & 0x0FFF)
+        )
+        for off, orig in RTOS_FUN_10216A74_MOVW_SITES:
+            actual = bytes(buf[off : off + 4])
+            if actual != orig:
+                raise ValueError(
+                    f"unexpected cp_RTOS FUN_10216a74 movw at {off:#x}: "
+                    f"{actual.hex()} (expected {orig.hex()})"
+                )
+            buf[off : off + 4] = fun_movw_patch
         movw_patch = struct.pack("<HH", nf, 0xE300)
         for off, orig in RTOS_INIT_MOVW_SITES:
             actual = bytes(buf[off : off + 4])
@@ -214,8 +313,25 @@ def patch_cp_rtos(
                     f"unexpected cp_RTOS movw bytes at {off:#x}: {actual.hex()} (expected {orig.hex()})"
                 )
             buf[off : off + 4] = movw_patch
+        if struct.unpack_from("<H", buf, 0x375ACE)[0] != 7:
+            raise ValueError(
+                f"unexpected cp_RTOS tail list count at 0x375ace: "
+                f"{struct.unpack_from('<H', buf, 0x375ACE)[0]} (expected 7)"
+            )
+        for rec, count in RTOS_5G8_PLAN_RECORDS:
+            actual = struct.unpack_from("<I", buf, rec)[0]
+            if actual != count:
+                raise ValueError(
+                    f"unexpected cp_RTOS plan record count at {rec:#x}: "
+                    f"{actual} (expected {count})"
+                )
+            for i in range(count):
+                struct.pack_into("<I", buf, rec + 4 + 4 * i, nf)
         for off in RTOS_5G8_SEARCH_NF_SLOTS:
             struct.pack_into("<H", buf, off, nf)
+        if hold_5g8_search:
+            for i in range(RTOS_5G8_TUPLE_COUNT):
+                struct.pack_into("<H", buf, RTOS_5G8_TUPLE_BASE + 8 * i + 4, 1)
 
     return bytes(buf)
 
@@ -225,6 +341,7 @@ def patch_cp_x164(
     nf: int,
     lock_all_tables: bool = False,
     lock_5g8_search: bool = False,
+    hold_5g8_search: bool = False,
 ) -> bytes:
     if nf < BAND4_NF_MIN or nf > BAND4_NF_MAX:
         raise ValueError(f"nf {nf:#x} out of range [{BAND4_NF_MIN:#x}..{BAND4_NF_MAX:#x}]")
@@ -237,20 +354,29 @@ def patch_cp_x164(
         )
 
     if lock_all_tables or lock_5g8_search:
-        # Stock Band 4 spans 149 MHz (0x09EB..0x0A80 = 5725.5..5874.5 MHz).
-        # Center that same-width span on the target nf/base instead of the
-        # widened 499 MHz range: collapsing below ~150 MHz killed reception
-        # (PLL/VCO band span), while 499 MHz lets the X164 sweep the whole
-        # band.  base_khz is the frequency of min_nf.
-        lo = max(BAND4_NF_MIN, nf - 74)
-        hi = min(BAND4_NF_MAX, nf + 74)
-        base_khz = BAND4_BASE_KHZ + (lo - BAND4_NF_MIN) * 1000
-        struct.pack_into("<HHI", buf, X164_BAND4_DESC_OFF, lo, hi, base_khz)
+        # Keep the stock Band 4 descriptor intact.  It already spans
+        # 0x09EB..0x0A80 = 5725.5..5874.5 MHz, but its base must remain
+        # 5725500 kHz (500 kHz offset): the old 5470000+(lo-2284)*1000
+        # formula cancelled lo and pinned 0x0A42 to 5812.0 MHz on every build.
+        # Do not widen it to 0x08EC..0x0ADF; that overlaps Band 3 and Band 5.
+        orig_desc = struct.pack("<HHI", 0x09EB, 0x0A80, X164_BAND4_ORIG_BASE_KHZ)
+        actual_desc = bytes(buf[X164_BAND4_DESC_OFF : X164_BAND4_DESC_OFF + 8])
+        if actual_desc != orig_desc:
+            raise ValueError(
+                f"unexpected cp_X164 Band 4 descriptor at {X164_BAND4_DESC_OFF:#x}: "
+                f"{actual_desc.hex()} (expected {orig_desc.hex()})"
+            )
         for base in X164_BAND4_LIMIT_OFFS:
             for i in range(X164_BAND4_LIMIT_PAIRS):
                 struct.pack_into("<HH", buf, base + 4 * i, BAND4_NF_MIN, BAND4_NF_MAX)
     else:
-        struct.pack_into("<HHI", buf, X164_BAND4_DESC_OFF, BAND4_NF_MIN, BAND4_NF_MAX, BAND4_BASE_KHZ)
+        orig_desc = struct.pack("<HHI", 0x09EB, 0x0A80, X164_BAND4_ORIG_BASE_KHZ)
+        actual_desc = bytes(buf[X164_BAND4_DESC_OFF : X164_BAND4_DESC_OFF + 8])
+        if actual_desc != orig_desc:
+            raise ValueError(
+                f"unexpected cp_X164 Band 4 descriptor at {X164_BAND4_DESC_OFF:#x}: "
+                f"{actual_desc.hex()} (expected {orig_desc.hex()})"
+            )
         for base in X164_BAND4_LIMIT_OFFS:
             for i in range(X164_BAND4_LIMIT_PAIRS):
                 struct.pack_into("<HH", buf, base + 4 * i, BAND4_NF_MIN, BAND4_NF_MAX)
@@ -261,8 +387,33 @@ def patch_cp_x164(
         for off in X164_EXTRA_NF_SLOTS:
             struct.pack_into("<H", buf, off, nf)
     if lock_5g8_search:
+        actual = bytes(
+            buf[X164_5G8_SCAN_TUPLES_OFF : X164_5G8_SCAN_TUPLES_OFF + len(X164_5G8_SCAN_TUPLES_ORIG)]
+        )
+        if actual != X164_5G8_SCAN_TUPLES_ORIG:
+            raise ValueError(
+                f"unexpected cp_X164 5.8 GHz scan tuples at {X164_5G8_SCAN_TUPLES_OFF:#x}: "
+                f"{actual.hex()} (expected {X164_5G8_SCAN_TUPLES_ORIG.hex()})"
+            )
+        actual = bytes(buf[X164_5G8_HOP_OFF : X164_5G8_HOP_OFF + len(X164_5G8_HOP_ORIG)])
+        if actual != X164_5G8_HOP_ORIG:
+            raise ValueError(
+                f"unexpected cp_X164 5.8 GHz hop list at {X164_5G8_HOP_OFF:#x}: "
+                f"{actual.hex()} (expected {X164_5G8_HOP_ORIG.hex()})"
+            )
+        actual = bytes(buf[X164_5G8_CHANNEL5_SLOT : X164_5G8_CHANNEL5_SLOT + len(X164_5G8_CHANNEL5_ORIG)])
+        if actual != X164_5G8_CHANNEL5_ORIG:
+            raise ValueError(
+                f"unexpected cp_X164 channel-5 slot at {X164_5G8_CHANNEL5_SLOT:#x}: "
+                f"{actual.hex()} (expected {X164_5G8_CHANNEL5_ORIG.hex()})"
+            )
         for off in X164_5G8_SEARCH_NF_SLOTS:
             struct.pack_into("<H", buf, off, nf)
+        if hold_5g8_search:
+            for i in range(X164_5G8_TUPLE_COUNT):
+                struct.pack_into("<H", buf, X164_5G8_TUPLE_BASE + 8 * i, 1)
+            for i in range(X164_5G8_TUPLE2_COUNT):
+                struct.pack_into("<H", buf, X164_5G8_TUPLE2_BASE + 8 * i, 1)
 
     return bytes(buf)
 
@@ -275,6 +426,7 @@ def build_analog_images(
     freq_mhz: int = 5804,
     lock_all_tables: bool = False,
     lock_5g8_search: bool = False,
+    hold_5g8_search: bool = False,
 ) -> tuple[Path, Path, Path]:
     nf = freq_mhz_to_nf(freq_mhz)
     hook_bin = hook_bin_path.read_bytes()
@@ -296,12 +448,14 @@ def build_analog_images(
         nf,
         lock_all_tables=lock_all_tables,
         lock_5g8_search=lock_5g8_search,
+        hold_5g8_search=hold_5g8_search,
     )
     patched_x164 = patch_cp_x164(
         cp_plain["X164"],
         nf,
         lock_all_tables=lock_all_tables,
         lock_5g8_search=lock_5g8_search,
+        hold_5g8_search=hold_5g8_search,
     )
     cp_out = out_dir / "cp_analog_plain.img"
     cp_out.write_bytes(
@@ -356,9 +510,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--lock-5g8-search",
         action="store_true",
-        help="Apply full verified RTOS + X164 5.8 GHz band-lock, init movw, and scan-table lock patches",
+        help="Apply full verified RTOS + X164 5.8 GHz band-lock, init movw, scan/hop lists, and frequency-plan descriptor locks",
+    )
+    p.add_argument(
+        "--hold-5g8-search",
+        action="store_true",
+        help="Additionally collapse RTOS/X164 5.8 GHz scan tuple counts to 1 (implies --lock-5g8-search)",
     )
     args = p.parse_args(argv)
+    if args.hold_5g8_search:
+        args.lock_5g8_search = True
 
     key = _resolve_key(args)
     n_out, c_out, i_out = build_analog_images(
@@ -369,6 +530,7 @@ def main(argv: list[str] | None = None) -> int:
         args.freq,
         lock_all_tables=args.lock_all_tables,
         lock_5g8_search=args.lock_5g8_search,
+        hold_5g8_search=args.hold_5g8_search,
     )
     print(f"Built {n_out} ({n_out.stat().st_size} B)")
     print(f"Built {c_out} ({c_out.stat().st_size} B, freq={args.freq} MHz nf={freq_mhz_to_nf(args.freq):#x})")

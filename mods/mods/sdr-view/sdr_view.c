@@ -535,7 +535,7 @@ static void *sv_worker_main(void *arg)
             }
         }
         unsigned poll_us = g_shm_canvas && g_nsurf && g_canvas.hdr.reserved[3]
-                           ? 2000u : 16000u;
+                           ? 500u : 2000u;
         /* Poll only the sequence while waiting. A full read copies 921 KB. */
         if (g_nsurf > 0 && g_shm_canvas && last_seq &&
             __atomic_load_n(&g_shm_canvas->hdr.seq, __ATOMIC_ACQUIRE) == last_seq) {
@@ -543,8 +543,10 @@ static void *sv_worker_main(void *arg)
             continue;
         }
         if (g_nsurf > 0 && sv_read_canvas() == 0) {
+            int consumed = 0;
             if ((g_canvas.hdr.mode == 1u || g_canvas.hdr.mode == 2u) &&
                 g_canvas.hdr.seq != last_seq) {
+                consumed = 1;
                 last_seq = g_canvas.hdr.seq;
                 int rc = -1;
                 if (g_g2_full && g_repush_with_pre) {
@@ -568,7 +570,7 @@ static void *sv_worker_main(void *arg)
                     if (rc == 0 && !held && g_set_hold_ui) {
                         if (own_used) {
                             g_set_hold_ui(0);
-                        } else if (g_nsurf >= 2) {
+                        } else {
                             g_set_hold_ui(1);
                             held = 1;
                         }
@@ -596,6 +598,7 @@ static void *sv_worker_main(void *arg)
                                cadence.failed, cadence.max_gap_us, cadence.max_age_us);
                 }
             }
+            if (consumed) continue; /* recheck seq immediately */
         }
         usleep(poll_us);
     }

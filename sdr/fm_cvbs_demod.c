@@ -150,6 +150,146 @@ static inline int clamp_u8(float v)
     return iv;
 }
 
+/* ---- CCIR Rec. 405-1 FM video de-emphasis (1st-order shelf IIR) ----
+ * y[n] = b0*x[n] + b1*x[n-1] - a1*y[n-1], DC gain 0 dB.  Coefficients are the
+ * exact bilinear-transform values from the Track B handover for 15.36 and
+ * 30.72 MSPS.  Other sample rates bypass the shelf and set deemph_bypass. */
+#define CVBS_DEEMPH_CLAMP 8.0f
+
+static void deemph_reset_state(fm_cvbs_demod_t *d)
+{
+    d->deemph_x1 = 0.0f;
+    d->deemph_y1 = 0.0f;
+}
+
+static void deemph_configure(fm_cvbs_demod_t *d)
+{
+    deemph_reset_state(d);
+    d->deemph_active = 0;
+    d->deemph_bypass = 0;
+    d->deemph_b0 = 1.0f;
+    d->deemph_b1 = 0.0f;
+    d->deemph_a1 = 0.0f;
+
+    if (d->deemph_mode == CVBS_DEEMPH_OFF) return;
+
+    const int pal = (d->deemph_mode == CVBS_DEEMPH_PAL) ||
+                    (d->deemph_mode == CVBS_DEEMPH_AUTO &&
+                     d->detected_std == CVBS_STD_PAL);
+    const uint32_t fs = d->sample_rate_hz;
+    float b0, b1, a1;
+    if (fs == 15360000u) {
+        if (pal) { b0 = 0.2404119f; b1 = -0.1210132f; a1 = -0.8806013f; }
+        else     { b0 = 0.2624816f; b1 = -0.1669677f; a1 = -0.9044862f; }
+    } else if (fs == 30720000u) {
+        if (pal) { b0 = 0.2217750f; b1 = -0.1602988f; a1 = -0.9385238f; }
+        else     { b0 = 0.2469761f; b1 = -0.1980809f; a1 = -0.9511048f; }
+    } else {
+        /* 7.68 MSPS and other rates are not in the coefficient table: bypass
+         * rather than run mistuned coefficients or crash. */
+        d->deemph_bypass = 1;
+        return;
+    }
+    d->deemph_b0 = b0;
+    d->deemph_b1 = b1;
+    d->deemph_a1 = a1;
+    d->deemph_active = 1;
+}
+
+static inline float deemph_clamp(float v)
+{
+    if (v > CVBS_DEEMPH_CLAMP) return CVBS_DEEMPH_CLAMP;
+    if (v < -CVBS_DEEMPH_CLAMP) return -CVBS_DEEMPH_CLAMP;
+    if (!(v == v)) return 0.0f;   /* NaN guard */
+    return v;
+}
+
+static inline float deemph_process(fm_cvbs_demod_t *d, float x)
+{
+    if (!d->deemph_active) return x;
+    float xc = deemph_clamp(x);
+    float y = d->deemph_b0 * xc + d->deemph_b1 * d->deemph_x1 -
+              d->deemph_a1 * d->deemph_y1;
+    y = deemph_clamp(y);
+    d->deemph_x1 = xc;
+    d->deemph_y1 = y;
+    return y;
+}
+
+/* ---- Neighbor-relative 1.3 rad FM phase-impulse despiker ----
+ * Consumes one input sample, emits one delayed output once two history
+ * samples exist.  An isolated peak/trough is replaced by the average of its
+ * neighbors; monotonic edges are left untouched. */
+static void despiker_reset(fm_cvbs_demod_t *d)
+{
+    d->desp_p0 = 0.0f;
+    d->desp_p1 = 0.0f;
+    d->desp_count = 0;
+}
+
+static inline int despike_neighbor_step(fm_cvbs_demod_t *d, float x, float *out)
+{
+    if (d->desp_count == 0) {
+        d->desp_p1 = x;
+        d->desp_count = 1;
+        return 0;
+    }
+    if (d->desp_count == 1) {
+        d->desp_p0 = d->desp_p1;
+        d->desp_p1 = x;
+        d->desp_count = 2;
+        *out = d->desp_p0;      /* first sample has no left neighbor */
+        return 1;
+    }
+    const float a = d->desp_p0;
+    const float b = d->desp_p1;
+    const float c = x;
+    const float hi = a > c ? a : c;
+    const float lo = a < c ? a : c;
+    float y = b;
+    if (b > hi + CVBS_DESPIKE_THR || b < lo - CVBS_DESPIKE_THR) {
+        y = 0.5f * (a + c);
+        d->pq_line_clicks++;
+    }
+    d->desp_p0 = b;
+    d->desp_p1 = x;
+    *out = y;
+    return 1;
+}
+
+/* ---- Phase-I8 adjacent impulse-pair filter (CVBS_DESPIKER_IMPULSE) ----
+ * FM-S8 input on the G2 raw/phase paths is already a phase-difference byte
+ * (127 codes == pi rad).  A single sample of phase thrown off and back appears
+ * as two adjacent opposite-sign steps of large magnitude.  Following the idea
+ * measured by Tinkerglass (FM-CLICKS.md: "phase impulses" ~2.5 dB better than
+ * off / ~0.6 dB better than single-sample spikes on weak recordings), correct
+ * both steps toward their average using e_n = (next-cur)/2 when the pair is
+ * opposite and both magnitudes reach CVBS_PHASE_IMPULSE_THR (40 FM-S8 codes,
+ * ~0.99 rad; kept above the full-chroma fixture's legitimate opposite steps).
+ * The correction is local to three bytes, so the NEON 7-sample fast path keeps
+ * running at full rate; pairs straddling a host chunk boundary are left
+ * unchanged. */
+#ifndef CVBS_PHASE_IMPULSE_THR
+#define CVBS_PHASE_IMPULSE_THR 40
+#endif
+
+static inline int8_t phase_impulse_e(int8_t a, int8_t b)
+{
+    const int aa = a < 0 ? -a : a;
+    const int bb = b < 0 ? -b : b;
+    if (aa < CVBS_PHASE_IMPULSE_THR || bb < CVBS_PHASE_IMPULSE_THR)
+        return 0;
+    if ((a > 0 && b > 0) || (a < 0 && b < 0)) return 0;
+    return (int8_t)(uint8_t)((((int)b) - ((int)a)) >> 1);
+}
+
+static inline int8_t phase_impulse_correct(int8_t prev, int8_t cur, int8_t next)
+{
+    const int e_prev = phase_impulse_e(prev, cur);
+    const int e_cur  = phase_impulse_e(cur, next);
+    return (int8_t)(uint8_t)((int)cur + e_cur - e_prev);
+}
+
 /* Refresh everything that only depends on the sample rate and the detected
  * standard.  Called from fm_cvbs_init() and whenever auto-detect flips NTSC/PAL.
  * The per-pixel subcarrier LO table is the expensive part (640 pixels), so it is
@@ -209,12 +349,22 @@ static void fm_cvbs_apply_std(fm_cvbs_demod_t *d)
     /* 312.5 PAL / 262.5 NTSC lines per field: the half line is why the phase is
      * kept in samples rather than in whole lines. */
     d->field_period = (is_pal ? 312.5f : 262.5f) * d->nom_line_samples;
+    if (d->tf_prev) {
+        for (int p = 0; p < 2; p++) {
+            for (int y = 0; y < CVBS_OUT_H_MAX; y++) {
+                d->tf_valid[p][y] = 0;
+                d->tf_held[p][y] = 0;
+            }
+        }
+    }
+    deemph_configure(d);
 }
 
 void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
 {
     uint8_t *p = (uint8_t *)d;
     for (uint32_t i = 0; i < sizeof(*d); i++) p[i] = 0;
+    d->vbi_blank_on = 1;
 
     if (sample_rate_hz == 0) sample_rate_hz = 15360000u;
     d->sample_rate_hz = sample_rate_hz;
@@ -222,6 +372,12 @@ void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
     d->force_std      = CVBS_STD_AUTO;
     d->detected_std   = CVBS_STD_NTSC;
     d->out_h          = 240;
+    /* Live defaults: Rec.405-1 de-emphasis follows NTSC/PAL and the new
+     * neighbor-relative despiker replaces the absolute clicker.  Synthetic
+     * fixtures opt out explicitly via fm_cvbs_set_deemph(OFF) and
+     * fm_cvbs_set_despiker(LEGACY). */
+    d->deemph_mode    = CVBS_DEEMPH_AUTO;
+    d->despiker_mode  = CVBS_DESPIKER_NEIGHBOR;
 
     /* Nominal NTSC line period = 63.5555 us */
     d->nom_line_samples = (float)sample_rate_hz / 15734.2657f;
@@ -295,6 +451,57 @@ void fm_cvbs_set_disc_mode(fm_cvbs_demod_t *d, int mode)
     d->disc_prev_ok = 0;
 }
 
+void fm_cvbs_set_deemph(fm_cvbs_demod_t *d, cvbs_deemph_t mode)
+{
+    if (mode != CVBS_DEEMPH_OFF && mode != CVBS_DEEMPH_NTSC &&
+        mode != CVBS_DEEMPH_PAL && mode != CVBS_DEEMPH_AUTO)
+        mode = CVBS_DEEMPH_AUTO;
+    d->deemph_mode = mode;
+    deemph_configure(d);
+}
+
+void fm_cvbs_set_vbi_blank(fm_cvbs_demod_t *d, int on)
+{
+    d->vbi_blank_on = on ? 1 : 0;
+}
+
+void fm_cvbs_set_despiker(fm_cvbs_demod_t *d, cvbs_despiker_t mode)
+{
+    if (mode != CVBS_DESPIKER_OFF && mode != CVBS_DESPIKER_LEGACY &&
+        mode != CVBS_DESPIKER_NEIGHBOR && mode != CVBS_DESPIKER_IMPULSE)
+        mode = CVBS_DESPIKER_NEIGHBOR;
+    d->despiker_mode = mode;
+    despiker_reset(d);
+    d->last_good_bb = 0.0f;
+}
+
+void fm_cvbs_temporal_attach(fm_cvbs_demod_t *d, uint32_t *prev_pixels, int enable)
+{
+    d->tf_prev = prev_pixels;
+    if (prev_pixels) {
+        const int n = 2 * CVBS_OUT_H_MAX * CVBS_OUT_W;
+        for (int i = 0; i < n; i++) prev_pixels[i] = 0u;
+    }
+    for (int p = 0; p < 2; p++) {
+        for (int y = 0; y < CVBS_OUT_H_MAX; y++) {
+            d->tf_valid[p][y] = 0;
+            d->tf_held[p][y] = 0;
+        }
+    }
+    d->tf_on = prev_pixels && enable ? 1 : 0;
+    d->hold_lost_on = prev_pixels && enable ? 1 : 0;
+}
+
+void fm_cvbs_set_temporal(fm_cvbs_demod_t *d, int on)
+{
+    d->tf_on = on ? 1 : 0;
+}
+
+void fm_cvbs_set_hold_lost(fm_cvbs_demod_t *d, int on)
+{
+    d->hold_lost_on = on ? 1 : 0;
+}
+
 #ifdef ODJI_CVBS_NEON
 static void neon_reset_vert_hist(void);
 #endif
@@ -323,6 +530,8 @@ static void pq_reset_burst_and_hist(fm_cvbs_demod_t *d)
     d->par_alt_votes = 0;
     d->par_const_votes = 0;
     d->par_vshift = 0;
+    deemph_reset_state(d);
+    despiker_reset(d);
 #ifdef ODJI_CVBS_NEON
     neon_reset_vert_hist();
 #endif
@@ -448,7 +657,11 @@ void fm_cvbs_set_std(fm_cvbs_demod_t *d, cvbs_std_t std)
 {
     if (std != CVBS_STD_NTSC && std != CVBS_STD_PAL) std = CVBS_STD_AUTO;
     d->force_std = std;
-    if (std == CVBS_STD_AUTO) return;
+    if (std == CVBS_STD_AUTO) {
+        deemph_reset_state(d);
+        despiker_reset(d);
+        return;
+    }
 
     const uint32_t fs = d->sample_rate_hz ? d->sample_rate_hz : 15360000u;
     d->detected_std = std;
@@ -462,6 +675,10 @@ void fm_cvbs_set_std(fm_cvbs_demod_t *d, cvbs_std_t std)
 void fm_cvbs_set_gap(fm_cvbs_demod_t *d, uint32_t missing_samples)
 {
     d->gap_missing_samples = missing_samples;
+    if (missing_samples > 0u) {
+        deemph_reset_state(d);
+        despiker_reset(d);
+    }
 }
 
 /* Line-locked timing recovery (the measured-edge analogue): a VTX crystal runs
@@ -483,11 +700,22 @@ static float fm_eff_line_samples(const fm_cvbs_demod_t *d)
     return nom;
 }
 
+static inline void pub_notify(fm_cvbs_demod_t *d, int event)
+{
+    if (d->pub_hook) d->pub_hook(d->pub_ctx, d, event);
+}
+
+void fm_cvbs_set_pub_hook(fm_cvbs_demod_t *d, fm_cvbs_pub_hook_t hook, void *ctx)
+{
+    d->pub_hook = hook;
+    d->pub_ctx = ctx;
+}
+
 /* Keep old pixels for holdover, but never count an earlier field as fresh. */
 static void discard_coverage(fm_cvbs_demod_t *d)
 {
     for (int i = 0; i < CVBS_OUT_H_MAX; ++i)
-        d->row_written[i] = d->row_blank[i] = 0;
+        d->row_written[i] = d->row_blank[i] = d->row_interp[i] = 0;
 }
 
 /* Gap between two capture windows.  If the row is known, keep it: advance the
@@ -511,6 +739,7 @@ static void fm_cvbs_gap(fm_cvbs_demod_t *d)
         fm_cvbs_reset_line(d);
         return;
     }
+    pub_notify(d, FM_CVBS_PUB_ABORT);
     float nls = fm_eff_line_samples(d);
     if (!(nls > 1.0f)) nls = (float)(d->sample_rate_hz ? d->sample_rate_hz : 15360000u) / 15625.0f;
     /* Keep the field wrap on the same line clock as the row prediction below.
@@ -560,6 +789,7 @@ static void fm_cvbs_gap(fm_cvbs_demod_t *d)
 
 void fm_cvbs_reset_line(fm_cvbs_demod_t *d)
 {
+    pub_notify(d, FM_CVBS_PUB_ABORT);
     discard_coverage(d);
     d->cur_line = 0;
     d->sync_height_avg = 0;
@@ -603,6 +833,98 @@ static void fill_black(uint32_t *dst)
     for (int x = 0; x < CVBS_OUT_W; x++) dst[x] = 0xff000000u;
 }
 
+/* ---- Motion-adaptive temporal filter and lost-line hold ----
+ * Clean-room implementation of the Tinkerglass temporal_filter and
+ * hold_lost_lines ideas (see README.md): still pixels are mixed with the
+ * same line of the previous field of the same parity, weighted by local
+ * motion; moving areas are left untouched.  No extra frame is delayed: the
+ * history only feeds the current pixel.  The host supplies the history
+ * buffer because the freestanding daemon cannot allocate memory. */
+static inline int temporal_luma(uint32_t p)
+{
+    return (int)((77u * ((p >> 16) & 0xffu) +
+                  150u * ((p >> 8) & 0xffu) +
+                   29u * (p & 0xffu)) >> 8);
+}
+
+static void temporal_row_apply(fm_cvbs_demod_t *d, uint32_t *row,
+                               int y, int parity)
+{
+    if (!d || !row || !d->tf_prev) return;
+    if (y < 0 || y >= CVBS_OUT_H_MAX) return;
+    const int h = d->out_h > 0 && d->out_h <= CVBS_OUT_H_MAX ? d->out_h : 240;
+    if (y >= h) return;
+    parity &= 1;
+    uint32_t *prev = d->tf_prev +
+        (parity * CVBS_OUT_H_MAX + y) * CVBS_OUT_W;
+    if (!d->tf_valid[parity][y] || !d->tf_on || d->row_blank[y]) {
+        for (int x = 0; x < CVBS_OUT_W; x++) prev[x] = row[x];
+        d->tf_valid[parity][y] = 1;
+        d->tf_held[parity][y] = 0;
+        return;
+    }
+
+    int16_t ldiff[CVBS_OUT_W];
+    for (int x = 0; x < CVBS_OUT_W; x++) {
+        int dl = temporal_luma(row[x]) - temporal_luma(prev[x]);
+        ldiff[x] = (int16_t)dl;
+    }
+    /* More mixing as the link gets noisier, matching the decoder's own
+     * noise estimate; clean pictures only blend very alike neighbours. */
+    int reach = 12 + (d->pq_level * 28 + 128) / 256;
+    if (reach < 12) reach = 12;
+    if (reach > 40) reach = 40;
+    const int scale = (128 * 256) / reach;
+
+    for (int x = 0; x < CVBS_OUT_W; x++) {
+        int sum = 0;
+        for (int k = -2; k <= 2; k++) {
+            int xi = x + k;
+            if (xi < 0) xi = 0;
+            if (xi >= CVBS_OUT_W) xi = CVBS_OUT_W - 1;
+            int v = ldiff[xi];
+            sum += v < 0 ? -v : v;
+        }
+        const int mean = sum / 5;
+        int w = mean < reach ? ((reach - mean) * scale) >> 8 : 0;
+        if (w > 128) w = 128;
+        uint32_t a = row[x], b = prev[x];
+        if (w) {
+            const uint32_t inv = (uint32_t)(256 - w);
+            const uint32_t ww = (uint32_t)w;
+            uint32_t r = (((a >> 16) & 0xffu) * inv + ((b >> 16) & 0xffu) * ww + 128u) >> 8;
+            uint32_t g = (((a >> 8) & 0xffu) * inv + ((b >> 8) & 0xffu) * ww + 128u) >> 8;
+            uint32_t bl = ((a & 0xffu) * inv + (b & 0xffu) * ww + 128u) >> 8;
+            a = 0xff000000u | (r << 16) | (g << 8) | bl;
+        }
+        row[x] = a;
+        prev[x] = a;
+    }
+    d->tf_valid[parity][y] = 1;
+    d->tf_held[parity][y] = 0;
+}
+
+/* Show the same line of the previous frame while a field is missing it, for
+ * at most two fields in a row (the hold_lost_lines rule in Tinkerglass). */
+static int temporal_hold_row(fm_cvbs_demod_t *d, int y)
+{
+    if (!d || !d->tf_prev || !d->hold_lost_on) return 0;
+    if (y < 0 || y >= CVBS_OUT_H_MAX) return 0;
+    const int h = d->out_h > 0 && d->out_h <= CVBS_OUT_H_MAX ? d->out_h : 240;
+    if (y >= h) return 0;
+    const int p = d->field_parity & 1;
+    if (!d->tf_valid[p][y] || d->tf_held[p][y] >= 2 || d->row_blank[y])
+        return 0;
+    const uint32_t *prev = d->tf_prev +
+        (p * CVBS_OUT_H_MAX + y) * CVBS_OUT_W;
+    uint32_t *dst = &d->fb[y * CVBS_OUT_W];
+    for (int x = 0; x < CVBS_OUT_W; x++) dst[x] = prev[x];
+    d->tf_held[p][y]++;
+    d->row_interp[y] = 1;
+    d->interp_rows++;
+    return 1;
+}
+
 /* Place the staged lines backwards from a V-sync that just arrived. */
 static __attribute__((noinline)) void place_staged(fm_cvbs_demod_t *d)
 {
@@ -631,7 +953,9 @@ static __attribute__((noinline)) void place_staged(fm_cvbs_demod_t *d)
         uint32_t *dst = &d->fb[y * CVBS_OUT_W];
         for (int x = 0; x < CVBS_OUT_W; x++) dst[x] = src[x];
         d->row_written[y] = 1;
+        d->row_interp[y] = 0;
         d->row_blank[y] = d->stage_blank[(first + k) % CVBS_STAGE_LINES];
+        temporal_row_apply(d, dst, y, d->field_parity);
     }
     d->stage_n = 0;
     d->stage_lost = 0;
@@ -652,11 +976,22 @@ static __attribute__((noinline)) void interpolate_missing(fm_cvbs_demod_t *d)
         int y1 = y;
         /* Extend #83's repair to 40 rows only between two picture rows.
          * Do not stretch one edge row over a large part of a moving field. */
-        if (y1-y0 > 40 || (y1-y0 > 4 && (y0 == 0 || y1 == h ||
-            d->row_blank[y0-1] || d->row_blank[y1]))) continue;
+        int wide_gap = (y1-y0 > 40) ||
+            (y1-y0 > 4 && (y0 == 0 || y1 == h ||
+             d->row_blank[y0-1] || d->row_blank[y1]));
+        /* A lost window or a field with no rows left: show the same-parity
+         * frame's line (up to two fields) before falling back to the old
+         * framebuffer content. */
+        if (wide_gap) {
+            for (int r = y0; r < y1; r++) temporal_hold_row(d, r);
+            continue;
+        }
         const uint32_t *above = (y0 > 0) ? &d->fb[(y0 - 1) * CVBS_OUT_W] : 0;
         const uint32_t *below = (y1 < h) ? &d->fb[y1 * CVBS_OUT_W] : 0;
-        if (!above && !below) return;   /* nothing written this field at all */
+        if (!above && !below) {
+            for (int r = y0; r < y1; r++) temporal_hold_row(d, r);
+            continue;
+        }
         for (int r = y0; r < y1; r++) {
             uint32_t *dst = &d->fb[r * CVBS_OUT_W];
             if (above && below) {
@@ -675,12 +1010,13 @@ static __attribute__((noinline)) void interpolate_missing(fm_cvbs_demod_t *d)
             } else {
                 for (int x = 0; x < CVBS_OUT_W; x++) dst[x] = below[x];
             }
+            d->row_interp[r] = 1;
             d->interp_rows++;
         }
     }
 }
 
-static void finish_rows(fm_cvbs_demod_t *d)
+static void finish_rows(fm_cvbs_demod_t *d, int publish_event)
 {
     uint32_t before = d->interp_rows;
     interpolate_missing(d);
@@ -707,6 +1043,7 @@ static void finish_rows(fm_cvbs_demod_t *d)
     d->rows_held = d->height_last - d->rows_last_field - d->rows_interp - d->rows_blank;
     pq_finish_field_sb(d);
     pq_finish_field_noise(d);
+    if (publish_event) pub_notify(d, publish_event);
     discard_coverage(d);
 }
 
@@ -718,16 +1055,22 @@ static void finish_rows(fm_cvbs_demod_t *d)
 #define neon_reset_vert_hist() ((void)0)
 #endif
 
+void fm_cvbs_flush_fb(fm_cvbs_demod_t *d)
+{
+    (void)d;
+    drain_batches();
+}
+
 #ifdef ODJI_CVBS_PROFILE
 #include "cvbs_profile.h"
 uint64_t cvbs_line_ticks, cvbs_pixel_ticks, cvbs_lines, cvbs_fast, cvbs_full_color;
 #define PROFILE_ROW(d) do { \
     uint64_t start_tick = cvbs_ticks(); \
-    decode_scanline(d); \
+    decode_scanline_pub(d); \
     cvbs_line_ticks += cvbs_ticks() - start_tick; \
 } while (0)
 #else
-#define PROFILE_ROW(d) decode_scanline(d)
+#define PROFILE_ROW(d) decode_scanline_pub(d)
 #endif
 
 static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
@@ -779,9 +1122,11 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
     const float fs = (float)d->sample_rate_hz;
     const float us_to_s = d->us_to_s;
 
-    /* Zero-latency linear FM click interpolation (only runs when clicks hit this line). */
-    if (pq_on && d->declick_on && d->line_has_raw) {
-        if (d->pq_line_clicks > 0u) {
+    /* Zero-latency linear FM click interpolation (legacy absolute clicker only).
+     * Neighbor despiking already replaced isolated spikes sample-by-sample. */
+    if (d->line_has_raw) {
+        if (d->despiker_mode == CVBS_DESPIKER_LEGACY &&
+            pq_on && d->declick_on && d->pq_line_clicks > 0u) {
             const float thr = d->pq_click_thr;
             const int len = d->line_len;
             const float alpha = d->lpf_alpha;
@@ -810,7 +1155,10 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
                 }
                 j = e;
             }
-            d->pq_field_clicks += d->pq_line_clicks;
+        }
+        if (d->pq_line_clicks > 0u) {
+            if (pq_on && d->declick_on)
+                d->pq_field_clicks += d->pq_line_clicks;
             d->pq_line_clicks = 0u;
         }
     }
@@ -858,13 +1206,15 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
             float m = 0.0f;
             for (int i = w0; i < w1; i++) m += d->line_buf[i];
             m /= (float)(w1 - w0);
-            if ((blank_avg - sync_avg) > 0.05f &&
+            if (d->vbi_blank_on && (blank_avg - sync_avg) > 0.05f &&
                 m < sync_avg + 0.15f * (blank_avg - sync_avg)) {
                 fill_black(dst);
                 if (d->line_unplaced)
                     d->stage_blank[(d->stage_head + CVBS_STAGE_LINES - 1) % CVBS_STAGE_LINES] = 1;
-                else
+                else {
                     d->row_blank[y] = d->row_written[y] = 1;
+                    temporal_row_apply(d, dst, y, d->field_parity);
+                }
                 d->vbi_blanked++;
                 return;
             }
@@ -1607,7 +1957,10 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
 #endif
         d->chroma_hist = 0;
         d->chroma_stage = chroma_stage_for(d->est_snr_db, d->chroma_stage);
-        if (!d->line_unplaced) d->row_written[y] = 1;
+        if (!d->line_unplaced) {
+            d->row_written[y] = 1;
+            temporal_row_apply(d, row, y, d->field_parity);
+        }
         return;
     }
     /* Luma-only path: no chroma IIR and no vertical history, so the per-pixel
@@ -1654,7 +2007,10 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
 #endif
         d->chroma_hist = 0;
         d->chroma_stage = chroma_stage_for(d->est_snr_db, d->chroma_stage);
-        if (!d->line_unplaced) d->row_written[y] = 1;
+        if (!d->line_unplaced) {
+            d->row_written[y] = 1;
+            temporal_row_apply(d, row, y, d->field_parity);
+        }
         return;
     }
 
@@ -1752,7 +2108,16 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
         d->chroma_hist = 0;
     }
     d->chroma_stage = chroma_stage_for(d->est_snr_db, d->chroma_stage);
-    if (!d->line_unplaced) d->row_written[y] = 1;
+    if (!d->line_unplaced) {
+        d->row_written[y] = 1;
+        temporal_row_apply(d, row, y, d->field_parity);
+    }
+}
+
+static void decode_scanline_pub(fm_cvbs_demod_t *d)
+{
+    decode_scanline(d);
+    if (d->pub_hook) d->pub_hook(d->pub_ctx, d, FM_CVBS_PUB_ROW_DONE);
 }
 
 #ifdef ODJI_FM_CVBS_TEST
@@ -1760,10 +2125,29 @@ void fm_cvbs_decode_line_test(fm_cvbs_demod_t *d)
 {
     decode_scanline(d);
 }
-void fm_cvbs_finish_test(fm_cvbs_demod_t *d) { finish_rows(d); }
+void fm_cvbs_finish_test(fm_cvbs_demod_t *d) { finish_rows(d, FM_CVBS_PUB_FIELD_FINAL); }
 void fm_cvbs_interp_test(fm_cvbs_demod_t *d)
 {
     interpolate_missing(d);
+}
+void fm_cvbs_temporal_row_test(fm_cvbs_demod_t *d, uint32_t *row, int y, int parity)
+{
+    temporal_row_apply(d, row, y, parity);
+}
+float fm_cvbs_deemph_sample_test(fm_cvbs_demod_t *d, float x)
+{
+    return deemph_process(d, x);
+}
+int fm_cvbs_despike_sample_test(fm_cvbs_demod_t *d, float x, float *out)
+{
+    if (d->despiker_mode == CVBS_DESPIKER_NEIGHBOR)
+        return despike_neighbor_step(d, x, out);
+    if (out) *out = x;
+    return 1;
+}
+int8_t fm_cvbs_phase_impulse_test(int8_t prev, int8_t cur, int8_t next)
+{
+    return phase_impulse_correct(prev, cur, next);
 }
 #endif
 
@@ -1771,15 +2155,25 @@ void fm_cvbs_interp_test(fm_cvbs_demod_t *d)
  * always_inline matters on the device: the freestanding AArch64 build otherwise
  * emits an out-of-line call with a 12-register prologue/epilogue on every one of
  * the 15.36 M samples per second. */
-static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs_demod_t *d, float bb)
+static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs_demod_t *d, float bb_in)
 {
     int field_done = 0;
+    float bb;
+    /* Right after the discriminator: neighbor-relative phase-impulse despiker
+     * needs one sample of lookahead, so it buffers the newest sample. */
+    if (d->despiker_mode == CVBS_DESPIKER_NEIGHBOR) {
+        if (!despike_neighbor_step(d, bb_in, &bb)) return 0;
+    } else {
+        bb = bb_in;
+    }
     d->sample_pos++;
     const float fs = (float)d->sample_rate_hz;   /* used only on H/V-sync edges */
 
-    /* 1-pole video LPF (~5.6 MHz) + dedicated LM1881-style sync-separator LPF (~450 kHz) */
+    /* Legacy absolute clicker (regression path) + CCIR Rec.405-1 de-emphasis.
+     * 1-pole video LPF (~5.6 MHz) + dedicated LM1881-style sync-separator LPF (~450 kHz). */
     float bb_sync = bb;
-    if (d->pq_mode != CVBS_PQ_SHARP && d->declick_on) {
+    if (d->despiker_mode == CVBS_DESPIKER_LEGACY &&
+        d->pq_mode != CVBS_PQ_SHARP && d->declick_on) {
         if (bb > d->pq_click_thr || bb < -d->pq_click_thr) {
             bb_sync = d->last_good_bb;
             d->pq_line_clicks++;
@@ -1787,11 +2181,15 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
             d->last_good_bb = bb;
         }
     }
-    d->lpf_y    += d->lpf_alpha      * (bb_sync - d->lpf_y);
-    /* The dedicated 450 kHz sync separator must stay on the raw discriminator
-     * stream: holding last_good_bb here erases legitimate sync-tip steps when
-     * the phase sits near the click threshold, dropping H-sync lock. */
-    d->sync_lpf += d->sync_lpf_alpha * (bb - d->sync_lpf);
+    const float bb_filt = deemph_process(d, bb_sync);
+    d->lpf_y    += d->lpf_alpha      * (bb_filt - d->lpf_y);
+    /* The dedicated 450 kHz sync separator stays on the raw discriminator in
+     * the legacy path (holding last_good_bb erases legitimate sync-tip steps);
+     * with the neighbor despiker or de-emphasis active it follows that stream. */
+    const float sync_src =
+        (d->despiker_mode == CVBS_DESPIKER_LEGACY && !d->deemph_active)
+            ? bb : bb_filt;
+    d->sync_lpf += d->sync_lpf_alpha * (sync_src - d->sync_lpf);
     float v  = d->lpf_y;
     float vs = d->sync_lpf;
 
@@ -1833,9 +2231,12 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
     }
     float sync_thr = d->sync_thr_cur;
 
-    /* Store clean video sample into current scanline buffer */
+    /* Store clean video sample into current scanline buffer.  In neighbor
+     * mode raw_buf holds the despiked pre-de-emphasis stream; legacy/off keep
+     * the original discriminator sample for the per-line click interpolator. */
     if (d->line_len < 2048) {
-        d->raw_buf[d->line_len] = bb;
+        if (d->despiker_mode == CVBS_DESPIKER_LEGACY)
+            d->raw_buf[d->line_len] = bb;
         d->line_buf[d->line_len++] = v;
         d->line_has_raw = 1;
     }
@@ -1870,6 +2271,22 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
                 }
                 int trim = d->line_len - lead;
                 if (trim > 0) d->line_len = trim;
+                /* Periodic watch-mode capture drops shorten one line by ~198
+                 * samples.  The scalar short-line fallback in decode_scanline()
+                 * runs on the sample-parser core and is too slow when one line
+                 * in eleven lands short.  Conceal the missing tail up to the
+                 * full pixel-grid minimum so the NEON worker handles the row;
+                 * the sample position/PLL itself stays untouched. */
+                if (d->hsync_locked && !d->resync && !d->skip_line &&
+                    !d->line_unplaced && d->line_len > 64 &&
+                    d->line_len < d->px_min_len && d->px_min_len <= 2048) {
+                    float fill = d->line_buf[d->line_len - 1];
+                    for (int k = d->line_len; k < d->px_min_len; k++) {
+                        d->line_buf[k] = fill;
+                        d->raw_buf[k] = fill;
+                    }
+                    d->line_len = d->px_min_len;
+                }
                 if (d->skip_line && !d->line_unplaced) {
                     /* Locate this edge, including the partial line since restart. */
                     float at = d->field_phase + (float)(d->sample_pos - d->phase_pos) - lead;
@@ -1951,7 +2368,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
                 d->field_len_hint = d->cur_line;
             }
             /* Rebuild rows this field never produced, then start a fresh map. */
-            finish_rows(d);
+            finish_rows(d, FM_CVBS_PUB_FIELD_FINAL);
             d->lines_last_field = d->cur_line;
             {
                 const float fsf = (float)d->sample_rate_hz;
@@ -2014,6 +2431,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
             }
             d->field_phase = 0.0f;
             d->phase_pos = d->sample_pos - (uint32_t)vsync_s;
+            pub_notify(d, FM_CVBS_PUB_FIELD_START);
         }
     } else {
         d->sync_int -= 2.0f;
@@ -2057,7 +2475,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
         if (d->cur_line >= 350) {
             drain_batches();
             if (d->line_unplaced) place_staged(d);
-            finish_rows(d);
+            finish_rows(d, FM_CVBS_PUB_ABORT);
             d->cur_line = 0;
             d->free_wraps++;
             d->last_vsync_pos = 0;
@@ -2112,9 +2530,12 @@ int fm_cvbs_process_i8(fm_cvbs_demod_t *d, const int8_t *iq, uint32_t count)
     return fields;
 }
 
-int fm_cvbs_process_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t count)
+static int fm_cvbs_process_phase_i8_impl(fm_cvbs_demod_t *d, const int8_t *phase,
+                                         uint32_t count, int stop_on_field,
+                                         uint32_t *used_out)
 {
     int fields = 0;
+    uint32_t used = 0;
     const float sign = d->invert_fm ? -1.0f : 1.0f;
     const float scale = PI_F / 127.0f;
 
@@ -2122,24 +2543,124 @@ int fm_cvbs_process_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t c
     batching = 1;
 #endif
     for (uint32_t n = 0; n < count; n++) {
+        used = n + 1u;
 #ifdef ODJI_CVBS_NEON
         /* Between two envelope refreshes the threshold is constant. Speculate
-         * only over the seven following samples. If even one crosses sync or
-         * exceeds the FM click threshold, retry in the ordinary state machine. */
-        if ((d->env_tick & 7u) == 1u && count-n >= 7 && d->sync_int == 0 &&
-            d->line_len <= 2041 && d->line_pos+7 < d->line_limit) {
+         * only over the seven following samples. If even one crosses sync, trips
+         * a legacy click, or is a neighbor-despiker impulse, retry in the ordinary
+         * state machine. De-emphasis and neighbor lookahead are simulated on local
+         * state and committed only when the whole block is safe. */
+        const int impulse = (d->despiker_mode == CVBS_DESPIKER_IMPULSE);
+        const uint32_t need = impulse ? 8u : 7u;
+        if ((d->env_tick & 7u) == 1u && count - n >= need && d->sync_int == 0 &&
+            d->line_len <= 2041 && d->line_pos+7 < d->line_limit &&
+            (d->despiker_mode != CVBS_DESPIKER_NEIGHBOR || d->desp_count >= 2)) {
+            if ((d->despiker_mode == CVBS_DESPIKER_OFF || impulse) &&
+                !d->deemph_active) {
+                /* Live Pigeon watch path: no legacy click/burst/raw scratch
+                 * work is needed on clean non-sync samples; write the filtered
+                 * line directly.  IMPULSE corrects adjacent opposite phase
+                 * steps with one-byte lookahead on the same fast path. */
+                float y = d->lpf_y, s = d->sync_lpf, low = d->sync_thr_cur;
+                float *lb = &d->line_buf[d->line_len];
+                int safe = 1;
+                int8_t eprev = 0;
+                if (impulse) {
+                    int8_t prev = (n > 0u) ? phase[n-1] : phase[n];
+                    eprev = phase_impulse_e(prev, phase[n]);
+                }
+#pragma clang loop unroll(full)
+                for (int j = 0; j < 7; ++j) {
+                    float z;
+                    if (impulse) {
+                        int8_t cur = phase[n+j];
+                        int8_t nxt = phase[n+j+1];
+                        int8_t enext = phase_impulse_e(cur, nxt);
+                        int8_t corr = (int8_t)(uint8_t)((int)cur + (int)enext -
+                                                       (int)eprev);
+                        eprev = enext;
+                        z = sign * (float)corr * scale;
+                    } else {
+                        z = sign * (float)phase[n+j] * scale;
+                    }
+                    y += d->lpf_alpha * (z - y);
+                    s += d->sync_lpf_alpha * (z - s);
+                    lb[j] = y;
+                    safe &= s >= low;
+                }
+                if (safe) {
+                    d->line_has_raw = 1;
+                    d->lpf_y = y;
+                    d->sync_lpf = s;
+                    d->line_len += 7;
+                    d->line_pos += 7;
+                    d->sample_pos += 7;
+                    d->env_tick += 7;
+                    used = n + 7u;
+                    n += 6;
+                    continue;
+                }
+            }
             float y = d->lpf_y, s = d->sync_lpf, low = d->sync_thr_cur;
-            const int check_clk = (d->pq_mode != CVBS_PQ_SHARP && d->declick_on);
+            const int neighbor = (d->despiker_mode == CVBS_DESPIKER_NEIGHBOR);
+            const int check_clk = (d->despiker_mode == CVBS_DESPIKER_LEGACY &&
+                                   d->pq_mode != CVBS_PQ_SHARP && d->declick_on);
+            const int deemph_on = d->deemph_active;
             const float cthr = d->pq_click_thr;
+            const float b0 = d->deemph_b0, b1 = d->deemph_b1, a1 = d->deemph_a1;
+            float x1 = d->deemph_x1, y1 = d->deemph_y1;
+            float p0 = d->desp_p0, p1 = d->desp_p1;
             float raws[7], values[7];
             int safe = 1;
+            int8_t eprev = 0;
+            if (impulse) {
+                int8_t prev = (n > 0u) ? phase[n-1] : phase[n];
+                eprev = phase_impulse_e(prev, phase[n]);
+            }
 #pragma clang loop unroll(full)
             for (int j = 0; j < 7; ++j) {
-                float z = sign * (float)phase[n+j] * scale;
-                raws[j] = z;
-                if (check_clk && (z > cthr || z < -cthr)) safe = 0;
-                y += d->lpf_alpha * (z-y);
-                s += d->sync_lpf_alpha * (z-s);
+                float z;
+                if (impulse) {
+                    int8_t cur = phase[n+j];
+                    int8_t nxt = phase[n+j+1];
+                    int8_t enext = phase_impulse_e(cur, nxt);
+                    int8_t corr = (int8_t)(uint8_t)((int)cur + (int)enext -
+                                                   (int)eprev);
+                    eprev = enext;
+                    z = sign * (float)corr * scale;
+                } else {
+                    z = sign * (float)phase[n+j] * scale;
+                }
+                float bb;
+                if (neighbor) {
+                    float hi = p0 > z ? p0 : z;
+                    float lo = p0 < z ? p0 : z;
+                    if (p1 > hi + CVBS_DESPIKE_THR ||
+                        p1 < lo - CVBS_DESPIKE_THR) {
+                        safe = 0;
+                        break;
+                    }
+                    bb = p1;
+                    p0 = p1;
+                    p1 = z;
+                } else {
+                    if (check_clk && (z > cthr || z < -cthr)) {
+                        safe = 0;
+                        break;
+                    }
+                    bb = z;
+                }
+                float bd = bb;
+                if (deemph_on) {
+                    float xc = deemph_clamp(bb);
+                    bd = b0 * xc + b1 * x1 - a1 * y1;
+                    bd = deemph_clamp(bd);
+                    x1 = xc;
+                    y1 = bd;
+                }
+                y += d->lpf_alpha * (bd-y);
+                s += d->sync_lpf_alpha * (bd-s);
+                raws[j] = bb;
                 values[j] = y;
                 safe &= s >= low;
             }
@@ -2148,7 +2669,9 @@ int fm_cvbs_process_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t c
                     d->raw_buf[d->line_len+j] = raws[j];
                     d->line_buf[d->line_len+j] = values[j];
                 }
-                d->last_good_bb = raws[6];
+                if (!neighbor) d->last_good_bb = raws[6];
+                if (neighbor) { d->desp_p0 = p0; d->desp_p1 = p1; }
+                if (deemph_on) { d->deemph_x1 = x1; d->deemph_y1 = y1; }
                 d->line_has_raw = 1;
                 d->lpf_y = y;
                 d->sync_lpf = s;
@@ -2156,19 +2679,45 @@ int fm_cvbs_process_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t c
                 d->line_pos += 7;
                 d->sample_pos += 7;
                 d->env_tick += 7;
+                used = n + 7u;
                 n += 6;
                 continue;
             }
         }
 #endif
-        float df = sign * (float)phase[n] * scale;
-        fields += process_baseband_sample(d, df);
+        int8_t phase_val = phase[n];
+        if (d->despiker_mode == CVBS_DESPIKER_IMPULSE) {
+            int8_t prev = (n > 0u) ? phase[n-1] : phase_val;
+            int8_t next = (n + 1u < count) ? phase[n+1] : phase_val;
+            phase_val = phase_impulse_correct(prev, phase_val, next);
+        }
+        float df = sign * (float)phase_val * scale;
+        int fd = process_baseband_sample(d, df);
+        if (fd) {
+            fields += fd;
+            if (stop_on_field) break;
+        }
     }
 #ifdef ODJI_CVBS_NEON
-    drain_batches();
-    batching = 0;
+    if (stop_on_field) {
+        /* Streaming callers feed 1-3 ms chunks and stop at field boundaries.
+         * Keep pixel batching enabled across chunks; rows are drained at V-sync
+         * (inside process_baseband_sample) and by fm_cvbs_flush_fb() before a
+         * partial-field reader touches d->fb.  Draining every chunk stalled the
+         * demod thread on the pixel worker and burned CPU in its wait loop. */
+        batching = 1;
+    } else {
+        drain_batches();
+        batching = 0;
+    }
 #endif
+    if (used_out) *used_out = used;
     return fields;
+}
+
+int fm_cvbs_process_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t count)
+{
+    return fm_cvbs_process_phase_i8_impl(d, phase, count, 0, 0);
 }
 
 /* Shared continuity gate for the push_* wrappers.
@@ -2205,13 +2754,56 @@ int fm_cvbs_push_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t coun
     return fm_cvbs_process_phase_i8(d, phase, count);
 }
 
-void fm_cvbs_blit_640x360(const fm_cvbs_demod_t *d, uint32_t *dst_argb, int dst_stride_px)
+int fm_cvbs_push_phase_i8_until_field(fm_cvbs_demod_t *d, const int8_t *phase,
+                                      uint32_t count, uint32_t seq,
+                                      uint32_t *used)
 {
-    const int src_h = d->out_h > 0 ? d->out_h : 240;
-    const float vshift = (d->pq_mode != CVBS_PQ_SHARP) ? (0.25f * (float)d->par_vshift) : 0.0f;
+    fm_cvbs_push_gap(d, seq);
+    return fm_cvbs_process_phase_i8_impl(d, phase, count, 1, used);
+}
+
+void fm_cvbs_blit_src_row_span(int src_h, int pq_mode, int par_vshift, int y,
+                               int *lo, int *hi)
+{
+    if (src_h <= 0 || src_h > CVBS_OUT_H_MAX) src_h = 240;
+    if (y < 0) y = 0;
+    if (y > 359) y = 359;
+    const float vshift = (pq_mode != (int)CVBS_PQ_SHARP) ? (0.25f * (float)par_vshift) : 0.0f;
+    const float scale = (float)src_h / 360.0f;
+    float sy_f = ((float)y + 0.5f) * scale - 0.5f + vshift;
+    int iy = (int)sy_f;
+    if (sy_f < (float)iy) iy--;
+    int a = iy - 1, b = iy + 2;
+    if (a < 0) a = 0; else if (a >= src_h) a = src_h - 1;
+    if (b < 0) b = 0; else if (b >= src_h) b = src_h - 1;
+    if (lo) *lo = a;
+    if (hi) *hi = b;
+}
+
+int fm_cvbs_blit_src_max_row(int src_h, int pq_mode, int par_vshift,
+                             int row0, int row1)
+{
+    if (src_h <= 0 || src_h > CVBS_OUT_H_MAX) src_h = 240;
+    if (row0 < 0) row0 = 0;
+    if (row1 > 360) row1 = 360;
+    if (row1 <= row0) return -1;
+    int lo = 0, hi = 0;
+    fm_cvbs_blit_src_row_span(src_h, pq_mode, par_vshift, row1 - 1, &lo, &hi);
+    return hi;
+}
+
+void fm_cvbs_blit_fb_640x360_rows(const uint32_t *fb, int src_h, int pq_mode,
+                                  int par_vshift, uint32_t *dst_argb,
+                                  int dst_stride_px, int row0, int row1)
+{
+    if (src_h <= 0 || src_h > CVBS_OUT_H_MAX) src_h = 240;
+    if (row0 < 0) row0 = 0;
+    if (row1 > 360) row1 = 360;
+    if (row1 <= row0) return;
+    const float vshift = (pq_mode != (int)CVBS_PQ_SHARP) ? (0.25f * (float)par_vshift) : 0.0f;
     const float scale = (float)src_h / 360.0f;
 
-    for (int y = 0; y < 360; y++) {
+    for (int y = row0; y < row1; y++) {
         float sy_f = ((float)y + 0.5f) * scale - 0.5f + vshift;
         int iy = (int)sy_f;
         if (sy_f < (float)iy) iy--;
@@ -2233,10 +2825,10 @@ void fm_cvbs_blit_640x360(const fm_cvbs_demod_t *d, uint32_t *dst_argb, int dst_
         if (y2 < 0) y2 = 0; else if (y2 >= src_h) y2 = src_h - 1;
         if (y3 < 0) y3 = 0; else if (y3 >= src_h) y3 = src_h - 1;
 
-        const uint32_t *s0 = &d->fb[y0 * CVBS_OUT_W];
-        const uint32_t *s1 = &d->fb[y1 * CVBS_OUT_W];
-        const uint32_t *s2 = &d->fb[y2 * CVBS_OUT_W];
-        const uint32_t *s3 = &d->fb[y3 * CVBS_OUT_W];
+        const uint32_t *s0 = &fb[y0 * CVBS_OUT_W];
+        const uint32_t *s1 = &fb[y1 * CVBS_OUT_W];
+        const uint32_t *s2 = &fb[y2 * CVBS_OUT_W];
+        const uint32_t *s3 = &fb[y3 * CVBS_OUT_W];
         uint32_t *dst = &dst_argb[y * dst_stride_px];
 
         int x = 0;
@@ -2289,4 +2881,17 @@ void fm_cvbs_blit_640x360(const fm_cvbs_demod_t *d, uint32_t *dst_argb, int dst_
             dst[x] = 0xff000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
         }
     }
+}
+
+void fm_cvbs_blit_fb_640x360(const uint32_t *fb, int src_h, int pq_mode,
+                             int par_vshift, uint32_t *dst_argb, int dst_stride_px)
+{
+    fm_cvbs_blit_fb_640x360_rows(fb, src_h, pq_mode, par_vshift, dst_argb,
+                                 dst_stride_px, 0, 360);
+}
+
+void fm_cvbs_blit_640x360(const fm_cvbs_demod_t *d, uint32_t *dst_argb, int dst_stride_px)
+{
+    fm_cvbs_blit_fb_640x360(d->fb, d->out_h > 0 ? d->out_h : 240,
+                            (int)d->pq_mode, d->par_vshift, dst_argb, dst_stride_px);
 }

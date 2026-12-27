@@ -7,6 +7,7 @@
 # Usage:
 #   ./sdr/g2_analog_start.sh --vendor-dir <pigeon_fw_dir> --ogs-path <ogs_dir>
 #   ./sdr/g2_analog_start.sh --skip-bringup --freq 5804 --std ntsc
+#   ./sdr/g2_analog_start.sh --skip-bringup --phase-i8 --strips 8 --route video0
 #   ./sdr/g2_analog_start.sh --status
 #   ./sdr/g2_analog_start.sh --stop    # Graceful stop + 100% stock restore
 
@@ -14,15 +15,28 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+ADB_CUSTOM=0
+[ -n "${ADB+x}" ] && ADB_CUSTOM=1
 ADB="${ADB:-adb}"
 SERIAL=""
+TRANSPORT=""
+RESOLVED_TRANSPORT=""
 MODE="start"
 SKIP_BRINGUP=0
 FREQ_MHZ=5804
 STD="ntsc"
 HALVES=120
+TX_BUDGET=""
+PQ_MODE=""
+CHROMA_PCT=""
+DEEMPH_MODE=""
+DESPIKER_MODE=""
+ROWS_GATE=""
 ROUTE="sdr-view"
 USE_7M68=0
+RAW_IQ8=0
+PHASE_IQ8=0
+STRIPS=""
 TX_CH_ARG=""
 LOCK_ALL_TABLES=0
 LOCK_5G8_SEARCH=0
@@ -49,10 +63,20 @@ while [ $# -gt 0 ]; do
         --freq)         need_arg "$1" "${2:-}"; FREQ_MHZ="$2"; shift 2 ;;
         --std)          need_arg "$1" "${2:-}"; STD="$2"; shift 2 ;;
         --halves)       need_arg "$1" "${2:-}"; HALVES="$2"; shift 2 ;;
+        --tx-budget)    need_arg "$1" "${2:-}"; TX_BUDGET="$2"; shift 2 ;;
+        --pq)           need_arg "$1" "${2:-}"; PQ_MODE="$2"; shift 2 ;;
+        --chroma)       need_arg "$1" "${2:-}"; CHROMA_PCT="$2"; shift 2 ;;
+        --deemph)       need_arg "$1" "${2:-}"; DEEMPH_MODE="$2"; shift 2 ;;
+        --despiker)     need_arg "$1" "${2:-}"; DESPIKER_MODE="$2"; shift 2 ;;
+        --rows)         need_arg "$1" "${2:-}"; ROWS_GATE="$2"; shift 2 ;;
         --route)        need_arg "$1" "${2:-}"; ROUTE="$2"; shift 2 ;;
         --7m68)         USE_7M68=1; shift ;;
+        --raw-iq8)      RAW_IQ8=1; shift ;;
+        --phase-i8)     PHASE_IQ8=1; shift ;;
+        --strips)       need_arg "$1" "${2:-}"; STRIPS="$2"; shift 2 ;;
         --ch1)          TX_CH_ARG="ch1"; shift ;;
-        --serial)       need_arg "$1" "${2:-}"; SERIAL="$2"; ADB="adb -s $SERIAL"; shift 2 ;;
+        --serial)       need_arg "$1" "${2:-}"; SERIAL="$2"; shift 2 ;;
+        --transport)    need_arg "$1" "${2:-}"; TRANSPORT="$2"; shift 2 ;;
         --lock-all-tables) LOCK_ALL_TABLES=1; shift ;;
         --lock-5g8-search) LOCK_5G8_SEARCH=1; shift ;;
         --vendor-dir)   need_arg "$1" "${2:-}"; VENDOR_DIR="$2"; shift 2 ;;
@@ -69,6 +93,36 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
+
+# Select the G2 explicitly. N3/G3 can share the same ADB serial string as the
+# phone/G2, so plain `adb -s SERIAL` becomes ambiguous when more than one DJI
+# unit is attached. Prefer --transport or a unique e3t_zv900 transport.
+if [ -n "$TRANSPORT" ]; then
+    ADB="$ADB -t $TRANSPORT"
+    RESOLVED_TRANSPORT="$TRANSPORT"
+elif [ "$ADB_CUSTOM" -eq 0 ]; then
+    mapfile -t _tids < <(adb devices -l 2>/dev/null | sed -n 's/.*transport_id:\([0-9][0-9]*\).*/\1/p')
+    _g2_tids=()
+    for _tid in "${_tids[@]}"; do
+        _line="$(adb devices -l 2>/dev/null | awk -v t="transport_id:${_tid}" '$0 ~ t {print; exit}')"
+        if [ -n "$SERIAL" ]; then
+            case "$_line" in *"$SERIAL"*) ;; *) continue ;; esac
+        fi
+        _dev="$(adb -t "$_tid" shell getprop ro.product.device 2>/dev/null | tr -d '\r\n' || true)"
+        if [ "$_dev" = "e3t_zv900" ]; then
+            _g2_tids+=("$_tid")
+        fi
+    done
+    if [ "${#_g2_tids[@]}" -eq 1 ]; then
+        RESOLVED_TRANSPORT="${_g2_tids[0]}"
+        ADB="$ADB -t $RESOLVED_TRANSPORT"
+    elif [ -n "$SERIAL" ]; then
+        ADB="adb -s $SERIAL"
+    fi
+fi
+if [ -n "$SERIAL" ] && [ -z "$TRANSPORT" ] && [ "$ADB_CUSTOM" -eq 1 ]; then
+    ADB="$ADB -s $SERIAL"
+fi
 
 adb_sh() {
     $ADB shell "$@"
@@ -103,13 +157,19 @@ if [ "$MODE" = "stop" ]; then
     DEV="$(find_pigeon_dev || true)"
     if [ -n "$DEV" ]; then
         echo "[1/3] Stopping Pigeon pigeon_iq_tx gracefully while daemon drains..."
-        adb_sh "$STAGE_DIR/pigeon_adb $DEV 'touch /tmp/pigeon_stop; i=0; while [ \$i -lt 30 ]; do ps | grep -q \"[p]igeon_iq_tx\" || break; sleep 0.1; i=\$((i+1)); done' 2>/dev/null || true"
+        adb_sh "$STAGE_DIR/pigeon_adb $DEV 'touch /tmp/pigeon_stop; i=0; while [ \$i -lt 30 ]; do ps | grep -q \"[p]igeon_iq_tx\" || break; sleep 0.1; i=\$((i+1)); done; for p in /proc/[0-9]*; do c=\$(cat \$p/comm 2>/dev/null); case \"\$c\" in pigeon_iq_tx*) kill -9 \${p#/proc/} 2>/dev/null || true;; esac; done' 2>/dev/null || true"
     fi
     echo "[2/3] Stopping pigeon_sdr_daemon..."
     adb_sh "echo stop > $ODJI_DIR/analog.cmd 2>/dev/null || true; sleep 0.4; for p in \$(pidof pigeon_sdr_daemon 2>/dev/null); do kill -9 \$p 2>/dev/null || true; done"
     echo "[3/3] Restoring 100% stock Pigeon & stock dji_glasses..."
     bringup_serial_args=()
-    [ -n "$SERIAL" ] && bringup_serial_args=(-s "$SERIAL")
+    if [ -n "$RESOLVED_TRANSPORT" ]; then
+        bringup_serial_args=(-t "$RESOLVED_TRANSPORT")
+    elif [ -n "$TRANSPORT" ]; then
+        bringup_serial_args=(-t "$TRANSPORT")
+    elif [ -n "$SERIAL" ]; then
+        bringup_serial_args=(-s "$SERIAL")
+    fi
     python3 "$SCRIPT_DIR/pigeon_bringup.py" --restore "${bringup_serial_args[@]}"
     adb_sh "stop dji_glasses 2>/dev/null || true; pkill -x dji_glasses 2>/dev/null || true; setprop dji.glasses_service 0; sleep 0.5; setprop dji.glasses_service 1; start dji_glasses 2>/dev/null || true"
     echo "Stock restore complete."
@@ -117,6 +177,10 @@ if [ "$MODE" = "stop" ]; then
 fi
 
 # --- MODE: start ---
+if [ "$RAW_IQ8" -eq 1 ] && [ "$PHASE_IQ8" -eq 1 ]; then
+    echo "ERROR: --raw-iq8 and --phase-i8 are mutually exclusive" >&2
+    exit 2
+fi
 if [ "$SKIP_BRINGUP" -eq 0 ]; then
     if [ -z "$VENDOR_DIR" ]; then
         echo "ERROR: --vendor-dir <dir> (holding stock normal.img, cp.img, info.img) is required unless --skip-bringup is set" >&2
@@ -146,9 +210,15 @@ if [ "$SKIP_BRINGUP" -eq 0 ]; then
         "${key_args[@]}"
 
     echo "[2/5] Booting volatile Pigeon via LK (--keepalive, NO modem-pub_key)..."
-    adb_sh "for p in \$(pidof pigeon_sdr_daemon 2>/dev/null); do kill -9 \$p 2>/dev/null || true; done"
+    adb_sh "for p in \$(pidof pigeon_sdr_daemon 2>/dev/null); do kill -9 \$p 2>/dev/null || true; done; rm -f $ODJI_DIR/analog.cmd"
     bringup_serial_args=()
-    [ -n "$SERIAL" ] && bringup_serial_args=(-s "$SERIAL")
+    if [ -n "$RESOLVED_TRANSPORT" ]; then
+        bringup_serial_args=(-t "$RESOLVED_TRANSPORT")
+    elif [ -n "$TRANSPORT" ]; then
+        bringup_serial_args=(-t "$TRANSPORT")
+    elif [ -n "$SERIAL" ]; then
+        bringup_serial_args=(-s "$SERIAL")
+    fi
     python3 "$SCRIPT_DIR/pigeon_bringup.py" \
         "${bringup_serial_args[@]}" \
         --normal "$OUT_IMGS/normal_adb_plain.img" \
@@ -184,10 +254,10 @@ done
 $ADB push "$REPO_ROOT/mods/build/mod_display_hook.so" "$ODJI_DIR/mods/mod_display_hook.so" >/dev/null
 if [ "$ROUTE" = "video0" ]; then
     $ADB push "$REPO_ROOT/mods/build/mod_g2_video0.so" "$ODJI_DIR/mods/mod_g2_video0.so" >/dev/null
-    adb_sh "rm -f $ODJI_DIR/mods/mod_sdr_view.so $ODJI_DIR/g2-fullscreen && chmod 755 $ODJI_DIR/mods/mod_display_hook.so $ODJI_DIR/mods/mod_g2_video0.so"
+    adb_sh "rm -f $ODJI_DIR/mods/mod_sdr_view.so $ODJI_DIR/g2-fullscreen && touch $ODJI_DIR/g2-grap0-transparent && chmod 755 $ODJI_DIR/mods/mod_display_hook.so $ODJI_DIR/mods/mod_g2_video0.so"
 else
     $ADB push "$REPO_ROOT/mods/build/mod_sdr_view.so" "$ODJI_DIR/mods/mod_sdr_view.so" >/dev/null
-    adb_sh "rm -f $ODJI_DIR/mods/mod_g2_video0.so && touch $ODJI_DIR/g2-fullscreen && chmod 755 $ODJI_DIR/mods/mod_display_hook.so $ODJI_DIR/mods/mod_sdr_view.so"
+    adb_sh "rm -f $ODJI_DIR/mods/mod_g2_video0.so $ODJI_DIR/g2-grap0-transparent && touch $ODJI_DIR/g2-fullscreen && chmod 755 $ODJI_DIR/mods/mod_display_hook.so $ODJI_DIR/mods/mod_sdr_view.so"
 fi
 
 DAEMON_RATE_FLAG=""
@@ -196,28 +266,61 @@ if [ "$USE_7M68" -eq 1 ]; then
     DAEMON_RATE_FLAG="--7m68"
     TX_RATE_ARG="7m"
 fi
+RAW_DAEMON_ARG=""
+RAW_TX_ARG=""
+if [ "$RAW_IQ8" -eq 1 ] && [ "$USE_7M68" -eq 0 ]; then
+    RAW_DAEMON_ARG="--raw-iq8"
+    RAW_TX_ARG="raw"
+fi
+PHASE_DAEMON_ARG=""
+WAKE_TX_ARG=""
+PHASE_STOP_HDVT=""
+if [ "$PHASE_IQ8" -eq 1 ]; then
+    # Direct FM phase-I8 stream from Pigeon AP0: half the USB bytes of raw
+    # IQ8, no host LUT converter, and one persistent local_cmd wake fd.  Wake
+    # needs /dev/dmi_msg_local_cmd free, so stop Pigeon's hdvt only at sender
+    # launch (the stock UI is not used during an analog session).
+    PHASE_DAEMON_ARG="--phase-i8"
+    WAKE_TX_ARG="wake"
+    PHASE_STOP_HDVT="setprop ctl.stop dji_hdvt_gnd; sleep 0.15; "
+fi
+DAEMON_PQ_ARGS=""
+[ -n "$PQ_MODE" ] && DAEMON_PQ_ARGS="--pq $PQ_MODE"
+[ -n "$CHROMA_PCT" ] && DAEMON_PQ_ARGS="$DAEMON_PQ_ARGS --chroma $CHROMA_PCT"
+[ -n "$DEEMPH_MODE" ] && DAEMON_PQ_ARGS="$DAEMON_PQ_ARGS --deemph $DEEMPH_MODE"
+[ -n "$DESPIKER_MODE" ] && DAEMON_PQ_ARGS="$DAEMON_PQ_ARGS --despiker $DESPIKER_MODE"
+DAEMON_STRIP_ARG=""
+if [ -n "$STRIPS" ] && { [ "$RAW_IQ8" -eq 1 ] || [ "$PHASE_IQ8" -eq 1 ]; }; then
+    DAEMON_STRIP_ARG="--strips $STRIPS"
+fi
+TX_BUDGET_ARG=""
+[ -n "$TX_BUDGET" ] && TX_BUDGET_ARG="budget=$TX_BUDGET"
 
-echo "[4/5] Starting pigeon_sdr_daemon (-d --${STD} ${DAEMON_RATE_FLAG} --freq ${FREQ_MHZ}) and Pigeon pigeon_iq_tx ${HALVES} ${TX_RATE_ARG} ${TX_CH_ARG}..."
+STREAM_DAEMON_ARG="${RAW_DAEMON_ARG}${PHASE_DAEMON_ARG}"
+echo "[4/5] Starting pigeon_sdr_daemon (-d --${STD} ${DAEMON_RATE_FLAG} ${STREAM_DAEMON_ARG} ${DAEMON_STRIP_ARG} --freq ${FREQ_MHZ} ${DAEMON_PQ_ARGS}) and Pigeon pigeon_iq_tx ${HALVES} ${RAW_TX_ARG} ${WAKE_TX_ARG} ${TX_RATE_ARG} ${TX_CH_ARG} ${TX_BUDGET_ARG}..."
 adb_sh "for p in \$(pidof pigeon_sdr_daemon 2>/dev/null); do kill -9 \$p 2>/dev/null || true; done"
-adb_sh "$STAGE_DIR/pigeon_sdr_daemon -d --${STD} ${DAEMON_RATE_FLAG} --freq ${FREQ_MHZ} $DEV"
+adb_sh "$STAGE_DIR/pigeon_sdr_daemon -d --${STD} ${DAEMON_RATE_FLAG} ${STREAM_DAEMON_ARG} ${DAEMON_STRIP_ARG} --freq ${FREQ_MHZ} ${DAEMON_PQ_ARGS} $DEV"
+if [ -n "$ROWS_GATE" ]; then
+    adb_sh "printf 'rows %s\n' '$ROWS_GATE' > $ODJI_DIR/analog.cmd"
+fi
 
 B64="$(base64 -w0 "$SCRIPT_DIR/pigeon_iq_tx")"
 # Stop every previous stream sender: leaving old instances running gives
 # several processes competing for bulk10 and corrupts the phase stream.
-adb_sh "$STAGE_DIR/pigeon_adb $DEV 'touch /tmp/pigeon_stop; sleep 0.2; pkill -9 pigeon_iq_tx 2>/dev/null || true; sleep 0.2; rm -f /tmp/tx.b64 /tmp/pigeon_iq_tx /tmp/pigeon_stop /tmp/iq_tx.log; ps | grep \"[p]igeon_iq_tx\" || true'"
+adb_sh "$STAGE_DIR/pigeon_adb $DEV 'touch /tmp/pigeon_stop; sleep 0.2; for p in /proc/[0-9]*; do c=\$(cat \$p/comm 2>/dev/null); case \"\$c\" in pigeon_iq_tx*) kill -9 \${p#/proc/} 2>/dev/null || true;; esac; done; sleep 0.2; rm -f /tmp/tx.b64 /tmp/pigeon_iq_tx /tmp/pigeon_stop /tmp/iq_tx.log; ps | grep \"[p]igeon_iq_tx\" || true'"
 pos=0; len=${#B64}
 while [ "$pos" -lt "$len" ]; do
     chunk="${B64:$pos:1600}"
     adb_sh "$STAGE_DIR/pigeon_adb $DEV 'printf %s $chunk >> /tmp/tx.b64'" >/dev/null
     pos=$((pos + 1600))
 done
-adb_sh "$STAGE_DIR/pigeon_adb $DEV 'busybox base64 -d /tmp/tx.b64 > /tmp/pigeon_iq_tx && chmod +x /tmp/pigeon_iq_tx && busybox nohup /tmp/pigeon_iq_tx $HALVES $TX_RATE_ARG $TX_CH_ARG >/tmp/iq_tx.log 2>&1 </dev/null &'"
+adb_sh "$STAGE_DIR/pigeon_adb $DEV '${PHASE_STOP_HDVT}busybox base64 -d /tmp/tx.b64 > /tmp/pigeon_iq_tx && chmod +x /tmp/pigeon_iq_tx && busybox nohup /tmp/pigeon_iq_tx $HALVES $RAW_TX_ARG $WAKE_TX_ARG $TX_RATE_ARG $TX_CH_ARG $TX_BUDGET_ARG >/tmp/iq_tx.log 2>&1 </dev/null &'"
 
 start_modded_glasses() {
     # init's stock dji_glasses service can win the race if we launch before
     # init.svc.dji_glasses has reached "stopped"; the manual LD_PRELOAD
     # instance then exits rc=1 with an empty glasses.log and no display.
-    adb_sh "setprop dji.glasses_service 0; stop dji_glasses 2>/dev/null || true; i=0; while [ \"\$(getprop init.svc.dji_glasses)\" != stopped ] && [ \$i -lt 25 ]; do sleep 0.2; i=\$((i+1)); done; pkill -x dji_glasses 2>/dev/null || true; sleep 0.5; rm -f $ODJI_DIR/g2-video0.log $ODJI_DIR/sdr-view.log $ODJI_DIR/display-hook.state $ODJI_DIR/glasses.log $ODJI_DIR/frames; setsid runcon u:r:dji_glasses:s0 env LD_PRELOAD=$ODJI_DIR/libodji_loader.so:$ODJI_DIR/mods/mod_display_hook.so ODJI_MODS_DIR=$ODJI_DIR/mods /system/bin/dji_glasses -g -f </dev/null >$ODJI_DIR/glasses.log 2>&1 &"
+    adb_sh "setprop dji.glasses_service 0; stop dji_glasses 2>/dev/null || true; i=0; while [ \"\$(getprop init.svc.dji_glasses)\" != stopped ] && [ \$i -lt 25 ]; do sleep 0.2; i=\$((i+1)); done; pkill -x dji_glasses 2>/dev/null || true; sleep 0.5; rm -f $ODJI_DIR/g2-video0.log $ODJI_DIR/sdr-view.log $ODJI_DIR/display-hook.state $ODJI_DIR/glasses.log $ODJI_DIR/frames; setsid runcon u:r:dji_glasses:s0 env LD_PRELOAD=$ODJI_DIR/libodji_loader.so:$ODJI_DIR/mods/mod_display_hook.so ODJI_MODS_DIR=$ODJI_DIR/mods /system/bin/dji_glasses -g -f </dev/null >$ODJI_DIR/glasses.log 2>&1 & sleep 0.3"
 }
 
 echo "[5/5] Restarting dji_glasses with volatile Route=${ROUTE}..."
@@ -229,5 +332,11 @@ if ! adb_sh "cat $ODJI_DIR/frames 2>/dev/null" | grep -q "health=1"; then
     sleep 4
 fi
 status_args=()
-[ -n "$SERIAL" ] && status_args=(--serial "$SERIAL")
+if [ -n "$RESOLVED_TRANSPORT" ]; then
+    status_args=(--transport "$RESOLVED_TRANSPORT")
+elif [ -n "$TRANSPORT" ]; then
+    status_args=(--transport "$TRANSPORT")
+elif [ -n "$SERIAL" ]; then
+    status_args=(--serial "$SERIAL")
+fi
 "$0" --status "${status_args[@]}"

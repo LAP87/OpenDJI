@@ -50,10 +50,16 @@ FORBIDDEN_PARTITIONS = frozenset({
     "cmpu_kdr",
 })
 
+# Optional transport_id override for hosts where another DJI/Android device
+# shares the same ADB serial string.
+_TRANSPORT: str | None = None
+
 
 def adb_shell(cmd: str, serial: str | None = None, check: bool = True, timeout: int = 60) -> str:
     argv = ["adb"]
-    if serial:
+    if _TRANSPORT:
+        argv += ["-t", _TRANSPORT]
+    elif serial:
         argv += ["-s", serial]
     argv += ["shell", cmd]
     res = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout)
@@ -64,7 +70,9 @@ def adb_shell(cmd: str, serial: str | None = None, check: bool = True, timeout: 
 
 def adb_push(local: Path, remote: str, serial: str | None = None) -> None:
     argv = ["adb"]
-    if serial:
+    if _TRANSPORT:
+        argv += ["-t", _TRANSPORT]
+    elif serial:
         argv += ["-s", serial]
     argv += ["push", str(local), remote]
     res = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
@@ -228,7 +236,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dry-run", action="store_true", help="print plan without touching hardware")
     p.add_argument("--keepalive", action="store_true", help="re-enable dji.sdrs_agent_service=1 after boot to prevent 45s watchdog reset")
     p.add_argument("-s", "--serial", help="ADB serial of host Goggles 2")
+    p.add_argument("-t", "--transport", help="ADB transport_id of host Goggles 2 (preferred when serials collide)")
     args = p.parse_args(argv)
+    global _TRANSPORT
+    _TRANSPORT = args.transport
 
     if args.restore:
         return cmd_restore(serial=args.serial)

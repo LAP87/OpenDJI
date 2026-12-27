@@ -97,3 +97,90 @@ usable 240-row picture and a near-zero-gain state.
   `docs/N3-PORT.md`; commit `bed81d5` (v0.1.09.1, 2026-12-19).
 - OpenDJI live G2 results: [G2 Pigeon analog RX and display bench](../sdr/g2-pigeon-analog-rx-and-display.md)
   (clipped-sync fix, SEARCH gain cycling, stream pacing).
+
+## 2026-12-26 update: local Tinkerglass/Raven method review and G2 adoption
+
+The 2026-12-21 survey above predates the live G2 phase-I8/rolling-strip work.
+Local read-only checkouts were inspected on 2026-12-26:
+`/home/lenny/Projekt/Tinkerglass-upstream/mods/analog/` (`FM-CLICKS.md`,
+`SYNC.md`, `view/fm_cvbs_demod.c`, `view/iqlp.c`, `view/pace.h`,
+`view/picture.c`, `test/despike_test.c`, `test/sync_test.c`,
+`test/picture_test.c`) and
+`/home/lenny/Projekt/raven-work/raven-n3/` (`device/rk_cvbs_demod.c`,
+`s2/DEMOD-PERFORMANCE.md`, `host/raven_analog/`).  Tinkerglass and Raven are
+AGPL-3.0-or-later; only ideas and measurements were used, with clean-room MIT
+implementations here.  No external source was copied into this repository.
+
+| External method | G2 applicability and action |
+|---|---|
+| **Phase-impulse click filter** (Tinkerglass `FM-CLICKS.md`: adjacent opposite phase steps, ~2.5 dB better than off and ~0.6 dB better than single-sample spikes on weak recordings) | **Applied offline to the G2 phase-I8 path** as `CVBS_DESPIKER_IMPULSE` (`--despiker impulse`, `analog.cmd despiker impulse`).  Our Pigeon/FM-S8 stream is already a phase-difference byte, so the filter sits before the 7-sample NEON fast path and keeps full-rate potential.  Threshold 40 codes (~0.99 rad) instead of Tinkerglass’s 24: the full-chroma synthetic NTSC fixture contains 1.8 % opposite pairs >=24 and 0.26 % >=32, but essentially none >=40; 40 captures 270/502 strong injected pairs while leaving the clean fixture unchanged (99 dB, i.e. identical).  Host test: corrupt-field PSNR 36.76 dB off -> 37.22 dB impulse (neighbor 34.88 dB), pixels differing >8 levels 476 -> 290 (~39 % fewer), clean->impulse identical; host scalar path 3.6 -> 4.7 ms/field, device NEON fast-path throughput still needs live measurement.  Pairs straddling host chunks are left unchanged. |
+| **Weak-picture adaptive bandwidth, steady black, click filter** (Tinkerglass `fm_cvbs_demod.c`) | Our demod already has adaptive 7-tap luma denoise, zero-phase/progressive chroma, steady-black median hold and a neighbor despiker.  Live G2 needs `--deemph off --despiker off --pq auto` because the float neighbor/de-emphasis path falls off the 7-sample NEON fast path (~8 MB/s).  The new phase-domain impulse filter is the first click filter that can stay on the fast path; live A/B still pending. |
+| **Channel filter (IQ 7-tap 6 MHz LPF)** (Tinkerglass `view/iqlp.c`) | Requires raw I/Q before phase quantization.  G2 phase-I8 path receives phase bytes from Pigeon AP0, and the raw-IQ USB path is capped at 27.6–29 MB/s vs 30.72 MB/s needed; not applicable to the full-rate phase path.  Could be considered in a future AP0/Pigeon LUT change only if CPU budget allows. |
+| **Line/field sync flywheel** (Tinkerglass `SYNC.md`, `view/fm_cvbs_demod.c`) | Our decoder has an H-sync flywheel and rejects false V-sync broad pulses after line 180 (`rejected_vsync`, 250/298-line guard).  Offline test erasing one field’s V-sync/equalising interval still recovered on the next field with only one field lost and no persistent roll, so a full field-length/prediction flywheel was not ported tonight.  Recommended if live weak-signal recordings show field rolls or false V-syncs. |
+| **Temporal filter and lost-line hold** (Tinkerglass `view/picture.c`) | **Applied offline/live-smoke on G2 (2026-12-27):** `fm_cvbs_demod` now takes a caller-supplied two-parity previous-field history, mixes still pixels with the same-parity line from one frame earlier (motion-weighted, noise-dependent reach), and holds lost/wide-gap lines from the previous frame for at most two fields; G2 raw/phase daemon attaches the history and enables both by default (`analog.cmd temporal off\|on`, `hold off\|on`).  It is latency-neutral (history feeds current pixels only).  Host test 24 covers noise reduction, moving-edge rejection, parity isolation and the two-field hold limit; live picture-quality benefit is still masked by CP SEARCH AGC cycling. |
+| **Line-rate panel pacing** (Tinkerglass `pace.h`: rows written into the active frame with panel timing matched to camera field rate) | Not portable to G2 as-is: our static G2 kernel/HAL analysis found no partial-plane/damage update ioctl, VIDEO0 hardware scale capability clear, and timing changes blank output (`findings/sdr/g2-pigeon-analog-rx-and-display.md`).  G2 uses the safe equivalent: rolling strips + pre-vsync queued-frame latch, with optional `g2-video0-pace` lead.  G2 panel period is a live variable: nominal 100.079 Hz (`9992 µs`), but after stock `OMX.dji.iv_renderer` runs `simple_panel_refresh_diff_vfp vfp:48` the live 2026-12-27 session measured `vdt≈16685 µs` (~59.94 Hz); the mod paces on the measured period and the model supports `--panel-period-us 16685`. |
+| **Raven QuadFusion/CP fusion and ACC/coherent burst** (`device/rk_cvbs_demod.c`, `s2/DEMOD-PERFORMANCE.md`) | QuadFusion/MRC4 depends on Sparrow2 CP M7 MPU/cache and dual/quad chains absent on Pigeon; it remains a CP-layer goal.  Raven’s ACC/coherent burst vote (burst amplitude EMA + cross-line phase agreement) is a useful weak-colour idea, but our demod already has a burst flywheel, power/SNR killer and progressive chroma; compare on live G2 recordings before changing defaults. |
+
+### G2 latency timing model (HOST/OFFLINE simulation)
+
+[`tools/pigeon/g2_latency_sim.py`](../../tools/pigeon/g2_latency_sim.py)
+models NTSC/PAL line arrival, rolling-strip readiness (4/6/8 bands, 2-line
+cubic stencil lookahead), software pipeline/scale cost, G2 100.079 Hz vsync
+latch (1000 µs guard / 500 µs next-cfg), and scanout (16-row blank assumption;
+panel optical calibration pending).  Nominal parameters (`pipeline=2500 µs`,
+full ARGB scale `4000 µs`, band scale `500 µs`, vsync phase sweep 0..9992 µs):
+
+| Output | Mean | P95 | Worst row | Worst-row >25 ms |
+|---|---:|---:|---:|---:|
+| Full-frame legacy | 25.21 ms | 30.62 ms | 32.85 ms | 360/360 rows |
+| Strips 4 | 16.53 ms | 23.16 ms | 25.69 ms | 45 rows |
+| Strips 6 | 15.55 ms | 22.37 ms | 24.97 ms | 0 |
+| Strips 8 | 15.09 ms | 21.83 ms | 24.49 ms | 0 |
+
+The model excludes camera/VTX/RF/optical delays and is not an optical
+measurement.  Strips-8 worst case crosses 25 ms when the pipeline delay rises
+to ~3.5 ms (`pipeline=3500 µs`, scale `2000–8000 µs` gives 25.24–25.99 ms), so
+live optical calibration and pipeline headroom remain required; the model’s
+self-tests are in `tools/pigeon/test_g2_latency_sim.py`.
+
+## 2026-12-27 update: live N3 Tinkerglass inspection and G2 R1/C5 results
+
+The attached N3 (`e3t_zv300`, build 38448) was inspected read-only while its
+custom Tinkerglass Analog mod showed a near-perfect picture.  Its live files
+(`/data/tinkerglass/data/analog/analog.status`, `analog.conf`, `radio.log`,
+`/data/tinkerglass/config/analog.conf`, `run/analog/status`, `run/analog/service.log`)
+and the local source edit `/home/lenny/Projekt/tinkerglass-mod-analog-1300`
+show the active configuration:
+
+| Setting / signal | N3 live value |
+|---|---|
+| Channel / bandwidth | R1, 5658 MHz, `bw=20` (20 MHz wide) |
+| Antennas / combining | `antennas=All four`, `cp_offload` on; live antenna shares ~1–3 / 43–55 / 28–39 % (headband looks logged) |
+| Picture pipeline defaults | phase-impulse click filter, channel filter on, weak-picture adaptive bandwidth on, sync flywheel on, temporal filter on, lost-line hold on, 4:3 |
+| Live radio metrics | 59.9–60.0 fields/s, `synced=100%`, `noise=0.2%`, `weak=0`, `signal_db=-56..-64`, `gain=19..27`, `gain changes` 0–38 per 50 s window |
+| Panel | stock N3 timing, service log `plane4 get 120 frame 59.97fps` |
+| Radio gain method | `hook/hook.c` + `view/fastgain.h`: hook holds the stock search and writes the two radio chips' gain registers directly each frame (0.26 ms with four antennas): 6 or 12 dB down immediately near full scale, 2–4 dB up after 16 ms below threshold, 44 steps of 2 dB |
+
+What is directly portable to G2 Pigeon and what is not:
+
+- **Not portable directly:** N3/G3 are Sparrow2 (AP hook + CP M7, two radio
+  chips on SPI, four receivers).  G2 is Pigeon (CP RTOS A7 + X164 CEVA, CP
+  SEARCH state 7); G2 has no AP-side RF bus and the CP/X164 SEARCH five-state
+  gain sweep remains the dominant live blocker.  The N3 20 MHz / four-antenna
+  / CP-offload path has no verified Pigeon equivalent yet.  Do not copy
+  Tinkerglass code (AGPL); the above is configuration evidence and method
+  review only.
+- **Ported clean-room on 2026-12-27:** the temporal filter and lost-line hold
+  ideas became `fm_cvbs_temporal_attach()` in `sdr/fm_cvbs_demod.c` (two
+  same-parity history fields, motion-weighted luma mixing, noise-scaled reach,
+  two-field hold for lost rows), enabled by default in the G2 raw/phase daemon
+  and switchable with `analog.cmd temporal off|on` / `hold off|on`.  The phase
+  impulse click filter was already added on 2026-12-26 (`--despiker impulse`);
+  live A/B remains inconclusive because CP gain cycling dominates both modes.
+- **Panel timing correction:** the G2 session measured `vdt≈16685 µs`
+  (~59.94 Hz), matching the 60 Hz N3 stock timing, after stock OMX video mode
+  called `simple_panel_refresh_diff_vfp vfp:48`; earlier `9992 µs` (100.079 Hz)
+  measurements apply only while that timing is active.  `g2_latency_sim.py`
+  now accepts `--panel-period-us 16685` (strips-8 mean 18.43 ms / worst
+  31.14 ms; full-frame 28.51 / 39.49 ms), which remains a model, not optical
+  G2G evidence.

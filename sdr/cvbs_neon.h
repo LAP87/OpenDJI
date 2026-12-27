@@ -9,7 +9,7 @@
 enum { CVBS_BATCH_MAX = 1024 };
 
 typedef struct {
-    const fm_cvbs_demod_t *grid;
+    fm_cvbs_demod_t *grid;
     unsigned count;
     int pq_mode;
     int pq_level;
@@ -18,6 +18,7 @@ typedef struct {
     float blank[4], scale[4], bc[4], bs[4], gain[4], flip[4];
     uint8_t use_chroma[4];
     int row_y[4];
+    int parity[4];
     uint32_t field_id[4];
     float samples[4][CVBS_BATCH_MAX];
 } cvbs_batch;
@@ -61,7 +62,7 @@ static void neon_reset_vert_hist(void)
 
 static __attribute__((noinline)) void pixel_batch(const cvbs_batch *job)
 {
-    const fm_cvbs_demod_t *d = job->grid;
+    fm_cvbs_demod_t *d = job->grid;
     const unsigned cnt = job->count;
     const int pq_mode = job->pq_mode;
     const int pq_level = job->pq_level;
@@ -116,6 +117,8 @@ static __attribute__((noinline)) void pixel_batch(const cvbs_batch *job)
             for (unsigned k = 0; k < cnt; ++k)
                 vst1q_u32(job->dst[k] + x, out.val[k]);
         }
+        for (unsigned k = 0; k < cnt; ++k)
+            temporal_row_apply(d, job->dst[k], job->row_y[k], job->parity[k]);
         return;
     }
 
@@ -305,6 +308,8 @@ static __attribute__((noinline)) void pixel_batch(const cvbs_batch *job)
         for (unsigned k = 0; k < cnt; ++k)
             vst1q_u32(job->dst[k] + x, out.val[k]);
     }
+    for (unsigned k = 0; k < cnt; ++k)
+        temporal_row_apply(d, job->dst[k], job->row_y[k], job->parity[k]);
 }
 
 static cvbs_batch batches[2];
@@ -438,6 +443,7 @@ static void queue_row(fm_cvbs_demod_t *d, uint32_t *dst, float blank,
     job->flip[k] = flip ? -1.0f : 1.0f;
     job->use_chroma[k] = (uint8_t)(use_chroma ? 1 : 0);
     job->row_y[k] = row_y;
+    job->parity[k] = d->field_parity & 1;
     job->field_id[k] = field_id;
     for (int i = 0; i < d->px_min_len; ++i) job->samples[k][i] = d->line_buf[i];
     if (job->count == 4) submit_batch();

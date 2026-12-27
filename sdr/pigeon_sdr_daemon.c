@@ -31,6 +31,7 @@ typedef int64_t  i64;
 
 /* Linux aarch64 syscalls */
 #define SYS_ioctl         29
+#define SYS_renameat      38
 #define SYS_ftruncate     46
 #define SYS_openat        56
 #define SYS_close         57
@@ -86,6 +87,8 @@ struct timespec { i64 tv_sec; i64 tv_nsec; };
 #define PIGEON_BULK_EP_IN 0x8bU /* Bulk IN 1024 B SuperSpeed */
 #define USB_NBUFS         32U
 #define USB_URB_SZ        15360U
+#define USB_COAL_TARGET   61440U   /* 4 x 1 ms URB: amortize worker drain */
+#define USB_COAL_BUF      122880U
 
 static inline i64 sc1(i64 n, i64 a0) {
     register i64 x8 __asm__("x8") = n;
@@ -247,9 +250,19 @@ static const char *pq_mode_str(cvbs_pq_mode_t m) {
     return "auto";
 }
 
+/* Low 32 bits of CLOCK_MONOTONIC in microseconds (same unit as the
+ * canvas_shm ready_us field and mod_sdr_view cadence). */
+static u32 mono_us(void) {
+    struct timespec ts = {0, 0};
+    sc2(SYS_clock_gettime, CLOCK_MONOTONIC, (i64)&ts);
+    return (u32)((u64)ts.tv_sec * 1000000ULL + (u64)ts.tv_nsec / 1000ULL);
+}
+
 static void write_status_file(const char *dir, u32 freq_mhz, cvbs_std_t std,
                               u32 fps, u32 kbps, int color, u32 rows,
-                              i32 snr_db, int locked, const fm_cvbs_demod_t *demod) {
+                              i32 snr_db, int locked, u32 published, u32 epoch,
+                              u32 lock_duty_pct,
+                              const fm_cvbs_demod_t *demod) {
     char path[256], tmp[256], buf[512];
     path_join(path, sizeof(path), dir, "analog.status");
     path_join(tmp, sizeof(tmp), dir, "analog.status.tmp");
@@ -281,15 +294,27 @@ static void write_status_file(const char *dir, u32 freq_mhz, cvbs_std_t std,
     p = append_i32(p, end, (i32)demod->pq_snr_db);
     p = append_str(p, end, "\npq_clicks=");
     p = append_u32(p, end, demod->pq_last_clicks);
+    p = append_str(p, end, "\nfields=");
+    p = append_u32(p, end, demod->frames_completed);
+    p = append_str(p, end, "\npublished=");
+    p = append_u32(p, end, published);
+    p = append_str(p, end, "\nrows_interp=");
+    p = append_u32(p, end, demod->rows_interp);
+    p = append_str(p, end, "\nrows_held=");
+    p = append_u32(p, end, demod->rows_held);
+    p = append_str(p, end, "\nepoch=");
+    p = append_u32(p, end, epoch);
+    p = append_str(p, end, "\nlock_duty_pct=");
+    p = append_u32(p, end, lock_duty_pct);
     p = append_str(p, end, "\n");
     *p = '\0';
 
-    int fd = (int)sc4(SYS_openat, AT_FDCWD, (i64)path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    int fd = (int)sc4(SYS_openat, AT_FDCWD, (i64)tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd >= 0) {
         sc3(SYS_write, fd, (i64)buf, (i64)(p - buf));
         sc1(SYS_close, fd);
+        sc4(SYS_renameat, AT_FDCWD, (i64)tmp, AT_FDCWD, (i64)path);
     }
-    (void)tmp;
 }
 
 static void write_nf_req(const char *dir, u32 freq_mhz) {
@@ -359,6 +384,53 @@ static void poll_cmd_file(const char *dir, fm_cvbs_demod_t *demod, u32 *freq_mhz
         fm_cvbs_set_chroma_pct(demod, pct);
         log_str("[pigeon_sdr] cmd chroma="); log_u32(pct); log_str("\n");
     }
+    if (find_substr(buf, "deemph off")) {
+        fm_cvbs_set_deemph(demod, CVBS_DEEMPH_OFF);
+        log_str("[pigeon_sdr] cmd deemph=off\n");
+    } else if (find_substr(buf, "deemph ntsc")) {
+        fm_cvbs_set_deemph(demod, CVBS_DEEMPH_NTSC);
+        log_str("[pigeon_sdr] cmd deemph=ntsc\n");
+    } else if (find_substr(buf, "deemph pal")) {
+        fm_cvbs_set_deemph(demod, CVBS_DEEMPH_PAL);
+        log_str("[pigeon_sdr] cmd deemph=pal\n");
+    } else if (find_substr(buf, "deemph auto")) {
+        fm_cvbs_set_deemph(demod, CVBS_DEEMPH_AUTO);
+        log_str("[pigeon_sdr] cmd deemph=auto\n");
+    }
+    if (find_substr(buf, "despiker off")) {
+        fm_cvbs_set_despiker(demod, CVBS_DESPIKER_OFF);
+        log_str("[pigeon_sdr] cmd despiker=off\n");
+    } else if (find_substr(buf, "despiker legacy")) {
+        fm_cvbs_set_despiker(demod, CVBS_DESPIKER_LEGACY);
+        log_str("[pigeon_sdr] cmd despiker=legacy\n");
+    } else if (find_substr(buf, "despiker neighbor")) {
+        fm_cvbs_set_despiker(demod, CVBS_DESPIKER_NEIGHBOR);
+        log_str("[pigeon_sdr] cmd despiker=neighbor\n");
+    } else if (find_substr(buf, "despiker impulse")) {
+        fm_cvbs_set_despiker(demod, CVBS_DESPIKER_IMPULSE);
+        log_str("[pigeon_sdr] cmd despiker=impulse\n");
+    }
+    if (find_substr(buf, "vbi off")) {
+        fm_cvbs_set_vbi_blank(demod, 0);
+        log_str("[pigeon_sdr] cmd vbi=off\n");
+    } else if (find_substr(buf, "vbi on")) {
+        fm_cvbs_set_vbi_blank(demod, 1);
+        log_str("[pigeon_sdr] cmd vbi=on\n");
+    }
+    if (find_substr(buf, "temporal off")) {
+        fm_cvbs_set_temporal(demod, 0);
+        log_str("[pigeon_sdr] cmd temporal=off\n");
+    } else if (find_substr(buf, "temporal on")) {
+        fm_cvbs_set_temporal(demod, 1);
+        log_str("[pigeon_sdr] cmd temporal=on\n");
+    }
+    if (find_substr(buf, "hold off")) {
+        fm_cvbs_set_hold_lost(demod, 0);
+        log_str("[pigeon_sdr] cmd hold=off\n");
+    } else if (find_substr(buf, "hold on")) {
+        fm_cvbs_set_hold_lost(demod, 1);
+        log_str("[pigeon_sdr] cmd hold=on\n");
+    }
     if (find_substr(buf, "stop")) {
         *stop_req = 1;
     }
@@ -380,8 +452,13 @@ static void render_unlocked_snow(u32 *dst, const i8 *phase, u32 n_samps, u32 tic
 }
 
 static fm_cvbs_demod_t g_demod;
+/* Two-field ARGB history for the motion-adaptive temporal filter / lost-line
+ * hold (same-parity previous frame).  Static because the freestanding daemon
+ * has no heap. */
+static u32 g_temporal_prev[2 * CVBS_OUT_H_MAX * CVBS_OUT_W];
 static u32 g_canvas_px[ODJI_CANVAS_PIXELS];
 static u8  g_urb_buf[USB_NBUFS][USB_URB_SZ] __attribute__((aligned(4096)));
+static u8  g_coal_buf[USB_COAL_BUF] __attribute__((aligned(4096)));
 static struct usbdevfs_urb g_urbs[USB_NBUFS];
 static u8  g_urb_state[USB_NBUFS];  /* 0=free, 1=inflight, 2=done */
 static u32 g_urb_seq[USB_NBUFS];
@@ -428,6 +505,8 @@ static void daemonize_self(const char *log_path) {
     }
 }
 
+#include "pigeon_raw_path.h"
+
 static u8  g_bench_buf[USB_URB_SZ] __attribute__((aligned(4096)));
 static odji_canvas_shm_t g_bench_shm;
 
@@ -447,6 +526,7 @@ static int run_bench_stdin(u32 freq_mhz, u32 sample_rate, int enable_color, cvbs
     struct timespec t0 = {0, 0}, t1 = {0, 0};
     sc2(SYS_clock_gettime, CLOCK_MONOTONIC, (i64)&t0);
     u32 demod_seq = 1U, pub_frames = 0U, last_completed = 0U;
+    u32 field_epoch = mono_us() | 1U;
     u64 total_bytes = 0U;
     for (;;) {
         i64 n = sc3(SYS_read, 0, (i64)g_bench_buf, (i64)USB_URB_SZ);
@@ -461,10 +541,11 @@ static int run_bench_stdin(u32 freq_mhz, u32 sample_rate, int enable_color, cvbs
             last_completed = g_demod.frames_completed;
             if (g_demod.hsync_locked && g_demod.rows_last_field >= g_min_rows) {
                 fm_cvbs_blit_640x360(&g_demod, g_canvas_px, ODJI_CANVAS_W);
-                odji_canvas_shm_publish(&g_bench_shm, 1U, freq_mhz,
-                                        (odji_i32)g_demod.est_snr_db, 0U,
-                                        g_demod.color_locked ? 100U : 80U,
-                                        g_canvas_px);
+                odji_canvas_shm_publish_field(&g_bench_shm, 1U, freq_mhz,
+                                              (odji_i32)g_demod.est_snr_db, 0U,
+                                              g_demod.color_locked ? 100U : 80U,
+                                              g_canvas_px, g_demod.frames_completed,
+                                              mono_us(), field_epoch);
                 pub_frames++;
             }
         }
@@ -501,15 +582,30 @@ int c_main(int argc, char **argv) {
     u32 sample_rate = 15360000U;
     int enable_color = 1;
     int force_color = 0;
+    int raw_iq8 = 0;
+    int phase_i8 = 0;
+    u32 raw_strip_bands = 8U;
     int ntsc_setup = 0;
     u32 chroma_pct = 100U;
     cvbs_pq_mode_t pq_mode = CVBS_PQ_AUTO;
     cvbs_std_t std = CVBS_STD_AUTO;
+    cvbs_deemph_t deemph_mode = CVBS_DEEMPH_AUTO;
+    cvbs_despiker_t despiker_mode = CVBS_DESPIKER_NEIGHBOR;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (xstreq(a, "-d") || xstreq(a, "--daemon")) {
             do_daemon = 1;
+        } else if (xstreq(a, "--raw-iq8")) {
+            raw_iq8 = 1;
+        } else if (xstreq(a, "--phase-i8") || xstreq(a, "--phase-stream")) {
+            phase_i8 = 1;
+        } else if (xstreq(a, "--no-strips")) {
+            raw_strip_bands = 0U;
+        } else if (xstreq(a, "--strips") && i + 1 < argc) {
+            raw_strip_bands = parse_u32(argv[++i]);
+            if (raw_strip_bands < 4U) raw_strip_bands = 0U;
+            if (raw_strip_bands > 8U) raw_strip_bands = 8U;
         } else if (xstreq(a, "--bench-stdin")) {
             bench_stdin = 1;
         } else if (xstreq(a, "--ntsc")) {
@@ -532,6 +628,18 @@ int c_main(int argc, char **argv) {
             else pq_mode = CVBS_PQ_AUTO;
         } else if (xstreq(a, "--chroma") && i + 1 < argc) {
             chroma_pct = parse_u32(argv[++i]);
+        } else if (xstreq(a, "--deemph") && i + 1 < argc) {
+            const char *m = argv[++i];
+            if (xstreq(m, "off")) deemph_mode = CVBS_DEEMPH_OFF;
+            else if (xstreq(m, "ntsc")) deemph_mode = CVBS_DEEMPH_NTSC;
+            else if (xstreq(m, "pal")) deemph_mode = CVBS_DEEMPH_PAL;
+            else deemph_mode = CVBS_DEEMPH_AUTO;
+        } else if (xstreq(a, "--despiker") && i + 1 < argc) {
+            const char *m = argv[++i];
+            if (xstreq(m, "off")) despiker_mode = CVBS_DESPIKER_OFF;
+            else if (xstreq(m, "legacy")) despiker_mode = CVBS_DESPIKER_LEGACY;
+            else if (xstreq(m, "impulse")) despiker_mode = CVBS_DESPIKER_IMPULSE;
+            else despiker_mode = CVBS_DESPIKER_NEIGHBOR;
         } else if (xstreq(a, "--freq") && i + 1 < argc) {
             freq_mhz = parse_u32(argv[++i]);
         } else if (xstreq(a, "--bench") && i + 1 < argc) {
@@ -552,7 +660,7 @@ int c_main(int argc, char **argv) {
     }
 
     if (!usb_path) {
-        log_str("usage: pigeon_sdr_daemon [-d] [--ntsc|--pal|--auto] [--7m68] [--color] [--pq auto|sharp|rescue] [--chroma pct] [--ntsc-setup] [--freq MHz] [--bench sec|--bench-stdin] [--dir path] <usb_devnode>\n");
+        log_str("usage: pigeon_sdr_daemon [-d] [--ntsc|--pal|--auto] [--7m68] [--color] [--pq auto|sharp|rescue] [--chroma pct] [--deemph off|ntsc|pal|auto] [--despiker off|legacy|neighbor|impulse] [--ntsc-setup] [--raw-iq8|--phase-i8] [--strips 4|6|8|0] [--freq MHz] [--bench sec|--bench-stdin] [--dir path] <usb_devnode>\n");
         return 1;
     }
 
@@ -560,6 +668,30 @@ int c_main(int argc, char **argv) {
         char logp[256];
         path_join(logp, sizeof(logp), odji_dir, "pigeon-daemon.log");
         daemonize_self(logp);
+    }
+    {
+        /* A previous --stop leaves "stop" in analog.cmd; clear stale commands
+         * so a fresh launcher start is not stopped by the previous session. */
+        char cmdp[256];
+        path_join(cmdp, sizeof(cmdp), odji_dir, "analog.cmd");
+        int cfd = (int)sc4(SYS_openat, AT_FDCWD, (i64)cmdp,
+                           O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (cfd >= 0) sc1(SYS_close, cfd);
+    }
+
+    if (raw_iq8 || phase_i8) {
+        if (!usb_path) {
+            log_str("usage: --raw-iq8/--phase-i8 requires <usb_devnode>\n");
+            return 1;
+        }
+        if (raw_iq8 && phase_i8) {
+            log_str("usage: --raw-iq8 and --phase-i8 are mutually exclusive\n");
+            return 1;
+        }
+        return run_raw_daemon(usb_path, odji_dir, freq_mhz, bench_sec, std,
+                              pq_mode, chroma_pct, deemph_mode, despiker_mode,
+                              ntsc_setup, raw_strip_bands,
+                              phase_i8, sample_rate, enable_color);
     }
 
 #ifdef ODJI_CVBS_WORKER
@@ -583,7 +715,11 @@ int c_main(int argc, char **argv) {
     fm_cvbs_set_std(&g_demod, std);
     fm_cvbs_set_pq_mode(&g_demod, pq_mode);
     fm_cvbs_set_chroma_pct(&g_demod, chroma_pct);
+    fm_cvbs_set_deemph(&g_demod, deemph_mode);
+    fm_cvbs_set_despiker(&g_demod, despiker_mode);
     fm_cvbs_set_ntsc_setup(&g_demod, ntsc_setup);
+    fm_cvbs_temporal_attach(&g_demod, g_temporal_prev, 1);
+    log_str("[pigeon_sdr] temporal=on hold=on\n");
 
     int ufd = (int)sc4(SYS_openat, AT_FDCWD, (i64)usb_path, O_RDWR, 0);
     if (ufd < 0) { log_str("open usb devnode failed\n"); return 4; }
@@ -613,9 +749,12 @@ int c_main(int argc, char **argv) {
 
     u64 win_bytes = 0U, total_bytes = 0U;
     u32 demod_seq = 1U, pub_frames = 0U, last_pub_sec = 0U, last_completed = 0U;
+    u32 fields_win = 0U, lock_win = 0U;
     u32 snow_tick = 0U, empty_loops = 0U;
+    u32 field_epoch = mono_us() | 1U;
     i64 last_lock_sec = -10;
     int stop_req = 0;
+    u32 coal_len = 0U;
 
     while (!stop_req) {
         struct timespec t_now = {0, 0};
@@ -647,7 +786,10 @@ int c_main(int argc, char **argv) {
             break;
         }
 
-        /* 2. Consume head_seq in strict FIFO order and immediately resubmit */
+        /* 2. Consume head_seq in strict FIFO order, coalescing several 1 ms
+         * URBs into one demod call.  The NEON pixel worker is drained once at
+         * the end of each push_phase_i8() call; 1 ms calls spent ~30% of the
+         * main core waiting for it.  4 ms batches restore full-rate parsing. */
         int consumed_any = 0;
         for (;;) {
             u32 hslot = head_seq & (USB_NBUFS - 1U);
@@ -655,28 +797,14 @@ int c_main(int argc, char **argv) {
             consumed_any = 1;
             u32 n = g_urb_actual[hslot];
             if (n > 0U) {
-                win_bytes += n;
-                total_bytes += n;
-                fm_cvbs_push_phase_i8(&g_demod, (const i8 *)g_urb_buf[hslot], n, demod_seq++);
-                if (g_demod.frames_completed != last_completed) {
-                    last_completed = g_demod.frames_completed;
-                    if (g_demod.hsync_locked && g_demod.rows_last_field >= g_min_rows) {
-                        fm_cvbs_blit_640x360(&g_demod, g_canvas_px, ODJI_CANVAS_W);
-                        odji_canvas_shm_publish(shm, 1U, freq_mhz,
-                                                (odji_i32)g_demod.est_snr_db, 0U,
-                                                g_demod.color_locked ? 100U : 80U,
-                                                g_canvas_px);
-                        pub_frames++;
-                        last_lock_sec = t_now.tv_sec;
-                    }
+                if (n > USB_COAL_BUF - coal_len) {
+                    /* Flush before overflow (practically unreachable: we flush at target). */
+                    g_urb_state[hslot] = 0U;
+                    stop_req = 1;
+                    break;
                 }
-                if (!g_demod.hsync_locked && (t_now.tv_sec - last_lock_sec) >= 2 &&
-                    (head_seq % 64U) == 0U && n >= 256U) {
-                    render_unlocked_snow(g_canvas_px, (const i8 *)g_urb_buf[hslot], n, snow_tick++);
-                    odji_canvas_shm_publish(shm, 1U, freq_mhz,
-                                            (odji_i32)g_demod.est_snr_db, 0U,
-                                            10U, g_canvas_px);
-                }
+                memcpy(g_coal_buf + coal_len, g_urb_buf[hslot], n);
+                coal_len += n;
             }
             g_urb_state[hslot] = 0U;
             if (submit_urb(ufd, hslot, submit_seq++) < 0) {
@@ -685,6 +813,89 @@ int c_main(int argc, char **argv) {
                 break;
             }
             head_seq++;
+            if (coal_len >= USB_COAL_TARGET)
+                goto process_coal;
+            continue;
+process_coal: ;
+            u32 cn = coal_len;
+            int publish_locked = 0;
+            int publish_snow = 0;
+            coal_len = 0U;
+            if (cn > 0U) {
+                win_bytes += cn;
+                total_bytes += cn;
+                fm_cvbs_push_phase_i8(&g_demod, (const i8 *)g_coal_buf, cn, demod_seq++);
+                if (g_demod.frames_completed != last_completed) {
+                    u32 dfields = g_demod.frames_completed - last_completed;
+                    fields_win += dfields;
+                    if (g_demod.hsync_locked) lock_win += dfields;
+                    last_completed = g_demod.frames_completed;
+                    if (g_demod.hsync_locked && g_demod.rows_last_field >= g_min_rows) {
+                        publish_locked = 1;
+                    }
+                }
+                if (!publish_locked && !g_demod.hsync_locked &&
+                    (t_now.tv_sec - last_lock_sec) >= 6 &&
+                    (head_seq % 64U) == 0U && cn >= 256U) {
+                    render_unlocked_snow(g_canvas_px, (const i8 *)g_coal_buf, cn, snow_tick++);
+                    publish_snow = 1;
+                }
+            }
+            if (publish_locked) {
+                fm_cvbs_blit_640x360(&g_demod, g_canvas_px, ODJI_CANVAS_W);
+                odji_canvas_shm_publish_field(shm, 1U, freq_mhz,
+                                              (odji_i32)g_demod.est_snr_db, 0U,
+                                              g_demod.color_locked ? 100U : 80U,
+                                              g_canvas_px, g_demod.frames_completed,
+                                              mono_us(), field_epoch);
+                pub_frames++;
+                last_lock_sec = t_now.tv_sec;
+            } else if (publish_snow) {
+                odji_canvas_shm_publish_field(shm, 1U, freq_mhz,
+                                              (odji_i32)g_demod.est_snr_db, 0U,
+                                              10U, g_canvas_px,
+                                              g_demod.frames_completed,
+                                              mono_us(), field_epoch);
+            }
+        }
+
+        if (coal_len > 0U && (stop_req || empty_loops >= 16U)) {
+            u32 n = coal_len;
+            int publish_locked = 0;
+            int publish_snow = 0;
+            coal_len = 0U;
+            win_bytes += n;
+            total_bytes += n;
+            fm_cvbs_push_phase_i8(&g_demod, (const i8 *)g_coal_buf, n, demod_seq++);
+            if (g_demod.frames_completed != last_completed) {
+                u32 dfields = g_demod.frames_completed - last_completed;
+                fields_win += dfields;
+                if (g_demod.hsync_locked) lock_win += dfields;
+                last_completed = g_demod.frames_completed;
+                if (g_demod.hsync_locked && g_demod.rows_last_field >= g_min_rows)
+                    publish_locked = 1;
+            }
+            if (!publish_locked && !g_demod.hsync_locked &&
+                (t_now.tv_sec - last_lock_sec) >= 6 && (head_seq % 64U) == 0U && n >= 256U) {
+                render_unlocked_snow(g_canvas_px, (const i8 *)g_coal_buf, n, snow_tick++);
+                publish_snow = 1;
+            }
+            if (publish_locked) {
+                fm_cvbs_blit_640x360(&g_demod, g_canvas_px, ODJI_CANVAS_W);
+                odji_canvas_shm_publish_field(shm, 1U, freq_mhz,
+                                              (odji_i32)g_demod.est_snr_db, 0U,
+                                              g_demod.color_locked ? 100U : 80U,
+                                              g_canvas_px, g_demod.frames_completed,
+                                              mono_us(), field_epoch);
+                pub_frames++;
+                last_lock_sec = t_now.tv_sec;
+            } else if (publish_snow) {
+                odji_canvas_shm_publish_field(shm, 1U, freq_mhz,
+                                              (odji_i32)g_demod.est_snr_db, 0U,
+                                              10U, g_canvas_px,
+                                              g_demod.frames_completed,
+                                              mono_us(), field_epoch);
+            }
         }
 
         if (!reaped_any && !consumed_any) {
@@ -705,17 +916,23 @@ int c_main(int argc, char **argv) {
             u64 dt_ms = (dt_ns > 1000000LL) ? (u64)(dt_ns / 1000000LL) : 1000ULL;
             u32 kbps = (u32)(win_bytes / dt_ms);
             u32 fps = pub_frames - last_pub_sec;
+            u32 lock_duty_pct = fields_win ? (lock_win * 100U) / fields_win : 0U;
             last_pub_sec = pub_frames;
             win_bytes = 0U;
+            fields_win = 0U;
+            lock_win = 0U;
             t_last = t_now;
 
             poll_cmd_file(odji_dir, &g_demod, &freq_mhz, &stop_req);
             write_status_file(odji_dir, freq_mhz, g_demod.detected_std, fps, kbps,
                               g_demod.color_locked, g_demod.rows_last_field,
-                              (i32)g_demod.est_snr_db, g_demod.hsync_locked, &g_demod);
+                              (i32)g_demod.est_snr_db, g_demod.hsync_locked,
+                              pub_frames, field_epoch, lock_duty_pct, &g_demod);
 
             log_str("[pigeon_sdr] fps="); log_u32(fps);
             log_str(" total="); log_u32(pub_frames);
+            log_str(" fields="); log_u32(g_demod.frames_completed);
+            log_str(" lock_duty="); log_u32(lock_duty_pct);
             log_str(" kBps="); log_u32(kbps);
             log_str(" lock="); log_u32((u32)(g_demod.hsync_locked ? 1 : 0));
             log_str(" color="); log_u32((u32)(g_demod.color_locked ? 1 : 0));

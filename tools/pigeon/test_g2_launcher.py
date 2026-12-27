@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""Host-only tests for the G2 Pigeon bringup/launcher transport selection.
+
+Uses a mock `adb` executable; no device or hardware is touched.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_SDR_DIR = _REPO_ROOT / "sdr"
+_G2_START = _SDR_DIR / "g2_analog_start.sh"
+_BRINGUP = _SDR_DIR / "pigeon_bringup.py"
+
+
+def _make_mock_adb(tmp_path: Path, log_file: Path) -> Path:
+    adb_path = tmp_path / "adb"
+    script = f"""#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with Path({str(log_file)!r}).open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{"args": args}}) + "\\n")
+
+tid = None
+i = 0
+while i < len(args):
+    if args[i] in ("-t", "-s") and i + 1 < len(args):
+        if args[i] == "-t":
+            tid = args[i + 1]
+        i += 2
+        continue
+    break
+rest = args[i:]
+
+if rest and rest[0] == "devices":
+    # Same serial on both DJI units: only transport_id identifies the G2.
+    print("List of devices attached")
+    print("987654321ABCDEF device usb:3-1 product:e3t_zv300 model:Android_NATIVE_on_E3T_zv300 device:e3t_zv300 transport_id:15")
+    print("987654321ABCDEF device usb:1-2 product:e3t_zv900 model:Android_NATIVE_on_E3T_zv900 device:e3t_zv900 transport_id:12")
+    print("adb-phone device product:lineage_alioth model:M2012K11AG device:alioth transport_id:2")
+    sys.exit(0)
+
+if rest and rest[0] == "push":
+    sys.exit(0)
+
+if rest and rest[0] == "shell":
+    cmd = " ".join(rest[1:])
+    if "getprop ro.product.device" in cmd:
+        print({{"12": "e3t_zv900", "15": "e3t_zv300", "2": "alioth"}}.get(tid or "", ""))
+        sys.exit(0)
+    if "idProduct" in cmd and "5002" in cmd:
+        print("/dev/bus/usb/002/003")
+        sys.exit(0)
+    if "cat /data/local/tmp/odji/frames" in cmd:
+        print("frames=1 health=1")
+        sys.exit(0)
+    sys.exit(0)
+
+sys.exit(0)
+"""
+    adb_path.write_text(script, encoding="utf-8")
+    adb_path.chmod(adb_path.stat().st_mode | stat.S_IXUSR | stat.S_IRUSR)
+    return adb_path
+
+
+def _read_log(log_file: Path) -> list[list[str]]:
+    if not log_file.exists():
+        return []
+    return [json.loads(line)["args"] for line in log_file.read_text(encoding="utf-8").splitlines() if line]
+
+
+def _prepare_g2_sandbox(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    sdr = repo / "sdr"
+    mods = repo / "mods" / "build"
+    sdr.mkdir(parents=True)
+    mods.mkdir(parents=True)
+    for src, dst in (
+        (_G2_START, sdr / "g2_analog_start.sh"),
+        (_BRINGUP, sdr / "pigeon_bringup.py"),
+    ):
+        shutil.copy2(src, dst)
+        dst.chmod(dst.stat().st_mode | stat.S_IXUSR)
+    for name in ("pigeon_adb", "pigeon_sdr_daemon", "pigeon_iq_tx", "pigeon_rta7_hook.bin"):
+        (sdr / name).write_bytes(b"STUB_" + name.encode())
+        (sdr / name).chmod(0o755)
+    for name in ("libodji_loader.so", "mod_display_hook.so", "mod_sdr_view.so", "mod_g2_video0.so"):
+        (mods / name).write_bytes(b"STUB_" + name.encode())
+    return repo
+
+
+class TestG2Launcher(unittest.TestCase):
+    def test_status_transport_flag_uses_adb_t(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = _make_mock_adb(tmp, log_file)
+            repo = _prepare_g2_sandbox(tmp)
+            env = {**os.environ, "ADB": str(mock_adb)}
+            res = subprocess.run(
+                [str(repo / "sdr" / "g2_analog_start.sh"), "--status", "--transport", "12"],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            entries = _read_log(log_file)
+            self.assertTrue(entries)
+            for args in entries:
+                self.assertEqual(args[:3], ["-t", "12", "shell"], args)
+
+    def test_auto_discovery_skips_e3t_zv300_on_shared_serial(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = _make_mock_adb(tmp, log_file)
+            repo = _prepare_g2_sandbox(tmp)
+            env = {**os.environ, "ADB": str(mock_adb)}
+            # ADB_CUSTOM is keyed off the ADB variable being set.  Unset it so
+            # the script performs its own e3t_zv900 discovery.
+            env.pop("ADB")
+            env["PATH"] = str(tmp) + os.pathsep + env.get("PATH", "")
+            res = subprocess.run(
+                [str(repo / "sdr" / "g2_analog_start.sh"), "--status"],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            entries = _read_log(log_file)
+            probing = [a for a in entries if a[:1] == ["-t"] and "getprop ro.product.device" in " ".join(a)]
+            self.assertEqual({a[1] for a in probing}, {"15", "12", "2"})
+            status_calls = [a for a in entries if "analog.status" in a[-1]]
+            self.assertTrue(status_calls)
+            for args in status_calls:
+                self.assertEqual(args[:2], ["-t", "12"], args)
+
+    def test_custom_adb_preserved_with_serial(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = _make_mock_adb(tmp, log_file)
+            repo = _prepare_g2_sandbox(tmp)
+            env = {**os.environ, "ADB": str(mock_adb)}
+            res = subprocess.run(
+                [str(repo / "sdr" / "g2_analog_start.sh"), "--status", "--serial", "SHARED123"],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            entries = _read_log(log_file)
+            self.assertTrue(entries)
+            for args in entries:
+                self.assertEqual(args[:3], ["-s", "SHARED123", "shell"], args)
+
+    def test_pigeon_bringup_transport_dry_run(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = _make_mock_adb(tmp, log_file)
+            normal = tmp / "normal.img"
+            normal.write_bytes(b"NORMAL")
+            env = {**os.environ, "PATH": str(tmp) + os.pathsep + os.environ.get("PATH", "")}
+            res = subprocess.run(
+                ["python3", str(_BRINGUP), "-t", "12", "--normal", str(normal), "--dry-run"],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            entries = _read_log(log_file)
+            self.assertTrue(entries)
+            for args in entries:
+                self.assertEqual(args[:2], ["-t", "12"], args)
+            self.assertTrue(any("getprop ro.product.device" in a[-1] for a in entries))
+
+    def test_launcher_tuning_flags_reach_daemon_and_sender(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = _make_mock_adb(tmp, log_file)
+            repo = _prepare_g2_sandbox(tmp)
+            env = {**os.environ, "ADB": str(mock_adb)}
+            res = subprocess.run(
+                [
+                    str(repo / "sdr" / "g2_analog_start.sh"),
+                    "--skip-bringup",
+                    "--transport", "12",
+                    "--freq", "5804",
+                    "--std", "ntsc",
+                    "--halves", "90",
+                    "--tx-budget", "6",
+                    "--pq", "sharp",
+                    "--chroma", "75",
+                    "--deemph", "auto",
+                    "--despiker", "neighbor",
+                    "--rows", "150",
+                ],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            shell_cmds = [a[-1] for a in _read_log(log_file) if len(a) >= 3 and a[2] == "shell"]
+            daemon_cmds = [c for c in shell_cmds if "pigeon_sdr_daemon -d" in c]
+            self.assertEqual(len(daemon_cmds), 1, shell_cmds)
+            daemon = daemon_cmds[0]
+            for needle in ("--ntsc", "--freq 5804", "--pq sharp", "--chroma 75",
+                           "--deemph auto", "--despiker neighbor", "/dev/bus/usb/002/003"):
+                self.assertIn(needle, daemon)
+            self.assertTrue(any("rows %s\\n' '150'" in c and "analog.cmd" in c for c in shell_cmds))
+            self.assertTrue(any("pigeon_iq_tx*)" in c and "kill -9" in c for c in shell_cmds))
+            senders = [
+                c for c in shell_cmds
+                if "/tmp/pigeon_iq_tx 90" in c and "budget=6" in c and "base64 -d" in c
+            ]
+            self.assertEqual(len(senders), 1, shell_cmds)
+
+    def test_launcher_impulse_despiker_flag_reaches_daemon(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = _make_mock_adb(tmp, log_file)
+            repo = _prepare_g2_sandbox(tmp)
+            env = {**os.environ, "ADB": str(mock_adb)}
+            res = subprocess.run(
+                [
+                    str(repo / "sdr" / "g2_analog_start.sh"),
+                    "--skip-bringup",
+                    "--transport", "12",
+                    "--phase-i8",
+                    "--despiker", "impulse",
+                ],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            shell_cmds = [a[-1] for a in _read_log(log_file) if len(a) >= 3 and a[2] == "shell"]
+            daemon_cmds = [c for c in shell_cmds if "pigeon_sdr_daemon -d" in c]
+            self.assertEqual(len(daemon_cmds), 1, shell_cmds)
+            self.assertIn("--despiker impulse", daemon_cmds[0])
+
+    def test_launcher_raw_strips_flag_reaches_daemon(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = _make_mock_adb(tmp, log_file)
+            repo = _prepare_g2_sandbox(tmp)
+            env = {**os.environ, "ADB": str(mock_adb)}
+            res = subprocess.run(
+                [
+                    str(repo / "sdr" / "g2_analog_start.sh"),
+                    "--skip-bringup",
+                    "--transport", "12",
+                    "--raw-iq8",
+                    "--strips", "4",
+                ],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            shell_cmds = [a[-1] for a in _read_log(log_file) if len(a) >= 3 and a[2] == "shell"]
+            daemon_cmds = [c for c in shell_cmds if "pigeon_sdr_daemon -d" in c]
+            self.assertEqual(len(daemon_cmds), 1, shell_cmds)
+            self.assertIn("--raw-iq8 --strips 4", daemon_cmds[0])
+
+    def test_launcher_phase_i8_wake_and_strips(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = _make_mock_adb(tmp, log_file)
+            repo = _prepare_g2_sandbox(tmp)
+            env = {**os.environ, "ADB": str(mock_adb)}
+            res = subprocess.run(
+                [
+                    str(repo / "sdr" / "g2_analog_start.sh"),
+                    "--skip-bringup",
+                    "--transport", "12",
+                    "--phase-i8",
+                    "--strips", "8",
+                    "--route", "video0",
+                    "--freq", "5809",
+                ],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            shell_cmds = [a[-1] for a in _read_log(log_file) if len(a) >= 3 and a[2] == "shell"]
+            daemon_cmds = [c for c in shell_cmds if "pigeon_sdr_daemon -d" in c]
+            self.assertEqual(len(daemon_cmds), 1, shell_cmds)
+            self.assertIn("--phase-i8 --strips 8", daemon_cmds[0])
+            self.assertNotIn("--raw-iq8", daemon_cmds[0])
+            senders = [
+                c for c in shell_cmds
+                if "/tmp/pigeon_iq_tx 120" in c and "wake" in c and "base64 -d" in c
+            ]
+            self.assertEqual(len(senders), 1, shell_cmds)
+            self.assertIn("setprop ctl.stop dji_hdvt_gnd", senders[0])
+            self.assertTrue(any("mod_g2_video0.so" in c for c in shell_cmds))
+            self.assertTrue(any("g2-grap0-transparent" in c for c in shell_cmds))
+
+    def test_bringup_receives_transport_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            argv_file = tmp / "bringup_argv.json"
+            mock_adb = _make_mock_adb(tmp, log_file)
+            repo = _prepare_g2_sandbox(tmp)
+            patch_tool = repo / "tools" / "pigeon" / "pigeon_patch_analog.py"
+            patch_tool.parent.mkdir(parents=True)
+            patch_tool.write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+            bringup_stub = repo / "sdr" / "pigeon_bringup.py"
+            bringup_stub.write_text(
+                "import json, sys\n"
+                f"with open({str(argv_file)!r}, 'w') as fh:\n"
+                "    json.dump(sys.argv[1:], fh)\n",
+                encoding="utf-8",
+            )
+            vendor = tmp / "vendor"
+            vendor.mkdir()
+            env = {**os.environ, "ADB": str(mock_adb)}
+            res = subprocess.run(
+                [
+                    str(repo / "sdr" / "g2_analog_start.sh"),
+                    "--transport", "12",
+                    "--vendor-dir", str(vendor),
+                    "--out-imgs", str(tmp / "imgs"),
+                ],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            argv = json.loads(argv_file.read_text(encoding="utf-8"))
+            self.assertEqual(argv[:2], ["-t", "12"], argv)
+            self.assertIn("--keepalive", argv)
+
+
+if __name__ == "__main__":
+    unittest.main()

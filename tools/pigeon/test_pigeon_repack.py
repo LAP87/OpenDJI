@@ -159,11 +159,14 @@ class TestPigeonRepack(unittest.TestCase):
             self.assertEqual(struct.unpack_from("<H", out_rtos, off)[0], nf)
 
         x164 = bytearray(0x100000)
-        x164[pa.X164_BAND4_DESC_OFF : pa.X164_BAND4_DESC_OFF + 4] = pa.X164_BAND4_ORIG_PREFIX
+        struct.pack_into(
+            "<HHI", x164, pa.X164_BAND4_DESC_OFF, 0x09EB, 0x0A80, pa.X164_BAND4_ORIG_BASE_KHZ
+        )
         out_x164 = pa.patch_cp_x164(bytes(x164), nf)
+        # Stock Band 4 descriptor stays intact (including the 500 kHz offset).
         self.assertEqual(
             struct.unpack_from("<HHI", out_x164, pa.X164_BAND4_DESC_OFF),
-            (pa.BAND4_NF_MIN, pa.BAND4_NF_MAX, pa.BAND4_BASE_KHZ),
+            (0x09EB, 0x0A80, 5725500),
         )
         for off in pa.X164_NF_SLOTS:
             self.assertEqual(struct.unpack_from("<H", out_x164, off)[0], nf)
@@ -184,7 +187,16 @@ class TestPigeonRepack(unittest.TestCase):
             rtos[off : off + len(orig)] = orig
         for off, orig in pa.RTOS_INIT_MOVW_SITES:
             rtos[off : off + len(orig)] = orig
+        rtos[
+            pa.RTOS_FUN_10216A74_COUNT_OFF : pa.RTOS_FUN_10216A74_COUNT_OFF
+            + len(pa.RTOS_FUN_10216A74_COUNT_ORIG)
+        ] = pa.RTOS_FUN_10216A74_COUNT_ORIG
+        for off, orig in pa.RTOS_FUN_10216A74_MOVW_SITES:
+            rtos[off : off + 4] = orig
         struct.pack_into("<HH", rtos, 0x2BEF72, 0x0001, 0x0053)
+        struct.pack_into("<H", rtos, 0x375ACE, 7)
+        for rec, count in pa.RTOS_5G8_PLAN_RECORDS:
+            struct.pack_into("<I", rtos, rec, count)
         hook = b"\x01\x02\x03\x04" * 16
         nf = pa.freq_mhz_to_nf(5806)
 
@@ -193,32 +205,118 @@ class TestPigeonRepack(unittest.TestCase):
             self.assertEqual(out_rtos[off : off + len(patch)], patch)
         for off, _ in pa.RTOS_INIT_MOVW_SITES:
             self.assertEqual(out_rtos[off : off + 4], struct.pack("<HH", nf, 0xE300))
+        self.assertEqual(
+            out_rtos[
+                pa.RTOS_FUN_10216A74_COUNT_OFF : pa.RTOS_FUN_10216A74_COUNT_OFF + 4
+            ],
+            pa.RTOS_FUN_10216A74_COUNT_ORIG,
+        )
+        for off, _ in pa.RTOS_FUN_10216A74_MOVW_SITES:
+            self.assertEqual(
+                struct.unpack_from("<I", out_rtos, off)[0],
+                0xE3000000 | ((nf & 0xF000) << 4) | (nf & 0x0FFF),
+            )
         for off in pa.RTOS_5G8_SEARCH_NF_SLOTS:
             self.assertEqual(struct.unpack_from("<H", out_rtos, off)[0], nf)
         self.assertEqual(struct.unpack_from("<HH", out_rtos, 0x2BEF72), (0x0001, 0x0053))
+        # Newly covered trailing 5.8 GHz min/max slots and untouched 2.4 GHz tail.
+        for off in range(0x2BF418, 0x2BF488, 2):
+            self.assertEqual(struct.unpack_from("<H", out_rtos, off)[0], nf)
+        for off in range(0x2BF488, 0x2BF4A0, 2):
+            self.assertEqual(struct.unpack_from("<H", out_rtos, off)[0], 0)
+        # Complete tail + adjacent lists.
+        for off in (0x375AD0, 0x375AD2, 0x375AD4, 0x375AD6, 0x375AD8, 0x375ADA, 0x375ADC):
+            self.assertEqual(struct.unpack_from("<H", out_rtos, off)[0], nf)
+        for off in range(0x375AF8, 0x375B04, 2):
+            self.assertEqual(struct.unpack_from("<H", out_rtos, off)[0], nf)
+        # Six 5.8 GHz frequency-plan blocks: all 61 values rewritten as u32.
+        for rec, count in pa.RTOS_5G8_PLAN_RECORDS:
+            self.assertEqual(struct.unpack_from("<I", out_rtos, rec)[0], count)
+            for i in range(count):
+                self.assertEqual(struct.unpack_from("<I", out_rtos, rec + 4 + 4 * i)[0], nf)
 
-        # Mismatch guard must raise ValueError.
+        # Mismatch guards must raise ValueError.
         bad_rtos = bytearray(rtos)
         bad_rtos[0x16E310] ^= 0xFF
         with self.assertRaises(ValueError):
             pa.patch_cp_rtos(bytes(bad_rtos), hook, nf, lock_5g8_search=True)
+        bad_rtos = bytearray(rtos)
+        struct.pack_into("<I", bad_rtos, pa.RTOS_5G8_PLAN_RECORDS[0][0], 99)
+        with self.assertRaises(ValueError):
+            pa.patch_cp_rtos(bytes(bad_rtos), hook, nf, lock_5g8_search=True)
+
+        # Hold experiment: every 5.8 GHz search tuple collapses to count=1
+        # while start/end remain locked to nf.
+        out_rtos_hold = pa.patch_cp_rtos(bytes(rtos), hook, nf, lock_5g8_search=True, hold_5g8_search=True)
+        for i in range(pa.RTOS_5G8_TUPLE_COUNT):
+            off = pa.RTOS_5G8_TUPLE_BASE + 8 * i
+            start, _step, count, end = struct.unpack_from("<4H", out_rtos_hold, off)
+            self.assertEqual((start, count, end), (nf, 1, nf))
 
         x164 = bytearray(0x100000)
-        x164[pa.X164_BAND4_DESC_OFF : pa.X164_BAND4_DESC_OFF + 4] = pa.X164_BAND4_ORIG_PREFIX
+        struct.pack_into(
+            "<HHI", x164, pa.X164_BAND4_DESC_OFF, 0x09EB, 0x0A80, pa.X164_BAND4_ORIG_BASE_KHZ
+        )
         struct.pack_into("<H", x164, 0x0E4CD4, 0x0020)
         struct.pack_into("<H", x164, 0x0E4D1C, 0x0020)
         struct.pack_into("<H", x164, 0x0E4D64, 0x0020)
         struct.pack_into("<H", x164, 0x0E4DA6, 0x0303)
         x164[0x0E8D44:0x0E8D48] = bytes.fromhex("08090a0b")
+        x164[pa.X164_5G8_SCAN_TUPLES_OFF : pa.X164_5G8_SCAN_TUPLES_OFF + len(pa.X164_5G8_SCAN_TUPLES_ORIG)] = pa.X164_5G8_SCAN_TUPLES_ORIG
+        x164[pa.X164_5G8_HOP_OFF : pa.X164_5G8_HOP_OFF + len(pa.X164_5G8_HOP_ORIG)] = pa.X164_5G8_HOP_ORIG
+        x164[pa.X164_5G8_CHANNEL5_SLOT : pa.X164_5G8_CHANNEL5_SLOT + len(pa.X164_5G8_CHANNEL5_ORIG)] = pa.X164_5G8_CHANNEL5_ORIG
+        # Preceding 2.4 GHz tuples at 0xE90AC..0xE90C3 keep their stock counts.
+        for i, count in enumerate((16, 27, 38)):
+            struct.pack_into("<H", x164, 0xE90AC + 8 * i, count)
 
         out_x164 = pa.patch_cp_x164(bytes(x164), nf, lock_5g8_search=True)
         for off in pa.X164_5G8_SEARCH_NF_SLOTS:
+            self.assertEqual(struct.unpack_from("<H", out_x164, off)[0], nf)
+        # The entire 5-entry list at 0xDE92C is now locked, including the fifth
+        # entry at 0xDE934.
+        for off in (0x0DE92C, 0x0DE92E, 0x0DE930, 0x0DE932, 0x0DE934):
+            self.assertEqual(struct.unpack_from("<H", out_x164, off)[0], nf)
+        for off in range(0x0DE936, 0x0DE946, 2):
+            self.assertEqual(struct.unpack_from("<H", out_x164, off)[0], nf)
+        # Scan tuples keep count/step while start/end collapse to nf.
+        tuples = out_x164[pa.X164_5G8_SCAN_TUPLES_OFF : pa.X164_5G8_SCAN_TUPLES_OFF + len(pa.X164_5G8_SCAN_TUPLES_ORIG)]
+        for base, count, step in ((0x0E90C4, 0x19, 5), (0x0E90CC, 0x29, 3), (0x0E90D4, 0x3C, 2)):
+            off = base - pa.X164_5G8_SCAN_TUPLES_OFF
+            got_count, start, end, got_step = struct.unpack_from("<HHHH", tuples, off)
+            self.assertEqual((got_count, start, end, got_step), (count, nf, nf, step))
+        for off in pa.X164_5G8_HOP_SLOTS:
+            self.assertEqual(struct.unpack_from("<H", out_x164, off)[0], nf)
+        for off in pa.X164_5G8_RACING_SLOTS:
             self.assertEqual(struct.unpack_from("<H", out_x164, off)[0], nf)
         self.assertEqual(struct.unpack_from("<H", out_x164, 0x0E4CD4)[0], 0x0020)
         self.assertEqual(struct.unpack_from("<H", out_x164, 0x0E4D1C)[0], 0x0020)
         self.assertEqual(struct.unpack_from("<H", out_x164, 0x0E4D64)[0], 0x0020)
         self.assertEqual(struct.unpack_from("<H", out_x164, 0x0E4DA6)[0], 0x0303)
         self.assertEqual(out_x164[0x0E8D44:0x0E8D48], bytes.fromhex("08090a0b"))
+        # Hold experiment: all 18 + 3 5.8 GHz tuples have count=1, start=end=nf;
+        # the preceding 2.4 GHz tuple counts stay untouched.
+        out_x164_hold = pa.patch_cp_x164(bytes(x164), nf, lock_5g8_search=True, hold_5g8_search=True)
+        for i in range(pa.X164_5G8_TUPLE_COUNT):
+            off = pa.X164_5G8_TUPLE_BASE + 8 * i
+            count, start, end, _step = struct.unpack_from("<4H", out_x164_hold, off)
+            self.assertEqual((count, start, end), (1, nf, nf))
+        for i in range(pa.X164_5G8_TUPLE2_COUNT):
+            off = pa.X164_5G8_TUPLE2_BASE + 8 * i
+            count, start, end, _step = struct.unpack_from("<4H", out_x164_hold, off)
+            self.assertEqual((count, start, end), (1, nf, nf))
+        for i, count in enumerate((16, 27, 38)):
+            self.assertEqual(struct.unpack_from("<H", out_x164_hold, 0xE90AC + 8 * i)[0], count)
+
+        # Mismatch guards for the new 5.8 GHz tables.
+        for off, length in (
+            (pa.X164_5G8_SCAN_TUPLES_OFF, len(pa.X164_5G8_SCAN_TUPLES_ORIG)),
+            (pa.X164_5G8_HOP_OFF, len(pa.X164_5G8_HOP_ORIG)),
+            (pa.X164_5G8_CHANNEL5_SLOT, len(pa.X164_5G8_CHANNEL5_ORIG)),
+        ):
+            bad_x164 = bytearray(x164)
+            bad_x164[off] ^= 0xFF
+            with self.assertRaises(ValueError):
+                pa.patch_cp_x164(bytes(bad_x164), nf, lock_5g8_search=True)
 
 
 if __name__ == "__main__":

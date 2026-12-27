@@ -103,6 +103,23 @@ extracts the LK `BLLK`/`BLFA` chunks (load `0xFAB80000`/`0xFABAE000`).
 The `list` command has no crypto dependency. `selftest` and the unit tests skip
 if neither backend is installed.
 
+## G2 display latency timing model
+
+`g2_latency_sim.py` is a host-only timing model (not an optical measurement) for
+the G2 phase-I8/strip display path.  It combines NTSC/PAL line arrival,
+rolling-strip readiness, ARGB scale cost, the VIDEO0 vsync latch guard and
+panel scanout, and reports full-frame vs strips-4/6/8 latency across all vsync
+phases.  The default panel period is the nominal 100.079 Hz (`9992 µs`); the
+2026-12-27 live session measured `16685 µs` (~59.94 Hz) after stock OMX video
+timing (`simple_panel_refresh_diff_vfp vfp:48`), modelled with
+`--panel-period-us 16685`:
+
+```sh
+python3 tools/pigeon/g2_latency_sim.py --self-test
+python3 tools/pigeon/g2_latency_sim.py --pipeline-us 2500 --full-scale-us 4000
+python3 tools/pigeon/g2_latency_sim.py --panel-period-us 16685 --pipeline-us 2500 --full-scale-us 4000
+```
+
 ## Tests
 
 ```sh
@@ -110,7 +127,8 @@ python3 -m unittest discover -s tools/pigeon -p 'test_*.py' -v
 ```
 
 The tests build synthetic `IM*H` v2 containers and cover the continuous CTR
-stream, the per-chunk `plain_cksum`, and the keyless `list` path. They never
+stream, the per-chunk `plain_cksum`, the keyless `list` path, launcher
+transport/flag propagation and the latency-model invariants.  They never
 touch a device or a vendor image.
 
 ---

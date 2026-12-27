@@ -20,12 +20,27 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #include "fm_cvbs_demod.h"
 #include "fm_s8_ap.h"
 #include "rx_diversity.h"
+#include "canvas_shm.h"
+#include "canvas_strip_pub.h"
 
 #define TWO_PI 6.28318530717958647692
+
+/* Existing synthetic fixtures are unfiltered composite sources and assert the
+ * historical baseline (no Rec.405-1 de-emphasis, legacy absolute clicker).
+ * The live demodulator defaults to DEEMPH_AUTO + DESPIKER_NEIGHBOR, so every
+ * legacy fixture opts out explicitly here. */
+static void test_demod_init(fm_cvbs_demod_t *d, uint32_t fs, int color)
+{
+    fm_cvbs_init(d, fs, color);
+    fm_cvbs_set_deemph(d, CVBS_DEEMPH_OFF);
+    fm_cvbs_set_despiker(d, CVBS_DESPIKER_LEGACY);
+}
 
 /* Deterministic xorshift32 PRNG + Box-Muller Gaussian noise */
 static uint32_t g_rng = 0x13572468u;
@@ -297,6 +312,90 @@ static int16_t *synthesize_ntsc_fm_iq(const uint32_t *ref_img, uint32_t fs,
                                      dev_hz, fading, 1.0f, 0, out_count);
 }
 
+/* Synthetic moving vertical bars + moving horizontal marker + per-field top
+ * stripe.  Used by the rolling-strip publication test so consecutive fields
+ * differ spatially and no field can silently reuse another field's rows. */
+static int16_t *synthesize_fm_iq_vary(int n_fields, int pal, float snr_db,
+                                      uint32_t *out_count)
+{
+    const uint32_t fs = 15360000u;
+    const double line_dur = pal ? (1.0 / 15625.0) : (1.0 / 15734.2657);
+    const double fsc = pal ? 4433618.75 : 3579545.45;
+    const int lines_per_field = pal ? 312 : 262;
+    const double field_lines = pal ? 312.5 : 262.0;
+    const int active_h = pal ? 288 : 240;
+    const double first_active = pal ? 23.0 : 20.0;
+    const double act_start = pal ? 10.5 : 9.6;
+    const double act_end = pal ? 62.5 : 62.0;
+    const double act_dur = act_end - act_start;
+    const uint32_t total_samples =
+        (uint32_t)((double)n_fields * field_lines * line_dur * fs) + 2048u;
+    int16_t *iq = (int16_t *)malloc((size_t)total_samples * 2u * sizeof(int16_t));
+    if (!iq) return NULL;
+    const double sig_amp = 9000.0;
+    const double noise_sigma = sig_amp / pow(10.0, (double)snr_db / 20.0) * 0.70710678;
+    static const double bars[8] = { 0.06, 0.20, 0.34, 0.48, 0.62, 0.76, 0.90, 0.14 };
+    double phase = 0.0;
+    uint32_t n = 0;
+    for (int fld = 0; fld < n_fields; fld++) {
+        double base = (double)fld * field_lines;
+        for (int line = 0; line < lines_per_field; line++) {
+            double t0 = (base + (double)line) * line_dur;
+            double t1 = (base + (double)line +
+                         ((pal && line == lines_per_field - 1) ? 1.5 : 1.0)) * line_dur;
+            uint32_t s0 = (uint32_t)(t0 * fs);
+            uint32_t s1 = (uint32_t)(t1 * fs);
+            if (s1 > total_samples) s1 = total_samples;
+            int active_y = (int)((double)line - first_active);
+            int odd_line = (line & 1);
+            for (uint32_t sp = s0; sp < s1; sp++) {
+                double t_abs = (double)sp / (double)fs;
+                double t_us = (t_abs - t0) * 1e6;
+                double cvbs = 0.286;
+                if (line < 3) {
+                    double half = t_us < 31.778 ? t_us : (t_us - 31.778);
+                    cvbs = (half < 27.1) ? 0.0 : 0.286;
+                } else if (line < 6) {
+                    double half = t_us < 31.778 ? t_us : (t_us - 31.778);
+                    cvbs = (half < 2.3) ? 0.0 : 0.286;
+                } else if (t_us < 4.7) {
+                    cvbs = 0.0;
+                } else if (t_us >= 5.3 && t_us < 7.8) {
+                    double ph_b = TWO_PI * fsc * (t_us * 1e-6);
+                    if (pal) ph_b += TWO_PI * (odd_line ? 45.0 : -45.0) / 360.0;
+                    cvbs = 0.286 - 0.143 * cos(ph_b);
+                } else if (t_us >= act_start && t_us < act_end &&
+                           active_y >= 0 && active_y < active_h) {
+                    int px = (int)(((t_us - act_start) / act_dur) * 640.0);
+                    if (px < 0) px = 0;
+                    if (px >= 640) px = 639;
+                    double Y = bars[((px + fld * 67) / 80) % 8];
+                    if (active_y < 12)
+                        Y = 0.08 + 0.10 * (double)(fld % 8);
+                    if (active_y == 20 + (fld % 4) * 45)
+                        Y = 0.98;
+                    cvbs = 0.286 + 0.714 * Y;
+                }
+                double inst_freq = (cvbs - 0.5) * 2.0 * 4000000.0;
+                phase += TWO_PI * inst_freq / (double)fs;
+                if (phase > TWO_PI) phase -= TWO_PI;
+                if (phase < -TWO_PI) phase += TWO_PI;
+                double si = sig_amp * cos(phase) + noise_sigma * (double)rand_gauss();
+                double sq = sig_amp * sin(phase) + noise_sigma * (double)rand_gauss();
+                if (si > 32767.0) si = 32767.0;
+                if (si < -32768.0) si = -32768.0;
+                if (sq > 32767.0) sq = 32767.0;
+                if (sq < -32768.0) sq = -32768.0;
+                iq[2u * sp] = (int16_t)si;
+                iq[2u * sp + 1u] = (int16_t)sq;
+                n = sp + 1;
+            }
+        }
+    }
+    *out_count = n;
+    return iq;
+}
+
 /* Convert synthetic int16 I/Q to AP FM-S8 phase bytes (127 codes == pi). */
 static int8_t *iq_to_fm_s8(const int16_t *iq, uint32_t n)
 {
@@ -445,7 +544,7 @@ static int run_sweep(const char *csv_path)
                                             4000000.0f, 0, &nsamp);
         if (!iq) break;
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 1);
+        test_demod_init(&d, 15360000u, 1);
         fm_cvbs_process_i16(&d, iq, nsamp);
         double psnr = compute_luma_psnr(ref, d.fb);
         double mae = compute_chroma_mae(ref, d.fb);
@@ -559,7 +658,7 @@ static int run_transients(void)
                     backup += pick;
                     memcpy(phase + base, ph[pick], count);
                 }
-                fm_cvbs_init(&d, FS, 1);
+                test_demod_init(&d, FS, 1);
                 fm_cvbs_set_std(&d, pal ? CVBS_STD_PAL : CVBS_STD_NTSC);
                 fm_cvbs_process_phase_i8(&d, phase, n);
                 if (mode == CLEAN) { clean = d; continue; }
@@ -648,7 +747,7 @@ static int run_timing(void)
             double score[NMODES], max_age[NMODES];
             int rows[NMODES] = {0};
             for (int mode = 0; mode < NMODES; mode++) {
-                fm_cvbs_init(&d, RX_FS, 1);
+                test_demod_init(&d, RX_FS, 1);
                 fm_cvbs_set_std(&d, pal ? CVBS_STD_PAL : CVBS_STD_NTSC);
                 memset(image, 0, sizeof(image));
                 int last[288] = {0}; /* 1-based window, zero = unseen */
@@ -744,7 +843,7 @@ static int run_diversity(void)
             ref_iq[2u * i]     = adc12(iq[2u * i]     / 12.0);
             ref_iq[2u * i + 1] = adc12(iq[2u * i + 1] / 12.0);
         }
-        fm_cvbs_init(&clean, FS, 1);
+        test_demod_init(&clean, FS, 1);
         fm_cvbs_set_std(&clean, pal ? CVBS_STD_PAL : CVBS_STD_NTSC);
         fm_cvbs_process_i16(&clean, ref_iq, n);
 
@@ -783,7 +882,7 @@ static int run_diversity(void)
                 }
                 selected = count_clips_i16(sel, n);
 
-                fm_cvbs_init(&d, FS, 1);
+                test_demod_init(&d, FS, 1);
                 fm_cvbs_set_std(&d, pal ? CVBS_STD_PAL : CVBS_STD_NTSC);
                 fm_cvbs_process_i16(&d, sel, n);
 
@@ -954,7 +1053,7 @@ static int run_n3_pairs(int quad)
                     phase[i] = mask ? (int8_t)lrint(atan2(cross, dot)*254/TWO_PI) : 0;
                 }
             }
-            fm_cvbs_init(&d, FS, 1);
+            test_demod_init(&d, FS, 1);
             fm_cvbs_set_std(&d, CVBS_STD_NTSC);
             fm_cvbs_push_phase_i8(&d, phase, n, 1);
             double psnr = compute_luma_psnr(ref, d.fb);
@@ -984,7 +1083,7 @@ static int run_n3_sync(void)
 
     /* Two different kinds of black: a decoded black scene and a blanked
      * line. Neither is a hole. 40 interior rows can be rebuilt, 41 hold. */
-    fm_cvbs_init(&d, FS, 0);
+    test_demod_init(&d, FS, 0);
     memset(d.row_written, 1, 240);
     memset(d.row_written, 0, 5);
     memset(d.row_written + 12, 0, 40);
@@ -1007,7 +1106,7 @@ static int run_n3_sync(void)
 
     /* A collapsed global envelope and a dark notch at the VBI probe.
      * With only the collapsed span, this mid-grey step clips to white. */
-    fm_cvbs_init(&d, FS, 0);
+    test_demod_init(&d, FS, 0);
     d.cur_line = d.first_active;
     d.hsync_locked = 1;
     d.sync_level = -1;
@@ -1039,7 +1138,7 @@ static int run_n3_sync(void)
         if (!ph || n < 7*period) return 1;
         const uint32_t cut = 2*period + (uint32_t)(97.4*line);
         const uint32_t stop = 5*period + 600;
-        fm_cvbs_init(&clean, FS, 1);
+        test_demod_init(&clean, FS, 1);
         fm_cvbs_push_phase_i8(&clean, ph, stop, 1);
         REQUIRE(clean.frames_completed == 5 && clean.vsync_count == 6);
         REQUIRE(clean.hsync_locked && clean.color_locked && clean.out_h == h);
@@ -1052,7 +1151,7 @@ static int run_n3_sync(void)
         for (int known = 0; known <= 1; ++known) {
             for (unsigned i = 0; i < sizeof(gaps)/sizeof(*gaps); ++i) {
                 uint32_t resume = cut + gaps[i];
-                fm_cvbs_init(&d, FS, 1);
+                test_demod_init(&d, FS, 1);
                 fm_cvbs_push_phase_i8(&d, ph, cut, 1);
                 if (known) fm_cvbs_set_gap(&d, gaps[i]);
                 fm_cvbs_push_phase_i8(&d, ph+resume, stop-resume, known ? 2 : 3);
@@ -1076,7 +1175,7 @@ static int run_n3_sync(void)
         for (int field = 2; field < 4; ++field)
             for (int y = 6; y < (pal ? 312 : 262); ++y)
                 memset(bad + field*period + (uint32_t)(y*line) + 77, -25, 50);
-        fm_cvbs_init(&d, FS, 1);
+        test_demod_init(&d, FS, 1);
         fm_cvbs_push_phase_i8(&d, bad, cut, 1);
         REQUIRE(!d.color_locked && d.hsync_locked);
         fm_cvbs_push_phase_i8(&d, bad+cut, stop-cut, 2);
@@ -1088,7 +1187,7 @@ static int run_n3_sync(void)
         memcpy(bad, ph, n);
         memset(bad + 2*period + (uint32_t)(90.4*line), -70, 72);
         memset(bad + 2*period + (uint32_t)(220.4*line), -70, 350);
-        fm_cvbs_init(&d, FS, 1);
+        test_demod_init(&d, FS, 1);
         fm_cvbs_push_phase_i8(&d, bad, 3*period-10, 1);
         REQUIRE(d.frames_completed == 2 && d.vsync_count == 3 && d.rejected_vsync > 0);
         fm_cvbs_push_phase_i8(&d, bad+3*period-10, stop-(3*period-10), 2);
@@ -1100,7 +1199,7 @@ static int run_n3_sync(void)
         /* A flat input outlasting one flywheel wrap cannot generate pictures.
          * Check both loss and the return of colour after signal recovery. */
         memset(bad + cut, 40, 2*period);
-        fm_cvbs_init(&d, FS, 1);
+        test_demod_init(&d, FS, 1);
         fm_cvbs_push_phase_i8(&d, bad, cut, 1);
         REQUIRE(d.color_locked);
         uint32_t before = d.frames_completed;
@@ -1118,18 +1217,881 @@ static int run_n3_sync(void)
 #undef REQUIRE
     return failures != 0;
 }
+
+/* Measure the configured shelf response through the actual per-sample filter
+ * hook (steady-state sine RMS ratio after the pole settles). */
+static double test_dsp_deemph_gain_db(fm_cvbs_demod_t *d, double f_hz)
+{
+    const int settle = 512;
+    const int win = 8192;
+    fm_cvbs_set_deemph(d, d->deemph_mode);   /* reset state */
+    const double w = TWO_PI * f_hz / (double)d->sample_rate_hz;
+    double in2 = 0.0, out2 = 0.0;
+    for (int i = 0; i < settle + win; i++) {
+        double x = 0.5 * sin(w * (double)i);
+        float y = fm_cvbs_deemph_sample_test(d, (float)x);
+        if (i >= settle) {
+            in2 += x * x;
+            out2 += (double)y * (double)y;
+        }
+    }
+    if (!(in2 > 0.0) || !(out2 > 0.0)) return -999.0;
+    return 10.0 * log10(out2 / in2);
+}
+
+static double test_dsp_deemph_dc_db(fm_cvbs_demod_t *d)
+{
+    fm_cvbs_set_deemph(d, d->deemph_mode);   /* reset state */
+    float y = 0.0f;
+    for (int i = 0; i < 4096; i++) y = fm_cvbs_deemph_sample_test(d, 1.0f);
+    if (!(y > 0.0f)) return -999.0;
+    return 20.0 * log10((double)y);
+}
+
+static int test_dsp_deemph_impulse(fm_cvbs_demod_t *d)
+{
+    int ok = 1;
+    double sum = 0.0, maxabs = 0.0;
+    float y = 0.0f;
+
+    fm_cvbs_set_deemph(d, d->deemph_mode);   /* reset state */
+    for (int i = 0; i < 4096; i++) {
+        float x = (i == 0) ? 1.0f : 0.0f;
+        y = fm_cvbs_deemph_sample_test(d, x);
+        if (!isfinite(y)) ok = 0;
+        if (fabs((double)y) > maxabs) maxabs = fabs((double)y);
+        sum += (double)y;
+    }
+    /* 1st-order shelf: unit DC gain, bounded impulse, decaying tail. */
+    if (fabs(sum - 1.0) > 0.01 || maxabs > 1.0 || fabs((double)y) > 1e-4) ok = 0;
+
+    /* Large alternating input stays finite and clamped (shelf stability). */
+    fm_cvbs_set_deemph(d, d->deemph_mode);
+    for (int i = 0; i < 512; i++) {
+        float x = (i & 1) ? 100.0f : -100.0f;
+        y = fm_cvbs_deemph_sample_test(d, x);
+        if (!isfinite(y) || fabs((double)y) > 8.0001) ok = 0;
+    }
+
+    /* Reset on mode change / reset_line / set_gap / std change / PQ mode. */
+    fm_cvbs_set_deemph(d, d->deemph_mode);
+    y = fm_cvbs_deemph_sample_test(d, 0.0f);
+    if (fabs((double)y) > 1e-7) ok = 0;
+
+    for (int i = 0; i < 64; i++) fm_cvbs_deemph_sample_test(d, 1.0f);
+    fm_cvbs_reset_line(d);
+    y = fm_cvbs_deemph_sample_test(d, 0.0f);
+    if (fabs((double)y) > 1e-7) ok = 0;
+
+    for (int i = 0; i < 64; i++) fm_cvbs_deemph_sample_test(d, 1.0f);
+    fm_cvbs_set_gap(d, 4096u);
+    y = fm_cvbs_deemph_sample_test(d, 0.0f);
+    if (fabs((double)y) > 1e-7) ok = 0;
+
+    for (int i = 0; i < 64; i++) fm_cvbs_deemph_sample_test(d, 1.0f);
+    fm_cvbs_set_pq_mode(d, CVBS_PQ_AUTO);
+    y = fm_cvbs_deemph_sample_test(d, 0.0f);
+    if (fabs((double)y) > 1e-7) ok = 0;
+
+    for (int i = 0; i < 64; i++) fm_cvbs_deemph_sample_test(d, 1.0f);
+    cvbs_std_t other = (d->detected_std == CVBS_STD_PAL)
+                            ? CVBS_STD_NTSC : CVBS_STD_PAL;
+    fm_cvbs_set_std(d, other);
+    y = fm_cvbs_deemph_sample_test(d, 0.0f);
+    if (fabs((double)y) > 1e-7) ok = 0;
+
+    return ok;
+}
+
+static int test_dsp_modes(void)
+{
+    int ok = 1;
+    fm_cvbs_demod_t d;
+
+    /* Default live mode: AUTO follows detected/forced standard. */
+    fm_cvbs_init(&d, 15360000u, 1);
+    if (d.deemph_mode != CVBS_DEEMPH_AUTO || d.despiker_mode != CVBS_DESPIKER_NEIGHBOR ||
+        !d.deemph_active || d.deemph_bypass) ok = 0;
+    if (fabs((double)d.deemph_b0 - 0.2624816) > 1e-6) ok = 0;
+
+    fm_cvbs_set_deemph(&d, CVBS_DEEMPH_OFF);
+    if (d.deemph_active || fabs((double)fm_cvbs_deemph_sample_test(&d, 0.123f) - 0.123f) > 1e-6)
+        ok = 0;
+
+    /* Explicit PAL mode ignores detected NTSC. */
+    fm_cvbs_set_deemph(&d, CVBS_DEEMPH_PAL);
+    if (!d.deemph_active || fabs((double)d.deemph_b0 - 0.2404119) > 1e-6) ok = 0;
+
+    /* AUTO follows forced/detected standard changes. */
+    fm_cvbs_set_std(&d, CVBS_STD_PAL);
+    fm_cvbs_set_deemph(&d, CVBS_DEEMPH_AUTO);
+    if (fabs((double)d.deemph_b0 - 0.2404119) > 1e-6) ok = 0;
+    fm_cvbs_set_std(&d, CVBS_STD_NTSC);
+    if (fabs((double)d.deemph_b0 - 0.2624816) > 1e-6) ok = 0;
+
+    fm_cvbs_init(&d, 30720000u, 1);
+    fm_cvbs_set_std(&d, CVBS_STD_PAL);
+    fm_cvbs_set_deemph(&d, CVBS_DEEMPH_AUTO);
+    if (!d.deemph_active || fabs((double)d.deemph_b0 - 0.2217750) > 1e-6) ok = 0;
+    fm_cvbs_set_deemph(&d, CVBS_DEEMPH_NTSC);
+    if (fabs((double)d.deemph_b0 - 0.2469761) > 1e-6) ok = 0;
+
+    /* Unsupported 7.68 MSPS bypasses cleanly. */
+    fm_cvbs_init(&d, 7680000u, 1);
+    if (d.deemph_mode != CVBS_DEEMPH_AUTO || d.deemph_active || !d.deemph_bypass)
+        ok = 0;
+    if (fabs((double)fm_cvbs_deemph_sample_test(&d, 0.5f) - 0.5f) > 1e-6) ok = 0;
+    int8_t zero_phase[64];
+    memset(zero_phase, 0, sizeof(zero_phase));
+    fm_cvbs_process_phase_i8(&d, zero_phase, (uint32_t)sizeof(zero_phase));
+
+    return ok;
+}
+
+static int test_dsp_despiker(void)
+{
+    int ok = 1;
+    fm_cvbs_demod_t d;
+    fm_cvbs_init(&d, 15360000u, 1);
+    if (d.despiker_mode != CVBS_DESPIKER_NEIGHBOR) ok = 0;
+
+    /* Isolated positive and negative impulses among zeros are replaced. */
+    float in[16], out[16];
+    for (int i = 0; i < 16; i++) in[i] = 0.0f;
+    in[4] = 4.0f;
+    in[10] = -4.0f;
+    int nout = 0;
+    for (int i = 0; i < 16; i++) {
+        float v = 0.0f;
+        if (fm_cvbs_despike_sample_test(&d, in[i], &v)) out[nout++] = v;
+    }
+    if (nout != 15) ok = 0;
+    for (int j = 0; j < nout; j++) {
+        if (j == 4 || j == 10) {
+            if (fabs(out[j]) > 1e-7f) ok = 0;
+        } else if (fabs(out[j]) > 1e-7f) {
+            ok = 0;
+        }
+    }
+    if (d.pq_line_clicks != 2u) ok = 0;
+
+    /* Unequal neighbours: replacement is their average, not a hold. */
+    float in2[5] = { 0.0f, 1.0f, 4.0f, -1.0f, 0.0f };
+    float out2[5];
+    int n2 = 0;
+    fm_cvbs_reset_line(&d);
+    for (int i = 0; i < 5; i++) {
+        float v = 0.0f;
+        if (fm_cvbs_despike_sample_test(&d, in2[i], &v)) out2[n2++] = v;
+    }
+    if (n2 != 4 || fabs(out2[1] - 1.0f) > 1e-6f ||
+        fabs(out2[2] - 0.0f) > 1e-6f || fabs(out2[3] + 1.0f) > 1e-6f)
+        ok = 0;
+
+    /* Monotonic OSD edge (1.5 rad/sample steps > 1.3 rad threshold) is preserved. */
+    float in3[8] = { 0.0f, 0.0f, 1.5f, 3.0f, 4.5f, 4.5f, 4.5f, 4.5f };
+    float out3[8];
+    int n3 = 0;
+    fm_cvbs_reset_line(&d);
+    for (int i = 0; i < 8; i++) {
+        float v = 0.0f;
+        if (fm_cvbs_despike_sample_test(&d, in3[i], &v)) out3[n3++] = v;
+    }
+    if (n3 != 7) ok = 0;
+    for (int j = 0; j < n3; j++)
+        if (fabs(out3[j] - in3[j]) > 1e-6f) ok = 0;
+
+    /* Gap/reset re-arms the one-sample lookahead buffer. */
+    fm_cvbs_reset_line(&d);
+    if (d.desp_count != 0) ok = 0;
+    float v = 0.0f;
+    if (fm_cvbs_despike_sample_test(&d, 0.0f, &v) != 0) ok = 0;
+    if (fm_cvbs_despike_sample_test(&d, 0.0f, &v) != 1 || fabs(v) > 1e-7f) ok = 0;
+
+    /* OFF is a strict passthrough. */
+    fm_cvbs_set_despiker(&d, CVBS_DESPIKER_OFF);
+    if (fm_cvbs_despike_sample_test(&d, 1.25f, &v) != 1 || fabs(v - 1.25f) > 1e-6f)
+        ok = 0;
+
+    return ok;
+}
+
+static int test_dsp_phase_impulse_filter(void)
+{
+    int ok = 1;
+    int8_t o;
+
+    /* A +60/-60 opposite pair is removed on both sides. */
+    o = fm_cvbs_phase_impulse_test(0, 60, -60);   if (o != 0) ok = 0;
+    o = fm_cvbs_phase_impulse_test(60, -60, 0);   if (o != 0) ok = 0;
+
+    /* Same-sign monotonic steps and sub-threshold pairs are untouched. */
+    o = fm_cvbs_phase_impulse_test(0, 60, 20);    if (o != 60) ok = 0;
+    o = fm_cvbs_phase_impulse_test(0, 30, -30);   if (o != 30) ok = 0;
+    o = fm_cvbs_phase_impulse_test(3, 3, 3);      if (o != 3) ok = 0;
+
+    /* Overlapping impulses follow the e[n]=(next-cur)/2 spread: [50,-60,50]
+     * becomes [-5,50,-5], removing the spike while keeping a lasting step. */
+    o = fm_cvbs_phase_impulse_test(0, 50, -60);   if (o != -5) ok = 0;
+    o = fm_cvbs_phase_impulse_test(50, -60, 50);  if (o != 50) ok = 0;
+    o = fm_cvbs_phase_impulse_test(-60, 50, 0);   if (o != -5) ok = 0;
+
+    /* Mode selection: IMPULSE is accepted; invalid values fall back to NEIGHBOR. */
+    fm_cvbs_demod_t d;
+    fm_cvbs_init(&d, 15360000u, 1);
+    fm_cvbs_set_despiker(&d, CVBS_DESPIKER_IMPULSE);
+    if (d.despiker_mode != CVBS_DESPIKER_IMPULSE) ok = 0;
+    fm_cvbs_set_despiker(&d, (cvbs_despiker_t)99);
+    if (d.despiker_mode != CVBS_DESPIKER_NEIGHBOR) ok = 0;
+    return ok;
+}
+
+static int test_dsp_impulse_integration(const uint32_t *ref_img)
+{
+    if (!ref_img) return 0;
+    const uint32_t fs = 15360000u;
+    const double line = (double)fs / 15734.2657;
+    const int n_fields = 5;
+    uint32_t nsamp = 0;
+    g_rng = 0x13572468u;
+    int16_t *iq = synthesize_ntsc_fm_iq(ref_img, fs, n_fields, 28.0f,
+                                        180000.0f, 4000000.0f, 1, &nsamp);
+    if (!iq) return 1;
+    int8_t *clean_ph = iq_to_fm_s8(iq, nsamp);
+    free(iq);
+    if (!clean_ph) return 1;
+    int8_t *bad = malloc(nsamp);
+    if (!bad) { free(clean_ph); return 1; }
+    memcpy(bad, clean_ph, nsamp);
+
+    /* Inject one-sample phase impulses (+80/-80 delta pair) about every
+     * 1500 samples in the active picture part of lines 24..238. */
+    uint32_t injected = 0;
+    for (uint32_t k = 1; k + 3u < nsamp; k += 1499u) {
+        double line_f = (double)k / line;
+        int lf = (int)line_f;
+        int line_in_field = lf % 262;
+        double us_exact = ((double)k - (double)lf * line) / (double)fs * 1e6;
+        if (line_in_field >= 24 && line_in_field < 238 &&
+            us_exact > 12.0 && us_exact < 58.0) {
+            int amp = (injected & 1u) ? -80 : 80;
+            bad[k] = (int8_t)(uint8_t)((uint8_t)bad[k] + (uint8_t)amp);
+            bad[k + 1u] = (int8_t)(uint8_t)((uint8_t)bad[k + 1u] -
+                                             (uint8_t)amp);
+            injected++;
+        }
+    }
+
+    static const cvbs_despiker_t modes[5] = {
+        CVBS_DESPIKER_OFF, CVBS_DESPIKER_IMPULSE,
+        CVBS_DESPIKER_OFF, CVBS_DESPIKER_NEIGHBOR, CVBS_DESPIKER_IMPULSE
+    };
+    static uint32_t fb_clean[640 * 240], fb_clean_imp[640 * 240];
+    static uint32_t fb_off[640 * 240], fb_nb[640 * 240], fb_imp[640 * 240];
+    uint32_t *fbs[5] = { fb_clean, fb_clean_imp, fb_off, fb_nb, fb_imp };
+    uint32_t fields[5];
+    double ms[5];
+    for (int c = 0; c < 5; c++) {
+        cvbs_despiker_t mode = modes[c];
+        const int8_t *ph = (c < 2) ? clean_ph : bad;
+        fm_cvbs_demod_t d;
+        fm_cvbs_init(&d, fs, 1);
+        fm_cvbs_set_std(&d, CVBS_STD_NTSC);
+        fm_cvbs_set_deemph(&d, CVBS_DEEMPH_OFF);
+        fm_cvbs_set_despiker(&d, mode);
+        fm_cvbs_set_pq_mode(&d, CVBS_PQ_AUTO);
+        fm_cvbs_set_vbi_blank(&d, 0);
+        double t0 = now_ms();
+        fields[c] = (uint32_t)fm_cvbs_process_phase_i8(&d, ph, nsamp);
+        ms[c] = now_ms() - t0;
+        memcpy(fbs[c], d.fb, (size_t)640 * 240 * sizeof(uint32_t));
+    }
+    double psnr_clean_imp = compute_luma_psnr(fb_clean, fb_clean_imp);
+    double psnr_off = compute_luma_psnr(fb_clean, fb_off);
+    double psnr_nb  = compute_luma_psnr(fb_clean, fb_nb);
+    double psnr_imp = compute_luma_psnr(fb_clean, fb_imp);
+    long bad_px[3] = { 0, 0, 0 };
+    const uint32_t *fbs_bad[3] = { fb_off, fb_nb, fb_imp };
+    for (int c = 0; c < 3; c++) {
+        for (int y = 10; y < 230; y++) {
+            for (int x = 20; x < 620; x++) {
+                uint32_t a = fb_clean[y * 640 + x];
+                uint32_t b = fbs_bad[c][y * 640 + x];
+                int la = 77 * (int)((a >> 16) & 255) + 150 * (int)((a >> 8) & 255) +
+                         29 * (int)(a & 255);
+                int lb = 77 * (int)((b >> 16) & 255) + 150 * (int)((b >> 8) & 255) +
+                         29 * (int)(b & 255);
+                int d = (la - lb) >> 8;
+                if (d < 0) d = -d;
+                if (d > 8) bad_px[c]++;
+            }
+        }
+    }
+    printf("  phase impulses (%u injected, 28 dB): clean->impulse %.2f dB, "
+           "corrupt off %.2f dB, neighbor %.2f dB, impulse %.2f dB; "
+           "vis px >8 off=%ld neighbor=%ld impulse=%ld; "
+           "off %.2f ms/field, impulse %.2f ms/field\n",
+           injected, psnr_clean_imp, psnr_off, psnr_nb, psnr_imp,
+           bad_px[0], bad_px[1], bad_px[2],
+           ms[2] / n_fields, ms[4] / n_fields);
+    int ok = 1;
+    if (fields[0] < (uint32_t)(n_fields - 1)) ok = 0;
+    if (psnr_clean_imp < 50.0) ok = 0;
+    if (!isfinite(psnr_off) || !isfinite(psnr_imp) || psnr_imp <= psnr_off + 0.25)
+        ok = 0;
+    if (psnr_imp < psnr_nb + 0.5) ok = 0;
+    if (bad_px[2] >= bad_px[0] || bad_px[2] >= bad_px[1]) ok = 0;
+    free(bad);
+    free(clean_ph);
+    if (!ok) fprintf(stderr, "FAIL TEST23 phase impulse integration\n");
+    return !ok;
+}
+
+static int test_dsp_temporal_and_hold(void)
+{
+    static uint32_t hist[2 * CVBS_OUT_H_MAX * CVBS_OUT_W];
+    static uint32_t row[CVBS_OUT_W];
+    fm_cvbs_demod_t d;
+    int ok = 1;
+
+    fm_cvbs_init(&d, 15360000u, 1);
+    fm_cvbs_temporal_attach(&d, hist, 1);
+    d.tf_on = 1;
+    d.hold_lost_on = 1;
+    d.out_h = 240;
+    d.field_parity = 0;
+
+    for (int x = 0; x < CVBS_OUT_W; x++)
+        row[x] = 0xff646464u; /* luma 100 */
+    fm_cvbs_temporal_row_test(&d, row, 10, 0);
+    int64_t sum0 = 0;
+    for (int x = 0; x < CVBS_OUT_W; x++) {
+        if (row[x] != 0xff646464u) ok = 0;
+        sum0 += (int64_t)((row[x] >> 16) & 0xffu);
+    }
+
+    /* Still line with small noise: temporal mixing must pull it toward the
+     * previous frame and reduce variance. */
+    for (int x = 0; x < CVBS_OUT_W; x++) {
+        int v = 100 + ((x & 1) ? 2 : -2);
+        row[x] = 0xff000000u | ((uint32_t)v << 16) | ((uint32_t)v << 8) | (uint32_t)v;
+    }
+    fm_cvbs_temporal_row_test(&d, row, 10, 0);
+    int mixed = 0;
+    double var_in = 0.0, var_out = 0.0;
+    for (int x = 0; x < CVBS_OUT_W; x++) {
+        int in = 100 + ((x & 1) ? 2 : -2);
+        int v = (int)((row[x] >> 16) & 0xffu);
+        if (v != in) mixed = 1;
+        var_in += (in - 100.0) * (in - 100.0);
+        var_out += (v - 100.0) * (v - 100.0);
+    }
+    if (!mixed || !(var_out < var_in * 0.6)) ok = 0;
+
+    /* Moving feature (large local difference) is left untouched. */
+    for (int x = 0; x < CVBS_OUT_W; x++) row[x] = 0xffc8c8c8u; /* 200 vs 100 */
+    fm_cvbs_temporal_row_test(&d, row, 10, 0);
+    for (int x = 0; x < CVBS_OUT_W; x++)
+        if (row[x] != 0xffc8c8c8u) ok = 0;
+
+    /* Parity 1 has no history yet: first row is stored verbatim, never mixed
+     * with parity 0. */
+    for (int x = 0; x < CVBS_OUT_W; x++) row[x] = 0xff1e1e1eu;
+    fm_cvbs_temporal_row_test(&d, row, 10, 1);
+    for (int x = 0; x < CVBS_OUT_W; x++)
+        if (row[x] != 0xff1e1e1eu) ok = 0;
+
+    /* Lost-line hold: two fields of the same parity show the saved line, the
+     * third stops holding it. */
+    fm_cvbs_demod_t h;
+    fm_cvbs_init(&h, 15360000u, 1);
+    fm_cvbs_temporal_attach(&h, hist, 1);
+    h.out_h = 240;
+    h.field_parity = 0;
+    for (int x = 0; x < CVBS_OUT_W; x++)
+        row[x] = 0xff3c3c3cu;
+    fm_cvbs_temporal_row_test(&h, row, 20, 0);
+    for (int pass = 0; pass < 3; pass++) {
+        memset(h.row_written, 0, sizeof(h.row_written));
+        h.row_interp[20] = 0;
+        h.fb[20 * CVBS_OUT_W + 5] = 0xff000000u;
+        fm_cvbs_interp_test(&h);
+        uint32_t got = h.fb[20 * CVBS_OUT_W + 5];
+        if (pass < 2) {
+            if (got != 0xff3c3c3cu) ok = 0;
+        } else if (got != 0xff000000u) {
+            ok = 0;
+        }
+    }
+    (void)sum0;
+    return ok ? 0 : 1;
+}
+
+static int run_dsp_tests(const uint32_t *ref_img)
+{
+    struct {
+        const char *name;
+        uint32_t fs;
+        cvbs_std_t std;
+        cvbs_deemph_t mode;
+        double f_chroma;
+        double target_db;
+    } cases[] = {
+        { "NTSC 15.36", 15360000u, CVBS_STD_NTSC, CVBS_DEEMPH_NTSC, 3579545.45, -12.7 },
+        { "PAL 15.36",  15360000u, CVBS_STD_PAL,  CVBS_DEEMPH_PAL,  4433618.75, -14.1 },
+        { "NTSC 30.72", 30720000u, CVBS_STD_NTSC, CVBS_DEEMPH_NTSC, 3579545.45, -12.7 },
+        { "PAL 30.72",  30720000u, CVBS_STD_PAL,  CVBS_DEEMPH_PAL,  4433618.75, -14.1 },
+    };
+    int failures = 0;
+
+    printf("TEST23 DSP de-emphasis / neighbor despiker:\n");
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        fm_cvbs_demod_t d;
+        fm_cvbs_init(&d, cases[c].fs, 1);
+        fm_cvbs_set_std(&d, cases[c].std);
+        fm_cvbs_set_deemph(&d, cases[c].mode);
+        int active_ok = (d.deemph_active && !d.deemph_bypass);
+        double dc_db = test_dsp_deemph_dc_db(&d);
+        double gain_db = test_dsp_deemph_gain_db(&d, cases[c].f_chroma);
+        printf("  %-10s shelf: active=%d DC=%.3f dB @%.2f MHz=%.2f dB (target %.1f dB)\n",
+               cases[c].name, active_ok, dc_db, cases[c].f_chroma / 1e6,
+               gain_db, cases[c].target_db);
+        if (!active_ok || fabs(dc_db) > 0.05 ||
+            fabs(gain_db - cases[c].target_db) > 0.60) {
+            fprintf(stderr, "FAIL TEST23 deemph %s\n", cases[c].name);
+            failures++;
+        }
+
+        fm_cvbs_demod_t di;
+        fm_cvbs_init(&di, cases[c].fs, 1);
+        fm_cvbs_set_std(&di, cases[c].std);
+        fm_cvbs_set_deemph(&di, cases[c].mode);
+        int imp_ok = test_dsp_deemph_impulse(&di);
+        printf("  %-10s impulse/stability/reset: %s\n",
+               cases[c].name, imp_ok ? "ok" : "FAIL");
+        if (!imp_ok) {
+            fprintf(stderr, "FAIL TEST23 impulse %s\n", cases[c].name);
+            failures++;
+        }
+    }
+
+    int modes_ok = test_dsp_modes();
+    printf("  de-emphasis mode selection/7.68M bypass: %s\n", modes_ok ? "ok" : "FAIL");
+    if (!modes_ok) {
+        fprintf(stderr, "FAIL TEST23 deemph modes\n");
+        failures++;
+    }
+
+    int desp_ok = test_dsp_despiker();
+    printf("  neighbor despiker spikes/average/OSD edge/reset: %s\n",
+           desp_ok ? "ok" : "FAIL");
+    if (!desp_ok) {
+        fprintf(stderr, "FAIL TEST23 neighbor despiker\n");
+        failures++;
+    }
+
+    int impf_ok = test_dsp_phase_impulse_filter();
+    printf("  phase impulse pair filter (pairs/monotonic/overlap/mode): %s\n",
+           impf_ok ? "ok" : "FAIL");
+    if (!impf_ok) {
+        fprintf(stderr, "FAIL TEST23 phase impulse filter\n");
+        failures++;
+    }
+    failures += test_dsp_impulse_integration(ref_img);
+
+    /* Integration smoke: live defaults (AUTO + NEIGHBOR) decode a synthetic
+     * NTSC fixture without crashing or losing sync.  Colour is not asserted
+     * because this unfiltered fixture was not pre-emphasised. */
+    if (ref_img) {
+        uint32_t nsamp = 0;
+        g_rng = 0x13572468u;
+        int16_t *iq = synthesize_ntsc_fm_iq(ref_img, 15360000u, 3, 25.0f,
+                                            180000.0f, 4000000.0f, 1, &nsamp);
+        if (!iq) {
+            failures++;
+        } else {
+            fm_cvbs_demod_t d;
+            fm_cvbs_init(&d, 15360000u, 1);
+            int fields = fm_cvbs_process_i16(&d, iq, nsamp);
+            double psnr = compute_luma_psnr(ref_img, d.fb);
+            printf("  live-default integration: fields=%d hsync=%u psnr=%.2f dB\n",
+                   fields, d.hsync_count, psnr);
+            if (fields < 2 || d.hsync_count < 550 || !isfinite(psnr)) {
+                fprintf(stderr, "FAIL TEST23 live-default integration\n");
+                failures++;
+            }
+            free(iq);
+        }
+    }
+
+    /* Watch-mode capture drops: one ~198-sample gap every 11 lines.  The
+     * shortened line must still be concealed into a full fast-path row rather
+     * than falling back to the scalar short-line path. */
+    if (ref_img) {
+        uint32_t nsamp = 0;
+        g_rng = 0x13572468u;
+        int16_t *iq = synthesize_ntsc_fm_iq(ref_img, 15360000u, 4, 25.0f,
+                                            180000.0f, 4000000.0f, 1, &nsamp);
+        int8_t *ph = iq ? iq_to_fm_s8(iq, nsamp) : NULL;
+        if (!iq || !ph) {
+            failures++;
+        } else {
+            const double line = 15360000.0 / 15734.2657;
+            int8_t *dropped = (int8_t *)malloc(nsamp + 1024u);
+            uint32_t dn = 0;
+            int lines = (int)((double)nsamp / line);
+            if (dropped) {
+                for (int li = 0; li < lines; li++) {
+                    uint32_t a = (uint32_t)llround(li * line);
+                    uint32_t b = (uint32_t)llround((li + 1) * line);
+                    if (a >= nsamp) break;
+                    if (b > nsamp) b = nsamp;
+                    uint32_t len = b - a;
+                    if ((li % 11) == 10 && len > 300u) len -= 198u;
+                    memcpy(dropped + dn, ph + a, len);
+                    dn += len;
+                }
+                uint32_t a = (uint32_t)llround(lines * line);
+                if (a < nsamp) {
+                    memcpy(dropped + dn, ph + a, nsamp - a);
+                    dn += nsamp - a;
+                }
+                fm_cvbs_demod_t d;
+                fm_cvbs_init(&d, 15360000u, 1);
+                fm_cvbs_set_deemph(&d, CVBS_DEEMPH_OFF);
+                fm_cvbs_set_despiker(&d, CVBS_DESPIKER_OFF);
+                fm_cvbs_set_pq_mode(&d, CVBS_PQ_AUTO);
+                fm_cvbs_push_phase_i8(&d, dropped, dn, 1);
+                double psnr = compute_luma_psnr(ref_img, d.fb);
+                printf("  watch 198-sample drops: fields=%u rows=%u lock=%d color=%d psnr=%.2f dB\n",
+                       d.frames_completed, d.rows_last_field, d.hsync_locked,
+                       d.color_locked, psnr);
+                if (d.frames_completed < 3u || d.rows_last_field < 235u ||
+                    !d.hsync_locked || psnr < 18.0) {
+                    fprintf(stderr, "FAIL TEST23 watch drops\n");
+                    failures++;
+                }
+            } else {
+                failures++;
+            }
+            free(dropped);
+            free(ph);
+            free(iq);
+        }
+    }
+
+    {
+        int tr = test_dsp_temporal_and_hold();
+        printf("TEST24 temporal filter + lost-line hold: %s\n", tr ? "FAIL" : "PASS");
+        failures += tr;
+    }
+
+    return failures != 0;
+}
 #endif
+
+
+/* ---- Rolling-strip publication hook integration test (--strips) ---- */
+#define STRIP_TEST_MAX_FIELDS 64
+static odji_canvas_shm_ext_t *g_st_ext;
+static strip_pub_t g_st_pub;
+static uint32_t g_st_now;
+static uint32_t g_st_geom[STRIP_TEST_MAX_FIELDS];
+static uint8_t  g_st_geom_set[STRIP_TEST_MAX_FIELDS];
+static int      g_st_prov_events[STRIP_TEST_MAX_FIELDS];
+static int      g_st_covered_rows[STRIP_TEST_MAX_FIELDS];
+static uint64_t g_st_hash[STRIP_TEST_MAX_FIELDS];
+static uint8_t  g_st_hash_set[STRIP_TEST_MAX_FIELDS];
+static uint32_t g_st_last_seen_ev;
+static int      g_st_prev_final;
+static int      g_st_errors;
+static int      g_st_pal_mode;
+static uint32_t g_st_test_now(void *ctx) { (void)ctx; return ++g_st_now; }
+
+static void strip_test_hook(void *ctx, fm_cvbs_demod_t *d, int event)
+{
+    (void)ctx;
+    strip_pub_t *p = &g_st_pub;
+    if (event == FM_CVBS_PUB_FIELD_START) {
+        p->min_rows = 180u;
+        strip_pub_set_meta(p, 1u, 5804u, (odji_i32)d->est_snr_db, 0u,
+                           d->color_locked ? 100u : 80u, 0x5151u);
+        strip_pub_field_start(p, d);
+        uint32_t s = p->current_field_id;
+        if (s < STRIP_TEST_MAX_FIELDS) {
+            g_st_geom[s] = odji_canvas_geometry_pack(p->src_h, p->std, p->parity,
+                                                      p->par_vshift, p->pq_mode);
+            g_st_geom_set[s] = 1;
+            g_st_prov_events[s] = 0;
+        }
+        g_st_last_seen_ev = p->strip_event_seq;
+    } else if (event == FM_CVBS_PUB_ROW_DONE) {
+        strip_pub_row(p, d);
+        if (p->strip_event_seq != g_st_last_seen_ev) {
+            uint32_t s = p->current_field_id;
+            if (s < STRIP_TEST_MAX_FIELDS) g_st_prov_events[s]++;
+            g_st_last_seen_ev = p->strip_event_seq;
+        }
+    } else if (event == FM_CVBS_PUB_FIELD_FINAL) {
+        p->min_rows = 180u;
+        strip_pub_set_meta(p, 1u, 5804u, (odji_i32)d->est_snr_db, 0u,
+                           d->color_locked ? 100u : 80u, 0x5151u);
+        strip_pub_field_final(p, d);
+        uint32_t s = p->current_field_id;
+        if (s < STRIP_TEST_MAX_FIELDS && !g_st_geom_set[s]) {
+            g_st_geom[s] = odji_canvas_geometry_pack(p->src_h, p->std, p->parity,
+                                                      p->par_vshift, p->pq_mode);
+            g_st_geom_set[s] = 1;
+            g_st_prov_events[s] = 0;
+        }
+        if ((int)p->frames_final != g_st_prev_final) {
+            g_st_prev_final = p->frames_final;
+            static odji_canvas_shm_t snap;
+            static uint32_t ref[ODJI_CANVAS_PIXELS];
+            if (odji_canvas_shm_read(&g_st_ext->base, &snap, 3) != 0) {
+                g_st_errors++;
+            } else {
+                if (snap.hdr.reserved[1] != s) g_st_errors++;
+                if (snap.hdr.reserved[3] != p->epoch) g_st_errors++;
+                fm_cvbs_blit_fb_640x360(d->fb, p->src_h, p->pq_mode,
+                                        p->par_vshift, ref, ODJI_CANVAS_W);
+                int cov_rows = 0;
+                uint32_t bc = g_st_ext->strips.hdr.band_count;
+                for (uint32_t i = 0; i < bc; i++) {
+                    odji_canvas_strip_band_t bd;
+                    static uint32_t stage[ODJI_CANVAS_STRIP_MAX_ROWS * ODJI_CANVAS_W];
+                    if (odji_canvas_strip_read_band(g_st_ext, i, &bd, stage) != 0) {
+                        g_st_errors++;
+                        continue;
+                    }
+                    if (bd.row0 >= bd.row1 || bd.row1 > ODJI_CANVAS_H ||
+                        bd.row1 - bd.row0 > ODJI_CANVAS_STRIP_MAX_ROWS) {
+                        g_st_errors++;
+                        continue;
+                    }
+                    if (bd.epoch != p->epoch) g_st_errors++;
+                    if (g_st_pal_mode) {
+                        if (!(bd.flags & ODJI_STRIP_FLAG_PAL)) g_st_errors++;
+                    } else if (bd.flags & ODJI_STRIP_FLAG_PAL) {
+                        g_st_errors++;
+                    }
+                    if (bd.field_id < STRIP_TEST_MAX_FIELDS &&
+                        g_st_geom_set[bd.field_id] &&
+                        bd.geometry != g_st_geom[bd.field_id])
+                        g_st_errors++;
+                    if (bd.field_id != s) continue;
+                    for (uint32_t y = bd.row0; y < bd.row1; y++) {
+                        uint32_t bit = y - bd.row0;
+                        if (!(bd.coverage[bit >> 5] & (1u << (bit & 31u)))) continue;
+                        if (memcmp(&snap.pixels[y * ODJI_CANVAS_W],
+                                   &ref[y * ODJI_CANVAS_W],
+                                   ODJI_CANVAS_W * sizeof(uint32_t)) != 0)
+                            g_st_errors++;
+                        cov_rows++;
+                    }
+                }
+                if (s < STRIP_TEST_MAX_FIELDS) g_st_covered_rows[s] = cov_rows;
+                uint64_t h = 1469598103934665603ULL;
+                for (uint32_t y = 0; y < ODJI_CANVAS_H; y += 3)
+                    for (uint32_t x = 0; x < ODJI_CANVAS_W; x += 29)
+                        h = (h ^ snap.pixels[(size_t)y * ODJI_CANVAS_W + x]) *
+                            1099511628211ULL;
+                if (s < STRIP_TEST_MAX_FIELDS) {
+                    g_st_hash[s] = h;
+                    g_st_hash_set[s] = 1;
+                }
+            }
+        }
+    } else if (event == FM_CVBS_PUB_ABORT) {
+        strip_pub_abort(p);
+    }
+}
+
+static int run_strip_field_set(int pal, int n_fields, const char *label)
+{
+    g_st_now = 0;
+    g_st_last_seen_ev = 0;
+    g_st_prev_final = 0;
+    g_st_errors = 0;
+    g_st_pal_mode = pal;
+    memset(g_st_geom, 0, sizeof g_st_geom);
+    memset(g_st_geom_set, 0, sizeof g_st_geom_set);
+    memset(g_st_prov_events, 0, sizeof g_st_prov_events);
+    memset(g_st_covered_rows, 0, sizeof g_st_covered_rows);
+    memset(g_st_hash, 0, sizeof g_st_hash);
+    memset(g_st_hash_set, 0, sizeof g_st_hash_set);
+    memset(g_st_ext, 0, sizeof(*g_st_ext));
+    strip_pub_init(&g_st_pub, g_st_ext, 8u, 180u, 0x5151u, g_st_test_now, 0);
+
+    fm_cvbs_demod_t d;
+    fm_cvbs_init(&d, 15360000u, 0);
+    fm_cvbs_set_std(&d, pal ? CVBS_STD_PAL : CVBS_STD_NTSC);
+    fm_cvbs_set_pq_mode(&d, CVBS_PQ_AUTO);
+    fm_cvbs_set_deemph(&d, CVBS_DEEMPH_OFF);
+    fm_cvbs_set_despiker(&d, CVBS_DESPIKER_OFF);
+    fm_cvbs_set_pub_hook(&d, strip_test_hook, NULL);
+
+    uint32_t nsamp = 0;
+    g_rng = pal ? 0x2468ace1u : 0x13572468u;
+    int16_t *iq = synthesize_fm_iq_vary(n_fields, pal, 28.0f, &nsamp);
+    if (!iq) return 1;
+    fm_cvbs_process_i16(&d, iq, nsamp);
+    free(iq);
+
+    int prov_fields = 0, max_prov = 0, hash_fields = 0, hash_diffs = 0;
+    uint64_t prev_hash = 0;
+    int have_prev = 0;
+    int min_cov = 1000000;
+    for (uint32_t s = 1; s < STRIP_TEST_MAX_FIELDS; s++) {
+        if (g_st_prov_events[s] > 0) {
+            prov_fields++;
+            if (g_st_prov_events[s] > max_prov) max_prov = g_st_prov_events[s];
+        }
+        if (g_st_hash_set[s]) {
+            hash_fields++;
+            if (g_st_covered_rows[s] < min_cov) min_cov = g_st_covered_rows[s];
+            if (have_prev && g_st_hash[s] != prev_hash) hash_diffs++;
+            prev_hash = g_st_hash[s];
+            have_prev = 1;
+        }
+    }
+    int ok = (g_st_errors == 0) && (g_st_pub.frames_final >= 2) &&
+             (g_st_pub.bands_published >= (uint32_t)(g_st_pub.frames_final * 6u)) &&
+             (prov_fields >= 1) && (max_prov >= 4) &&
+             (hash_fields >= 2) && (hash_diffs >= 1) && (min_cov >= 200) &&
+             !g_st_pub.legacy_dirty;
+    printf("  strip %s: fields=%u bands=%u repair=%u prov_fields=%d max_prov=%d "
+           "hashes=%d diffs=%d min_cov=%d errors=%d\n",
+           label, g_st_pub.frames_final, g_st_pub.bands_published,
+           g_st_pub.bands_repair, prov_fields, max_prov, hash_fields,
+           hash_diffs, min_cov == 1000000 ? 0 : min_cov, g_st_errors);
+    if (!ok) {
+        fprintf(stderr, "FAIL strip %s\n", label);
+        return 1;
+    }
+    return 0;
+}
+
+/* Streaming chunk test: 3 ms until_field calls leave NEON pixel batches
+ * queued across chunks (batching stays enabled) while V-sync drains before
+ * finish_rows.  Output must be byte-identical to the regular push path. */
+static uint64_t g_chunk_hash[16];
+static int      g_chunk_rows[16];
+static int      g_chunk_n;
+
+static void chunk_hash_hook(void *ctx, fm_cvbs_demod_t *d, int event)
+{
+    (void)ctx;
+    if (event == FM_CVBS_PUB_FIELD_FINAL) {
+        if (g_chunk_n >= 16) return;
+        int h = d->out_h > 0 ? d->out_h : 240;
+        uint64_t hv = 1469598103934665603ULL;
+        const uint32_t *fb = d->fb;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < CVBS_OUT_W; x++) {
+                hv = (hv ^ fb[(size_t)y * CVBS_OUT_W + x]) * 1099511628211ULL;
+            }
+        }
+        g_chunk_hash[g_chunk_n] = hv;
+        g_chunk_rows[g_chunk_n] = d->rows_last_field;
+        g_chunk_n++;
+    }
+}
+
+static int run_chunk_stream_test(void)
+{
+    uint32_t nsamp = 0;
+    g_rng = 0x13572468u;
+    int16_t *iq = synthesize_fm_iq_vary(4, 0, 28.0f, &nsamp);
+    if (!iq) return 1;
+    int8_t *ph = iq_to_fm_s8(iq, nsamp);
+    free(iq);
+    if (!ph) return 1;
+
+    uint64_t ref_hash[16];
+    int ref_rows[16];
+    int ref_n;
+
+    fm_cvbs_demod_t d;
+    fm_cvbs_init(&d, 15360000u, 0);
+    fm_cvbs_set_std(&d, CVBS_STD_NTSC);
+    fm_cvbs_set_pq_mode(&d, CVBS_PQ_AUTO);
+    fm_cvbs_set_deemph(&d, CVBS_DEEMPH_OFF);
+    fm_cvbs_set_despiker(&d, CVBS_DESPIKER_OFF);
+    fm_cvbs_set_pub_hook(&d, chunk_hash_hook, NULL);
+    g_chunk_n = 0;
+    uint32_t off = 0, seq = 1;
+    while (off < nsamp) {
+        uint32_t n = nsamp - off;
+        if (n > 262144u) n = 262144u;
+        fm_cvbs_push_phase_i8(&d, ph + off, n, seq++);
+        off += n;
+    }
+    ref_n = g_chunk_n > 16 ? 16 : g_chunk_n;
+    for (int i = 0; i < ref_n; i++) { ref_hash[i] = g_chunk_hash[i]; ref_rows[i] = g_chunk_rows[i]; }
+
+    fm_cvbs_init(&d, 15360000u, 0);
+    fm_cvbs_set_std(&d, CVBS_STD_NTSC);
+    fm_cvbs_set_pq_mode(&d, CVBS_PQ_AUTO);
+    fm_cvbs_set_deemph(&d, CVBS_DEEMPH_OFF);
+    fm_cvbs_set_despiker(&d, CVBS_DESPIKER_OFF);
+    fm_cvbs_set_pub_hook(&d, chunk_hash_hook, NULL);
+    g_chunk_n = 0;
+    off = 0; seq = 1;
+    while (off < nsamp) {
+        uint32_t n = nsamp - off;
+        if (n > 46080u) n = 46080u;
+        uint32_t used = 0;
+        fm_cvbs_push_phase_i8_until_field(&d, ph + off, n, seq++, &used);
+        if (used == 0u) break;
+        off += used;
+    }
+    fm_cvbs_flush_fb(&d);
+    free(ph);
+
+    int ok = (ref_n >= 2) && (g_chunk_n == ref_n);
+    for (int i = 0; ok && i < ref_n; i++)
+        if (g_chunk_hash[i] != ref_hash[i] || g_chunk_rows[i] != ref_rows[i]) ok = 0;
+    printf("  chunk stream: fields=%d/%d rows=%d hash_match=%d\n",
+           g_chunk_n, ref_n, ref_n ? ref_rows[0] : 0, ok);
+    if (!ok) {
+        fprintf(stderr, "FAIL chunk stream\n");
+        return 1;
+    }
+    return 0;
+}
+
+static int run_strip_tests(void)
+{
+    g_st_ext = (odji_canvas_shm_ext_t *)mmap(NULL, sizeof(*g_st_ext),
+                                             PROT_READ | PROT_WRITE,
+                                             MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (g_st_ext == MAP_FAILED) {
+        fprintf(stderr, "mmap failed for strip test\n");
+        return 1;
+    }
+    int failures = 0;
+    failures += run_strip_field_set(0, 6, "NTSC moving bars");
+    failures += run_strip_field_set(1, 5, "PAL  moving bars");
+    failures += run_chunk_stream_test();
+    munmap(g_st_ext, sizeof(*g_st_ext));
+    if (failures == 0)
+        printf("fm_cvbs rolling-strip hook test: ALL PASS\n");
+    return failures ? 1 : 0;
+}
 
 int main(int argc, char **argv)
 {
 #ifdef ODJI_FM_CVBS_TEST
     if (argc == 2 && !strcmp(argv[1], "--n3-sync")) return run_n3_sync();
+    if (argc == 2 && !strcmp(argv[1], "--dsp")) return run_dsp_tests(NULL);
 #endif
     if (argc == 2 && !strcmp(argv[1], "--n3-pairs")) return run_n3_pairs(0);
     if (argc == 2 && !strcmp(argv[1], "--n3-quad")) return run_n3_pairs(1);
     if (argc == 2 && !strcmp(argv[1], "--transients")) return run_transients();
     if (argc == 2 && !strcmp(argv[1], "--timing")) return run_timing();
     if (argc == 2 && !strcmp(argv[1], "--diversity")) return run_diversity();
+    if (argc == 2 && !strcmp(argv[1], "--strips")) return run_strip_tests();
     const char *ppm_out = (argc > 1) ? argv[1] : NULL;
     const char *sweep_csv = getenv("ODJI_SWEEP_CSV");
     if (sweep_csv) return run_sweep(sweep_csv);
@@ -1179,7 +2141,7 @@ int main(int argc, char **argv)
             }
         }
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 1);
+        test_demod_init(&d, 15360000u, 1);
 
         double t0 = now_ms();
         int fields = fm_cvbs_process_i16(&d, iq, nsamp);
@@ -1203,7 +2165,7 @@ int main(int argc, char **argv)
         uint32_t nsamp = 0;
         int16_t *iq = synthesize_ntsc_fm_iq(ref_img, 15360000u, 3, 10.0f, -120000.0f, 4000000.0f, 1, &nsamp);
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 1);
+        test_demod_init(&d, 15360000u, 1);
 
         int fields = fm_cvbs_process_i16(&d, iq, nsamp);
         memcpy(out_10db, d.fb, sizeof(out_10db));
@@ -1223,7 +2185,7 @@ int main(int argc, char **argv)
         uint32_t nsamp = 0;
         int16_t *iq = synthesize_ntsc_fm_iq(ref_img, 7680000u, 3, 22.0f, 90000.0f, 2500000.0f, 1, &nsamp);
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 7680000u, 0);
+        test_demod_init(&d, 7680000u, 0);
 
         double t0 = now_ms();
         int fields = fm_cvbs_process_i16(&d, iq, nsamp);
@@ -1252,7 +2214,7 @@ int main(int argc, char **argv)
             if (df) { fwrite(ph, 1, nsamp, df); fclose(df); }
         }
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 1);
+        test_demod_init(&d, 15360000u, 1);
 
         double t0 = now_ms();
         int fields = fm_cvbs_process_phase_i8(&d, ph, nsamp);
@@ -1276,7 +2238,7 @@ int main(int argc, char **argv)
         int16_t *iq = synthesize_ntsc_fm_iq(ref_img, 7680000u, 3, 25.0f, 90000.0f, 2500000.0f, 1, &nsamp);
         int8_t *iq8 = iq16_to_i8(iq, nsamp, 8);
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 7680000u, 1);
+        test_demod_init(&d, 7680000u, 1);
 
         double t0 = now_ms();
         int fields = fm_cvbs_process_i8(&d, iq8, nsamp);
@@ -1300,8 +2262,8 @@ int main(int argc, char **argv)
         int16_t *iq = synthesize_ntsc_fm_iq(ref_img, 15360000u, 3, 25.0f, 180000.0f, 4000000.0f, 1, &nsamp);
         int8_t *ph = iq_to_fm_s8(iq, nsamp);
         fm_cvbs_demod_t d_whole, d_split;
-        fm_cvbs_init(&d_whole, 15360000u, 1);
-        fm_cvbs_init(&d_split, 15360000u, 1);
+        test_demod_init(&d_whole, 15360000u, 1);
+        test_demod_init(&d_split, 15360000u, 1);
         int fields_w = fm_cvbs_process_phase_i8(&d_whole, ph, nsamp);
         int fields_s = 0;
         for (uint32_t off = 0; off < nsamp; off += 4096u) {
@@ -1328,7 +2290,7 @@ int main(int argc, char **argv)
         int16_t *iq = synthesize_ntsc_fm_iq_opt(ref_img, 15360000u, 3, 25.0f, 180000.0f,
                                                 4000000.0f, 1, 0.35f, 0, &nsamp);
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 1);
+        test_demod_init(&d, 15360000u, 1);
         int fields = fm_cvbs_process_i16(&d, iq, nsamp);
         double psnr = compute_luma_psnr(ref_img, d.fb);
         double mae  = compute_chroma_mae(ref_img, d.fb);
@@ -1355,8 +2317,8 @@ int main(int argc, char **argv)
         if (cut + gap + tail > nsamp) { gap = 0; tail = 0; }
 
         fm_cvbs_demod_t d_bad, d_ok;
-        fm_cvbs_init(&d_bad, 15360000u, 1);
-        fm_cvbs_init(&d_ok, 15360000u, 1);
+        test_demod_init(&d_bad, 15360000u, 1);
+        test_demod_init(&d_ok, 15360000u, 1);
 
         fm_cvbs_process_i16(&d_bad, iq, cut);
         fm_cvbs_process_i16(&d_bad, iq + 2u * (cut + gap), tail);
@@ -1382,7 +2344,7 @@ int main(int argc, char **argv)
         int16_t *iq = synthesize_ntsc_fm_iq_opt(ref_img, 15360000u, 4, 25.0f, 180000.0f,
                                                 4000000.0f, 1, 1.0f, 1, &nsamp);
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 1);
+        test_demod_init(&d, 15360000u, 1);
         int fields = fm_cvbs_process_i16(&d, iq, nsamp);
         double psnr = compute_luma_psnr(ref_img, d.fb);
         double mae  = compute_chroma_mae(ref_img, d.fb);
@@ -1401,7 +2363,7 @@ int main(int argc, char **argv)
      * drawn area must come out black, not as a torn row. */
     {
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 0);
+        test_demod_init(&d, 15360000u, 0);
         d.detected_std = CVBS_STD_NTSC;
         d.hsync_locked = 1;
         d.cur_line = 20;                 /* row 0 */
@@ -1423,9 +2385,21 @@ int main(int argc, char **argv)
         fm_cvbs_decode_line_test(&d);
         int vbi_black = (d.fb[0] == 0xff000000u);
 
-        printf("TEST10 VBI LINE BLANKING:            normal_nonblack=%d vbi_black=%d vbi=%u\n",
-               normal_nonblack, vbi_black, d.vbi_blanked);
-        if (!normal_nonblack || !vbi_black || d.vbi_blanked < 1) {
+        fm_cvbs_set_vbi_blank(&d, 0);
+        for (int i = 0; i < d.line_len; i++) {
+            float t = (float)i / us;
+            float v;
+            if (t < 4.7f) v = -1.0f;
+            else if (t < 9.4f) v = -0.428f;
+            else v = 0.0f;
+            d.line_buf[i] = v;
+        }
+        d.cur_line = 20;
+        fm_cvbs_decode_line_test(&d);
+        int vbi_disabled_nonblack = (d.fb[0] != 0xff000000u);
+        printf("TEST10 VBI LINE BLANKING:            normal_nonblack=%d vbi_black=%d vbi=%u vbi_off_nonblack=%d\n",
+               normal_nonblack, vbi_black, d.vbi_blanked, vbi_disabled_nonblack);
+        if (!normal_nonblack || !vbi_black || d.vbi_blanked < 1 || !vbi_disabled_nonblack) {
             fprintf(stderr, "FAIL TEST10\n");
             failures++;
         }
@@ -1440,7 +2414,7 @@ int main(int argc, char **argv)
         int16_t *iq = synthesize_ntsc_fm_iq(ref_img, 15360000u, 3, 25.0f, 180000.0f,
                                             4000000.0f, 1, &nsamp);
         fm_cvbs_demod_t d_win;
-        fm_cvbs_init(&d_win, 15360000u, 1);
+        test_demod_init(&d_win, 15360000u, 1);
         const uint32_t win = 15360000u / 60u;      /* 16.67 ms */
         for (uint32_t off = 0; off < nsamp; off += win) {
             uint32_t n = nsamp - off;
@@ -1489,7 +2463,7 @@ int main(int argc, char **argv)
             }
         }
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 1);
+        test_demod_init(&d, 15360000u, 1);
         int fields = fm_cvbs_process_i16(&d, iq, nsamp);
         double psnr = compute_luma_psnr_h(ref_pal, d.fb, 288);
         double mae  = compute_chroma_mae(ref_pal, d.fb);
@@ -1528,7 +2502,7 @@ int main(int argc, char **argv)
             nsamp -= drop;
         }
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 1);
+        test_demod_init(&d, 15360000u, 1);
         int fields = fm_cvbs_process_i16(&d, iq, nsamp);
         double psnr = compute_luma_psnr(ref_img, d.fb);
         printf("TEST13 ONE-LINE DROPOUT:             fields=%d psnr=%.2fdB interp=%u\n",
@@ -1545,7 +2519,7 @@ int main(int argc, char **argv)
      * long hole alone. */
     {
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 0);
+        test_demod_init(&d, 15360000u, 0);
         d.out_h = 240;
         for (int i = 0; i < 240; i++) d.row_written[i] = 1;
         d.row_written[50] = 0;
@@ -1584,7 +2558,7 @@ int main(int argc, char **argv)
         int16_t *iq = synthesize_pal_fm_iq(ref_pal, 15360000u, 4, 25.0f, 120000.0f,
                                            4000000.0f, 1, &nsamp);
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 1);
+        test_demod_init(&d, 15360000u, 1);
         fm_cvbs_set_std(&d, CVBS_STD_PAL);
         int fields = fm_cvbs_process_i16(&d, iq, nsamp);
         double psnr = compute_luma_psnr_h(ref_pal, d.fb, 288);
@@ -1609,7 +2583,7 @@ int main(int argc, char **argv)
         int16_t *iq = synthesize_ntsc_fm_iq(ref_img, 15360000u, 3, 25.0f, 0.0f,
                                             4000000.0f, 1, &nsamp);
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 1);
+        test_demod_init(&d, 15360000u, 1);
         fm_cvbs_set_std(&d, CVBS_STD_NTSC);
         int fields = fm_cvbs_process_i16(&d, iq, nsamp);
         double psnr = compute_luma_psnr(ref_img, d.fb);
@@ -1639,7 +2613,7 @@ int main(int argc, char **argv)
         int16_t *iq = synthesize_pal_fm_iq(ref_step, 15360000u, 4, 25.0f, 0.0f,
                                            4000000.0f, 1, &nsamp);
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 1);
+        test_demod_init(&d, 15360000u, 1);
         int fields = fm_cvbs_process_i16(&d, iq, nsamp);
         double rowmean[288];
         for (int y = 0; y < 288; y++) {
@@ -1685,7 +2659,7 @@ int main(int argc, char **argv)
         int16_t *iq = synthesize_pal_fm_iq(ref_flat, 15360000u, 16, 30.0f, 0.0f,
                                            4000000.0f, 1, &nsamp);
         fm_cvbs_demod_t d;
-        fm_cvbs_init(&d, 15360000u, 1);
+        test_demod_init(&d, 15360000u, 1);
         fm_cvbs_process_i16(&d, iq, nsamp);
         int pal_ok = (d.line_avg_x100 >= 98264u && d.line_avg_x100 <= 98344u);
         printf("TEST18 PAL LINE LENGTH:              lines=%u avg_x100=%u (want 98304) %s\n",
@@ -1695,7 +2669,7 @@ int main(int argc, char **argv)
 
         iq = synthesize_ntsc_fm_iq(ref_flat, 15360000u, 18, 30.0f, 0.0f,
                                    4000000.0f, 1, &nsamp);
-        fm_cvbs_init(&d, 15360000u, 1);
+        test_demod_init(&d, 15360000u, 1);
         fm_cvbs_process_i16(&d, iq, nsamp);
         int ntsc_ok = (d.line_avg_x100 >= 97581u && d.line_avg_x100 <= 97661u);
         printf("TEST19 NTSC LINE LENGTH:             lines=%u avg_x100=%u (want 97621) %s\n",
@@ -1768,7 +2742,7 @@ int main(int argc, char **argv)
 
         for (int mode = 0; mode < M_N; mode++) {
             fm_cvbs_demod_t d;
-            fm_cvbs_init(&d, 15360000u, 1);
+            test_demod_init(&d, 15360000u, 1);
             fm_cvbs_set_std(&d, CVBS_STD_PAL);
             memset(comp, 0, sizeof(comp));
             memset(cover, 0, sizeof(cover));
@@ -1928,7 +2902,7 @@ int main(int argc, char **argv)
             unsigned hs[2];
             for (int mode = 0; mode < 2; mode++) {
                 fm_cvbs_demod_t d;
-                fm_cvbs_init(&d, cases[c].fs, cases[c].color);
+                test_demod_init(&d, cases[c].fs, cases[c].color);
                 fm_cvbs_set_pq_mode(&d, CVBS_PQ_SHARP);
                 fm_cvbs_set_disc_mode(&d, mode);
                 double t0 = now_ms();
@@ -1987,7 +2961,7 @@ int main(int argc, char **argv)
         double amp_2m5[2] = {0, 0}, cross_v[2] = {0, 0};
         for (int m = 0; m < 2; m++) {
             fm_cvbs_demod_t d;
-            fm_cvbs_init(&d, 15360000u, 1);
+            test_demod_init(&d, 15360000u, 1);
             fm_cvbs_set_pq_mode(&d, m ? CVBS_PQ_AUTO : CVBS_PQ_SHARP);
             fm_cvbs_process_i16(&d, iq_2m5, ns_2m5);
             double acc = 0.0, vacc = 0.0;
@@ -2027,7 +3001,7 @@ int main(int argc, char **argv)
         double lag_px[2] = {0, 0};
         for (int m = 0; m < 2; m++) {
             fm_cvbs_demod_t d;
-            fm_cvbs_init(&d, 15360000u, 1);
+            test_demod_init(&d, 15360000u, 1);
             fm_cvbs_set_pq_mode(&d, m ? CVBS_PQ_AUTO : CVBS_PQ_SHARP);
             fm_cvbs_process_i16(&d, iq_ed, ns_ed);
             double lag_sum = 0.0;
@@ -2099,7 +3073,7 @@ int main(int argc, char **argv)
             double ps[3], cm[3], ce[3];
             for (int m = 0; m < 3; m++) {
                 fm_cvbs_demod_t d;
-                fm_cvbs_init(&d, 15360000u, 1);
+                test_demod_init(&d, 15360000u, 1);
                 fm_cvbs_set_pq_mode(&d, (cvbs_pq_mode_t)m);
                 fm_cvbs_process_i16(&d, iq_n, ns_n);
                 ps[m] = compute_luma_psnr(ref_img, d.fb);
@@ -2138,7 +3112,7 @@ int main(int argc, char **argv)
             int block[2];
             for (int m = 0; m < 2; m++) {
                 fm_cvbs_demod_t d;
-                fm_cvbs_init(&d, 15360000u, 1);
+                test_demod_init(&d, 15360000u, 1);
                 fm_cvbs_set_pq_mode(&d, m ? CVBS_PQ_AUTO : CVBS_PQ_SHARP);
                 fm_cvbs_process_i16(&d, iq_b, ns_b);
                 bmae[m] = compute_chroma_mae(ref_img, d.fb);
@@ -2226,7 +3200,7 @@ int main(int argc, char **argv)
                 int bf_lk = 0, bf_lf = -1;
                 for (int m = 0; m < 2; m++) {
                     fm_cvbs_demod_t d;
-                    fm_cvbs_init(&d, fs_c, 1);
+                    test_demod_init(&d, fs_c, 1);
                     fm_cvbs_set_pq_mode(&d, m ? CVBS_PQ_AUTO : CVBS_PQ_SHARP);
                     fm_cvbs_process_i16(&d, iq_c, nc);
                     bmae_c[m] = compute_chroma_mae(ref_img, d.fb);
@@ -2247,7 +3221,7 @@ int main(int argc, char **argv)
             double std_y[2] = {0, 0};
             for (int m = 0; m < 2; m++) {
                 fm_cvbs_demod_t d;
-                fm_cvbs_init(&d, 15360000u, 0);
+                test_demod_init(&d, 15360000u, 0);
                 fm_cvbs_set_pq_mode(&d, m ? CVBS_PQ_AUTO : CVBS_PQ_SHARP);
                 d.detected_std = CVBS_STD_NTSC;
                 d.hsync_locked = 1;
@@ -2302,7 +3276,7 @@ int main(int argc, char **argv)
         {
             static uint32_t out_m1[640 * 360], out_p1[640 * 360];
             fm_cvbs_demod_t d;
-            fm_cvbs_init(&d, 15360000u, 0);
+            test_demod_init(&d, 15360000u, 0);
             d.out_h = 240;
             for (int y = 0; y < 240; y++) {
                 uint32_t g = (uint32_t)((y * 255) / 239);
@@ -2330,6 +3304,10 @@ int main(int argc, char **argv)
 
         if (!pq_ok) failures++;
     }
+
+#ifdef ODJI_FM_CVBS_TEST
+    failures += run_dsp_tests(ref_img);
+#endif
 
     if (ppm_out) {
         save_quad_ppm(ppm_out, ref_img, out_25db, out_10db, out_768m);

@@ -784,3 +784,635 @@ live write or readback was performed.
   mode-2 freeze. If the three states carry coherent video as in WM150
   (`EXTERNAL`), improving host demod robustness is the parallel path to forcing
   the AGC state.
+
+## 2026-12-24/25 live bench: host/PQ fixes, hook normalization and CP SEARCH cycling
+
+**Device/build:** Goggles 2 (`ZV900`, `e3t_zv900`, `10.00.81.84`/19109, slot 2),
+Pigeon `10.00.81.84`; **method:** fresh volatile LK mode-0 bringup with
+`--freq 5804 --lock-5g8-search`, patched `v25_norm` image (corrected 5.8 GHz
+slots, signed IQ normalization hook), one `pigeon_iq_tx 120` sender (no
+budget), `pigeon_sdr_daemon` and modded `dji_glasses` launched under
+`u:r:dji_glasses:s0`. Stock `tinkerglass` was not running after the battery
+death; SELinux was made runtime-Permissive with the known G2 word
+`0x12c85b4=0` (`/dev/mem`, no firmware or partition writes). Host ADB selected
+the G2 by `transport_id` because an N3 (`e3t_zv300`) shares its serial string.
+Keepawake (`/data/local/g2tmp/keep_awake.sh`, `otg_state=3`, shutdown marker)
+and muted audio (`dji.audio_service=0`, `dji_audio` stopped, mute files) were
+active for the session.
+
+- **2026-12-24 live soak (LIVE):** the analog pipeline produced a live G2 OLED
+  picture (`health=1`) and stayed active until the battery died/disconnected at
+  `21:29:45` (about 71 minutes). The local 45-sample soak log is preserved as
+  [`assets/g2-soak-20261224.jsonl`](assets/g2-soak-20261224.jsonl). Early
+  samples showed `rows=240`, `snr_db=26`, `color=1`, `fps` 11–14; later locked
+  samples still had `rows=240`/`snr_db=26` with `color` toggling, and the log
+  ends with `no_g2` after disconnect.
+- **2026-12-24 live source/CP checks (LIVE / LIVE-NEGATIVE):**
+  - Writes to the `agc` gain group had no effect on the SEARCH peak cycling.
+  - A `ringb` gain-group write was followed by a CP reset/re-enumeration; CP
+    mode-2 stops and `pigeon_iq_tx 600` without a budget also coincided with
+    resets/re-enumeration and were avoided afterwards.
+  - Multiple old `pigeon_iq_tx` processes were found competing on bulk10; they
+    were killed and the launcher now kills old senders before starting one.
+  - With exactly one sender, `120` halves and no budget gave `ovr=0` and about
+    6–7 MB/s; `600` with budget 6 gave ~4 MB/s; `600` with budget 24 produced
+    thousands of overruns.
+- **Host demod/PQ and hook changes (host/offline-verified; live behavior
+  measured on 2026-12-25):**
+  - `fm_cvbs_demod.c`: raw discriminator now feeds the sync LPF; PQ
+    reset/counters/worker vertical history; faster PQ decay (`/4`, minimum 4);
+    click-noise coefficient `0.00015`; luma thresholds `44/28` and color fade
+    `12/5`; removed mono composite detail addition; flywheel stale-prediction
+    unlock (`bf_bad > 6`, locked when `usable || bf_bad <= 4`); mode/std resets.
+  - `pigeon_rta7_hook.c`: signed IQ normalization tiers (`-4..6`) with caller
+    `int sh` and copy `-sh`.
+  - `pigeon_iq_tx.c`: persistent FM phase reference (`prev_ph`) across chunks.
+  - `pigeon_patch_analog.py`: added missing 5.8 GHz slots for X164
+    (`0x0DE936..0x0DE946`) and RTOS (`0x2BF418..0x2BF488`).
+  - `pigeon_sdr_daemon.c`: 6 s hold of the last locked field before snow;
+    canvas publishes use `publish_field` metadata (`field_id=frames_completed`,
+    fresh `ready_us`, nonzero `epoch`); URB resubmit moved before locked
+    blit/publish; status adds `fields`, `published`, `rows_interp`, `rows_held`
+    and `epoch`.
+- **2026-12-25 fresh bringup and 30 s measurements (LIVE):**
+  - Fresh Pigeon bringup with `v25_norm` and one sender restored `health=1`
+    with lock/status cycling on the OLED. Hook normalization was observed in
+    `fastprobe` shifts (including negative shifts on weak peaks).
+  - A 30 s baseline window (samples preserved as
+    [`assets/g2-metrics-v25norm-20261225.json`](assets/g2-metrics-v25norm-20261225.json);
+    the earlier SELECT/watch window is
+    [`assets/g2-metrics-watch1-20261225.json`](assets/g2-metrics-watch1-20261225.json))
+    measured `locked` 40 %, `rows` mean 101.5 (max 240), `fps`
+    mean 10.27 (6–14), `mbps` mean 5.95 (4.8–7.9), `snr_db` mean 9 (0–26).
+    Strong windows reached `rows=239–240` and `fps 10–15`. The earlier
+    `SELECT_UAV_REQ` watch test showed the same cycle: `locked` 33 %, `rows`
+    mean 136, `fps` mean 8.83, `mbps` mean 5.69.
+  - `SELECT_UAV_REQ` (`set=3, id=0x40`) disassembly indicates a 23-byte
+    payload: bytes `0..3` a 32-bit frequency descriptor, byte `5` the watch
+    flag. Live `watch=0` and `watch=1` sends with descriptor `0x36601c21`
+    (read from `0x10213c0c`/context `0x110e9964`) did not stop the peak cycle.
+  - The `v26_gainfix` gain-table pinning image was later found to be invalid:
+    contiguous writes at file offsets `0xa814c`/`0xa8344` overwrote the X164
+    packed-record header at `0xa81a0..0xa81bf` (12 bytes changed), dropping
+    parsed records from 247 to 170. Its continued peak cycling
+    (`4095 → 3–60 → 2500+`) therefore does **not** test AGC lock. The CP
+    SEARCH/AGC/frequency cycle remains the dominant throughput/lock limiter;
+    host demod and display are not the bottleneck.
+- **Limits / next checks:** the battery state and CP resets still limit long
+  live A/B runs; `fastprobe ca` can return a stale mailbox value on the first
+  call (retry). Next live batch should verify the new canvas metadata/viewer
+  cadence, test the P0 full-lock image below, and repeat SELECT/frequency-hold
+  experiments with the corrected preconditions before PQ/hook A/B tests.
+  Offline host/launcher tests pass (`sh sdr/build.sh`, pigeon unittest suite,
+  sdr-view and g2-video0 host tests).
+
+## 2026-12-25 offline CP search-table audit and P0 full-lock images
+
+**Method:** static disassembly/record audit of the valid 5804 MHz `v25_norm`
+image (`RTOS` sha256 `0739eee3…`, `X164` sha256 `99be6a8e…`), followed by
+host-side image build/tests; no device or CP writes were made in this pass.
+
+- **Artifact correction (`STATIC`):** the earlier `/tmp/opencode/v24_RTOS.bin`
+  and `v24_X164.bin` dumps contain `nf=0x0a37` (5801 MHz), not `nf=0x0a3a`
+  (5804 MHz), and predate `--lock-5g8-search`. The current valid 5804 image is
+  `pigeon_analog_v25_norm`; the `v26_gainfix` X164 chunk is malformed as noted
+  above.
+- **Residual frequency descriptors missed by `--lock-5g8-search` (`STATIC`):**
+  - X164 file `0xE90C4..0xE90DB`: second 5.8 GHz scan-tuple block of three
+    tuples (counts `0x19/0x29/0x3C`, steps `5/3/2`, spans 5747–5867 MHz with
+    start/end NFs `0x09ED..0x0A65`, etc.), missed by the existing
+    `0xE8AD0..0xE8B5F` tuple lock.
+  - X164 file `0xEB7D0..0xEB7D7`: adjacent four-entry 5.8 GHz hop-frequency
+    list `[0x0A0A,0x0A1E,0x0A32,0x0A46]`.
+  - X164 file `0xDE934`: fifth entry (`0x0443`) of the five-entry 5.8 GHz
+    channel list at `0xDE92C` (only first four were patched).
+  - X164 file `0xEB8BC..0xEB8DB`: 16-entry racing/channel list in Band 4.
+  - RTOS file `0x2BF4A0..0x2BF9B0`: six 5.8 GHz frequency-plan descriptor
+    blocks selected by CP routine `0x10224d9c` (pointers at file
+    `0x205C6C..0x205C83`), each with three `{u32 count; u32 values[]}` records
+    — 18 records / 61 values total, including the target `0x0A3A`.
+  - RTOS file `0x375ACE`: seven-entry tail list (only middle three patched);
+    adjacent six-entry list at `0x375AF8..0x375B02`.
+- **P0 patch and validation (`HOST/OFFLINE`):**
+  `tools/pigeon/pigeon_patch_analog.py --lock-5g8-search` now validates and
+  patches these tables (scan tuples/hop/channel-5 with original-byte guards;
+  plan-record counts + 61 values; tail counts + all values; racing list), with
+  unit coverage in `tools/pigeon/test_pigeon_repack.py`. The built
+  `pigeon_analog_v27_fulllock` image has 247 intact X164 records ending at
+  `0xf31c0` and the header at `0xa81a0` unchanged; all patched words read
+  `0x0A3A`. A P1 fallback `pigeon_analog_v28_plan5g8` additionally changes CP
+  selector `0x10224DA8` (file `0x204DA8`) to force the 5.8 plan half; it is
+  prepared but untested live.
+- **SELECT/watch handler details for the next live test (`STATIC`):** the CP
+  dispatcher passes `r4` pointing at the raw command buffer whose byte 0 is ID
+  `0x40`; payload byte 0 is `r4+1`. Payload bytes `0..3` are the LE frequency
+  descriptor (identity conversion at `0x10211320`), payload byte 4 is copied
+  but unused, and payload byte 5 is the watch flag (`r4+6`). `0x102152a0`
+  copies 23 bytes from `r4` to `ctxB+0xAA` (`ctxB=0x110e9964`), so send the
+  full 23-byte payload with byte 22 zero. Before SELECT, set hold to 2
+  (`fastprobe ca 10211458 110e9964 2`) to avoid the state-7/hold stop path;
+  check `0x101d6318=1`, `0x101d6328=1`, logical state 7 via `0x10206608(raw)`,
+  current descriptor via `0x10213c0c(ctxB)`, and watch flag via
+  `0x101d6e5c` (per-core `0x110783CE`). Watch=0 sets action 1/hold 2 and does
+  not change `ctxB+0x2C`; watch=1 sets action 3/hold 5, stores the supplied
+  descriptor, and timestamps the hold, so rapid identical watch=1 repeats can
+  be swallowed by hold path A for 600 ticks — wait or reset hold first.
+- **Next live order (`HYPOTHESIS` to test):** load `v27_fulllock`, sample peaks
+  for ≥60 s. If peaks become steady, residual frequency sweep was the cause; if
+  the five-level cycle remains, test `v28_plan5g8`, then the corrected
+  SELECT/watch sequence; only then test a record-aware gain-table patch
+  (table 1 mapping avoids `0xa81a0..0xa81bf`).
+
+## 2026-12-25 live follow-up: P0/P1/P4/P3 table experiments, SELECT and metadata
+
+**Device/build:** Goggles 2 (`ZV900`, `e3t_zv900`, Pigeon `10.00.81.84`),
+fresh volatile LK mode-0 images at 5804 MHz (`nf=0x0a3a`), one
+`pigeon_iq_tx 120` sender and the updated `pigeon_sdr_daemon`. Before each
+experiment the unit was brought up fresh and `dji_hdvt_gnd` was restarted after
+any short raw-DMI stop.
+
+- **P0 full table lock (`v27_fulllock`, LIVE-NEGATIVE):** 80 `fastprobe
+  sample` samples over 69.7 s still cycled: 27 strong (`>=1500`, peak 4095),
+  12 mid (200–1499), 12 low (40–199), 29 weak (`<=39`), 17 strong↔other
+  transitions. Patching the residual X164 scan/hop/racing/channel and RTOS
+  plan/tail descriptors therefore did not stop the cycle.
+- **P1 forced 5.8 plan half (`v28_plan5g8`, LIVE-NEGATIVE):** 80 samples over
+  71.1 s: 23 strong, 11 mid, 17 low, 29 weak, 16 transitions. Forcing CP
+  selector `0x10224da8` to the 5.8 half did not stop the cycle.
+- **P4 tuple `count=1` (`v29_hold5g8`, LIVE-NEGATIVE):** with `--hold-5g8-search`
+  collapsing all RTOS 132 + X164 18 + three 5.8 scan-tuple counts to 1 while
+  start/end stayed `0x0a3a`, 80 samples over 71.0 s gave 26 strong, 14 mid,
+  15 low, 25 weak, 17 transitions. The scan-tuple counts were therefore not
+  the active sweep driver either.
+- **P3 record-aware gain-table pin (`v30_gainpin`, LIVE-NEGATIVE):** built from
+  the valid `v25_norm` X164 mapping, preserving each row's `gain_dB` and the
+  record header `0xa81a0..0xa81bf` (unlike the invalid `v26_gainfix`), and
+  pinning `lna/tia/pga` to the -25 dB row (entry 21: table 1 `(2,0,1)`,
+  table 2 `(1,1,3)`). Parsed 247 intact records and all targets verified
+  offline; live sampling over 69.9 s still gave 27 strong, 13 mid, 12 low,
+  28 weak, 17 transitions. Static gain-table fields are not the sweep control.
+- **Runtime gain candidate groups (`active`, `scan15`, `ring8d`, LIVE-NEGATIVE):**
+  using the verified type-26 single-word writer, `active` (`0xbedc`/`0xe4e4`,
+  gain +40), `scan15` (`0x33a0+0x40*n+0x10`, gain +40 and -20) and `ring8d`
+  (`0x8d00`/`0x8dac`/`0x8e58` `+0x40/+0x44/+0x48`, gain +10 and -20) all wrote
+  successfully, kept Pigeon alive (`state 0x07`) and left the peak cycle
+  unchanged. Together with the earlier `agc` no-effect and `ringb` reset
+  results, none of the tested runtime gain-field candidates stops the X164
+  five-state sweep.
+- **Corrected SELECT/watch test (LIVE):** after setting hold=2
+  (`0x10211458(ctx,2)`), a 23-byte `SELECT_UAV_REQ` (`set=3,id=0x40`) payload
+  `21 1c 60 36 00 01 00...` (descriptor `0x36601c21`, watch=1) produced
+  `ctxB` (`0x110e9964`) `+0xaa=0x40`, `+0xab=0x36601c21`, `+0xb0=1`; with
+  streaming paused the hook getters confirmed watch=1, hold=5,
+  descriptor=`0x36601c21`, logical state 7, CP state low byte `0x07`.
+  A 20 s live window after SELECT measured locked 45 %, rows mean 89.8,
+  fps mean 7.5 (baseline 20 s before SELECT: locked 36.8 %, rows mean 120.2,
+  fps mean 7.26), so watch=1 did not improve lock duty. `fastprobe ca` calls
+  racing with active streaming can return stale `mb[13]`; pause `pigeon_iq_tx`
+  before reading hook getters.
+- **Canvas metadata and viewer cadence (LIVE):** `analog.status` carried
+  `epoch=1573787621`, `fields`, `published`, `rows_interp` and `rows_held`;
+  `canvas_snap` read `reserved0=1`, `field_id=313..817`, `ready_us` and the
+  same epoch, with `frames=491 health=1`. `mod_sdr_view` logged cadence lines
+  with `seen=120..480`, `duplicates=0`, `repush_ok=480`, `failed=0`,
+  `max_age_us=219549`, `max_gap_us=812486`, `ui_held=1`, confirming the
+  metadata/fast-poll path works live.
+- **PQ sweep on the same live window (LIVE, window-limited):** 15 s each:
+  `auto` locked 60 %, fps mean 6.60, rows mean 202.3; `sharp` locked 0 %,
+  fps mean 8.20, rows mean 12.0; `rescue` locked 80 %, fps mean 7.80, rows
+  mean 155.8. CP cycling dominates the short windows; snapshots had valid
+  metadata (auto/sharp colour data, rescue grayscale 256 levels).
+- **Operational limitation:** one launcher `start` sequence on `v28_plan5g8`
+  hit a Pigeon re-enumeration and the raw ADB helper stopped responding;
+  fresh `v25_norm` bringup followed by manual daemon → `pigeon_iq_tx 120` →
+  glasses startup worked reliably. The exact reset trigger was not isolated,
+  so launcher starts should be followed by a health check.
+
+## 2026-12-26 offline follow-up: rolling strips, partial-field canvas and panel pacing prototype
+
+**Method:** host/offline analysis and builds only; the G2 host (`e3t_zv900`) was
+not present on USB during this pass (only an N3 was attached) so no live device,
+display or optical measurement was made. All new behavior below is
+**HOST/OFFLINE-verified or STATIC-verified**, with live validation pending.
+
+- **Backward-compatible strip extension (`HOST/STATIC`):** `sdr/canvas_shm.h`
+  keeps the original 64 B header + 640×360 ARGB payload (921,664 B) ABI
+  identical and appends a 1,088 B descriptor region (`odji_canvas_shm_ext_t`,
+  922,752 B total) with a 64 B strip header and 16 × 64 B per-band descriptors
+  (per-band seqlock, epoch, monotonic field id, revision, row range, flags,
+  packed geometry, ready timestamp, source-row progress, 128-bit fresh-row
+  coverage mask).  `reserved[4]` advertises the feature, `reserved[5]` is a
+  monotonic strip-event serial, `reserved[6]` the latest strip field id.
+- **Demod publication hook (`HOST`):** `fm_cvbs_demod.c` emits `FIELD_START`
+  (after V-sync installs next-field geometry/parity/vshift), `ROW_DONE` (after
+  each line decode, including skipped/short/blank slots), `FIELD_FINAL` (inside
+  `finish_rows()` after `interpolate_missing()` and before coverage is cleared)
+  and `ABORT` (capture gap/reset or free-run wrap).  `row_interp[]` tracks rows
+  repaired by `interpolate_missing()`; `fm_cvbs_flush_fb()` joins queued NEON
+  row batches before reading `fb`; `fm_cvbs_blit_fb_640x360_rows()` and source
+  span helpers allow band-at-a-time cubic resampling without touching other
+  canvas rows.  Hooks are inert when NULL so existing callers are unchanged.
+- **Rolling publisher (`HOST`):** `sdr/canvas_strip_pub.h` (freestanding) turns
+  8 bands/field (configurable 4/6/8; 45..90 canvas rows each) as soon as each
+  band's vertical stencil rows are complete.  It blits only covered rows under
+  the per-band seqlock, builds coverage from freshly written/blanked rows,
+  leaves holes uncovered (consumer preserves the previous field there), and
+  republishes repaired bands with `revision++` and the `REPAIR` flag after
+  `interpolate_missing()`.  Geometry (standard/out_h/pq/parity/vshift) is
+  captured per field at `FIELD_START` (fixing the previous next-field parity
+  shift ordering).  The legacy `hdr.seq` is held odd for the whole field and
+  released only at a valid field end, so old full-frame readers still see only
+  complete fields; startup holds odd until the first good field.  An abort after
+  provisional pixels marks the legacy canvas dirty and the next good field does a
+  coherent full-band recovery blit; an abort before any pixels (e.g. the initial
+  `reset_line`) does not delay rolling.  `pigeon_raw_path.h` maps the extended
+  shm, installs the hook, and adds `--strips 4|6|8|0` (default 8; `0` keeps the
+  old full-field direct publish); `sdr/g2_analog_start.sh` passes `--strips N`
+  in raw mode.
+- **Display strip consumer (`HOST/STATIC`):** `mod_g2_video0` maps the extended
+  shm only when file size, feature flag, strip-header magic/version and 4..8
+  band count agree (old-size files cannot be misdetected even if stale bytes
+  contain the feature marker).  Strip mode requires the frame-cycle callback,
+  seeds its shadow canvas from one completed legacy snapshot (waiting for an
+  even legacy seq), then merges covered band rows (per-band seqlock, epoch /
+  field / revision ordering, skip stale, retry torn), tracks dirty even canvas
+  row pairs per NV12 buffer, and scales only dirty row ranges with
+  `g2v_scale_3x_nv12_rows()` (bounds expanded to complete UV row pairs).
+  Strips are coalesced into up to two app-queued frames across the three
+  buffers (one active/displaying + one pending), matching the kernel VOP's
+  newest-queued-frame selection and frame-cycle release semantics (see below);
+  a queued or displayed buffer is never written.
+  `/data/local/tmp/odji/g2-video0-nostrip` forces legacy mode.
+- **G2 panel/VOP facts (`STATIC`):** 2026-12-26 analysis of the G2 host kernel
+  (`warm-kernel.img`), DTB and `libduml_hal.so`/`libduml_fb.so` established that
+  the OLED path runs at **1920×1080, 237.6 MHz, 2135×1112 = 100.079 Hz
+  (9.992 ms/frame, 8.986 µs/line)** with a `bld-int` IRQ and
+  `next-cfg-offset-to-vsync = 500 µs` (~95% next-cfg rate).  The kernel
+  `lcdc_frame_update_recycle` selects the **newest** queued frame and drops
+  older pending frames; the active frame is released (frame-cycle/pop) only
+  when replaced, and `pop_frame` returns original frame-buffer cookies.  On
+  VIDEO0, capability word `0xf3c` has bit 6 (hardware scale) clear and only
+  source type 0: `plane_scale_set` (`0xc4204476`) is rejected (-22 kernel /
+  -1001 HAL) and there is no per-row/damage/partial-plane update ioctl; crop
+  (`0xc4204472`) is a per-plane source rectangle, not a partial scanout command.
+  `push_frame` is asynchronous queueing only.  Dynamic timing paths
+  (`timing_detail_set`/`timing_set_sync`) blank/restart VOP output for roughly
+  half a frame to a frame and may reconfigure DSI/Iris; they are not a seamless
+  per-frame pacing mechanism and were not enabled.
+- **Panel pacing prototype (`STATIC/HOST`):** G2 `libduml_hal.so` disassembly
+  confirmed `display_register_frame_cycle_callback` (`0x5821c`) stores the
+  callback at per-plane `+0x190` and user at `+0x1a0`, and
+  `display_register_vsync_callback` (`0x58354`) stores its callback at `+0x198`
+  and the **same** user slot `+0x1a0`.  The HAL display worker (`0x56268`) calls
+  `ioctl_disp_vop_get_vsync` (`ioctl 0xc4204415`, 1 s timeout wait for the next
+  VOP vsync), then invokes each registered vsync callback with `(inst, plane,
+  peek_displaying_frame_info, user)` before popping retired/released frames and
+  invoking frame-cycle callbacks with `(inst, plane, fb, user)`; both callbacks
+  are invoked with all 9 plane indices.  `mod_g2_video0` registers the vsync
+  callback with the same NULL user for phase instrumentation (period/last/max/
+  count in logs) and supports an optional `/data/local/tmp/odji/g2-video0-pace`
+  file with a lead time in microseconds (default 2500, clamped 500..10000).  In
+  paced strip mode, once a measured vsync interval is available (native
+  9.992 ms; clamp 8..25 ms, default fallback 9992 µs; stale callback falls back
+  immediately), it commits the freshest shadow in
+  `[next_vsync - 1000 µs guard - lead, next_vsync - 1000 µs guard)`.  The
+  1000 µs guard covers the static 500 µs next-cfg latch offset and callback/
+  scheduling jitter so the pending frame is in the VOP queue before the
+  frame-update IRQ selects it.  Up to two app-queued buffers (active + pending)
+  of the three are used; a queued/displaying buffer is never written.  Session-
+  start custom timing (e.g. near 59.94/50 Hz) and in-place scanout writes remain
+  opt-in lab experiments requiring optical scanout calibration and rollback;
+  the default keeps native 100 Hz and the safe full-frame buffered strip path.
+- **Offline verification (`HOST`):** `sh sdr/build.sh` passes with
+  `test_fm_cvbs --strips` (NTSC 6 synthetic moving-bar fields: 5 accepted
+  finals, 48 bands, 8 provisional bands in each field, every covered row of all
+  5 complete fields equals the reference full blit; PAL 5 fields: 4 finals,
+  40 bands, all 360 rows covered per field, PAL flags/geometry verified);
+  new `test_canvas_shm_strips` passes deterministic layout/seed, band ordering
+  and reference-pixel checks, 2-row hole repair vs 50-row held hole, abort/
+  recovery, and concurrent legacy+strip readers (zero torn snapshots/bands);
+  `test_g2_video0` passes row-range scaler sentinel/padded/UV-pair equivalence,
+  merge/coverage, ledger dirty runs and pacing-window helpers; `make -C mods
+  check-host test-host`, `test_fm_cvbs` default modes, `sdr-view`/`display-hook`
+  tests and `tools/pigeon/test_g2_launcher.py` (7 tests, including `--strips 4`
+  propagation) pass.  Cross-compiled `sdr/pigeon_sdr_daemon`, `sdr/pigeon_iq_tx`,
+  `mod_g2_video0.so` and the other mods were rebuilt in `/tmp/opencode/modsbuild/`.
+- **Live gaps:** optical glass-to-glass timing with a 240 fps camera/LED, raw
+  wake/stream continuity, producer band publish timing/NEON flush overhead,
+  display coalescing/pop cadence, vsync callback cadence and pacing lead tuning,
+  and any future in-place scanout or VOP-scaler experiment all need the G2 host
+  reconnected.  The safe buffered strip + pre-vsync pacing path is the baseline
+  to test first; `--strips 4` is the lower-overhead fallback if 8-band NEON
+  flushes cost too much on the demod thread.
+
+## 2026-12-26 live follow-up: phase-I8 stream, persistent wake, rolling strips and panel pacing
+
+**Device/build:** Goggles 2 (`ZV900`, `e3t_zv900`, build `19109`), Pigeon
+volatile LK mode-0 v34 image (`cp_analog_plain.img`, `nf=0x0a3f` = 5809 MHz),
+runtime Permissive (`0x12c85b4=0`), keepawake `otg_state=3`, audio muted
+(`dji.audio_service=0`, `dji_audio` stopped).  An N3 (`e3t_zv300`) was attached
+to the same host during part of the session and was never selected or written.
+**Methods:** LIVE hardware measurement on the G2 host/Pigeon; host/offline
+regressions are marked HOST.  No firmware, partition, `/system` or `/vendor`
+write was made; stock Pigeon was restored at the end.
+
+- **Sender wake root cause (LIVE):** the old `cp_wake_stream()` drained
+  `/dev/dmi_msg_local_cmd` with a bare `read()` despite `O_NONBLOCK`.  Debug
+  timing showed that read blocking ~720 ms per chunk (`wdrain_ms=5767` over 8
+  chunks; `obs=32`, `maxjump=120`, `ovr=928`, `kBps=248`, `gap_ms=5359`): the
+  sender slept while the hook produced all 120 halves, then discarded 116 per
+  chunk on the `wr-rd > 100` overrun guard.  A `poll(..., 0)`-guarded drain fixed
+  the stall (`wdrain_ms=0`, `halfs=960`, `maxjump=55`, `ovr=0`, ~22–24 MB/s raw),
+  and keeping the local_cmd fd open across chunks removed ~19 ms/chunk of
+  open/close gap (`gap_ms` 130–170 → 38–62 ms per 8-chunk window; phase-I8
+  `kBps` 14.0–16.6 MB/s, `ovr=0`, `wake_err=0`).  `usb_drain` measured the raw
+  bulk endpoint ceiling at 27.6–28.9 MB/s, below the 30.72 MB/s full-rate raw
+  IQ8 stream, so the 1-byte/sample phase path (15.36 MB/s USB) was developed as
+  the full-rate path.
+- **Phase-I8 stream path (LIVE):** added daemon `--phase-i8` (and `--phase-stream`
+  alias): Pigeon AP0 runs the existing LUT/sync-tip conversion and writes
+  23,040-byte phase halves; the host reads them directly into the 128 KiB phase
+  ring with no raw converter thread and processes them with
+  `fm_cvbs_push_phase_i8_until_field()`.  Phase-mode sender uses 2-half batches
+  and a 4-slot writer ring (bounded latency), while host URBs are 46,080 B
+  (45 × 1024-byte SuperSpeed packets; a 23,040-byte URB ended mid-packet and
+  caused host `URB error`/babble and Pigeon reset).  Streaming `until_field`
+  calls now keep NEON pixel batching active across 3 ms chunks and drain only at
+  V-sync or `fm_cvbs_flush_fb()` (host test
+  `test_fm_cvbs --strips` chunk stream: 4/4 fields, all field hashes identical).
+  With stock `dji_glasses` stopped and `--strips 0`, phase-I8 reached ~14.5–15.6
+  MB/s (`ovr=0`, `wake_err=0`); with the VIDEO0 display mod active, throughput
+  was ~11.5–14.1 MB/s depending on strip/display load.
+- **Rolling-strip publication and extended shm (LIVE):** `--phase-i8 --strips 8`
+  published strips live (`strips` counter 8493, `srepair` 510 in the final soak)
+  at `lock_duty=95–100 %`; `--strips 4` also ran (`bands=4`, `last_rc=0`);
+  `--strips 0` kept the legacy full-field path (`strips=0`).  A pulled
+  `sdr-canvas.shm` was 922,752 B with base magic `OSDR`, `w=640`, `h=360`,
+  `reserved[4]=1` strip feature, `reserved[5]=1235` strip-event serial,
+  `reserved[6]=238` latest field, strip header magic `STRP`, version 1,
+  `band_count=8`, and eight 64-byte band descriptors covering rows
+  0–45 … 315–360 with parity/PARTIAL flags and coverage masks.  The snapshot was
+  taken after the sender stopped, so the legacy base seq was odd (aborted
+  in-progress field); the next good field performs the recovery publication.
+- **VIDEO0 rolling-strip display (LIVE):** `mod_g2_video0` initially failed
+  `fb_mem_alloc_with_info` because the modded launch path had not initialised
+  `fb_ion`; a one-time on-demand `fb_mem_init()` retry after the failed
+  allocation returned `rc=0`, initially allocated three 1920×1080 NV12 frames
+  (later found rejected by the kernel stride check; superseded by ARGB8_I32
+  below), acquired `VIDEO0` (`plane_id=4`, `rc=0`), set blending (`rc=0`, enable=1, alpha=255,
+  order=0), registered both frame-cycle and vsync callbacks, mapped the 922,752
+  B shm, entered strip mode (`bands=8`, `onpop=1`) and parked the stock UI
+  (`hold_ui=1`, `frames` grew to 1381 `health=1`, `dji_glasses` stayed alive for
+  the >80 s and full soak run).  Strip log lines showed `last_rc=0` on every
+  push, `pop` ≈ `pushed-2`, and `age_us` avg ~9.5–12.6 ms, max ~18–30 ms
+  (software metric from first new band after the previous push to push return,
+  not an optical measurement).  Legacy `--strips 0` also pushed over VIDEO0
+  (`pushed=... last_rc=0 onpop=1 age_us=9597 avg_us=8772 max_us=17440`,
+  `frames=105 health=1`).
+- **Panel pacing after fixing the scale-vs-guard race (LIVE):** the original
+  worker checked the pacing window before scaling (then NV12 software scaling);
+  4–9 ms scaling overran
+  the 1 ms latch guard and pushes landed after the next vsync (`since_vs`
+  1580–2412 µs, avg age 16–18 ms).  The worker now scales a free frame first
+  and then waits for the pre-latch commit window; the vsync callback measured
+  `vavg=9992–9995 µs` (`vdt` 9873–10047 µs, steady `vmax` 10117–10161 µs).
+  Lead sweep results: lead 4000 µs pushed at `since_vs` 5178–5412 µs
+  (avg 9241–9416 µs, max 17162–19940 µs); lead 7000 µs at 2322–7218 µs
+  (avg 9039–9207 µs, max 17749–22839 µs); lead 1000 µs was too narrow and
+  missed windows (max 40038 µs); default lead 2500 µs kept pushes in
+  `since_vs` ~6658–8225 µs (window 6492–8992 µs) with pop callbacks active.
+- **Launcher end-to-end and stability (LIVE):** `sdr/g2_analog_start.sh
+  --skip-bringup --transport 33 --phase-i8 --strips 8 --route video0 --freq
+  5809 --pq auto --deemph off --despiker off` completed RC=0: daemon
+  `--phase-i8 --strips 8`, sender started with `wake` after briefly stopping
+  Pigeon `dji_hdvt_gnd`, and modded `dji_glasses` launched with VIDEO0 mods.
+  A ~25 s soak with Pigeon `dji_hdvt_gnd` stopped continuously stayed healthy:
+  Pigeon uptime 852.87 s, CP state `0x08A70707` (low byte 0x07), sender
+  `ovr=0 wake_err=0 gap_ms=48–69`, daemon `lock_duty=95–100 %`, fields 1126,
+  published 607, no URB errors; mod pushed 1300 strips with `last_rc=0`.
+  `g2_analog_start.sh --stop --transport 33` restored stock Pigeon at
+  `/dev/bus/usb/002/023` (`2ca3:5002`), stock `dji_glasses`, keepawake otg=3,
+  audio muted and runtime Permissive.
+- **Limits / remaining live checks:** optical glass-to-glass timing with a
+  high-speed camera/LED was not measured (no `/dev/video*` capture device on the
+  host; `ffmpeg`/`v4l2-ctl` were present only as tools); the logged `age_us` is
+  a software path metric.  With the VIDEO0 strip mod active the host daemon
+  consumed ~11.5–14.1 MB/s vs the 15.36 MB/s phase stream (scaling uses several
+  ms per push and the auto PQ path has limited headroom), so full-rate
+  sustained display without backpressure is not yet demonstrated; `--pq sharp`
+  on the phase path and `--phase-i8 --7m68` were not live-tested.  Panel timing/
+  genlock and in-place scanout writes remain unenabled.
+
+## 2026-12-26 later live display/demod fixes and offline follow-up
+
+**Device/build:** Goggles 2 (`ZV900`, `e3t_zv900`, build 19109), Pigeon
+volatile LK mode-0 v34 at 5809 MHz, runtime Permissive (`0x12c85b4=0`),
+keepawake `otg_state=3`, audio muted.  An N3 (`e3t_zv300`) on the same host was
+left untouched.  **Methods:** LIVE hardware observations on the G2 host/Pigeon
+and HOST/OFFLINE simulations/tests in this repository; no firmware, partition,
+`/system` or `/vendor` writes were made.  The last session ended with the G2
+battery dead and its power cable broken, so no stock restore was completed
+after that session; the next boot needs a fresh volatile bringup.
+
+### Display and demod fixes (LIVE)
+
+- **ARGB8_I32 supersedes NV12 on VIDEO0 (LIVE):** the G2 kernel rejected the
+  NV12 1920-byte luma stride (`stride not aligned to 256: 1920`), so the
+  earlier NV12 frame allocation attempts did not produce a valid scanout.
+  `mod_g2_video0` now looks up `DUSS_PIXFMT_ARGB8_I32` (`20014` on ZV900; also
+  uses `20014` as fallback) and allocates three 1920×1080 ARGB frames with a
+  7680-byte row stride (`30 × 256`).  The kernel then logged
+  `vop 0 - video: lcdc display 1st frame` with no stride/config errors, and
+  the live OLEDs showed the decoded room.  The full-frame legacy path
+  (`g2-video0-nostrip` active) was the final visible configuration; the
+  ARGB rolling-strip + pacing combination still needs fresh live validation.
+  ARGB writes 8.3 MB per full frame vs 3.1 MB for NV12, so host
+  scaling/memory contention remains a full-rate concern.
+- **VBI false-blanking fix (LIVE):** VBI blanking mis-detected 32.3 µs pulses
+  in reconstructed clipped-sync/dark active video and blanked ~40–56 active
+  rows per field.  `fm_cvbs_set_vbi_blank()` is now a runtime toggle (default
+  on for clean CVBS; `analog.cmd vbi off|on`), and the G2 raw/phase path
+  disables it.  Live `rows_blank` became 0, published fields rose to ~90 %,
+  `fps` was ~27–30 and `rows` 210–240.  Host `TEST10` covers both the blanked
+  line and the `vbi_blank_on=0` pass-through.
+- **Demod tuning on the phase path (LIVE):** enabling Rec.405-1 de-emphasis or
+  the neighbor despiker dropped out of the 7-sample NEON fast path, halved
+  throughput to ~8 MB/s and gave a very bad picture.  Live
+  `--deemph off --despiker off --pq auto` restored sender/daemon throughput to
+  ~12.3 MB/s with `fps≈30`, `color=1`, `rows≈210–240`, `rows_interp≈0–30`,
+  `rows_held=0`, `lock_duty≈94–100 %`, `last_rc=0`, `frames` growing.
+- **Half-black field guard (LIVE build, HOST test):** `mod_g2_video0`'s legacy
+  full-frame path skips a field whose sampled right half is ≥90 % black while
+  the left half is <55 % black (`g2v_field_half_black()`), preventing transient
+  partial-field/gain-collapse flashes; host tests cover left-bright/right-black,
+  both-black, both-bright, 80 %-black right, and mostly-dark-left cases.  The
+  guard is not yet applied to rolling-strip mode.
+- **Launcher stale-cmd and background-launch fixes (LIVE/HOST):** an earlier
+  `--stop` left `stop` in `analog.cmd`, which killed `raw_demod` on the next
+  launch.  The daemon now truncates `analog.cmd` at startup and the launcher
+  removes it; the modded `dji_glasses` background launch also has a short shell
+  sleep so init does not race it.  Launcher mock-ADB tests cover `--phase-i8`
+  / `--strips` / `--despiker impulse` propagation and transport selection.
+- **Field order (LIVE):** field IDs were verified monotonic across skips
+  (e.g. 6573→6795, 9310→9332; base `seq` +2 per field).  Apparent jumps are
+  CP SEARCH AGC/noise changes or skipped fields, not row/field reordering.
+  CP SEARCH AGC gain cycling remains the main picture-quality blocker.
+
+### Offline improvements and simulations (HOST/OFFLINE)
+
+- **Tinkerglass/Raven method review:** local checkouts of Tinkerglass
+  (`FM-CLICKS.md`, `SYNC.md`, `view/fm_cvbs_demod.c`, `view/iqlp.c`,
+  `view/pace.h`, `view/picture.c`) and Raven (`device/rk_cvbs_demod.c`,
+  `s2/DEMOD-PERFORMANCE.md`) were read as ideas only (AGPL upstream; clean-room
+  MIT implementations here).  The comparison and what is portable to G2 is in
+  [`findings/mods-and-ui/g2-analog-options.md`](../mods-and-ui/g2-analog-options.md).
+- **Phase-impulse despiker for G2 phase-I8 (`HOST/OFFLINE`):** added
+  `CVBS_DESPIKER_IMPULSE` (`--despiker impulse`, `analog.cmd despiker
+  impulse`).  Because the Pigeon/FM-S8 stream is already phase-difference
+  bytes, adjacent opposite-sign steps are corrected with one-byte lookahead
+  before the 7-sample NEON fast path.  Threshold 40 codes (~0.99 rad) was
+  chosen from the full-chroma synthetic fixture: clean opposite pairs ≥24/≥32
+  were 1.8 %/0.26 % of samples but ~0 at ≥40, and the clean decode is
+  bit-identical with impulse on.  With 502 injected phase impulses at 28 dB:
+  corrupt-field PSNR off 36.76 dB → impulse 37.22 dB (neighbor 34.88 dB),
+  pixels differing >8 luma levels 476 → 290 (~39 % fewer), neighbor 4659;
+  host scalar timing 3.6 → 4.7 ms/field (NEON fast-path device cost pending
+  live measurement).  `--despiker impulse` is live-untested and not yet the
+  default.
+- **NEON fast-path `until_field` used-count fix (`HOST/OFFLINE`, qemu):**
+  the 7-sample NEON fast path in `fm_cvbs_process_phase_i8_impl()` advanced
+  `n` by seven but left `used = n + 1`.  When a streaming chunk ended exactly
+  on a fast-path block (e.g. 46,080-byte phase chunks), `until_field` returned
+  `count - 6`; the G2 raw/phase caller then replayed six samples per chunk as
+  fresh data, a periodic 3 ms phase glitch that host tests missed because they
+  compile without `ODJI_CVBS_NEON`.  Both fast-path commit branches now set
+  `used = n + 7`; a freestanding AArch64 harness (real `fm_cvbs_demod.c` with
+  `ODJI_CVBS_NEON`, built with clang and run under `qemu-aarch64`) verified
+  `used == count` for 1024/46,080/65,536-byte chunks (`PASS`).  Live
+  verification after the next bringup is pending.
+- **ARGB rendering optimization (`HOST`):** `g2v_scale_3x_argb_rows()` now has
+  an AArch64 NEON `vqtbl1q_u8` path expanding 4 source pixels to 12 output
+  pixels and writing all three scanlines, with a bit-identical scalar
+  fallback; host tests verify full/row-range/padded-stride/alpha equivalence
+  and the half-black guard (no unused-function warning).  The AArch64 NEON
+  path was also cross-compiled with clang and executed under `qemu-aarch64`
+  against the scalar baseline for full/padded/partial rows (`PASS`).  Live
+  scaling speed with NEON is pending device time.
+- **Display latency timing model (`HOST/OFFLINE simulation`):**
+  [`tools/pigeon/g2_latency_sim.py`](../../tools/pigeon/g2_latency_sim.py)
+  combines NTSC/PAL line arrival, band readiness (4/6/8 strips + 2-line
+  stencil lookahead), pipeline/scale costs, G2 100.079 Hz/9.992 ms vsync latch
+  (1000 µs guard), and scanout (16-row blank assumption) across all vsync
+  phases.  Nominal (`pipeline=2500 µs`, full ARGB scale `4000 µs`, band scale
+  `500 µs`): full-frame mean 25.21 ms / worst 32.85 ms (360/360 rows >25 ms);
+  strips-4 mean 16.53 / worst 25.69 ms; strips-6 15.55 / 24.97 ms; strips-8
+  15.09 / 24.49 ms (0 rows >25 ms).  The model excludes camera/VTX/RF/optical
+  delays and is not an optical measurement; strips-8 worst case crosses 25 ms
+  at ~3.5 ms pipeline delay.  Model self-tests are in
+  `tools/pigeon/test_g2_latency_sim.py`.
+- **Offline verification:** full `sh sdr/build.sh` (including
+  `test_fm_cvbs` default/`--n3-sync`/`--transients`/`--diversity`/`--strips`
+  and aarch64 daemon cross-build), `make -C mods check-host test-host`,
+  `test_g2_video0`, and all `tools/pigeon/test_*.py` suites pass.  Next live
+  session should test `--phase-i8 --strips 8 --route video0 --freq 5809
+  --pq auto --deemph off --despiker impulse` (or off as control) with
+  `g2-video0-nostrip` fallback, then rolling-strip ARGB+pacing, and collect
+  optical G2G with a high-speed camera/LED.
+
+## 2026-12-27 live follow-up: N3 comparison, R1/C5 bench, 60 Hz panel, temporal filter
+
+**Device/build:** Goggles 2 (`ZV900`, `e3t_zv900`, build 19109), Pigeon volatile
+LK mode-0 `v35` image at 5658 MHz (`--freq 5658 --lock-5g8-search`; cp hash
+`7eb7f6d7…`), runtime Permissive (`0x12c85b4=0`), keepawake `otg_state=3`,
+audio muted (`dji.audio_service=0`), host transport 59.  N3 (`e3t_zv300`,
+build 38448, transport 60) was inspected **read-only** and was not modified.
+**RF source:** ESP32-C5 bench VTX on R1 5658 MHz, backoff 80 (~0.6 mW), playing
+the synthetic colour-bar/moving-box/multiburst/staircase scene (original analog
+camera/VTX remains dead).  **Methods:** LIVE on G2/N3 read-only, plus
+HOST/OFFLINE tests.
+
+### N3 Tinkerglass Analog live configuration (read-only)
+
+The N3 custom mod was active (`/data/tinkerglass/current/mods/analog` present,
+`/data/tinkerglass/data/analog/analog.status` `state=viewing link=1 video=1`).
+Recorded settings and metrics:
+
+- `analog.conf` / status: R1, 5658 MHz, NTSC, `signal_db=-60` (later
+  `-56..-64`), `sync=100`, `lines=98`; `/data/tinkerglass/config/analog.conf`
+  `antennas=All four`; local source defaults (same checkout
+  `/home/lenny/Projekt/tinkerglass-mod-analog-1300`, commit `e4658ff`,
+  `view/settings.c`/`mod.json`): bandwidth 20 MHz, click filter phase impulses,
+  channel filter on, weak picture on, sync flywheel on, hold lost lines on,
+  temporal filter on, cp_offload on, 4:3.
+- `radio.log`: `5658 MHz bw=20 fields/s=60.0 synced=100% noise=0.2% weak=0
+  signal_db=-60 gain=25 | lost: decoder 0.00% ring 0.00% pauses 0 |
+  gain changes 0 | hook 4.8 cycles/sample | pairs 100% | antennas
+  2/43/29/26 % | headband 100/100 %, 59 looks/s, 0 changes`; earlier windows
+  showed gain 19–27 and up to 38 gain changes per 50 s.
+- `service.log` (stock display service): `plane4 get 120 frame 59.97fps`,
+  confirming the stock N3 panel runs at 60 Hz.
+- `hook/hook.c` + `view/fastgain.h`: the hook holds the Sparrow2 search and
+  writes the RF chips' gain registers directly per frame (0.26 ms with four
+  antennas, 0.53 ms with fewer): 6 or 12 dB down immediately at full scale
+  (`FG_TOP=1536`), one step (2 dB) after 2 ms at `FG_HIGH`, 2–4 dB up after a
+  16 ms low threshold, 44 steps.  Four-antenna combining runs in CP offload
+  (31 MB/s combined I/Q) with a 6 MHz channel filter and phase-impulse click
+  filter on the host.  This explains the near-perfect N3 picture: it has a
+  stable fast RF gain loop, 20 MHz bandwidth, and four combined antennas.
+
+### G2 live R1/C5 results
+
+- **Receive/picture:** phase-I8 + strips-8 + ARGB VIDEO0 decoded the C5 scene
+  (colour bars, moving boxes, multiburst, staircase) into the 640×360 canvas;
+  `--despiker off --deemph off --pq auto` remained the throughput-safe live
+  tuning.  CP SEARCH AGC/gain cycling still dominated quality: `rows` swung
+  between ~19 and 240, `color` toggled, `pq_snr_db` 8–32 dB, and snapshots
+  showed heavy grain and horizontal tearing during weak/clipped gain states.
+  `fastprobe sample` on Pigeon showed alternating peaks (6, ~1000, 4095, …)
+  confirming the CP gain sweep; no clean steady state was achieved.
+- **ARGB strips + pacing:** `mod_g2_video0` accepted `ARGB8_I32` (`fmt=20014`,
+  stride 7680 B), entered strip mode (`bands=8`, `onpop=1`, `last_rc=0`,
+  `pop` active) and pushed continuously (`pushed` > 4000, `age_us` ~15–17 ms).
+- **Panel timing observation (LIVE):** the vsync callback measured
+  `vdt≈16685 µs`, `vavg=16685 µs` (~59.94 Hz), not the earlier `9992 µs`.
+  Kernel dmesg shows stock `OMX.dji.iv_renderer` at boot called
+  `disp_lcdc_set_timing_sync` and `simple_panel_refresh_diff_vfp [1460]:
+  vfp:48, 8104:0x0, 8105:0x30` followed by `simple_panel_vop_refresh_config`;
+  later modded launches did not restore 100 Hz (`totally use 0 ms`).  Pacing
+  uses the measured period automatically (`g2v_period_est_us` accepts
+  8–25 ms): lead 2500 µs landed pushes at `since_vs≈13.3–15.2 ms` inside the
+  `[13.18,15.68] ms` window.  The nominal 100.079 Hz model is only valid while
+  that panel timing is active; `tools/pigeon/g2_latency_sim.py` now supports
+  `--panel-period-us 16685`.
+- **Temporal filter + lost-line hold (N3 port, HOST/OFFLINE + live smoke):**
+  `fm_cvbs_temporal_attach()` supplies a caller-owned two-parity previous-field
+  ARGB history (1.47 MB static in the G2 daemon).  For each written row, still
+  pixels are mixed with the same line from the previous same-parity frame with
+  weight from local 5-pixel luma motion and a noise-scaled reach (12–40 codes
+  from `pq_level`, max 50%); moving areas are left alone.  Missing rows with
+  no neighbours or wide gaps hold the previous frame's same-parity line for at
+  most two fields (Tinkerglass `hold_lost_lines` rule), then fall back to the
+  old framebuffer/interpolation.  Hooks cover scalar, NEON worker batch,
+  staged-line and VBI-blank paths.  The G2 raw/phase daemon attaches the buffer
+  and enables both by default; runtime `analog.cmd temporal off|on` and
+  `hold off|on` toggle them.  Host test 24 checks variance reduction, moving
+  edge rejection, parity isolation and the two-field hold limit; full
+  `sh sdr/build.sh` passes.  Live smoke with temporal on stayed healthy
+  (`rows≈239`, `lock_duty=100%`, `fps≈9–14`); an 8 s alternating off/on live
+  window was dominated by the CP AGC cycle and did not prove a picture-quality
+  win.
+- **Despiker impulse A/B (LIVE, inconclusive):** alternating `despiker off`
+  and `despiker impulse` under the same C5 scene produced no stable clean
+  comparison because CP gain states changed faster than the windows; keep
+  `off` as the live default and `impulse` as an opt-in host-tested filter.
+- **Limits / remaining work:** Pigeon CP SEARCH five-state AGC/gain cycling is
+  still the primary blocker; N3-style fast gain, 20 MHz mode and four-antenna
+  combining remain unported because Pigeon has a different CP/X164 radio
+  architecture with no AP RF bus.  Optical G2G measurement remains blocked (no
+  capture camera on host).  At session end `sdr/g2_analog_start.sh --stop
+  --transport 59` restored stock Pigeon (`/dev/bus/usb/002/010`, `2ca3:5002`)
+  and stock `dji_glasses` (`init.svc.dji_glasses=running`); runtime Permissive
+  (`0x12c85b4=0`), `dji.audio_service=0` and the keepawake setup remain active.
+  N3 was never modified (all N3 accesses were read-only `cat`/`ls`); a later
+  read-only poll at 13:50 showed its Tinkerglass status had moved to
+  `state=digital`/`Off` between polls, not caused by any command here.

@@ -36,12 +36,14 @@ typedef int i32;
 #define SYS_nanosleep     162
 #define SYS_mmap2         192
 #define SYS_futex         240
+#define SYS_sched_yield   158
 #define SYS_exit_group    248
 #define SYS_clock_gettime 263
 
 #define O_RDONLY   0
 #define O_WRONLY   1
 #define O_RDWR     2
+#define O_NONBLOCK 04000
 #define O_SYNC     04010000
 #define PROT_RW    3
 #define MAP_SHARED 1
@@ -70,7 +72,7 @@ typedef int i32;
 #define SRC_CH1         0xFAD9A000U
 
 #define USB_BATCH_BYTES 92160U
-#define USB_RING_SLOTS  8U
+#define USB_RING_SLOTS  4U
 
 struct timespec { i32 tv_sec; i32 tv_nsec; };
 
@@ -160,6 +162,7 @@ static u32 g_usb_err;
 static u32 g_usb_done;
 static u32 g_usb_sleeping;
 static u32 g_usb_writer_us;
+static int g_poll_spin;
 static i32 g_usb_fd = -1;
 static u8  g_usb_stack[16384] __attribute__((aligned(16)));
 
@@ -237,6 +240,45 @@ static inline void futex_wake(u32 *addr, u32 count) {
     sc4(SYS_futex, (i32)addr, (i32)FUTEX_WAKE_PRIVATE, (i32)count, 0);
 }
 
+static int stop_file_exists(void) {
+    i32 sfd = sc3(SYS_open, (i32)"/tmp/pigeon_stop", O_RDONLY, 0);
+    if (sfd >= 0) { sc1(SYS_close, sfd); return 1; }
+    return 0;
+}
+
+static u32 g_wake_err;
+static i32 g_wake_fd = -1;
+/* Wake the CP DMI_10_TX task after a chunk rearm.  This task is the hook
+ * caller (0x10078674), blocked in its message queue when the chunk ends.
+ * Set-1 commands are ACKed back to task 0x87 (DMI_10_TX); id 0x2e is the
+ * log-only SET_ANALOG_MODE stub (no RF/TX side effects).  The 0x0d query is
+ * log-only and produces no ACK, so it cannot wake the hook task.
+ *
+ * Keep the local_cmd descriptor open across chunks: open+close cost ~19 ms
+ * per chunk, leaving a gap between 180 ms hook chunks that made the host
+ * demod see discontinuities.  Drain stale replies only when poll(2) reports
+ * data ready; a bare O_NONBLOCK read on this node still blocks ~700 ms while
+ * waiting for a CP reply. */
+static void cp_wake_stream(void) {
+    if (g_wake_fd < 0) {
+        g_wake_fd = sc3(SYS_open, (i32)"/dev/dmi_msg_local_cmd", O_RDWR | O_NONBLOCK, 0);
+        if (g_wake_fd < 0) { g_wake_err++; return; }
+    }
+    i32 fd = g_wake_fd;
+    char drain[128];
+    struct { i32 fd; short events; short revents; } pfd;
+    for (i32 i = 0; i < 16; i++) {
+        pfd.fd = fd; pfd.events = 1; pfd.revents = 0; /* POLLIN */
+        i32 pr = sc3(168, (i32)&pfd, 1, 0);           /* poll(fd, 1, 0) */
+        if (pr <= 0 || !(pfd.revents & 1)) break;
+        i32 r = sc3(SYS_read, fd, (i32)drain, (i32)sizeof(drain));
+        if (r <= 0) break;
+    }
+    static const u8 wake_frame[7] = { 0xCE, 0xFA, 0xED, 0xFE, 0x01, 0x40, 0x2E };
+    i32 wr = sc3(SYS_write, fd, (i32)wake_frame, 7);
+    if (wr != 7) g_wake_err++;
+}
+
 static void log_str_err(const char *s) {
     u32 n = 0; while (s[n]) n++;
     sc3(SYS_write, 2, (i32)s, (i32)n);
@@ -250,6 +292,15 @@ static void log_u32_err(u32 v) {
         while (k > 0) b[i++] = t[--k];
     }
     sc3(SYS_write, 2, (i32)b, i);
+}
+
+static void log_i32_err(i32 v) {
+    if (v < 0) {
+        log_str_err("-");
+        log_u32_err((u32)(-v));
+    } else {
+        log_u32_err((u32)v);
+    }
 }
 
 /* IQ8 magnitude below 30 % of the half's peak component is treated as the
@@ -272,15 +323,28 @@ static inline u32 iq8_abs(u32 b) {
 }
 
 static inline u32 lut_or_sync(const u8 *lut, u32 iq16, u32 *prev,
-                              u32 thr, u32 use_sync) {
+                              u32 *in_drop, u32 thr, u32 use_sync) {
     u32 p;
     if (use_sync) {
         u32 ai = iq8_abs(iq16);
         u32 aq = iq8_abs(iq16 >> 8);
-        if (ai < thr && aq < thr) p = (*prev + SYNC_DIFF_Q8) & 0xFFU;
-        else                       p = lut[iq16];
+        if (ai < thr && aq < thr) {
+            *in_drop = 1U;
+            p = (*prev + SYNC_DIFF_Q8) & 0xFFU;
+        } else {
+            p = lut[iq16];
+            if (*in_drop) {
+                /* Rising edge out of a clipped sync tip: do not
+                 * difference the real phase against the synthetic ramp
+                 * (that produced a random +/-pi click on every line). */
+                *prev = p;
+                *in_drop = 0U;
+                return SYNC_DIFF_Q8;
+            }
+        }
     } else {
         p = lut[iq16];
+        *in_drop = 0U;
     }
     u32 d = (p - *prev) & 0xFFU;
     *prev = p;
@@ -300,6 +364,7 @@ static void convert_half_to_fms8(const u32 *uncached_iq32, i8 *dst_fms8,
     u32 *dst32 = (u32 *)dst_fms8;
     const u8 *lut = g_phase_lut;
     u32 prev = *prev_ph;
+    u32 in_drop = 0U;
     u32 n4 = half_samps >> 2;
 
     u32 ref = 0U;
@@ -318,10 +383,10 @@ static void convert_half_to_fms8(const u32 *uncached_iq32, i8 *dst_fms8,
     for (u32 i = 0; i < n4; i++) {
         u32 w0 = iq32[i * 2U];
         u32 w1 = iq32[i * 2U + 1U];
-        u32 d0 = lut_or_sync(lut, w0 & 0xFFFFU, &prev, thr, use_sync);
-        u32 d1 = lut_or_sync(lut, w0 >> 16,    &prev, thr, use_sync);
-        u32 d2 = lut_or_sync(lut, w1 & 0xFFFFU, &prev, thr, use_sync);
-        u32 d3 = lut_or_sync(lut, w1 >> 16,    &prev, thr, use_sync);
+        u32 d0 = lut_or_sync(lut, w0 & 0xFFFFU, &prev, &in_drop, thr, use_sync);
+        u32 d1 = lut_or_sync(lut, w0 >> 16,    &prev, &in_drop, thr, use_sync);
+        u32 d2 = lut_or_sync(lut, w1 & 0xFFFFU, &prev, &in_drop, thr, use_sync);
+        u32 d3 = lut_or_sync(lut, w1 >> 16,    &prev, &in_drop, thr, use_sync);
         dst32[i] = d0 | (d1 << 8) | (d2 << 16) | (d3 << 24);
     }
     *prev_ph = prev;
@@ -398,7 +463,8 @@ static i32 acquire_usb_slot(int threaded, u32 *slot_out, u32 *wait_us) {
         struct timespec ts = {0, 200000};
         while ((wr - rd) >= USB_RING_SLOTS) {
             if (__atomic_load_n(&g_usb_err, __ATOMIC_ACQUIRE)) return -1;
-            sc2(SYS_nanosleep, (i32)&ts, 0);
+            if (g_poll_spin) sc1(SYS_sched_yield, 0);
+            else sc2(SYS_nanosleep, (i32)&ts, 0);
             rd = __atomic_load_n(&g_usb_rd, __ATOMIC_ACQUIRE);
         }
         *wait_us += (now_us() - t0);
@@ -476,9 +542,24 @@ int c_main(int argc, char **argv) {
     u32 src_addr = SRC_CH0;
     int is_7m = 0;
     int sync_usb = 0;
+    int raw_mode = 0;
+    int use_wake = 0;
+    int chunk_set = 0;
+    int budget_set = 0;
+    int poll_spin = 0;
+    int poll_sleep = 0;
     for (int i = 1; i < argc; i++) {
         if (streq(argv[i], "7m") || streq(argv[i], "--7m")) {
             is_7m = 1;
+        } else if (streq(argv[i], "raw") || streq(argv[i], "--raw")) {
+            raw_mode = 1;
+        } else if (streq(argv[i], "wake") || streq(argv[i], "--wake")) {
+            use_wake = 1;
+        } else if (streq(argv[i], "nowake") || streq(argv[i], "--nowake")) {
+            use_wake = -1;
+        } else if (streq(argv[i], "sleep") || streq(argv[i], "--sleep")) {
+            poll_sleep = 1;
+            raw_mode = 1;
         } else if (streq(argv[i], "ch0")) {
             src_addr = SRC_CH0;
         } else if (streq(argv[i], "ch1")) {
@@ -487,22 +568,38 @@ int c_main(int argc, char **argv) {
             sync_usb = 1;
         } else if (starts_with(argv[i], "budget=")) {
             u32 v = parse_u32_auto(argv[i] + 7);
-            if (v <= 64U) call_budget = v;
+            if (v <= 64U) { call_budget = v; budget_set = 1; }
         } else if (argv[i][0] == '0' && (argv[i][1] == 'x' || argv[i][1] == 'X')) {
             src_addr = parse_u32_auto(argv[i]) & ~3U;
         } else if (argv[i][0] >= '0' && argv[i][0] <= '9') {
             u32 v = parse_u32_auto(argv[i]);
-            if (v >= 4U && v <= 600U) chunk_halves = v;
+            if (v >= 4U && v <= 600U) { chunk_halves = v; chunk_set = 1; }
         }
     }
+    if (raw_mode) {
+        if (!chunk_set) chunk_halves = 200U;
+        if (!budget_set) call_budget = 0U;
+        if (use_wake == 0) use_wake = 1; /* corrected DMI_10_TX wake by default */
+        poll_spin = poll_sleep ? 0 : 1;
+        g_poll_spin = poll_spin;
+    }
+    if (use_wake < 0) use_wake = 0;
 
     u32 half_samps   = is_7m ? HALF_SAMPS_7M : HALF_SAMPS_15M;
     u32 half_iq8_b   = is_7m ? HALF_IQ8_7M   : HALF_IQ8_15M;
     u32 half_fms8_b  = is_7m ? HALF_FMS8_7M  : HALF_FMS8_15M;
-    u32 batch_halves = is_7m ? 8U : 4U;
+    u32 out_half_b   = raw_mode ? half_iq8_b : half_fms8_b;
+    /* Raw mode sends one 46,080 B half per USB request (1.5 ms) instead of
+     * two halves (3 ms); phase mode at 15.36 MSPS sends one 23,040 B phase
+     * half per request so USB latency stays under 2 ms instead of waiting
+     * for a 4-half (6 ms) batch.  The 4-slot writer ring bounds queueing to
+     * 6 ms while the dedicated writer thread drains continuously.  The
+     * 7.68 MSPS phase path keeps larger 8-half writes (same 92 KB request). */
+    u32 batch_halves = raw_mode ? (is_7m ? 2U : 1U) : (is_7m ? 8U : 2U);
+    if (batch_halves == 0U) batch_halves = 1U;
     u32 stream_cmd   = is_7m ? CMD_STREAM_7M68 : CMD_STREAM;
 
-    init_phase_lut();
+    if (!raw_mode) init_phase_lut();
 
     i32 fd = sc3(SYS_open, (i32)"/dev/mem", O_RDWR | O_SYNC, 0);
     if (fd < 0) return 2;
@@ -516,6 +613,7 @@ int c_main(int argc, char **argv) {
 
     i32 ufd = sc3(SYS_open, (i32)"/dev/usb-ffs/bulk10/ep2", O_WRONLY, 0);
     if (ufd < 0) return 6;
+
 
     int threaded = 0;
     if (!sync_usb) {
@@ -539,11 +637,10 @@ int c_main(int argc, char **argv) {
     u32 acc_copy = 0U, acc_lut = 0U, acc_usb = 0U, last_wr_us = 0U;
     u32 prev_ph = 0U; /* persist the FM phase reference across stream chunks */
     u32 win_t0 = now_us();
+    u32 t_chunk_end = 0U, acc_gap = 0U, gap_n = 0U;
 
     for (;;) {
-        i32 sfd = sc3(SYS_open, (i32)"/tmp/pigeon_stop", O_RDONLY, 0);
-        if (sfd >= 0) {
-            sc1(SYS_close, sfd);
+        if (stop_file_exists()) {
             mb[2] = 0U;
             stop_usb_writer(threaded);
             log_str_err("[pigeon_iq_tx] stopped cleanly\n");
@@ -564,6 +661,7 @@ int c_main(int argc, char **argv) {
         __asm__ volatile("dsb sy" ::: "memory");
         mb[2] = stream_cmd;
         __asm__ volatile("dsb sy" ::: "memory");
+        if (use_wake) cp_wake_stream();
 
         u32 rd = 0U, batch_n = 0U, usb_slot = 0U;
         if (acquire_usb_slot(threaded, &usb_slot, &acc_usb) < 0) {
@@ -584,12 +682,19 @@ int c_main(int argc, char **argv) {
             if (wr > 0U) {
                 for (rd = 0U; rd < wr; rd++) {
                     const u32 *src = (const u32 *)(ring_map + (i32)(rd * half_iq8_b));
-                    convert_half_to_fms8(src, g_usb_ring[usb_slot] + batch_n * half_fms8_b,
-                                         half_samps, is_7m, &prev_ph, &acc_copy, &acc_lut);
+                    if (raw_mode) {
+                        u32 tc = now_us();
+                        if (is_7m) burst_copy_23k(src, (u32 *)(g_usb_ring[usb_slot] + batch_n * half_iq8_b));
+                        else burst_copy_46k(src, (u32 *)(g_usb_ring[usb_slot] + batch_n * half_iq8_b));
+                        acc_copy += (now_us() - tc);
+                    } else {
+                        convert_half_to_fms8(src, g_usb_ring[usb_slot] + batch_n * half_fms8_b,
+                                             half_samps, is_7m, &prev_ph, &acc_copy, &acc_lut);
+                    }
                     sent_halves++;
                     batch_n++;
                     if (batch_n >= batch_halves) {
-                        if (submit_usb_batch(threaded, ufd, usb_slot, batch_n, half_fms8_b, &acc_usb) <= 0) {
+                        if (submit_usb_batch(threaded, ufd, usb_slot, batch_n, out_half_b, &acc_usb) <= 0) {
                             mb[2] = 0U;
                             stop_usb_writer(threaded);
                             return 0;
@@ -604,9 +709,18 @@ int c_main(int argc, char **argv) {
                 }
             }
         } else {
+            u32 idle_spins = 0U;
+            u32 chunk_seen_first = 0U;
             for (;;) {
                 u32 wr = mb[8];
                 if (rd < wr) {
+                    if (chunk_seen_first == 0U) {
+                        if (t_chunk_end != 0U) {
+                            acc_gap += now_us() - t_chunk_end;
+                            gap_n++;
+                        }
+                        chunk_seen_first = 1U;
+                    }
                     if ((wr - rd) > 100U) {
                         overruns += (wr - rd) - 4U;
                         rd = wr - 4U;
@@ -614,13 +728,21 @@ int c_main(int argc, char **argv) {
                     }
                     u32 slot = rd & (RING_SLOTS - 1U);
                     const u32 *src = (const u32 *)(ring_map + (i32)(slot * half_iq8_b));
-                    convert_half_to_fms8(src, g_usb_ring[usb_slot] + batch_n * half_fms8_b,
-                                         half_samps, is_7m, &prev_ph, &acc_copy, &acc_lut);
+                    if (raw_mode) {
+                        u32 tc = now_us();
+                        if (is_7m) burst_copy_23k(src, (u32 *)(g_usb_ring[usb_slot] + batch_n * half_iq8_b));
+                        else burst_copy_46k(src, (u32 *)(g_usb_ring[usb_slot] + batch_n * half_iq8_b));
+                        acc_copy += (now_us() - tc);
+                    } else {
+                        convert_half_to_fms8(src, g_usb_ring[usb_slot] + batch_n * half_fms8_b,
+                                             half_samps, is_7m, &prev_ph, &acc_copy, &acc_lut);
+                    }
                     rd++;
                     sent_halves++;
                     batch_n++;
+                    if ((rd & 63U) == 0U && stop_file_exists()) mb[2] = 0U;
                     if (batch_n >= batch_halves) {
-                        if (submit_usb_batch(threaded, ufd, usb_slot, batch_n, half_fms8_b, &acc_usb) <= 0) {
+                        if (submit_usb_batch(threaded, ufd, usb_slot, batch_n, out_half_b, &acc_usb) <= 0) {
                             mb[2] = 0U;
                             stop_usb_writer(threaded);
                             return 0;
@@ -637,14 +759,24 @@ int c_main(int argc, char **argv) {
                 if (mb[2] != stream_cmd) {
                     wr = mb[8];
                     if (rd < wr) continue;
+                    t_chunk_end = now_us();
                     break;
                 }
-                sc2(SYS_nanosleep, (i32)&poll_ts, 0);
+                idle_spins++;
+                if ((idle_spins & 63U) == 0U && stop_file_exists()) {
+                    mb[2] = 0U;
+                    break;
+                }
+                if (poll_spin) {
+                    sc1(SYS_sched_yield, 0);
+                } else {
+                    sc2(SYS_nanosleep, (i32)&poll_ts, 0);
+                }
             }
         }
 
         if (batch_n > 0U) {
-            if (submit_usb_batch(threaded, ufd, usb_slot, batch_n, half_fms8_b, &acc_usb) <= 0) {
+            if (submit_usb_batch(threaded, ufd, usb_slot, batch_n, out_half_b, &acc_usb) <= 0) {
                 mb[2] = 0U;
                 stop_usb_writer(threaded);
                 return 0;
@@ -655,14 +787,16 @@ int c_main(int argc, char **argv) {
         if (chunks >= 8U) {
             u32 dt_ms = (now_us() - win_t0) / 1000U;
             if (dt_ms == 0U) dt_ms = 1U;
-            u32 kbps = (sent_halves * half_fms8_b) / dt_ms;
+            u32 kbps = (sent_halves * out_half_b) / dt_ms;
             log_str_err("[pigeon_iq_tx] halves="); log_u32_err(sent_halves);
             log_str_err(" dt_ms="); log_u32_err(dt_ms);
             log_str_err(" kBps="); log_u32_err(kbps);
             log_str_err(" ovr="); log_u32_err(overruns);
-            log_str_err(" sh="); log_u32_err(mb[10]);
+            log_str_err(" sh="); log_i32_err((i32)mb[10]);
             log_str_err(" pk="); log_u32_err(mb[11]);
             log_str_err(" zw="); log_u32_err(mb[12]);
+            log_str_err(" gap_ms="); log_u32_err(acc_gap / 1000U);
+            if (use_wake) { log_str_err(" wake_err="); log_u32_err(g_wake_err); }
             log_str_err(" copy_ms="); log_u32_err(acc_copy / 1000U);
             log_str_err(" lut_ms="); log_u32_err(acc_lut / 1000U);
             if (threaded) {
@@ -675,6 +809,7 @@ int c_main(int argc, char **argv) {
             }
             log_str_err("\n");
             chunks = sent_halves = overruns = acc_copy = acc_lut = acc_usb = 0U;
+            acc_gap = gap_n = 0U;
             win_t0 = now_us();
         }
     }

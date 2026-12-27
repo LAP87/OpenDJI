@@ -8,7 +8,9 @@
  * Pipeline:
  *   1. Amplitude-independent FM discriminator: fast_atan2(I[n-1]*Q[n] - Q[n-1]*I[n],
  *      I[n-1]*I[n] + Q[n-1]*Q[n]) — built-in hard limiter immune to multipath fading.
- *   2. Baseband low-pass + de-emphasis filter (~4.8 MHz @ 15.36 MSPS).
+ *   2. Selectable FM phase-impulse despiker (neighbor-relative 1.3 rad or legacy
+ *      absolute clicker) followed by selectable CCIR Rec. 405-1 1st-order shelf
+ *      de-emphasis (NTSC/PAL/AUTO) and the baseband low-pass.
  *   3. Adaptive sync-tip (0 IRE) / peak-white (100 IRE) clamping — immune to
  *      +/-500 kHz LO frequency offset and VTX deviation spread (3-6 MHz).
  *   4. Flywheel H-sync PLL + integrated V-sync broad-pulse detector (auto NTSC/PAL).
@@ -31,6 +33,7 @@ int cvbs_start_worker(void);
 
 #define CVBS_OUT_W      640
 #define CVBS_OUT_H_MAX  288   /* 240 active lines NTSC, 288 active lines PAL (single field) */
+#define CVBS_DESPIKE_THR 1.3f   /* neighbor-relative phase-impulse threshold, rad/sample */
 
 /* Lines held while the field position is unknown (a capture window may start anywhere
  * inside a field).  One 16 ms N3 window is ~251 NTSC lines and ~250 PAL lines, so 128
@@ -50,7 +53,43 @@ typedef enum {
     CVBS_PQ_RESCUE = 2   /* max noise suppression + clean monochrome */
 } cvbs_pq_mode_t;
 
-typedef struct {
+/* CCIR Rec. 405-1 FM video de-emphasis mode.  AUTO follows the detected or
+ * forced NTSC/PAL standard.  OFF bypasses the shelf (synthetic fixtures). */
+typedef enum {
+    CVBS_DEEMPH_OFF  = 0,
+    CVBS_DEEMPH_NTSC = 1,
+    CVBS_DEEMPH_PAL  = 2,
+    CVBS_DEEMPH_AUTO = 3
+} cvbs_deemph_t;
+
+/* FM phase-impulse despiker: legacy absolute threshold clicker, neighbor-
+ * relative 1.3 rad impulse replacement, or off. */
+typedef enum {
+    CVBS_DESPIKER_OFF      = 0,
+    CVBS_DESPIKER_LEGACY   = 1,
+    CVBS_DESPIKER_NEIGHBOR = 2,
+    CVBS_DESPIKER_IMPULSE  = 3  /* phase-I8 adjacent opposite-step pair filter */
+} cvbs_despiker_t;
+
+/* Publication hook for latency-sensitive consumers (rolling strips).
+ * The demodulator calls it synchronously on its sample-processing thread.
+ * FM_CVBS_PUB_FIELD_START is emitted after a V-sync has installed the next
+ * field's geometry/parity/vshift; FM_CVBS_PUB_ROW_DONE after decode of the
+ * line whose row slot is d->cur_line - d->first_active (the NEON pixel worker
+ * may still have that row queued -- call fm_cvbs_flush_fb() before reading fb);
+ * FM_CVBS_PUB_FIELD_FINAL inside finish_rows() after interpolation and before
+ * coverage is cleared; FM_CVBS_PUB_ABORT on capture gaps/resets or a free-run
+ * wrap.  Hooks are inert when NULL, so existing callers are unchanged. */
+typedef struct fm_cvbs_demod_t fm_cvbs_demod_t;
+typedef enum {
+    FM_CVBS_PUB_FIELD_START = 1,
+    FM_CVBS_PUB_ROW_DONE    = 2,
+    FM_CVBS_PUB_FIELD_FINAL = 3,
+    FM_CVBS_PUB_ABORT       = 4
+} fm_cvbs_pub_event_t;
+typedef void (*fm_cvbs_pub_hook_t)(void *ctx, fm_cvbs_demod_t *d, int event);
+
+struct fm_cvbs_demod_t {
     /* Configuration */
     uint32_t sample_rate_hz;   /* e.g. 15360000 or 7680000 */
     int      enable_color;     /* 1 = quadrature chroma + color killer, 0 = luma only */
@@ -74,6 +113,16 @@ typedef struct {
     float    click_thr;        /* |df| above this is a click (mode 1) */
     float    disc_prev;        /* last accepted df (click hold) */
     int      disc_prev_ok;     /* 1 once disc_prev is valid */
+
+    /* CCIR Rec. 405-1 FM video de-emphasis shelf and FM phase-impulse despiker */
+    cvbs_deemph_t   deemph_mode;     /* requested mode (default AUTO) */
+    int             deemph_active;   /* 1 = shelf enabled at this sample rate */
+    int             deemph_bypass;   /* 1 = requested but unsupported sample rate */
+    float           deemph_b0, deemph_b1, deemph_a1;
+    float           deemph_x1, deemph_y1;
+    cvbs_despiker_t despiker_mode;   /* default NEIGHBOR */
+    float           desp_p0, desp_p1;
+    int             desp_count;      /* 0..2 neighbor history samples */
 
     /* Adaptive baseband level tracking (in discriminator radians/sample) */
     float    sync_level;       /* tracks 0 IRE sync tip */
@@ -162,6 +211,16 @@ typedef struct {
     float    pq_prev_y[CVBS_OUT_W];
     int      pq_prev_y_row;
     uint32_t pq_prev_y_field;
+
+    /* Optional temporal filter + lost-line hold (clean-room port of the
+     * Tinkerglass calm/hold_lost_lines ideas).  The caller supplies a
+     * zero-initialised buffer of 2 * CVBS_OUT_H_MAX * CVBS_OUT_W ARGB pixels
+     * through fm_cvbs_temporal_attach(); NULL disables both. */
+    uint32_t *tf_prev;
+    int      tf_on;
+    int      hold_lost_on;
+    uint8_t  tf_valid[2][CVBS_OUT_H_MAX];
+    uint8_t  tf_held[2][CVBS_OUT_H_MAX];
 
     /* Interlaced field-parity stabilizer for sub-line vertical blit */
     int      par_prev, par_alt_votes, par_const_votes, par_vshift;
@@ -274,6 +333,7 @@ typedef struct {
     uint8_t  stage_blank[CVBS_STAGE_LINES];
     uint8_t  row_blank[CVBS_OUT_H_MAX];
     uint8_t  row_written[CVBS_OUT_H_MAX];  /* rows written in the current field */
+    uint8_t  row_interp[CVBS_OUT_H_MAX];   /* rows rebuilt by interpolate_missing() */
     /* Coverage of the field that just ended, snapshotted before row_written is
      * cleared.  Host harnesses need it to score a field on the rows it actually
      * produced instead of on rows that still hold the previous field. */
@@ -289,7 +349,14 @@ typedef struct {
      * gap_samples / nom_line_samples, so a 4 ms window can be placed without
      * waiting for a V-sync. */
     uint32_t gap_missing_samples;
-} fm_cvbs_demod_t;
+    /* Rolling-strip publication hook (NULL = disabled). */
+    fm_cvbs_pub_hook_t pub_hook;
+    void              *pub_ctx;
+    /* Vertical-interval line blanking.  Default on for clean CVBS; G2 phase
+     * streams reconstructed from clipped FM sync tips need it off because
+     * low-amplitude active pixels can otherwise look like VBI pulses. */
+    int vbi_blank_on;
+};
 
 /* Initialize demodulator state for a given sample rate (e.g. 15360000 or 7680000). */
 void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color);
@@ -301,8 +368,32 @@ void fm_cvbs_set_std(fm_cvbs_demod_t *d, cvbs_std_t std);
  * 32-sector quantized phase difference with click suppression. */
 void fm_cvbs_set_disc_mode(fm_cvbs_demod_t *d, int mode);
 
+/* Select CCIR Rec. 405-1 FM video de-emphasis.  AUTO (default) picks NTSC/PAL
+ * from the detected or forced standard.  State resets on mode/std/gap changes. */
+void fm_cvbs_set_deemph(fm_cvbs_demod_t *d, cvbs_deemph_t mode);
+
+/* Select the FM phase-impulse despiker.  NEIGHBOR (default) replaces isolated
+ * +/-1.3 rad peaks/troughs with the average of their neighbors; LEGACY keeps
+ * the old absolute clicker for regression fixtures; IMPULSE applies an
+ * adjacent opposite-step pair filter to phase-I8 input (the G2 raw/phase
+ * paths; pairs straddling a host chunk boundary are left unchanged); OFF
+ * disables despiking. */
+void fm_cvbs_set_despiker(fm_cvbs_demod_t *d, cvbs_despiker_t mode);
+
+/* Enable/disable blanking of vertical-interval lines detected at 32.3 us.
+ * Default on; G2 reconstructed-phase streams disable it to avoid false black
+ * bands from clipped/dark active video. */
+void fm_cvbs_set_vbi_blank(fm_cvbs_demod_t *d, int on);
+
 /* Select the analog picture-quality engine mode (AUTO default / SHARP / RESCUE). */
 void fm_cvbs_set_pq_mode(fm_cvbs_demod_t *d, cvbs_pq_mode_t mode);
+
+/* Attach caller-owned two-field ARGB history for motion-adaptive temporal
+ * filtering and lost-line hold, and enable both.  Buffer size is
+ * 2 * CVBS_OUT_H_MAX * CVBS_OUT_W uint32_t pixels.  NULL detaches. */
+void fm_cvbs_temporal_attach(fm_cvbs_demod_t *d, uint32_t *prev_pixels, int enable);
+void fm_cvbs_set_temporal(fm_cvbs_demod_t *d, int on);
+void fm_cvbs_set_hold_lost(fm_cvbs_demod_t *d, int on);
 
 /* Set user chroma saturation in percent (clamped to 10..200, default 100). */
 void fm_cvbs_set_chroma_pct(fm_cvbs_demod_t *d, uint32_t pct);
@@ -340,16 +431,55 @@ void fm_cvbs_set_gap(fm_cvbs_demod_t *d, uint32_t missing_samples);
 int fm_cvbs_push_i16(fm_cvbs_demod_t *d, const int16_t *iq, uint32_t count, uint32_t seq);
 int fm_cvbs_push_i8(fm_cvbs_demod_t *d, const int8_t *iq, uint32_t count, uint32_t seq);
 int fm_cvbs_push_phase_i8(fm_cvbs_demod_t *d, const int8_t *phase, uint32_t count, uint32_t seq);
+/* Like fm_cvbs_push_phase_i8(), but stops immediately after the sample that
+ * completes a field and reports the consumed byte count in *used.  Lets a
+ * latency-sensitive caller publish the stable previous field before any
+ * samples of the next field overwrite d->fb.  In NEON builds pixel batches
+ * stay queued across short non-field chunks for throughput; a field boundary
+ * drains them before finish_rows(), and partial-field readers must call
+ * fm_cvbs_flush_fb() before touching d->fb. */
+int fm_cvbs_push_phase_i8_until_field(fm_cvbs_demod_t *d, const int8_t *phase,
+                                      uint32_t count, uint32_t seq,
+                                      uint32_t *used);
 
 /* Convenience helper: scale active field (640 x out_h) into a target 640x360 ARGB canvas. */
 void fm_cvbs_blit_640x360(const fm_cvbs_demod_t *d, uint32_t *dst_argb, int dst_stride_px);
+void fm_cvbs_blit_fb_640x360(const uint32_t *fb, int src_h, int pq_mode,
+                             int par_vshift, uint32_t *dst_argb, int dst_stride_px);
+/* Row-range variant: blit canvas rows [row0, row1) (0..360).  Used by the
+ * rolling-strip publisher so one band can be generated without touching the
+ * rest of the canvas.  fm_cvbs_blit_fb_640x360() is rows(0, 360). */
+void fm_cvbs_blit_fb_640x360_rows(const uint32_t *fb, int src_h, int pq_mode,
+                                  int par_vshift, uint32_t *dst_argb,
+                                  int dst_stride_px, int row0, int row1);
+/* Geometry helpers shared with the strip publisher: the clamped source-row
+ * span feeding canvas row y, and the highest source row needed by a band. */
+void fm_cvbs_blit_src_row_span(int src_h, int pq_mode, int par_vshift, int y,
+                               int *lo, int *hi);
+int  fm_cvbs_blit_src_max_row(int src_h, int pq_mode, int par_vshift,
+                              int row0, int row1);
+
+/* Install/remove the publication hook. */
+void fm_cvbs_set_pub_hook(fm_cvbs_demod_t *d, fm_cvbs_pub_hook_t hook, void *ctx);
+/* Join any queued NEON pixel batches so d->fb holds every decoded row.
+ * Scalar builds: no-op.  Safe to call from inside the hook. */
+void fm_cvbs_flush_fb(fm_cvbs_demod_t *d);
 
 #ifdef ODJI_FM_CVBS_TEST
+/* Host-test hook: phase-impulse pair filter result for one byte (prev/cur/next
+ * are signed FM-S8 phase-difference bytes; next == cur disables lookahead). */
+int8_t fm_cvbs_phase_impulse_test(int8_t prev, int8_t cur, int8_t next);
 /* Host-test hook: render the current line_buf as one scanline.  Not built into the daemon. */
 void fm_cvbs_decode_line_test(fm_cvbs_demod_t *d);
 /* Host-test hook: run the field-end dropout repair. */
 void fm_cvbs_finish_test(fm_cvbs_demod_t *d);
 void fm_cvbs_interp_test(fm_cvbs_demod_t *d);
+/* Host-test hook: run the temporal row filter/hold on one row at parity. */
+void fm_cvbs_temporal_row_test(fm_cvbs_demod_t *d, uint32_t *row, int y, int parity);
+/* Host-test hooks: one sample through the configured de-emphasis shelf and
+ * neighbor despiker (despike returns 0 while buffering the first sample). */
+float fm_cvbs_deemph_sample_test(fm_cvbs_demod_t *d, float x);
+int fm_cvbs_despike_sample_test(fm_cvbs_demod_t *d, float x, float *out);
 #endif
 
 #ifdef __cplusplus

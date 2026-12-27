@@ -19,7 +19,8 @@ static int usage(void)
 {
     fprintf(stderr,
         "usage: analog_preview iq16|pair0|pair1|iq8|phase8 15360000|7680000 "
-        "[--pal|--ntsc] [--mono] [--invert] [--partial]\n"
+        "[--pal|--ntsc] [--mono] [--invert] [--partial] "
+        "[--deemph off|ntsc|pal|auto] [--despiker off|legacy|neighbor]\n"
         "stdin: signed interleaved I,Q (16-bit little-endian or 8-bit), "
         "dual I0,Q0,I1,Q1 (16-bit LE), or signed FM phase bytes\n"
         "stdout: PPM frames, 640x480. --partial permits a diagnostic strip at EOF.\n");
@@ -126,6 +127,8 @@ int main(int argc, char **argv)
                     !strcmp(argv[2], "7680000") ? 7680000u : 0;
     if (!rate) return usage();
     cvbs_std_t standard = CVBS_STD_AUTO;
+    cvbs_deemph_t deemph = CVBS_DEEMPH_AUTO;
+    cvbs_despiker_t despiker = CVBS_DESPIKER_NEIGHBOR;
     int color = 1, invert = 0, partial = 0;
     for (int i = 3; i < argc; ++i) {
         if (!strcmp(argv[i], "--pal") && standard == CVBS_STD_AUTO) standard = CVBS_STD_PAL;
@@ -133,10 +136,25 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--mono")) color = 0;
         else if (!strcmp(argv[i], "--invert")) invert = 1;
         else if (!strcmp(argv[i], "--partial")) partial = 1;
-        else return usage();
+        else if (!strcmp(argv[i], "--deemph") && i + 1 < argc) {
+            const char *m = argv[++i];
+            if (!strcmp(m, "off")) deemph = CVBS_DEEMPH_OFF;
+            else if (!strcmp(m, "ntsc")) deemph = CVBS_DEEMPH_NTSC;
+            else if (!strcmp(m, "pal")) deemph = CVBS_DEEMPH_PAL;
+            else if (!strcmp(m, "auto")) deemph = CVBS_DEEMPH_AUTO;
+            else return usage();
+        } else if (!strcmp(argv[i], "--despiker") && i + 1 < argc) {
+            const char *m = argv[++i];
+            if (!strcmp(m, "off")) despiker = CVBS_DESPIKER_OFF;
+            else if (!strcmp(m, "legacy")) despiker = CVBS_DESPIKER_LEGACY;
+            else if (!strcmp(m, "neighbor")) despiker = CVBS_DESPIKER_NEIGHBOR;
+            else return usage();
+        } else return usage();
     }
     fm_cvbs_init(&demod, rate, color);
     fm_cvbs_set_std(&demod, standard);
+    fm_cvbs_set_deemph(&demod, deemph);
+    fm_cvbs_set_despiker(&demod, despiker);
     demod.invert_fm = invert;
     uint32_t seq = 0;
     uint64_t frames = 0, samples = 0, next_log = rate;
