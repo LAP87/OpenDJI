@@ -316,9 +316,10 @@ static void *worker(void *arg)
                 for (int i = 0; i < n; i++) {
                     struct input_event *ev = &evs[i];
                     if (ev->type == EV_ABS) {
+                        /* CH7/CH8 (ABS_THROTTLE/RUDDER) are the aux/dial inputs.
+                         * Do NOT map SB (RC_AXIS_RZ) or stick axes to aux. */
                         if (ev->code == RC_AXIS_THROTTLE ||
-                            ev->code == RC_AXIS_RUDDER ||
-                            ev->code == RC_AXIS_RZ) {
+                            ev->code == RC_AXIS_RUDDER) {
                             g_aux = rc_norm_centered(ev->value, 0.03f);
                         }
                         if (ev->code == RC_AXIS_RZ)
@@ -339,6 +340,7 @@ static void *worker(void *arg)
         /* log on change (~100 ms rate) or 1 s heartbeat */
         static rc_state_t last;
         static int have_last;
+        static uint32_t last_heartbeat;
         int diff = !have_last ||
             last.mode != prev.mode || last.armed != prev.armed ||
             last.arm_switch != prev.arm_switch ||
@@ -348,7 +350,11 @@ static void *worker(void *arg)
             last.roll != prev.roll || last.pitch != prev.pitch ||
             last.throttle != prev.throttle || last.yaw != prev.yaw ||
             last.aux != prev.aux;
-        if (diff || now - last_state_log >= 1000) {
+        int log_changed = diff && now - last_state_log >= 100;
+        int log_beat = now - last_heartbeat >= 1000;
+        if (log_changed || log_beat) {
+            if (diff) last_state_log = now;
+            if (log_beat) last_heartbeat = now;
             n2_log("st valid=%d fs=%d armed=%d sw=%d mode=%d "
                    "r=%.3f p=%.3f t=%.3f y=%.3f g=%.3f btn=%08x "
                    "inj=%lu err=%lu",
@@ -358,7 +364,6 @@ static void *worker(void *arg)
             write_state_file(&prev);
             last = prev;
             have_last = 1;
-            last_state_log = now;
         }
 
         if (spoof_active()) {
