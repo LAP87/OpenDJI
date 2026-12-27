@@ -31,7 +31,7 @@ on-device numbers are still unmeasured — §6 adds the instrumentation to get t
 | 12 | AP8 + M7 decimation to 7.68 MSPS (`bw=3` currently rejected) | 2× throughput, ~half A55 baseband; the only path to realtime NTSC | medium-high (M7) | investigate |
 | 13 | M7 sync-metadata at **3.84 MSPS only** (full rate is 5–8× over its read ceiling) | removes host sync search, not scanline work | high | investigate (narrow) |
 | 14 | Stop/renice DJI processes | unlikely to be the bottleneck; stop = USB/UI/radio breakage | high | **do not stop**; measure first |
-| 15 | S2 DSP core | none realistically | — | **no** (custom ISA, no toolchain) |
+| 15 | S2 DSP core | first live MRC offload saves ~0.05 ms radio→USB; no host-CPU or pilot gain shown | high | **not for host CPU now**; see [`../dsp/n3-ceva-analog-offload.md`](../dsp/n3-ceva-analog-offload.md) |
 
 The changes that matter for the current PR #15/AP8 path are **#4**, **#7** and the
 canvas/`run_iq_capture` work, because that path already skips the discriminator and
@@ -329,10 +329,19 @@ code regression.
 - **M7 decimation of the phase stream:** a wash as a bandwidth trick (phase is already
   the minimum 1 B/sample), and at full rate the M7 cannot read the samples anyway.
   Useful only as part of dropping the hardware rate.
-- **S2 DSP:** `dsp.img` is a CEVA-X family VLIW DSP. The ISA is now documented
-  (see [`../dsp/README.md`](../dsp/README.md)); it still has no loader path in OpenDJI
-  and the radio image is boot-verified, so it remains **not a realistic target** for our
-  own code today.
+- **S2 DSP:** `dsp.img` is a CEVA-X family VLIW DSP; its ISA, DMA and tooling are
+  documented in [`../dsp/README.md`](../dsp/README.md). A third-party bench PR
+  (Tinkerglass #64, closed 2026-12-27, branch kept) demonstrated volatile custom-code
+  execution on N3 `01.00.0900` via an L1C2 reset trampoline: a 4-antenna MRC worker ran
+  on 97.2 % (10 MHz) / 95.6 % (20 MHz) of pieces with CPU fallback and cut radio→USB
+  by ~0.05 ms (111.79→62.96 µs / 121.47→76.22 µs). That is ~0.2 % of the ~27 ms
+  camera-to-eye path, with no measured quality, drop or stability gain, and recovery
+  can block analog until a power cycle; see
+  [`../dsp/n3-ceva-analog-offload.md`](../dsp/n3-ceva-analog-offload.md). So it is no
+  longer accurate to say the DSP is completely unreachable, but it remains **not a
+  solution to the host-CPU bottleneck** and not a pilot-visible win today. A future
+  radio-side demod/filter or digital-waveform offload would need a separate licence-clean
+  implementation and a measured pilot benefit.
 - **S2 L1C / CP:** fixed-function PHY/MAC controllers, no general-purpose DSP path.
 - **A55 NEON:** present, but A55 float32 throughput is ~2 lanes/cycle, not 4. The
   1-pole IIR is a serial recurrence and cannot be vectorised across samples. The pixel

@@ -45,9 +45,10 @@ python3 tools/pigeon/pigeon_unpack.py extract normal.img \
 PIGEON_TBIE_KEY=<32-hex-chars> python3 tools/pigeon/pigeon_unpack.py extract ...
 ```
 
-The tool verifies the header `plain_cksum` after decryption. It matches all
-three Pigeon images on the bench set (`normal.img 0x762f4fb3`,
-`cp.img 0x8c8a192a`, `info.img 0x001674b4`).
+The tool verifies the header `payload_digest` (+0xa0) as SHA-256 over the
+**encrypted** payload bytes, then verifies `plain_cksum` (+0x98) over the
+decrypted chunks. `plain_cksum` matches all three Pigeon images on the bench
+set (`normal.img 0x762f4fb3`, `cp.img 0x8c8a192a`, `info.img 0x001674b4`).
 
 ---
 
@@ -110,8 +111,8 @@ python3 -m unittest discover -s tools/pigeon -p 'test_*.py' -v
 ```
 
 The tests build synthetic `IM*H` v2 containers and cover the continuous CTR
-stream, the per-chunk `plain_cksum`, and the keyless `list` path. They never
-touch a device or a vendor image.
+stream, the per-chunk `plain_cksum`, the ciphertext `payload_digest` check, and
+the keyless `list` path. They never touch a device or a vendor image.
 
 ---
 

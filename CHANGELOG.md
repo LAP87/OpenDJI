@@ -2,6 +2,18 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **New finding: N3 CEVA-X DSP live execution (Tinkerglass PR #64, closed).** Added
+  [`findings/dsp/n3-ceva-analog-offload.md`](findings/dsp/n3-ceva-analog-offload.md)
+  documenting the public bench demonstration of custom code on the N3
+  `01.00.0900` Sparrow2 DSP: L1C2 reset trampoline, MRS1 four-antenna MRC worker at
+  10/20 MHz with CPU fallback, generation KAT/STOP/recovery contract, measured
+  −49/−45 µs radio→USB (97.2/95.6 % DSP pieces) and the reasons the PR was closed
+  (no camera-to-eye/quality gain, power-cycle block, ~4k lines, unverified
+  PAL/search/retune/O4, N3 CPU-path regression and dependency on closed #63).
+  Cross-linked from `findings/dsp/{README,n3-live-verification}.md`,
+  `findings/sdr/{cpu-budget-and-fast-path,custom-sdr-firmware-options,tinkerglass-4ant-20mhz}.md`,
+  `findings/LEXICON.md`, `findings/README.md` and `findings/FINDINGS_LOG.md`.
+
 - **Pigeon AMT continuous-RX tool (WIP) and IQ TX burst-mode tweaks.** Added
   [`sdr/pigeon_amt_rx.c`](sdr/pigeon_amt_rx.c): a freestanding ARMv7 tool to
   enter/exit Pigeon CP AMT continuous RX mode (`cp_state = 6`) through

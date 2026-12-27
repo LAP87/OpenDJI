@@ -13,6 +13,12 @@ Their mod is a descendant of our work: `mods/analog/hook/hook.c:1-13` and
 `mods/analog/view/iq_pack.h:1-24` carry our MIT headers and say so.  Nothing here is
 copied into our tree; the techniques are described so they can be re-implemented.
 
+> **See also:** the later CEVA-DSP combining experiment on N3 `01.00.0900`
+> (PR #64, closed 2026-12-27, branch kept) is documented in
+> [`../dsp/n3-ceva-analog-offload.md`](../dsp/n3-ceva-analog-offload.md). It runs the same
+> four-antenna MRC math on the radio’s CEVA-X DSP with CPU fallback; it measured ~0.05 ms
+> lower radio→USB latency and no pilot-visible quality/latency gain.
+
 ---
 
 ## 0. The short version

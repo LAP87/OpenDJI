@@ -67,8 +67,12 @@ FUN_61102e50(index, out):
 - `FUN_61103730` (logs `keymgr_get_rom_pubkeyhash` / `keymgr_get_romrrpk`) →
   `FUN_6110ad08(buf, 0x10)` → `i = 8..11`
 - `FUN_6110acf4(&v)` reads `*(uint32_t *)0x4804003c`, field `(v & 0x7ffff) >> 16` (key status)
-- Decryption uses the hardware AES engine at `0x11000000` / `0x11001080`
-  (`FUN_6110ac88`, `FUN_6110ab4c`, `FUN_6110abd8`, `FUN_6110186e`, `FUN_61101908/18/94`)
+- Decryption uses the cipher/hash block at `0x49318000`
+  (`FUN_6110ac88`, `FUN_6110ab4c`, `FUN_6110abd8`, `FUN_6110186e`, `FUN_61101908/18/94`).
+  `0x11000000` / `0x11001080` are engine-selector values mapped by `FUN_6110ab08`
+  (plaintext mode 0 / encrypted mode 2), not MMIO bases; both our N3 0900/N3 1000
+  literal scan and the independent G3 1300 analysis agree
+  ([cross-check](sparrow2-lk-security-crosscheck.md))
 
 No ROM API table and no fixed ROM entry point appear anywhere in LK.
 

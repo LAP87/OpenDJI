@@ -15,6 +15,7 @@ Summary of static and cryptographic findings across firmware containers, keys, f
 | Bootchain 864-byte header blob (`boot0`) | Custom `0x60` header + `701 B` body | **Encrypted** | 68 offline AES-ECB/CBC combinations across 14 published keys yielded 0 structure hits; likely wrapped with family TEE material. |
 
 - **Sparrow2 offline blob stability:** Across all 8 archived ZV300 releases (`0112`–`1000`), the 5 radio images (`ap/cp/dsp/l1c/scp`) have **identical plaintext checksums** (`0x98` in `IM*H` v2) — only the per-file nonce differs. Only the Sparrow2 bootloader updates across releases (`0300+`).
+- **Per-product PRAK verification keys (o-gs PR #521, 2026-12-24):** the open PR adds `PRAK-ZV901`, `PRAK-ZV902`, `PRAK-ZV300`, `PRAK-WA530`, `PRAK-WA151`, `PRAK-OSMO-2024` for header-signature verification only. Host check against the local archive: **65/65 ZV902+ZV300 `.sig` files verify** (32 ZV902 through 1400, 33 ZV300 through 1300); 57 other `.sig` files (G2 ZV900, WA020, za530) do not match these keys. No decryption key is included — `UFIE` (`1100`/`1300`) remains closed. Details: [`sparrow2-lk-security-crosscheck.md`](../sdr/sparrow2-lk-security-crosscheck.md).
 
 ---
 

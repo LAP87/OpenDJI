@@ -1,5 +1,11 @@
 # Live N3 Verification (2026-12-15)
 
+> **2026-12-27 update (third-party):** Tinkerglass PR #64 (`MangoLambda:pr/n3-mrc-engine`
+> @ `1c2207bb`, closed, branch kept) reports live custom-code execution on an N3
+> `01.00.0900` DSP via an L1C2 reset trampoline and an `MRS1` 4-antenna MRC worker,
+> with KAT/STOP and CPU fallback. Our own checks below remain read-only and did not
+> execute DSP code. See [`n3-ceva-analog-offload.md`](n3-ceva-analog-offload.md).
+
 What we checked ourselves against the user's Goggles N3 (`e3t_zv300`) and against the
 local N3/G3 firmware archives. All device actions were read-only except enabling the
 session ADB composition (volatile, no partition writes).
@@ -112,9 +118,12 @@ container and address map. That is offline evidence only; no G2 live test was do
 ## 5. What was *not* verified on hardware
 
 - **No DSP instruction was executed by us.** Getting code into the DSP and starting it is
-  explicitly out of scope for the SDK, and our existing finding says the internal DSP is
-  not reachable for our own code
-  ([`../FINDINGS_LOG.md`](../FINDINGS_LOG.md) "Internal DSP demod is not reachable").
+  explicitly out of scope for the SDK, and our existing finding says the internal DSP was
+  not reachable for our own code ([`../FINDINGS_LOG.md`](../FINDINGS_LOG.md) "Internal DSP
+  demod is not reachable"). A public third-party bench PR (#64, closed 2026-12-27) later
+  demonstrated volatile custom-code execution on N3 `0900` through an L1C2 trampoline;
+  it is not our live run and does not change the read-only status of the checks here —
+  see [`n3-ceva-analog-offload.md`](n3-ceva-analog-offload.md).
 - The `[device]` tags in [`isa.md`](isa.md), [`pitfalls.md`](pitfalls.md),
   [`vector.md`](vector.md) and [`examples.md`](examples.md) are the reference author's
   N3/G3 results, not re-run by us.

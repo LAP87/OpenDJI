@@ -18,7 +18,7 @@ persistent image.
 |---|---|---|---|
 | **L1 — RAM hook** | Our `s2_ap_hook.c` loaded into AP ITCM via LK, called from `omc_init`, lost on power cycle | none (volatile by design) | **shipping today** |
 | **L2 — persistent AP patch** | The same code, or a modified stock AP, written into the `ap` partition | container re-encryption (solved, §2) + a full AP image that still brings up the SoC | feasible, not attempted |
-| **L3 — own SDR stack** | Replace the RXDFE/DSP/L1C path with our own firmware | S2 DSP has a custom ISA and no toolchain; L1C controls RF calibration | out of reach today |
+| **L3 — own SDR stack** | Replace the RXDFE/DSP/L1C path with our own firmware | S2 DSP ISA is documented and volatile custom-code execution was bench-demonstrated on N3 `0900` (Tinkerglass PR #64, third-party, closed), but there is no supported/licence-clean loader or full-stack integration; L1C controls RF calibration | still out of reach today |
 
 The gap between L1 and L2 is **persistence and boot ordering**, not capability: at L1 we
 already execute arbitrary code on the M7 that owns the dump engine.
@@ -54,9 +54,14 @@ Ranked by expected performance value, using the measured budget from §15–§16
 
 - **Realtime demodulation.** The M7's uncached read path caps at ~5 MSPS even with the
   arithmetic stubbed out (§15.1). Custom firmware does not make the M7 faster.
-- **The S2 DSP.** The stock stack uses it for the OcuSync PHY; it has a custom ISA and no
-  public toolchain. Without reversing the ISA, we cannot move the FM-CVBS demod there —
-  which is the one change that would give continuous 15.36 MSPS demodulation.
+- **The S2 DSP.** The stock stack uses it for the OcuSync PHY. Its CEVA-X ISA and tooling
+  are now documented ([`../dsp/README.md`](../dsp/README.md)), and third-party bench work
+  (Tinkerglass PR #64, closed 2026-12-27) executed a custom 4-antenna MRC worker on N3
+  `0900` through a volatile L1C2 trampoline with KAT/STOP/CPU fallback. That proves
+  reachability on one firmware, but the loader is firmware-specific, AGPL/GPL, bench-only
+  and has a power-cycle recovery block; it measured only ~0.05 ms radio→USB saving and no
+  pilot-visible gain. Moving the FM-CVBS demod or a full SDR stack there remains a research
+  project, not a solved path; see [`../dsp/n3-ceva-analog-offload.md`](../dsp/n3-ceva-analog-offload.md).
 - **RF calibration.** L1C owns the per-channel calibration tables; replacing them is a
   separate RE project with real risk of regulatory non-compliance.
 

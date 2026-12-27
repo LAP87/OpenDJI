@@ -21,7 +21,7 @@ Usage::
     # list the chunk map only (no key required)
     python3 tools/pigeon/pigeon_unpack.py list normal.img
 
-    # decrypt, verify plain_cksum, and write the chunks
+    # verify ciphertext payload_digest + plaintext plain_cksum, and write the chunks
     python3 tools/pigeon/pigeon_unpack.py extract normal.img --key-hex <32 hex chars> --out dec/
 
     # or let the tool read the key from the o-gs key table
@@ -292,8 +292,20 @@ def decrypt_container(container: Container, tbie_key: bytes, verify: bool = True
         raise ValueError(
             f"{container.path}: header_version={container.header_version}, this reader targets v2"
         )
-    content_key = derive_content_key(container, tbie_key)
     payload = container.payload
+
+    if verify:
+        # `payload_digest` (+0xa0) covers the encrypted payload bytes, not the
+        # decrypted output. `plain_cksum` below is the plaintext check.
+        digest = hashlib.sha256(payload).digest()
+        if digest != container.payload_digest:
+            raise ValueError(
+                f"{container.path}: payload_digest mismatch (header "
+                f"{container.payload_digest.hex()}, computed {digest.hex()}); "
+                "corrupted payload or unsupported variant"
+            )
+
+    content_key = derive_content_key(container, tbie_key)
 
     # v2 uses one continuous CTR stream across the whole payload.  Decrypt the
     # covered prefix in one call, then slice each chunk out of the plaintext.
@@ -509,6 +521,17 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         dec = decrypt_container(c, tbie_key, verify=True)
         for cid, blob, _ in chunks:
             assert dec[cid] == blob, f"{cid} round-trip mismatch"
+
+        bad = Path(td) / "selftest_bad_digest.img"
+        bad_bytes = bytearray(p.read_bytes())
+        bad_bytes[160] ^= 0xFF
+        bad.write_bytes(bad_bytes)
+        try:
+            decrypt_container(parse_container(bad), tbie_key, verify=True)
+        except ValueError as exc:
+            assert "payload_digest" in str(exc), exc
+        else:
+            raise AssertionError("corrupted payload_digest was accepted")
     print("pigeon_unpack selftest: PASS")
     return 0
 

@@ -15,7 +15,8 @@ helpers:
 - `FUN_6110ad08(buf, 0x10)` → loops `i=8..11` `FUN_61102c98(i, buf)`
 - `FUN_6110acf4(&v)` → reads `*(uint32_t*)0x4804003c`, field `(v & 0x7ffff) >> 16`
 - `FUN_6110b39c` → `FUN_6110b284`, walks LK RAM tables at `0x61116808` (stride
-  `0x340`, 20 entries) and `0x61118208` (stride `0x40`, 8 entries)
+  `0x340`, 8 entries; loop ends at `0x1a00`) and `0x61118208` (stride `0x40`, 8 entries;
+  loop ends at `0x200`)
 
 `FUN_61102c98` → `FUN_61102e50`:
 
@@ -38,9 +39,13 @@ So the "ROM key" is the **root key hash read from the efuse/OTP security
 controller** (`0x48043004/08/18`), with the key-available status at
 `0x4804003c`. It is **not** a read of the on-chip mask ROM code.
 
-The decryption path uses the hardware AES engine at `0x11000000` /
-`0x11001080` (`FUN_6110ac88`, `FUN_6110ab4c`, `FUN_6110abd8`, `FUN_6110186e`,
-`FUN_61101908/18/94`). No fixed ROM-memory call or ROM API table appears.
+The decryption path uses the cipher/hash block at `0x49318000` (`DAT_6110abc4`,
+`DAT_6110ac34`, `DAT_6110ac80`; `FUN_6110ac88`, `FUN_6110ab4c`, `FUN_6110abd8`,
+`FUN_6110186e`, `FUN_61101908/18/94`). `0x11000000` / `0x11001080` are
+engine-selector values mapped by `FUN_6110ab08` (mode 0 / mode 2), not MMIO bases.
+These offsets/regions are byte-identical in the N3 0900 and N3 1000 LKs
+(`sparrow2-lk-security-crosscheck.md` §4). No fixed ROM-memory call or ROM API
+table appears.
 
 ### 2. `0x00200000` / `0x08000000` were a false lead
 

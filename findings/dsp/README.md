@@ -11,6 +11,15 @@ plus offline disassembly of the live N3 and G3 `dsp` images.
 
 Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / partial · ❌ disproven.
 
+> **2026-12-27 update — live execution demonstrated (third-party bench).**
+> Tinkerglass PR #64 (`MangoLambda:pr/n3-mrc-engine` @ `1c2207bb`, closed; branch kept)
+> loaded and ran a custom four-antenna MRC worker on an N3 `01.00.0900` CEVA-X DSP
+> through a volatile L1C2 reset trampoline, with a generation KAT, STOP proof and CPU
+> fallback. It measured ~0.05 ms less radio-buffer→USB latency at 10/20 MHz with no
+> demonstrated camera-to-eye, quality or stability gain, and it carries a power-cycle
+> recovery block. This is third-party bench evidence, not an OpenDJI live run; see
+> [`n3-ceva-analog-offload.md`](n3-ceva-analog-offload.md).
+
 ---
 
 ## Documents
@@ -24,6 +33,7 @@ Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / p
 | [`tooling.md`](tooling.md) | Source syntax, line/pack layouts, CLI, encoder coverage, Python API, simulator semantics and coverage | ⚠️ third-party |
 | [`examples.md`](examples.md) | All 35 device-verified example programs, grouped by property, with their checks | ⚠️ device |
 | [`n3-live-verification.md`](n3-live-verification.md) | Our live N3 `dsp.img` pull, container/plaintext hashes, N3↔G3 image comparison, disassembly coverage and what was not executed | ✅ live (read-only) |
+| [`n3-ceva-analog-offload.md`](n3-ceva-analog-offload.md) | Tinkerglass PR #64 (closed 2026-12-27, branch kept): first third-party live custom code on N3 `0900` DSP — L1C2 reset trampoline, MRS1 4-antenna MRC worker at 10/20 MHz with CPU fallback, KAT/STOP/recovery contract; measured −49/−45 µs radio→USB, no pilot-noticeable gain; caveats and assessment | ⚠️ third-party live bench (PR closed) |
 
 Data tables:
 
@@ -83,11 +93,20 @@ shows code/constants across the whole `0x3BC40` payload, see
   vector arithmetic well enough to read stock DSP code and write candidate routines.
 - Parse and verify the live N3 `dsp.img` container, chunk checksum and plaintext payload.
 
+**Available in public third-party bench work (not our own live run):**
+
+- A volatile loader/bootstrap path on N3 `01.00.0900`: the L1C2 reset trampoline and
+  `MRS1` worker protocol in Tinkerglass PR #64 (closed 2026-12-27; branch kept). It
+  demonstrates custom code execution, generation KAT and STOP proof on one N3, with
+  CPU fallback; see [`n3-ceva-analog-offload.md`](n3-ceva-analog-offload.md). The
+  reference SDK (`E420Z`) still has no loader, and this path is firmware-specific,
+  AGPL/GPL third-party code with a power-cycle failure state — not a merged or
+  supported OpenDJI facility.
+
 **Not available yet:**
 
-- A loader path to put code into the DSP and start it. The SDK states this is out of scope,
-  and our existing finding says the internal DSP is inside a boot-verified `TBIE`
-  container with no path to run our own code ([`../FINDINGS_LOG.md`](../FINDINGS_LOG.md)).
+- A licence-clean, supported loader path in OpenDJI; our own unit remains read-only
+  for DSP code execution (see [`n3-live-verification.md`](n3-live-verification.md) §5).
 - Complete coverage of every opcode; unknown cells print as `.cells XXXX`. See
   [`tooling.md`](tooling.md) for the exact encoder coverage.
 

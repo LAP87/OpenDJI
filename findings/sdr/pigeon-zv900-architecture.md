@@ -293,6 +293,8 @@ Decrypted chunk hashes (for cross-checking a different unit):
 - Integrity: `plain_cksum` (header +0x98) is the sum of each chunk's plaintext
   with per-chunk zero-padding. It matches 3/3 images after decryption:
   `normal.img 0x762f4fb3`, `cp.img 0x8c8a192a`, `info.img 0x001674b4`.
+  `payload_digest` (header +0xa0) is SHA-256 of the **encrypted** payload bytes;
+  `pigeon_unpack.py` verifies it together with `plain_cksum`.
 - The public o-gs key named **`TBIE-2020-02`** unwraps the Pigeon `scram_key`.
   The key is deliberately **not** embedded in this repository; the tool reads
   it from the o-gs table or from `--key-hex`/`PIGEON_TBIE_KEY`.

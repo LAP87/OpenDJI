@@ -18,10 +18,14 @@ N3 (`ZV300`) product generations.
    (typically `0xE0 + 0x180 = 0x260`), **zero 12-byte nonce + 32-bit big-endian counter from 0**,
    **single cipher instance across all chunks**; chunks 32-byte aligned with zero padding
    (`pkg_format ≥ 2018`).
-3. **Self-verification (no hardware needed):** decrypted output must match `plain_cksum`
-   (`+0x98`) and SHA-256 `payload_digest` (`+0xa0`). This is what makes the format
-   checkable without trusting any external oracle: a correct unwrap verifies against the
-   header's own checksums.
+3. **Self-verification (no hardware needed):** `plain_cksum` (`+0x98`) is the 32-bit
+   word sum of the decrypted chunks (each chunk zero-padded to 32 B); `payload_digest`
+   (`+0xa0`) is SHA-256 of the **encrypted payload bytes**
+   (`data[header_size+signature_size : ...+payload_size]`), not of the plaintext.
+   `payload_digest` is checkable from the header + ciphertext alone; `plain_cksum`
+   checks the decryption. `tools/pigeon/pigeon_unpack.py` verifies both. All 981 local
+   containers match the ciphertext digest, and the independent G3 1300 analysis agrees
+   ([cross-check](sparrow2-lk-security-crosscheck.md)).
 4. Chunk layout (G3 `1400`): `ap`=BLLK; `cp`=BLLK+`CP2`; `dsp`=BLLK; `l1c`=BLLK+`L1C2`;
    `scp`=BLM0.
 
@@ -106,9 +110,15 @@ Disassembly of the plaintext radio LK (`lk_bllk`, base `0x61100000`, decrypt rou
 `0x6110ada8`–`0x6110b03e`): fourcc from header `+0x2c` (`tbie`/`TBIE`/`TKIE`/`FCIE` strings at
 `0x14dc4..0x14e10`) → key lookup (`0x6110b39c`, efuse/OTP-backed; ROM-key path rejected via
 `"Not support ROM Key."` unless flag `0x00800000`) → HW-AES scram unwrap (`0x6110ac88`, control
-word `0x1180`) → HW cipher init (`0x6110ab4c`; engine base `0x11001080` encrypted vs
-`0x11000000` plaintext) → total-length set (`0x6110abc8`) → per-chunk decrypt + hash →
-`plain_cksum` + SHA-256 digest verify. Failure strings `0x13ec3..0x13fcb`.
+word `0x1180`) → HW cipher init (`0x6110ab4c`; engine-selector IDs `0x11000000` plaintext
+vs `0x11001080` encrypted, mapped by `FUN_6110ab08` to mode 0/2) → total-length set
+(`0x6110abc8`) → per-chunk decrypt + hash → `plain_cksum` + SHA-256 digest verify.
+The actual cipher/hash MMIO block is **`0x49318000`** (LK literals at `+0xabc4/+0xabd4/
++0xac34/+0xac80/+0xaccc`; verified in our N3 0900/N3 1000 `lk_bllk` images at the same
+offsets and in the independent G3 1300 analysis). `FUN_6110186e` writes config at `+0x1000/+0x101c`, key at `+0x800`, IV at
+`+0x1008`, and reads the 32-byte digest at `+0x1020..+0x103c`; which side of the pipeline
+the hardware digest taps (cipher input vs plain output) is not settled. Failure strings
+`0x13ec3..0x13fcb`.
 
 Efuse driver: group table at LK `+0x14b54` (32 entries) → controller MMIO bases
 `0x48020000/0x48021000/0x48028000/0x48029000/0x4802a000/0x48036000`, 12-byte-stride
@@ -124,9 +134,22 @@ shipping build (the `efuse` fastboot string is a *partition name*; the efuse-gro
 the factory OTP programming path, never exercised). Additional facts: the tag registry in
 runtime LK RAM is byte-identical to the static image; the LK-embedded fallback key blob is
 unchanged after boot (not efuse-overwritten); and the "key available" hardware flag
-(bit 25 of `0x4804003c`) reads **clear** at console time. Runtime key descriptors live in a
-RAM table (stride `0x340`) filled by boot-time latched reads. Window dump semantics:
+(bit 25 of `0x4804003c`) reads **clear** at console time. Runtime key descriptors live in
+two LK registries: **8 RSA/public-key slots at `0x61116808` (stride `0x340`)** and **8
+symmetric slots at `0x61118208` (stride `0x40`)**, filled by boot-time key registration
+(`FUN_6110b284` walk; `"no key slot"` at `0x6110b35c` means registration found no free
+slot, not a failed key lookup). Window dump semantics:
 [`sparrow2-g3-live-surface-scan.md`](sparrow2-g3-live-surface-scan.md) §6.
+
+**Independent cross-check (2026-12-24):** the public G3 1300 analysis in
+[`old-Jerry/sparrow2-research`](https://github.com/old-Jerry/sparrow2-research)
+reports the same key-slot layout, the eFuse root/hash path (groups `0..7` → 32 B and
+`8..11` → 16 B via `0x48043000/08/18`), mode selection from `0x4804003c` bit 25 +
+bits 16..18, KDF labels (`SEC ROOT KEYV1`, `FLASH STORE KEY`, `SEC ENH`,
+`SEC ROOT RPMB CLEAR KEY`, and `DJI-SAAK` from eFuse groups `0x14..0x17`), and a
+constant-success antirollback hook at `0x61103a10/0x61103a14` (the same `00 20 70 47`
+bytes are present in our N3 0900 and N3 1000 LKs). Details and limits:
+[`sparrow2-lk-security-crosscheck.md`](sparrow2-lk-security-crosscheck.md).
 
 ## 6. Scope boundaries
 
