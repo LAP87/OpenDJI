@@ -622,9 +622,12 @@ int c_main(int argc, char **argv) {
         if (!chunk_set) chunk_halves = 200U;
         if (!budget_set) call_budget = 0U;
         if (use_wake == 0) use_wake = 1; /* corrected DMI_10_TX wake by default */
-        poll_spin = poll_sleep ? 0 : 1;
-        g_poll_spin = poll_spin;
     }
+    /* Pigeon Linux is HZ=100: a 200 us nanosleep actually sleeps ~10 ms,
+     * which stalls ring draining and adds an ~8-10 ms hole at every chunk
+     * rearm.  Spin/yield in phase mode too unless --sleep is explicit. */
+    poll_spin = poll_sleep ? 0 : 1;
+    g_poll_spin = poll_spin;
     if (use_wake < 0) use_wake = 0;
 
     u32 half_samps   = is_7m ? HALF_SAMPS_7M : HALF_SAMPS_15M;

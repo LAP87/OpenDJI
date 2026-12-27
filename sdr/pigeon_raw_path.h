@@ -29,7 +29,7 @@
 #define RAW_URB_SZ         RAW_HALF_BYTES /* one Pigeon raw half per URB */
 #define RAW_RING_SIZE      (1U << 20U)
 #define RAW_RING_MASK      (RAW_RING_SIZE - 1U)
-#define PHASE_RING_SIZE    (1U << 17U) /* 128 KiB = 8.5 ms @ 15.36 MB/s */
+#define PHASE_RING_SIZE    (1U << 20U) /* 1 MiB = 68 ms @ 15.36 MB/s */
 #define PHASE_RING_MASK    (PHASE_RING_SIZE - 1U)
 
 #define RAW_SYNC_AMP_NUM   3U
@@ -616,7 +616,6 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
     log_str("x"); log_u32(g_stream_urb_sz);
     log_str(" B, ep 0x8b) live -> sdr-canvas.shm\n");
 
-    struct timespec idle_ts = {0, 100000};
     struct timespec t_start = {0, 0}, t_last = {0, 0};
     sc2(SYS_clock_gettime, CLOCK_MONOTONIC, (i64)&t_start);
     t_last = t_start;
@@ -712,7 +711,9 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
         }
 
         if (!did_work) {
-            sc2(SYS_nanosleep, (i64)&idle_ts, 0);
+            /* Yield instead of nanosleep(100 us): on a HZ=100 kernel that
+             * sleep can round to ~10 ms and starve URB resubmission. */
+            sc1(SYS_sched_yield, 0);
         }
 
         if (t_now.tv_sec > t_last.tv_sec) {

@@ -26,8 +26,8 @@
  *   mb[13..15]: MMU_INFO / PIN_GAIN results
  *   mb[16..17]: PIN_GAIN state magic (PINO/PIN1) + gain value; kept in the
  *               mailbox because the hook image has no writable .data/.bss
- *   mb[20..24]: persistent STREAM state: magic 0x53545231 ("STR1"), saved
- *               half0/half1 tail markers (AP writes mb[20]=0 before arming)
+ *   mb[20..22]: persistent STREAM state: magic 0x53545231 ("STR1"), saved
+ *               half0/half1 head words (AP writes mb[20]=0 before arming)
  *   mb[25]:     STREAM halves-per-loop budget (0 = whole mb[4] in one call)
  *   0x0F801000..0x0F804FFF: PEEK32 output buffer
  */
@@ -397,26 +397,30 @@ void rta7_hook_body(void) {
         }
 
         const volatile u32 *s = (const volatile u32 *)src;
-        u32 h0_a, h0_b, h1_a, h1_b;
-        u32 seq, total_wait, timeouts, zero_wait, last_half;
+        /* Poll the first word of each half instead of the two tail words.
+         * The DMA writes half0 then half1 continuously; a change of head1
+         * means half0 just completed, and a change of head0 means half1 just
+         * completed.  One 32-bit LDR is atomic and leaves the full 1.5 ms
+         * before that half is overwritten again, so a slow or preempted
+         * hook cannot copy a torn half.  If both heads changed since the last
+         * poll, resynchronise the baselines and discard that edge instead of
+         * replaying a stale half. */
+        u32 h0, h1;
+        u32 seq, total_wait, timeouts, zero_wait;
         if (is_stream && mb[20] == 0x53545231U) {
             /* Resume a long stream across RTA7 message-loop iterations. */
-            h0_a = mb[21]; h0_b = mb[22];
-            h1_a = mb[23]; h1_b = mb[24];
+            h0 = mb[21]; h1 = mb[22];
             seq = mb[8];
             total_wait = mb[6];
             timeouts = mb[7];
             zero_wait = mb[12];
-            last_half = mb[28] & 1U;
         } else {
-            dcache_inv_line((u32)(s + HALF_WORDS - 2U));
-            dcache_inv_line((u32)(s + CAP_WORDS - 2U));
+            dcache_inv_line((u32)s);
+            dcache_inv_line((u32)(s + HALF_WORDS));
             dsb_sy();
-            h0_a = s[HALF_WORDS - 2U]; h0_b = s[HALF_WORDS - 1U];
-            h1_a = s[CAP_WORDS - 2U];  h1_b = s[CAP_WORDS - 1U];
+            h0 = s[0]; h1 = s[HALF_WORDS];
             seq = 0U; total_wait = 0U; timeouts = 0U; zero_wait = 0U;
-            last_half = 1U;
-            if (is_stream) { mb[20] = 0x53545231U; mb[28] = last_half; }
+            if (is_stream) { mb[20] = 0x53545231U; }
         }
         /* mb[25] caps the halves copied per RTA7 loop iteration, so short
          * chunks keep serving channel-27 messages instead of starving them
@@ -429,25 +433,16 @@ void rta7_hook_body(void) {
         for (u32 n = 0; n < budget; n++) {
             u32 half = 0U, advanced = 0U;
             u32 w = 0U;
-            u32 first = last_half ^ 1U;
             for (;;) {
-                dcache_inv_line((u32)(s + HALF_WORDS - 2U));
-                dcache_inv_line((u32)(s + CAP_WORDS - 2U));
+                dcache_inv_line((u32)s);
+                dcache_inv_line((u32)(s + HALF_WORDS));
                 dsb_sy();
-                u32 a0 = s[HALF_WORDS - 2U], a1 = s[HALF_WORDS - 1U];
-                u32 b0 = s[CAP_WORDS - 2U], b1 = s[CAP_WORDS - 1U];
-                int c0 = (a0 != h0_a || a1 != h0_b);
-                int c1 = (b0 != h1_a || b1 != h1_b);
-                if (first == 0U ? c0 : c1) {
-                    if (first == 0U) { half = 0U; h0_a = a0; h0_b = a1; }
-                    else             { half = 1U; h1_a = b0; h1_b = b1; }
-                    advanced = 1U; break;
-                }
-                if (first == 0U ? c1 : c0) {
-                    if (first == 0U) { half = 1U; h1_a = b0; h1_b = b1; }
-                    else             { half = 0U; h0_a = a0; h0_b = a1; }
-                    advanced = 1U; break;
-                }
+                u32 c0 = s[0], c1 = s[HALF_WORDS];
+                int d0 = (c0 != h0);
+                int d1 = (c1 != h1);
+                if (d1 && !d0) { h1 = c1; half = 0U; advanced = 1U; break; }
+                if (d0 && !d1) { h0 = c0; half = 1U; advanced = 1U; break; }
+                if (d0 && d1) { h0 = c0; h1 = c1; }
                 if (++w >= 600000U) break;
             }
             if (!advanced) {
@@ -457,7 +452,6 @@ void rta7_hook_body(void) {
                 continue;
             }
             if (w == 0U) zero_wait++;
-            last_half = half;
             total_wait += w;
             u32 slot = seq & (RING_SLOTS - 1U);
             u32 dst = RING_BASE + slot * stride;
@@ -502,9 +496,7 @@ void rta7_hook_body(void) {
                 mb[20] = 0U;
             } else {
                 mb[20] = 0x53545231U;
-                mb[21] = h0_a; mb[22] = h0_b;
-                mb[23] = h1_a; mb[24] = h1_b;
-                mb[28] = last_half;
+                mb[21] = h0; mb[22] = h1;
             }
         } else {
             mb[2] = 0U;

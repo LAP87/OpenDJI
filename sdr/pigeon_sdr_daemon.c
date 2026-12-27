@@ -40,6 +40,7 @@ typedef int64_t  i64;
 #define SYS_exit_group    94
 #define SYS_nanosleep     101
 #define SYS_clock_gettime 113
+#define SYS_sched_yield   124
 #define SYS_setsid        157
 #define SYS_munmap        215
 #define SYS_clone         220

@@ -1581,3 +1581,60 @@ partition, `/system` or `/vendor` write was made.
   hook could be run, and stock Pigeon restore was not completed.  The G2
   needs a power cycle/reconnect before re-testing.  `sh sdr/build.sh` passes
   after the changes (hook 4082 B, sender 28,760 B, daemon 155,104 B).
+
+## 2026-12-27 evening: antigravity review assimilation and live head-poll test
+
+**Device/build:** G2 reconnected and charged (`e3t_zv900`, transport 75),
+fresh volatile v37 image at R1 `5658 MHz` (`--lock-5g8-search`, new hook
+3858 B), runtime Permissive set with the known `/dev/mem` word `0x12c85b4=0`,
+stock `dji_glasses` stopped and modded `dji_glasses` on VIDEO0 NV12
+`stride=2048`.  ESP32-C5 synthetic scene active; N3 was not attached or
+modified.  **Methods:** LIVE captures, daemon/sender telemetry and offline
+replay; no firmware, partition, `/system` or `/vendor` write was made.
+
+- **Review assimilated (external adversarial audit):** the antigravity audit
+  (`c817c022-3862-43c4-b12d-666534958535`) traced the black V-sync blocks and
+  sideways white-bar jumps to repeated/torn halves in the hook and to
+  backpressure/sleep stalls: the hook compared two tail words non-atomically
+  and could copy a half while DMA was already overwriting it; phase-mode
+  sender waits used `nanosleep(200 us)` on a HZ=100 kernel; the daemon phase
+  ring was only 128 KiB.  It also showed the weak AGC windows still carry
+  locked H-syncs (weak `pk≈12–15`, ~12 dB SNR) rather than lost sync.
+- **Hook head poll (LIVE fix):** `pigeon_rta7_hook.c` now polls one atomic
+  32-bit word at the **head of the next half** (`s[0]` / `s[HALF_WORDS]`)
+  instead of two tail words.  A change of `s[HALF_WORDS]` means half0 just
+  completed (copy half0 with a ~1.5 ms margin); a change of `s[0]` means
+  half1 completed (copy half1).  If both heads changed between polls, the
+  baselines are resynchronised and that edge is discarded rather than copying
+  a stale half; `DSB SY` remains before publishing `mb[8]`.  On a fresh fast
+  USB capture (8,017,920 B = 348 halves) this gave **0 adjacent duplicate
+  halves and 0 lag-2 partial repeats** (previously 68 lag-1 and ~13 % 43 KiB
+  lag-2 repeats).  Offline demod: `fields=24` (was 20), `free_wraps=2`
+  (was 6), `rows=240`, `last_lines=262`, `snr=4.7`, `pq=36.9`; V-sync gaps
+  are 256,230 ± 5 samples except the CP AGC collapse window (~2.69 M samples
+  without V-sync) and two chunk-boundary gaps.  Live sender logs report
+  `dup=0`, `zw=0`, `ovr=0` over many 960-half windows.
+- **Sender/daemon stall fixes (LIVE):** phase-mode sender now uses
+  `poll_spin=1` (`sched_yield`) instead of the 200 us nanosleep; live
+  `gap_ms` fell from 55–79 ms to 11–26 ms per 8 chunks, `copy_ms≈220` and
+  `lut_ms≈240` per 960 halves.  The daemon phase ring was raised from
+  128 KiB to 1 MiB and the raw-path idle loop uses `sched_yield` instead of
+  `nanosleep(100 us)`; modded `dji_glasses` stayed alive (`last_rc=0`,
+  `pop≈pushed`, `avg_us≈20–22 ms`).  A seqlock-safe canvas snapshot showed
+  clean colour bars, moving boxes, continuous white bar and staircase without
+  duplicated V-sync black blocks.  With stock `dji_glasses` stopped and
+  `goodhold off`/`--pq auto`, unique canvas field updates measured ~20.6/s
+  (median gap 31.6 ms, occasional ~200 ms AGC gap); daemon status was
+  `fields` ~22–28/s, `fps` 18–26, `mbps` ~9–10, `rows=240`, `lock_duty=100 %`.
+- **Throughput nuance (`LIVE`):** the audit predicted the 1 MiB ring would
+  let `--pq sharp`/`goodhold off` lock at 14.5–15.3 MB/s.  On this unit,
+  `--pq sharp` was slower (6–8 MB/s) than `--pq auto` (9–10 MB/s), and the
+  daemon `raw_demod` thread remained ~100 % of one core at ~10 MB/s with
+  1.4 cores idle.  USB backpressure and chunk gaps improved, but single-thread
+  demod CPU plus CP AGC weak windows remain the limit to full-rate 50–60 fps;
+  the remaining step is parallelising/optimising `raw_demod`, not more ring
+  depth.
+- **Verification:** `sh sdr/build.sh` passes (hook 3858 B, sender 28,684 B,
+  daemon 155,072 B), `make -C mods check-host test-host` (15 tests) and
+  `tools/pigeon` tests (18) pass; G2 was left running the new sender/hook/
+  daemon + VIDEO0 session at 5658 MHz, N3 untouched.

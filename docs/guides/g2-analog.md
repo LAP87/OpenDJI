@@ -388,6 +388,22 @@ Frequency, standard and received strength were not measured.
   the fast capture; reconnect/power-cycle the G2 before re-testing.  N3 was
   not touched.
 
+- **2026-12-27 evening — hook head poll and antigravity review (`LIVE`):**
+  after G2 reconnected, a fresh volatile v37 image (new hook 3858 B) and
+  modded VIDEO0 session were tested.  The hook now polls one atomic head word
+  of the next half (`s[0]`/`s[HALF_WORDS]`) instead of two tail words, and
+  discards an edge when both heads changed; a fast 8 MB capture showed **0
+  adjacent duplicate halves and 0 lag-2 partial repeats** (previously 68
+  lag-1 and ~13 % 43 KiB repeats), offline `fields 20→24`, `free_wraps 6→2`,
+  `rows=240`.  Phase-mode sender `poll_spin` (`sched_yield`) cut `gap_ms`
+  from 55–79 ms to 11–26 ms per 8 chunks; daemon phase ring is now 1 MiB with
+  `sched_yield` idle.  Clean VIDEO0 snapshot, `last_rc=0`; unique canvas
+  updates ~20.6/s with `goodhold off`/`--pq auto` (median 31.6 ms).  The
+  audit's predicted 14.5–15.3 MB/s at `--pq sharp` was not reproduced: `pq
+  sharp` ran 6–8 MB/s and `raw_demod` is single-core CPU-bound at ~10 MB/s;
+  full-rate smoothness still needs demod optimisation/parallelism or lower
+  CPU cost.  G2 was left running the session at 5658 MHz; N3 untouched.
+
 Still open: runtime CEVA `X164` frequency-change path without LK reload, a
 stable gain/AGC mode without CP resets, live verification of CP
 `0xFEEDFACE` frames on `/dev/dmi_msg_remote_cmd`, and the stock
