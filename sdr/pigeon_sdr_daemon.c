@@ -283,6 +283,21 @@ static int demod_quality_good(const fm_cvbs_demod_t *d) {
 
 static int demod_should_publish(const fm_cvbs_demod_t *d, u32 now_us) {
     if (!d->hsync_locked || d->rows_last_field < g_min_rows) return 0;
+    /* Hard geometry gate: only publish a field whose detected line count and
+     * produced active rows match a complete standard field.  A missed V-sync
+     * gives a multi-field span (e.g. 417-494 lines), while a sender chunk gap
+     * gives a shortened field (231-233 lines / 210-213 rows).  Publishing
+     * either flashes a vertically rolled frame or a black bottom/top band;
+     * hold the previous good field instead. */
+    {
+        int pal = (d->detected_std == CVBS_STD_PAL);
+        int sl = pal ? 312 : 262;
+        int out_h = pal ? 288 : 240;
+        if (d->lines_last_field < sl - 6 || d->lines_last_field > sl + 6)
+            return 0;
+        if (d->rows_last_field < out_h - 4)
+            return 0;
+    }
     if (demod_quality_good(d)) return 1;
     if (g_good_gate && g_good_hold_ms && g_good_last_pub_us &&
         (u32)(now_us - g_good_last_pub_us) >= g_good_hold_ms * 1000U)

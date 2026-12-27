@@ -420,6 +420,30 @@ also reports `vsync`, `free_wraps`, `rejected_vsync`, `lines_last` and
 carrier (`pk<16` for ~30 % of halves); stable gain/AMT or a cached Pigeon AP
 capture path is still required for uninterrupted 60 fps.
 
+### 2026-12-27 late night: field-geometry gate and phase-I8 defaults
+
+Per-field logging showed the black-band frames were fields with a dropped
+V-sync pulse across a sender chunk gap (rolled 417–494-line spans with
+`vsync_gap` 405–466 k samples) or shortened fields (231–233 lines / 210–213
+rows), while 86 % of fields are clean 262/263-line, 240-row NTSC fields.
+`demod_should_publish()` now rejects fields outside ±6 lines of the standard
+and `rows < out_h - 4`, holding the previous frame instead of flashing a
+rolled or black-banded field.  The loose live gate cut an 800-frame canvas
+capture from 16 anomalies to 1 partial field; the final tighter gate and the
+committed sender/launcher defaults still need a live re-test after the G2
+battery died at the end of this session.
+
+For phase-I8 the launcher now defaults to `--halves 600 --tx-budget 8`
+(override with `--halves`/`--tx-budget`), and `pigeon_iq_tx` sends a 10 ms
+wake continuation when a per-call budget is set (`wakecont=<ms>` to override,
+`0` to disable).  The live scratch run (`600 wake budget=8 wakecont=10`)
+raised `fields` from ~39/s to ~46/s, `published` from ~33/s to ~37/s and cut
+`free_wraps` from ~13.5/s to ~8/s without CP resets.  Mailbox polling shows
+the residual limit is the X164 3-step SEARCH AGC: three ~150 ms states
+(WEAK `pk` 4–8 with no line structure, 31.7 % duty; MID `pk` ~790–1788;
+SAT `pk=4095` clipped), bounding clean fields near two-thirds of 60 Hz until
+the AGC is locked or the cached AP0 DMA/AMT capture path works.
+
 Still open: runtime CEVA `X164` frequency-change path without LK reload, a
 stable gain/AGC mode without CP resets, live verification of CP
 `0xFEEDFACE` frames on `/dev/dmi_msg_remote_cmd`, and the stock

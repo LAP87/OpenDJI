@@ -581,6 +581,7 @@ static void maybe_apply_nf(volatile u32 *mb, u32 *cur_nf) {
 int c_main(int argc, char **argv) {
     u32 chunk_halves = 120U;
     u32 call_budget = 0U;
+    u32 wake_cont_ms = 0U;
     u32 src_addr = SRC_CH0;
     int is_7m = 0;
     int sync_usb = 0;
@@ -588,6 +589,7 @@ int c_main(int argc, char **argv) {
     int use_wake = 0;
     int chunk_set = 0;
     int budget_set = 0;
+    int wakecont_set = 0;
     int poll_spin = 0;
     int poll_sleep = 0;
     for (int i = 1; i < argc; i++) {
@@ -611,6 +613,9 @@ int c_main(int argc, char **argv) {
         } else if (starts_with(argv[i], "budget=")) {
             u32 v = parse_u32_auto(argv[i] + 7);
             if (v <= 64U) { call_budget = v; budget_set = 1; }
+        } else if (starts_with(argv[i], "wakecont=")) {
+            wake_cont_ms = parse_u32_auto(argv[i] + 9);
+            wakecont_set = 1;
         } else if (argv[i][0] == '0' && (argv[i][1] == 'x' || argv[i][1] == 'X')) {
             src_addr = parse_u32_auto(argv[i]) & ~3U;
         } else if (argv[i][0] >= '0' && argv[i][0] <= '9') {
@@ -629,6 +634,12 @@ int c_main(int argc, char **argv) {
     poll_spin = poll_sleep ? 0 : 1;
     g_poll_spin = poll_spin;
     if (use_wake < 0) use_wake = 0;
+    /* With a per-call hook budget the DMI_10_TX task returns to its message
+     * loop every budget halves; keep it fed with wake frames so the next
+     * budgeted hook call runs immediately instead of waiting for unrelated
+     * messages.  10 ms matches the measured chunk-600/budget-8 session;
+     * wakecont=0 keeps the old single-wake-per-chunk behaviour. */
+    if (!wakecont_set && call_budget != 0U && use_wake) wake_cont_ms = 10U;
 
     u32 half_samps   = is_7m ? HALF_SAMPS_7M : HALF_SAMPS_15M;
     u32 half_iq8_b   = is_7m ? HALF_IQ8_7M   : HALF_IQ8_15M;
@@ -688,6 +699,7 @@ int c_main(int argc, char **argv) {
     int slot_held = 0;
     u32 win_t0 = now_us();
     u32 t_chunk_end = 0U, acc_gap = 0U, gap_n = 0U;
+    u32 last_wake_us = 0U;
 
     for (;;) {
         if (stop_file_exists()) {
@@ -770,6 +782,13 @@ int c_main(int argc, char **argv) {
             u32 idle_spins = 0U;
             u32 chunk_seen_first = 0U;
             for (;;) {
+                if (wake_cont_ms != 0U && use_wake) {
+                    u32 wn = now_us();
+                    if ((u32)(wn - last_wake_us) >= wake_cont_ms * 1000U) {
+                        last_wake_us = wn;
+                        cp_wake_stream();
+                    }
+                }
                 u32 wr = mb[8];
                 if (rd < wr) {
                     if (chunk_seen_first == 0U) {

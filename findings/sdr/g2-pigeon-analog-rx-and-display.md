@@ -1702,3 +1702,74 @@ bringup; the AMT/0x09 probes below are read-only RX configuration tests).
   5658 MHz session with 1.2 GHz CPU, chunk-200 sender, AUTO PQ, temporal/hold
   on and modded VIDEO0 `dji_glasses` healthy (`health=1`).  N3 was not
   modified.
+
+## 2026-12-27 late night: field-geometry gate, chunk-600 sender and AGC state trace
+
+**Device/build:** Goggles 2 (`e3t_zv900`, build 19109, transport 75),
+volatile v37 image at R1 `5658 MHz` (`--lock-5g8-search`; hook 3858 B with
+head-poll), E3T CPU 1.2 GHz, modded `dji_glasses` on VIDEO0 NV12 stride 2048.
+ESP32-C5 synthetic scene on R1; N3 was not attached or modified. **Methods:**
+LIVE telemetry/captures and HOST/OFFLINE per-field analysis; no firmware,
+partition, `/system` or `/vendor` write was made. The G2 battery died and the
+unit disappeared from host USB at ~22:54 CET while preparing the clean-sender
+restart, so the tightened gate and committed sender/launcher defaults were not
+re-tested live in this pass.
+
+- **Black-band frame root cause confirmed (`LIVE` + `OFFLINE`):** corrupt
+  canvas frames were fields whose V-sync pulse was dropped across a sender
+  chunk gap: H-sync stayed locked, `cur_line` ran past one field (for example
+  `lines_last_field` 417/447/466/478 with `vsync_gap` ≈405,717/435,654/466,374
+  samples versus clean 262/263 lines and 256,225–256,230 samples), then the
+  next V-sync closed a multi-field span with a vertically rolled picture and a
+  ~32-row black bottom band.  A 642-field debug log clustered clean fields at
+  262/263 lines and 240 rows (554/642 = 86.3 %), with 44 spans >290 lines,
+  31 shortened fields at 231–233 lines / 210–213 rows, 2 fields at 242–255
+  lines, and 1 field at 230–239 rows with 256–270 lines.
+- **Geometry publication gate (`LIVE` loose gate, tighter gate HOST/pending):**
+  `demod_should_publish()` now rejects fields whose detected line count or
+  produced active rows do not match a complete standard field, holding the
+  previous canvas frame instead of publishing a rolled or black-banded field.
+  With the loose live gate (±20/±12 lines around 262/312) and the scratch
+  chunk-600 sender, an 800-frame canvas capture dropped from 16 anomalies
+  before the gate to **1 anomaly** (mean 107 vs clean median 136; bottom 12
+  canvas rows black, immediately after a 141 ms weak-AGC gap).  That remaining
+  field had missing active rows inside the loose line window, so the gate was
+  tightened to `lines_last_field` within ±6 of the standard (NTSC 256–268,
+  PAL 306–318) and `rows_last_field >= out_h - 4` (NTSC ≥236, PAL ≥284).
+  `sh sdr/build.sh` passes; the tightened gate was not live-tested because the
+  battery died first.  (The earlier ~80 %-rejection geometry experiment
+  predated the head-poll duplicate-half fix; current fields cluster tightly at
+  262/263 lines and 240 rows.)
+- **Chunk-600 sender with per-call budget and wake continuation (`LIVE`
+  scratch build):** chunk-200 live runs gave `fields` ≈39/s, `published`
+  ≈33/s, `free_wraps` ≈13.5/s and `gap_ms` 12–18 per 8 chunks.  A scratch
+  sender running `600 wake budget=8 wakecont=10` (900 ms hook chunks, 8-half
+  ≈12 ms per-call budget, extra `cp_wake_stream()` every 10 ms while draining)
+  ran ~10 min without CP resets: `fields` rose to **~46/s**, `published` to
+  **~37/s**, `free_wraps` fell to **~8/s**, at ~14.5 MB/s with `ovr=0` except
+  while heavy host/Pigeon diagnostic reads competed for CPU/USB.  The repo
+  sender now accepts `wakecont=<ms>` (default 10 ms when `budget>0` and
+  `wake` is enabled) and the launcher defaults `--phase-i8` runs to
+  `--halves 600 --tx-budget 8` unless overridden.  The exact clean sender
+  build and launcher defaults still need a live re-test after battery charge.
+- **Three-state SEARCH AGC trace (`LIVE`):** polling the RTA7 mailbox
+  (`mb[10]` shift, `mb[11]` peak) at 10 ms on AP0 for 10 s showed a repeatable
+  ~450 ms cycle of three ~150 ms states: **WEAK** `pk` 4–8 (`sh=0`, 31.7 % of
+  time), **MID** `pk` ~790–1788 (`sh=3/4`, ~31 %), and **SAT** `pk=4095`
+  clipped (`sh=6`, ~31 %).  Offline line-lag autocorrelation of a live phase
+  capture (`cap3.bin`) shows weak-state halves have no line structure
+  (`ac976` ≈0.01) while MID/SAT have 0.3–0.9, so the weak state is true
+  carrier loss, not merely low-amplitude quantization.  The v37 `5658 MHz`
+  image already patches `FUN_10216a74` movw slots to `0x09A8` and collapses
+  the X164 Band-4 limits to `0x09A8`, removing the earlier
+  `0x0A00`/`0x0A42` frequency hop; the residual three states match X164's
+  3-step search AGC.  This 31.7 % weak duty bounds clean field delivery to
+  about two-thirds of 60 Hz (~37–40 clean published fields/s with the gate);
+  reaching sustained 50–60 fps needs an X164 AGC lock or the cached AP0 DMA /
+  fixed-gain AMT path.
+- **AP0 snapshot limitation (`LIVE`, negative):** `/dev/mem` uncached reads
+  from `0xFAD40000` on Pigeon AP0 run at only ~6 MB/s (29 ms for 184 KiB;
+  even 8 KiB took ~1.6–2 ms, longer than a 1.5 ms RXDFE half), so direct
+  AP0 buffer snapshots tear across AGC states and halves and were not used
+  for state classification; mailbox telemetry and the USB phase stream are
+  reliable.

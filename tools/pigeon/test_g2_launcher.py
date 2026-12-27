@@ -307,7 +307,8 @@ class TestG2Launcher(unittest.TestCase):
             self.assertNotIn("--raw-iq8", daemon_cmds[0])
             senders = [
                 c for c in shell_cmds
-                if "/tmp/pigeon_iq_tx 120" in c and "wake" in c and "base64 -d" in c
+                if "/tmp/pigeon_iq_tx 600" in c and "wake" in c
+                and "budget=8" in c and "base64 -d" in c
             ]
             self.assertEqual(len(senders), 1, shell_cmds)
             self.assertIn("setprop ctl.stop dji_hdvt_gnd", senders[0])

@@ -27,6 +27,8 @@ FREQ_MHZ=5804
 STD="ntsc"
 HALVES=120
 TX_BUDGET=""
+HALVES_SET=0
+TX_BUDGET_SET=0
 PQ_MODE=""
 CHROMA_PCT=""
 DEEMPH_MODE=""
@@ -62,8 +64,8 @@ while [ $# -gt 0 ]; do
         --skip-bringup) SKIP_BRINGUP=1; shift ;;
         --freq)         need_arg "$1" "${2:-}"; FREQ_MHZ="$2"; shift 2 ;;
         --std)          need_arg "$1" "${2:-}"; STD="$2"; shift 2 ;;
-        --halves)       need_arg "$1" "${2:-}"; HALVES="$2"; shift 2 ;;
-        --tx-budget)    need_arg "$1" "${2:-}"; TX_BUDGET="$2"; shift 2 ;;
+        --halves)       need_arg "$1" "${2:-}"; HALVES="$2"; HALVES_SET=1; shift 2 ;;
+        --tx-budget)    need_arg "$1" "${2:-}"; TX_BUDGET="$2"; TX_BUDGET_SET=1; shift 2 ;;
         --pq)           need_arg "$1" "${2:-}"; PQ_MODE="$2"; shift 2 ;;
         --chroma)       need_arg "$1" "${2:-}"; CHROMA_PCT="$2"; shift 2 ;;
         --deemph)       need_arg "$1" "${2:-}"; DEEMPH_MODE="$2"; shift 2 ;;
@@ -93,6 +95,15 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
+
+# Phase-I8 defaults: one 900 ms hook chunk with an 8-half (12 ms) per-call
+# budget keeps the CP message loop alive, and the sender's 10 ms wake
+# continuation prevents budgeted hook calls from waiting for unrelated
+# messages.  Explicit --halves/--tx-budget still override these defaults.
+if [ "$PHASE_IQ8" -eq 1 ]; then
+    [ "$HALVES_SET" -eq 0 ] && HALVES=600
+    [ "$TX_BUDGET_SET" -eq 0 ] && TX_BUDGET=8
+fi
 
 # Select the G2 explicitly. N3/G3 can share the same ADB serial string as the
 # phone/G2, so plain `adb -s SERIAL` becomes ambiguous when more than one DJI
