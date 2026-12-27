@@ -32,6 +32,10 @@
 #include <sys/mman.h>
 #include <dlfcn.h>
 
+#if defined(__ANDROID__) && !defined(ODJI_SDR_VIEW_TEST)
+#include <sys/system_properties.h>
+#endif
+
 #include "../../api.h"
 #include "../../../sdr/canvas_shm.h"
 
@@ -248,6 +252,7 @@ typedef int (*sv_fb_init_fn)(void);
 typedef uint32_t (*sv_fb_pixfmt_fn)(const char *name);
 typedef void *(*sv_fb_alloc_fn)(int ion, uint32_t w, uint32_t h, uint32_t fmt,
                                 int a, int b, uint32_t flags, void *frame_out);
+typedef int (*sv_fb_free_fn)(void *mem_handle);
 typedef int (*sv_dh_push_direct_fn)(int plane_id, void *frame_buf);
 typedef int (*sv_dh_get_plane_fn)(void);
 
@@ -255,8 +260,11 @@ static sv_dh_push_direct_fn g_push_direct;
 static sv_dh_get_plane_fn g_get_plane;
 static struct { uint8_t raw[0x100]; } g_own_fb[2];
 static uint32_t *g_own_va[2];
+static sv_fb_free_fn g_fb_free;
 static int g_own_ready;
 static int g_own_plane = -1;
+static int g_own_fmt_tried;
+static uint32_t g_own_fmt;
 typedef int (*sv_aquire_plane_fn)(void *inst, int type, int *plane_id);
 typedef void *(*sv_dh_get_handle_fn)(void);
 
@@ -267,6 +275,47 @@ typedef void *(*sv_dh_get_handle_fn)(void);
 static int sv_own_ok(void)
 {
     return sv_file_exists(SV_DIR "/g2-ownframe");
+}
+
+/* Numeric ARGB8_I32 pixfmt ids are NOT family-wide: 20014 on G2
+ * (e3t_zv900) vs 20015 on N3 (e3t_zv300) / G3 (e3t_zv902) — see
+ * findings/log/2026-12-12-to-15.md.  The name lookup can return 0 on N3
+ * (null name pointers on disk), so the fallback must be per-target; an
+ * unknown target yields 0 and the caller fails closed instead of
+ * allocating a guessed format (review finding g2.md A3, cross-exam
+ * x-g2ion.md). */
+static uint32_t sv_argb8_i32_fallback(void)
+{
+#if defined(__ANDROID__)
+    char dev[PROP_VALUE_MAX] = {0};
+    __system_property_get("ro.product.device", dev);
+    if (strstr(dev, "zv900")) return 20014u;  /* G2 */
+    if (strstr(dev, "zv300") || strstr(dev, "zv902")) return 20015u;  /* N3/G3 */
+    sv_log("own alloc: unknown ro.product.device '%s'", dev);
+#endif
+    return 0u;
+}
+
+/* Free one own-frame allocation if it succeeded.  The ION handle lives at
+ * frame+0x20 in duss_frame_buffer (findings/log/2026-12-12-to-15.md; same
+ * offset g2_video0.c's cleanup uses).  State is cleared either way so a
+ * retry starts clean and a failed alloc's partial frame info is never
+ * mistaken for a live handle. */
+static void sv_own_free_one(int i)
+{
+    void *h = NULL;
+    int allocated = (g_own_va[i] != NULL);
+    if (allocated)
+        memcpy(&h, g_own_fb[i].raw + 0x20, sizeof h);
+    g_own_va[i] = NULL;
+    memset(&g_own_fb[i], 0, sizeof g_own_fb[i]);
+    if (!allocated) return;
+    if (h && g_fb_free) {
+        g_fb_free(h);
+        sv_log("own alloc: freed frame %d handle=%p", i, h);
+    } else if (h) {
+        sv_log("own alloc: fb_mem_free missing, frame %d handle=%p leaks", i, h);
+    }
 }
 
 static int sv_own_alloc(void)
@@ -283,23 +332,48 @@ static int sv_own_alloc(void)
         sv_log("own alloc: fb_mem_alloc_with_info missing");
         return -1;
     }
-    uint32_t fmt = p_fmt ? p_fmt("DUSS_PIXFMT_ARGB8_I32") : 20014u;
-    if (fmt == 0u) fmt = 20014u;
+    if (!g_fb_free) {
+        g_fb_free = (sv_fb_free_fn)dlsym(RTLD_DEFAULT, "fb_mem_free");
+        if (!g_fb_free && lib_fb) g_fb_free = (sv_fb_free_fn)dlsym(lib_fb, "fb_mem_free");
+    }
+    /* Resolve the format once: the device model cannot change at runtime,
+     * and re-logging a permanent failure every canvas frame would spam. */
+    if (!g_own_fmt_tried) {
+        g_own_fmt_tried = 1;
+        g_own_fmt = p_fmt ? p_fmt("DUSS_PIXFMT_ARGB8_I32") : 0u;
+        if (g_own_fmt == 0u) g_own_fmt = sv_argb8_i32_fallback();
+        if (g_own_fmt == 0u)
+            sv_log("own alloc: no reliable ARGB8_I32 id, own-frame disabled");
+    }
+    if (g_own_fmt == 0u) return -1;  /* fail-closed: never guess a format id */
+    uint32_t fmt = g_own_fmt;
     memset(g_own_fb, 0, sizeof g_own_fb);
     /* Do not call fb_mem_init() unconditionally: the stock UI already
      * initialised fb_ion at startup and re-initing it made dji_glasses exit
      * ~40-50 s later ("DjiGuiMwHandleMsg error!").  Only init on demand. */
     g_own_va[0] = (uint32_t *)p_alloc(0, SV_FRAME_W, SV_FRAME_H, fmt, 1, 1, 0u, &g_own_fb[0]);
     g_own_va[1] = (uint32_t *)p_alloc(0, SV_FRAME_W, SV_FRAME_H, fmt, 1, 1, 0u, &g_own_fb[1]);
-    if ((!g_own_va[0] || !g_own_va[1]) && p_init) {
-        sv_log("own alloc retry after fb_mem_init");
-        p_init();
-        memset(g_own_fb, 0, sizeof g_own_fb);
-        g_own_va[0] = (uint32_t *)p_alloc(0, SV_FRAME_W, SV_FRAME_H, fmt, 1, 1, 0u, &g_own_fb[0]);
-        g_own_va[1] = (uint32_t *)p_alloc(0, SV_FRAME_W, SV_FRAME_H, fmt, 1, 1, 0u, &g_own_fb[1]);
+    if (!g_own_va[0] || !g_own_va[1]) {
+        /* Partial failure: free the successful half BEFORE any retry.  The
+         * old code memset the handles away and re-allocated, leaking one
+         * ION frame per attempt (review finding g2.md A3). */
+        sv_log("own alloc partial va0=%p va1=%p, freeing before retry",
+               (void *)g_own_va[0], (void *)g_own_va[1]);
+        sv_own_free_one(0);
+        sv_own_free_one(1);
+        if (p_init) {
+            sv_log("own alloc retry after fb_mem_init");
+            p_init();
+            g_own_va[0] = (uint32_t *)p_alloc(0, SV_FRAME_W, SV_FRAME_H, fmt, 1, 1, 0u, &g_own_fb[0]);
+            g_own_va[1] = (uint32_t *)p_alloc(0, SV_FRAME_W, SV_FRAME_H, fmt, 1, 1, 0u, &g_own_fb[1]);
+        }
     }
     if (!g_own_va[0] || !g_own_va[1]) {
         sv_log("own alloc failed va0=%p va1=%p", (void *)g_own_va[0], (void *)g_own_va[1]);
+        /* g_own_ready stays 0 so the next canvas frame retries; free the
+         * successful half so repeated attempts cannot exhaust ION. */
+        sv_own_free_one(0);
+        sv_own_free_one(1);
         return -1;
     }
     g_own_ready = 1;
