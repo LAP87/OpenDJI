@@ -1494,7 +1494,9 @@ static u32 chain_rms_x10(const u8 *raw, u32 nbytes, u32 word)
     for (u32 k = start; k < start + n; k++) {
         s32 di = (s32)s[4u * k + word * 2u + 0u] - mi;
         s32 dq = (s32)s[4u * k + word * 2u + 1u] - mq;
-        e += (u64)(di * di + dq * dq);
+        /* Widen before squaring: |di| can reach 65535 (full-scale sample
+         * against the window mean) and 65535^2 overflows s32. */
+        e += (u64)((s64)di * di + (s64)dq * dq);
     }
     return isqrt32((u32)((e * 100ULL) / n));
 }
