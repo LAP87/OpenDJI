@@ -32,8 +32,10 @@ and [`tools/safe-restore/safe_restore.py`](../../tools/safe-restore/safe_restore
    every GPT partition (`gpt`, `env`, factory/cali/meta/panic/scp/tos, both A/B slots,
    data) + `boot0`/`boot1`, read-only. `--skip-mounted` takes the faster boot-critical
    kit (≈1.95 GiB) without the four rw-mounted data partitions. Live-verified 2026-12-12.
-3. `python3 tools/rescue/n3_rescue.py rearm --yes` — arm the boot hooks so a crash/reboot
-   re-roots without host help; `verify` confirms.
+3. `python3 tools/rescue/n3_rescue.py rearm --yes` — writes the boot-hook files. ⚠️ **Cold-boot
+   re-root via these hooks is UNVERIFIED on main** (see caution below): do not rely on it as
+   your only way back in. `verify` reports presence and flags known-inert names, but cannot
+   confirm execution.
 4. Only then run the experiment; keep the backup dir until the unit has rebooted cleanly
    twice.
 5. Re-check drift before relying on the kit: `safe_restore.py verify <dir> --complete --live`.
@@ -46,6 +48,16 @@ and [`tools/safe-restore/safe_restore.py`](../../tools/safe-restore/safe_restore
    `/data/local/tmp`; `--via-services` forces it. Live-verified on inactive `vendor`
    (144 MiB) and `system` (624 MiB). On fw 1000+ `19/31` is closed — the `0x54/0x30`
    md-upgrade sink is the replacement transport.
+
+> **⚠️ Caution — hook persistence unverified (review finding C2, cross-exam CONFIRMED, 2026-12-27):**
+> Whether `sys_perf_monitor` executes the hook filenames that `rearm` writes cannot be
+> confirmed from the host, and it has **not** been verified for the exact files written on
+> main. The historical "fully live-verified" cold-boot observation (mode 2 below) is
+> attributed to other arming paths, not to `rearm`'s own output — treat cold-boot re-root
+> as **not armed** until proven by a physical power-cycle on the specific unit+firmware.
+> `rearm`/`verify` now state this explicitly and flag known-inert (backslash-escaped)
+> filenames. The underlying unquoted-filename execution in `sys_perf_monitor` is a
+> candidate vulnerability for **responsible disclosure to DJI**.
 
 ## 1. Entry surfaces (what is reachable, per state)
 
@@ -85,7 +97,7 @@ it has the `acm,adb` trigger (that is toolya's path) and the branch matters ther
 | # | Mode (host view) | Ways in | Recovery | Risk / notes |
 |---|---|---|---|---|
 | 1 | Stock, ADB off, boots fine (`2ca3:0020`) | DUML session root | N3 fw 0900: `exp_blackbox_rce.py`. N3 fw 1000+: `0x54/0x30` md-upgrade (zip planted in `/blackbox/system/` beforehand). G3 1400: `adb_enable.py`. Host daemon: `n3_auto_root.sh` (N3) | 19/31 chain is closed on fw 1000+ (parse + async whitelist gates) |
-| 2 | Root lost after reboot | armed `sys_perf` hooks self-root at boot | nothing (wait); else `rearm --yes` | ✅ **fully live-verified (N3, 2026-12-11/12):** rearm → physical power-cycle → hook fired in the new boot (`perma.log`, new `boot_id`, `usb_switched` marker) → unit up with root adb + DUML, no host action. `reboot` stays denied from the adb context on BOTH units (N3: "Success" printed, LSM blocks the act) — end every recovery procedure with a physical power-cycle. Kill switch: `/data/dji/perma_off` |
+| 2 | Root lost after reboot | `sys_perf` hooks (self-root at boot ⚠️ UNVERIFIED for `rearm`'s own files — §0 caution) | host-assisted re-root; `rearm --yes` writes hooks (⚠️ UNVERIFIED — §0 caution) | ⚠️ **Historical claim — NOT verified for `rearm`'s own output on main (see §0 caution).** Original note (N3, 2026-12-11/12): rearm → physical power-cycle → hook fired in the new boot (`perma.log`, new `boot_id`, `usb_switched` marker) → unit up with root adb + DUML, no host action. `reboot` stays denied from the adb context on BOTH units (N3: "Success" printed, LSM blocks the act) — end every recovery procedure with a physical power-cycle. Kill switch: `/data/dji/perma_off` |
 | 3 | ADB on but gadget stuck / MI4 missing | adb root if alive | `sh /data/dji/usb_adb.sh force` (UDC re-cycle, auto-revert) | 2-3 s USB dropout by design |
 | 3b | **G3 in `acm,adb` composition, adbd dead** (`2ca3:0020`, interfaces `[0,1,2]`, no adb, no DUML) | none over USB | **power-cycle** — adb composition persists only while powered; stock composition returns (unless `/data/wifi_factory` exists — dead branch on N3, live on G3) | ✅ observed live 2026-12-11: replug restored 8-interface + DUML (`detect` classifies it) |
 | 4 | UI dead, ADB/DUML alive | adb root | restart `dji_glasses` (`setprop dji.glasses_service 0` then `1`); arm `keep_awake.sh` + `/data/sysmode/ac103_disable_shutdown` | never touch `dji.system_service`; idle suspend kills USB after ~5 min without GUI input |
@@ -101,7 +113,8 @@ it has the `acm,adb` trigger (that is toolya's path) and the branch matters ther
 ## 3. Post-recovery verification
 
 `python3 tools/rescue/n3_rescue.py verify --against <backup-dir>` — root adb, the three
-critical services, hook count, kill switch, backup freshness. `slot show` reads the full
+critical services, hook presence + known-inert name scan (execution UNVERIFIED), kill
+switch, backup freshness. `slot show` reads the full
 env slot state (live-verified). Partition-level certainty:
 `safe_restore.py verify <dir> --complete --live` (all 26 targets) and a live write-path
 proof with `safe_restore.py rehearse <dir> --yes` (writes the exact `panic` bytes back and
@@ -121,4 +134,5 @@ verifies the readback; no brick vector touched).
 - The `0x54/0x30` md-upgrade trigger: the sink is registered on fw 0900, but the event is
   self-host (`0x1c01`); `duss_event_shell msg_send` cannot route to it (`-1007`/`e0`) and a
   raw DUML set answers `e0`. Needs `duss_event_send_self` or a loopback route. The
-  `sys_perf` hooks remain the working perma-root.
+  `sys_perf` hooks remain the intended perma-root mechanism (⚠️ execution UNVERIFIED for
+  `rearm`'s own output on main — see §0 caution).

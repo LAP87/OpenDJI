@@ -3,7 +3,9 @@
 
 The point of this tool: make rw experiments safe. Every destructive
 procedure below assumes you can still get back in; this tool checks that
-assumption BEFORE you need it, and re-arms the re-entry hooks after.
+assumption BEFORE you need it, and re-writes the re-entry hooks after.
+Hook-based cold-boot re-entry is UNVERIFIED (the device side cannot be
+checked from the host) — never rely on it as the only way back in.
 
 Design follows tools/safe-restore/safe_restore.py:
   - runs on the HOST; talks to the goggles over adb (and pyusb for probing)
@@ -17,10 +19,12 @@ Subcommands
             (read-only; refuses to describe rw work until a fresh critical
             backup exists)
   rearm     from a live ROOT adb session: (re)install /data/dji/boot-adb.sh +
-            /data/dji/usb_adb.sh and arm all 16 sys_perf hook files
-            (writes to /data + /blackbox only; --yes required)
-  verify    post-recovery health check: root adb, dji services, hook files,
-            optional --against <backup-dir> partition-hash comparison
+            /data/dji/usb_adb.sh and write the 16 sys_perf hook files
+            (writes to /data + /blackbox only; --yes required). Whether the
+            device executes these hooks is UNVERIFIED — see verify.
+  verify    post-recovery health check: root adb, dji services, hook file
+            presence + known-inert name scan (never certifies hook
+            execution), optional --against <backup-dir> comparison
   slot show read A/B slot state from the live device via unrd (read-only)
   matrix    print the failure-mode -> recovery matrix (offline)
 
@@ -210,8 +214,10 @@ def classify(usb: list[str], a: dict, d: dict) -> tuple[str, list[str]]:
         ]
     if goggle and a["root"]:
         return "HEALTHY-ROOT", [
-            "Root adb is up. Re-arm the boot hooks so a reboot cannot lock you out: "
-            "python3 tools/rescue/n3_rescue.py rearm --yes",
+            "Root adb is up. Optionally (re)write the boot-hook files: "
+            "python3 tools/rescue/n3_rescue.py rearm --yes — NOTE: cold-boot re-root "
+            "via these hooks is UNVERIFIED, do not rely on it against lockout "
+            "(keep a fresh backup).",
             "Then take a fresh critical backup: python3 tools/rescue/n3_rescue.py backup --out <dir>",
         ]
     if goggle and a["adb"] and d["duml"]:
@@ -354,6 +360,64 @@ def count_hooks() -> int:
     return int(value) if value.isdigit() else 0
 
 
+def classify_hook_name(name: str) -> str:
+    """What can be determined OFFLINE about an on-device hook filename.
+
+    "known-inert": the name contains a literal backslash-escaped separator
+    (backslash + ';'). In an unquoted command line the backslash escapes the
+    ';' so it cannot act as a command separator, and when the name itself is
+    executed it stays a single word — inert under both plausible consumer
+    call shapes. Anything else is "unverified": whether the on-device
+    sys_perf_monitor executes the name depends on the device build/firmware,
+    which cannot be checked from the host.
+
+    Deliberately no "functional" verdict: an offline classifier of working
+    hooks would be unverifiable and would double as an exploit-success
+    oracle, so fail-closed reporting never counts a hook as armed.
+    """
+    if "\\;" in name:
+        return "known-inert"
+    return "unverified"
+
+
+def list_hook_names() -> list[str]:
+    """Read-only best-effort enumeration of ktop.log.* basenames in the
+    sys_perf hook dirs (one `ls -1` per dir; empty on any failure)."""
+    names: list[str] = []
+    for d in HOOK_DIRS:
+        rc, out = adb_shell(f"ls -1 {HOOK_BASE}/{d}/ktop.log.* 2>/dev/null")
+        if rc != 0:
+            continue
+        for line in out.splitlines():
+            line = line.strip()
+            if line:
+                names.append(line.rsplit("/", 1)[-1])
+    return names
+
+
+def report_hook_status(names: list[str], inert: list[str],
+                       always_warn: bool = False) -> None:
+    """Print an honest, read-only status of the sys_perf hook files.
+
+    Presence is observable; execution by sys_perf_monitor is NOT verifiable
+    from the host, so no file is ever reported as armed/functional.
+    """
+    print(f"hook files present: {len(names)} under {HOOK_BASE}/0..3 "
+          "(presence only — execution UNVERIFIED)")
+    if inert:
+        print(f"WARNING: {len(inert)} hook file(s) carry a literal backslash-escaped "
+              "separator and are known-inert (they can never execute):")
+        for name in inert[:8]:
+            print("   ", name)
+        print("   cold-boot re-root is NOT armed via these files; they should be "
+              "removed (they may also displace other entries)")
+    if names or always_warn:
+        print("WARNING: cold-boot re-root via sys_perf hook filenames is UNVERIFIED — "
+              "execution cannot be confirmed from the host and depends on the device "
+              "build/firmware; do not rely on it (only a physical power-cycle test "
+              "on this unit can confirm it).")
+
+
 def cmd_rearm(args) -> int:
     rc, out = adb_shell("id")
     if "uid=0" not in out:
@@ -364,9 +428,11 @@ def cmd_rearm(args) -> int:
         print("DRY-RUN — would (add --yes to execute):")
         print("  push assets/boot-adb.sh -> /data/dji/boot-adb.sh (0755)")
         print("  push assets/usb_adb.sh  -> /data/dji/usb_adb.sh  (0755)")
-        print(f"  arm {len(HOOK_DIRS) * HOOK_COUNT} hook files in {HOOK_BASE}/0..3/")
-        print("  (files: ktop.log.9999901..04;x=${PATH:0:1};sh ${x}data${x}dji${x}boot-adb.sh)")
-        print("  verify: ls + sha256 + /data/dji/perma.log tail")
+        print(f"  write {len(HOOK_DIRS) * HOOK_COUNT} hook files in {HOOK_BASE}/0..3/ "
+              "(names contain shell metacharacters)")
+        print("  WARNING: cold-boot re-root via these hooks is UNVERIFIED — whether the")
+        print("  device executes them cannot be confirmed from the host; do not rely on it")
+        print("  verify: presence + known-inert name scan + /data/dji/perma.log tail")
         return 1
 
     pushed: list[str] = []
@@ -388,25 +454,29 @@ def cmd_rearm(args) -> int:
         mark = "ok" if got == want else f"MISMATCH got {got}"
         print(f"push {name}: {mark}")
 
-    armed = 0
+    written = 0
     for path in hook_paths():
         # Quote the whole path: inside single quotes ';' and '$' are literal;
         # escaping ';' with a backslash would arm the wrong filename.
+        # Creation logic unchanged — only the reporting around it changed.
         adb_shell(f"touch {shlex.quote(path)} 2>/dev/null")
-        armed += 1
+        written += 1
     visible = count_hooks()
-    print(f"hook files armed: {armed} pushed, {visible}/{len(hook_paths())} verified "
-          f"in /blackbox (compressor clears only the ACTIVE dir per boot)")
+    print(f"hook files written: {written} attempted, {visible}/{len(hook_paths())} present "
+          f"at the exact paths in {HOOK_BASE}/0..3")
     if visible < len(hook_paths()):
         print("WARNING: not all exact hook paths are present after touch")
+    names = list_hook_names()
+    report_hook_status(names, [n for n in names if classify_hook_name(n) == "known-inert"],
+                       always_warn=True)
 
     _, out = adb_shell("tail -5 /data/dji/perma.log 2>/dev/null")
     if out.strip():
         print("perma.log tail:")
         for line in out.strip().splitlines():
             print("   ", line)
-    print("rearm done — next cold boot re-roots automatically (kill switch: "
-          "touch /data/dji/perma_off)")
+    print("rearm done — files written, but cold-boot re-root is NOT confirmed "
+          "(kill switch: touch /data/dji/perma_off)")
     return 0
 
 
@@ -425,10 +495,17 @@ def cmd_verify(args) -> int:
         if out.strip() != "running":
             problems.append(f"init.svc.{svc}={out.strip() or '?'}")
     n_hooks = count_hooks()
-    if n_hooks == 0:
-        problems.append("no sys_perf hook files armed (cold boot will not self-root)")
+    names = list_hook_names()
+    inert = [n for n in names if classify_hook_name(n) == "known-inert"]
+    report_hook_status(names, inert, always_warn=bool(names or n_hooks))
+    if not names and n_hooks == 0:
+        problems.append("no sys_perf hook files present (cold-boot re-root cannot be assumed)")
     else:
-        print(f"hook files visible: {n_hooks}/{len(hook_paths())}")
+        print(f"exact rearm paths present: {n_hooks}/{len(hook_paths())}")
+    if inert:
+        problems.append(f"{len(inert)} known-inert hook file(s) present (literal "
+                        "backslash-escaped separator; they can never execute) — "
+                        "cold-boot re-root is NOT armed via them")
     _, out = adb_shell("ls /data/dji/perma_off 2>/dev/null")
     if out.strip():
         problems.append("kill switch present: /data/dji/perma_off")
@@ -442,7 +519,8 @@ def cmd_verify(args) -> int:
         for p in problems:
             print("  -", p)
         return 1
-    print("verify: OK (root adb, services running, hooks armed)")
+    print("verify: OK (root adb, services running) — hook persistence UNVERIFIED, "
+          "see warning above")
     return 0
 
 
@@ -723,8 +801,9 @@ MODE  SYMPTOM (host view)                       FIRST ACTION                    
 ----  ----------------------------------------  ----------------------------------------  ---------------------------------
  1    Stock, ADB off, DUML alive (2ca3:0020)    exp_blackbox_rce.py (fw 0900) or          documented, proven chain
                                                 adb_enable.py (G3 1400); n3_auto_root.sh
- 2    Root lost after reboot                    none needed — armed sys_perf hooks        rearm --yes after any session;
-                                                self-root at boot                         kill switch /data/dji/perma_off
+ 2    Root lost after reboot                    host-assisted re-root needed              rearm --yes writes hook files, but
+                                                (hook self-root UNVERIFIED,               self-root at boot is NOT confirmed;
+                                                do not rely on it)                        kill switch /data/dji/perma_off
  3    ADB enabled, gadget stuck (no MI4)        sh /data/dji/usb_adb.sh force; replug     adb_enable.py re-scan; power-cycle
  4    UI dead, ADB/DUML alive                   adb: restart dji_glasses (setprop         NEVER stop dji_sys over USB
                                                 dji.glasses_service 0/1)                  (documented teardown)
