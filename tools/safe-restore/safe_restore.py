@@ -55,6 +55,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import select
 import shutil
 import subprocess
@@ -419,7 +420,18 @@ class Map:
                 parts = line.split()
                 if len(parts) >= 4 and "rw" in parts[3].split(","):
                     self._rw_mounts.add(parts[0])
-        return self._node(name) in self._rw_mounts
+        node = self._node(name)
+        if node in self._rw_mounts:
+            return True
+        # /proc/mounts lists resolved device nodes (mmcblk0pN / dm-N), not
+        # by-name symlinks — resolve before comparing or G9 never fires.
+        resolved = adb_line(self.adb, f"readlink -f {node} 2>/dev/null").strip()
+        if resolved and resolved in self._rw_mounts:
+            return True
+        if not resolved:
+            print(f"  [warn] G9: cannot resolve {node}; mount state unverified",
+                  file=sys.stderr)
+        return False
 
     def active_slot(self) -> str:
         """Returns '1'/'2' or 'unknown' (cmdline slot_suffix=2 / androidboot.slot_suffix=2)."""
@@ -748,6 +760,10 @@ def write_sha256sums(bdir: Path, manifest: dict) -> None:
 def cmd_backup(args) -> int:
     m = Map(args.adb, args.map)
     names = select_names(args)
+    bad = [n for n in names if not valid_partition_name(n)]
+    if bad:
+        print(f"[backup] refusing invalid partition name(s): {bad}")
+        return 2
     bdir = Path(args.out).expanduser()
     bdir.mkdir(parents=True, exist_ok=True)
 
@@ -887,9 +903,24 @@ def cmd_backup(args) -> int:
     return 0
 
 
+PARTITION_NAME_RE = re.compile(r"[a-z0-9_]+")
+
+
+def valid_partition_name(name: str) -> bool:
+    """Partition names are lowercase alnum+underscore. Anything else is refused
+    before it reaches a shell command (adb interpolation) or a filesystem path,
+    so a malicious manifest key or CLI value cannot inject commands or traverse
+    paths. Checked at every entry point before any device interaction."""
+    return bool(PARTITION_NAME_RE.fullmatch(name))
+
+
 def gates(args, m: Map, name: str, img: Path, man: dict) -> list[str]:
     """Returns list of blocking gate failures (empty = ok)."""
     blocked = []
+    if not valid_partition_name(name):
+        blocked.append(f"G0 invalid partition name {name!r} — refused before any "
+                       f"device access or shell interpolation")
+        return blocked
     if not getattr(args, "write", False):
         blocked.append("G1 dry-run (add --write to actually write)")
     ent = man["partitions"].get(name)
@@ -921,9 +952,18 @@ def gates(args, m: Map, name: str, img: Path, man: dict) -> list[str]:
     if not args.force_unsafe and not args.allow_active_slot:
         slot = m.slot_of(name)
         act = m.active_slot()
-        if slot is not None and act != "unknown" and slot == act:
-            blocked.append(f"G5 {name} is in the RUNNING slot ({act}) — refuse "
-                           f"(--allow-active-slot overrides, brick risk)")
+        if slot is not None:
+            if act == "unknown":
+                # Fail closed: without a readable active slot we cannot prove the
+                # target is not the RUNNING slot, so refuse the write instead of
+                # silently skipping the guard (previously fail-open).
+                blocked.append(f"G5 active slot could not be determined for {name} — "
+                               f"refusing to write a slot-class partition without proof "
+                               f"the target is not the running slot "
+                               f"(--allow-active-slot overrides, brick risk)")
+            elif slot == act:
+                blocked.append(f"G5 {name} is in the RUNNING slot ({act}) — refuse "
+                               f"(--allow-active-slot overrides, brick risk)")
     if m.mounted_rw(name):
         blocked.append(f"G9 {name} is mounted rw — unmount first")
     return blocked
@@ -961,6 +1001,16 @@ def cmd_restore(args) -> int:
     man = load_manifest(Path(args.backup))
     m = Map(args.adb, args.map, via_services=getattr(args, "via_services", False))
     names = args.partitions or sorted(man["partitions"])
+    bad = [n for n in names if not valid_partition_name(n)]
+    if bad:
+        print(f"[restore] refusing invalid partition name(s): {bad}")
+        return 2
+    boot_targets = [n for n in names if n in BOOTLOADER_CLASS]
+    if len(boot_targets) > 1 and not getattr(args, "force_unsafe", False):
+        print(f"[restore] refusing to write multiple bootloader-class partitions "
+              f"({boot_targets}) in one run — one per invocation, verify the "
+              f"readback between runs (--force-unsafe overrides)")
+        return 2
     rc = 0
     for name in names:
         img = Path(args.backup) / f"{name}.img"
@@ -968,6 +1018,11 @@ def cmd_restore(args) -> int:
             print(f"[restore] {name}: no image file, skipping")
             continue
         r = _restore_one(args, m, name, img, man)
+        if r == 2:
+            # Write did not verify — stop immediately. Continuing to write more
+            # partitions onto a device whose state no longer matches the manifest
+            # is how bricks happen.
+            return r
         rc = max(rc, r)
     return rc
 
@@ -1009,6 +1064,10 @@ def cmd_verify(args) -> int:
     m = Map(args.adb, args.map)
     rc = 0
     for name, ent in sorted(man["partitions"].items()):
+        if not valid_partition_name(name):
+            print(f"[verify] {name!r}: invalid partition name, skipping")
+            rc = 1
+            continue
         img = bdir / f"{name}.img"
         if not img.exists():
             print(f"[verify] {name}: image missing"); rc = 1; continue
