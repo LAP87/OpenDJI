@@ -23,7 +23,7 @@
  *
  * Usage on Pigeon:
  *   pigeon_amt_rx status
- *   pigeon_amt_rx rx [nf_hex=0a39] [bw=3] [ant_mask=3] [manual_gain_dbm]
+ *   pigeon_amt_rx rx [nf_hex=0a39] [bw=3] [ant_mask=3] [manual_gain_dbm] [p9=0]
  *   pigeon_amt_rx exit
  */
 
@@ -661,7 +661,8 @@ int c_main(int argc, char **argv) {
     if (xstreq(argv[1], "rx")) {
         u32 nf = 0x0A39U; /* 5803.5 MHz (Raceband R5 centered) */
         i32 bw = 3;       /* valid ground RX BW: 3, 4, or 5 */
-        i32 ant = 3;      /* 1=ant0, 2=ant1, 3=both */
+        i32 ant = 3;      /* 4-bit antenna/RX-path mask accepted by CP parser */
+        i32 p9 = 0;       /* CP RX-context selector byte 9 (0..4) */
         u8 mode = AMT_RX_MODE_AUTO_AGC;
         i32 gain = -30;   /* 0xffe2 default auto-AGC target */
 
@@ -684,6 +685,12 @@ int c_main(int argc, char **argv) {
             }
             mode = AMT_RX_MODE_MAN_GAIN;
         }
+        if (argc >= 7) {
+            if (parse_int(argv[6], &p9) != 0) {
+                out_str("bad p9\n");
+                return 1;
+            }
+        }
 
         /* Validate against FUN_1018d90c & FUN_1018d7e0 bounds */
         int nf_ok = ((nf >= 0x3e9U && nf <= 0x43bU) || (nf >= 0x824U && nf <= 0xab2U));
@@ -695,8 +702,12 @@ int c_main(int argc, char **argv) {
             out_str("bw must be 3, 4, or 5\n");
             return 1;
         }
-        if (ant < 1 || ant > 3) {
-            out_str("ant_mask must be 1, 2, or 3\n");
+        if (ant < 1 || ant > 15) {
+            out_str("ant_mask must be 1..15 (CP parser 4-bit byte 11)\n");
+            return 1;
+        }
+        if (p9 < 0 || p9 > 4) {
+            out_str("p9 must be 0..4\n");
             return 1;
         }
 
@@ -711,7 +722,7 @@ int c_main(int argc, char **argv) {
         p[6]  = (u8)(((u16)(i16)gain >> 8) & 0xff);
         p[7]  = (u8)(nf & 0xff);
         p[8]  = (u8)((nf >> 8) & 0xff);
-        p[9]  = 0;
+        p[9]  = (u8)p9;
         p[10] = (u8)bw;
         p[11] = (u8)ant;
         p[12] = 0;
@@ -723,6 +734,8 @@ int c_main(int argc, char **argv) {
         out_dec(bw);
         out_str(" ant=");
         out_dec(ant);
+        out_str(" p9=");
+        out_dec(p9);
         out_str(" mode=");
         out_dec(mode);
         out_str(" gain=");
@@ -740,7 +753,7 @@ int c_main(int argc, char **argv) {
         return rc < 0 ? 1 : 0;
     }
 
-    out_str("usage: pigeon_amt_rx <status | rx [nf_hex=0a39] [bw=3] [ant=3] [gain_dbm] | pin [gain_hex] [once] | unpin | mmu [va_hex] | peek [va_hex] [count_hex] | cap [va_hex] [out] | bench [src_hex] [n] | exit>\n");
+    out_str("usage: pigeon_amt_rx <status | rx [nf_hex=0a39] [bw=3] [ant=3] [gain_dbm] [p9=0] | cfg [nf_hex=0a3a] [bw=4] [ant=3] [gain_dbm=-25] | pin [gain_hex] [once] | unpin | mmu [va_hex] | peek [va_hex] [count_hex] | cap [va_hex] [out] | bench [src_hex] [n] | exit>\n");
     return 1;
 }
 

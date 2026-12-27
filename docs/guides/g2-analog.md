@@ -349,9 +349,14 @@ Frequency, standard and received strength were not measured.
   `good_dropped`.  A bench helper `sdr/pigeon_x164_pin.c` was added for the
   next live session to pin candidate X164 AGC state words at high rate
   through the verified type-26 debug-write path and to probe the
-  `0xFAE9/0xFAEA/0xFAEC` windows from AP `/dev/mem`.  `sh sdr/build.sh`,
-  `make -C mods check-host test-host`, and all `tools/pigeon` tests pass.
-  N3 was not touched; G2 was left running this quick-fix session at 5658 MHz.
+  `0xFAE9/0xFAEA/0xFAEC` windows from AP `/dev/mem`.  For the antenna-mask
+  experiment, `pigeon_amt_rx rx` now accepts the CP parser's full 4-bit
+  antenna mask (`1..15`) plus its optional `p9` selector (`0..4`), and the
+  hook implements `CMD_APPLY_CFG` for live mask/gain updates while already in
+  AMT mode (AMT entry itself still needs a fresh volatile CP boot; never use
+  TX modes 0/1).  `sh sdr/build.sh`, `make -C mods check-host test-host`, and
+  all `tools/pigeon` tests pass.  N3 was not touched; G2 was left running this
+  quick-fix session at 5658 MHz.
 
 Still open: runtime CEVA `X164` frequency-change path without LK reload, a
 stable gain/AGC mode without CP resets, live verification of CP

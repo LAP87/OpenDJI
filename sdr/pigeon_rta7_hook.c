@@ -608,6 +608,37 @@ void rta7_hook_body(void) {
         ((void (*)(u32))0x1019C4C0U)((u32)buf);
         mb[13] = 1U;
         mb[2] = 0U;
+    } else if (cmd == CMD_APPLY_CFG) {
+        u32 f = 0U;
+        u32 ctx = safe_read32_asm(0x101D6A74U, &f);
+        mb[13] = 0U;
+        if (ctx != 0U && !(f & 0x80000000U)) {
+            u32 base = ctx + 0x20F1CU;
+            u32 cfg0 = safe_read32_asm(base, &f);
+            /* Only update an already-configured AMT RX context (field 0 == 1
+             * from the CP 0x12 parser); in SEARCH the fields are 0x7fff and a
+             * bare msg 0x1d send corrupts the state machine.  Antenna mask is
+             * the CP parser's 4-bit byte 11 (1..15), stored at +0x0a/+0x14. */
+            if (!(f & 0x80000000U) && (cfg0 & 0xFFFFU) == 1U &&
+                mb[3] >= 0x0824U && mb[3] <= 0x0AB2U &&
+                mb[4] >= 3U && mb[4] <= 5U &&
+                mb[18] >= 1U && mb[18] <= 15U) {
+                safe_write16_asm(base + 0x00U, 1U, &f);
+                safe_write16_asm(base + 0x06U, 0x7FFFU, &f);
+                safe_write16_asm(base + 0x0AU, mb[18] & 0xFFFFU, &f);
+                safe_write16_asm(base + 0x0CU, mb[19] & 0xFFFFU, &f);
+                safe_write16_asm(base + 0x0EU, mb[19] & 0xFFFFU, &f);
+                safe_write16_asm(base + 0x10U, mb[3] & 0xFFFFU, &f);
+                safe_write16_asm(base + 0x12U, mb[4] & 0xFFFFU, &f);
+                safe_write16_asm(base + 0x14U, mb[18] & 0xFFFFU, &f);
+                safe_write16_asm(base + 0x2EU, 0U, &f);
+                if (!f) {
+                    ((void (*)(u32))0x1019C2F8U)(base);
+                    mb[13] = 1U;
+                }
+            }
+        }
+        mb[2] = 0U;
     } else if (cmd == CMD_X164_BATCH) {
         u32 n = mb[3];
         if (n > 32U) n = 32U;
