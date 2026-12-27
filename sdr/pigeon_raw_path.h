@@ -401,7 +401,13 @@ static __attribute__((used, noreturn)) void raw_demod_entry(void) {
             if (g_demod.hsync_locked) g_lock_fields_seen += dfields;
             if (!g_raw_strip_bands &&
                 g_demod.hsync_locked && g_demod.rows_last_field >= g_min_rows) {
-                raw_publish_direct(&g_demod);
+                u32 now_pub = mono_us();
+                if (demod_should_publish(&g_demod, now_pub)) {
+                    raw_publish_direct(&g_demod);
+                    g_good_last_pub_us = now_pub;
+                } else {
+                    g_good_dropped++;
+                }
             }
             demod_snap_write();
         } else if (g_demod.frames_completed != last_fields) {
@@ -481,6 +487,12 @@ static void write_status_file_raw(const char *dir, u32 freq_mhz, const demod_sna
     p = append_u32(p, end, epoch);
     p = append_str(p, end, "\nlock_duty_pct=");
     p = append_u32(p, end, lock_duty_pct);
+    p = append_str(p, end, "\ngood_gate=");
+    p = append_u32(p, end, g_good_gate);
+    p = append_str(p, end, "\ngood_snr=");
+    p = append_i32(p, end, g_good_min_pq_snr);
+    p = append_str(p, end, "\ngood_dropped=");
+    p = append_u32(p, end, g_good_dropped);
     p = append_str(p, end, "\n");
     *p = '\0';
 

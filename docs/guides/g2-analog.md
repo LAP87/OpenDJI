@@ -340,7 +340,16 @@ Frequency, standard and received strength were not measured.
   `pq_snr_db` 25–27.  Colour bars, moving boxes, multiburst and staircase are
   readable and the white vertical bar is continuous; occasional snapshots
   still capture a torn/shifted field during CP gain collapse, so SEARCH AGC
-  locking/fast gain remains the primary blocker.  `sh sdr/build.sh`,
+  locking/fast gain remains the primary blocker.  To keep the display from
+  flashing weak-gain fields while the SEARCH AGC cycle is present, the
+  daemon now has a default-on good-field gate (`analog.cmd goodhold off|on`,
+  `goodsnr N` default 22 dB, `goodtimeout MS` default 3000): fields whose
+  `pq_snr_db` is below the threshold are not published, so the canvas holds
+  the last good field; `analog.status` reports `good_gate`, `good_snr` and
+  `good_dropped`.  A bench helper `sdr/pigeon_x164_pin.c` was added for the
+  next live session to pin candidate X164 AGC state words at high rate
+  through the verified type-26 debug-write path and to probe the
+  `0xFAE9/0xFAEA/0xFAEC` windows from AP `/dev/mem`.  `sh sdr/build.sh`,
   `make -C mods check-host test-host`, and all `tools/pigeon` tests pass.
   N3 was not touched; G2 was left running this quick-fix session at 5658 MHz.
 

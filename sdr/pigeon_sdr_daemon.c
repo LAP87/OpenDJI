@@ -258,6 +258,37 @@ static u32 mono_us(void) {
     return (u32)((u64)ts.tv_sec * 1000000ULL + (u64)ts.tv_nsec / 1000ULL);
 }
 
+static u32 g_min_rows = 180U; /* analog.cmd "rows N" overrides (AMT partial fields) */
+/* G2 SEARCH AGC cycles through weak/clipped gain states about once per
+ * second.  Only publish full fields whose measured post-PQ SNR clears the
+ * threshold; otherwise keep the last good canvas so the display holds a clean
+ * image instead of flashing noise/tearing.  Runtime controls in analog.cmd:
+ *   goodhold off|on   disable/enable the gate (default on)
+ *   goodsnr N         minimum pq_snr_db (default 22)
+ *   goodtimeout MS    publish even a bad field after MS without a good one
+ *                     (default 3000; 0 = hold forever)
+ */
+static u32 g_good_gate = 1U;
+static i32 g_good_min_pq_snr = 22;
+static u32 g_good_hold_ms = 3000U;
+static u32 g_good_last_pub_us;
+static u32 g_good_dropped;
+
+static int demod_quality_good(const fm_cvbs_demod_t *d) {
+    if (!d->hsync_locked || d->rows_last_field < g_min_rows) return 0;
+    if (!g_good_gate) return 1;
+    return d->pq_snr_db >= (float)g_good_min_pq_snr;
+}
+
+static int demod_should_publish(const fm_cvbs_demod_t *d, u32 now_us) {
+    if (!d->hsync_locked || d->rows_last_field < g_min_rows) return 0;
+    if (demod_quality_good(d)) return 1;
+    if (g_good_gate && g_good_hold_ms && g_good_last_pub_us &&
+        (u32)(now_us - g_good_last_pub_us) >= g_good_hold_ms * 1000U)
+        return 1;
+    return 0;
+}
+
 static void write_status_file(const char *dir, u32 freq_mhz, cvbs_std_t std,
                               u32 fps, u32 kbps, int color, u32 rows,
                               i32 snr_db, int locked, u32 published, u32 epoch,
@@ -306,6 +337,12 @@ static void write_status_file(const char *dir, u32 freq_mhz, cvbs_std_t std,
     p = append_u32(p, end, epoch);
     p = append_str(p, end, "\nlock_duty_pct=");
     p = append_u32(p, end, lock_duty_pct);
+    p = append_str(p, end, "\ngood_gate=");
+    p = append_u32(p, end, g_good_gate);
+    p = append_str(p, end, "\ngood_snr=");
+    p = append_i32(p, end, g_good_min_pq_snr);
+    p = append_str(p, end, "\ngood_dropped=");
+    p = append_u32(p, end, g_good_dropped);
     p = append_str(p, end, "\n");
     *p = '\0';
 
@@ -330,8 +367,6 @@ static void write_nf_req(const char *dir, u32 freq_mhz) {
         sc1(SYS_close, fd);
     }
 }
-
-static u32 g_min_rows = 180U; /* analog.cmd "rows N" overrides (AMT partial fields) */
 
 static void poll_cmd_file(const char *dir, fm_cvbs_demod_t *demod, u32 *freq_mhz, int *stop_req) {
     char path[256], buf[256];
@@ -430,6 +465,25 @@ static void poll_cmd_file(const char *dir, fm_cvbs_demod_t *demod, u32 *freq_mhz
     } else if (find_substr(buf, "hold on")) {
         fm_cvbs_set_hold_lost(demod, 1);
         log_str("[pigeon_sdr] cmd hold=on\n");
+    }
+    if (find_substr(buf, "goodhold off")) {
+        g_good_gate = 0U;
+        log_str("[pigeon_sdr] cmd goodhold=off\n");
+    } else if (find_substr(buf, "goodhold on")) {
+        g_good_gate = 1U;
+        log_str("[pigeon_sdr] cmd goodhold=on\n");
+    }
+    const char *gp = find_substr(buf, "goodsnr ");
+    if (gp) {
+        i32 v = (i32)parse_u32(gp + 8);
+        if (v >= 0 && v <= 60) g_good_min_pq_snr = v;
+        log_str("[pigeon_sdr] cmd goodsnr>="); log_u32((u32)g_good_min_pq_snr); log_str("\n");
+    }
+    const char *tp = find_substr(buf, "goodtimeout ");
+    if (tp) {
+        u32 v = parse_u32(tp + 12);
+        if (v <= 60000U) g_good_hold_ms = v;
+        log_str("[pigeon_sdr] cmd goodtimeout="); log_u32(g_good_hold_ms); log_str("\n");
     }
     if (find_substr(buf, "stop")) {
         *stop_req = 1;
@@ -831,7 +885,13 @@ process_coal: ;
                     if (g_demod.hsync_locked) lock_win += dfields;
                     last_completed = g_demod.frames_completed;
                     if (g_demod.hsync_locked && g_demod.rows_last_field >= g_min_rows) {
-                        publish_locked = 1;
+                        u32 now_pub = mono_us();
+                        if (demod_should_publish(&g_demod, now_pub)) {
+                            publish_locked = 1;
+                            g_good_last_pub_us = now_pub;
+                        } else {
+                            g_good_dropped++;
+                        }
                     }
                 }
                 if (!publish_locked && !g_demod.hsync_locked &&
@@ -872,8 +932,15 @@ process_coal: ;
                 fields_win += dfields;
                 if (g_demod.hsync_locked) lock_win += dfields;
                 last_completed = g_demod.frames_completed;
-                if (g_demod.hsync_locked && g_demod.rows_last_field >= g_min_rows)
-                    publish_locked = 1;
+                if (g_demod.hsync_locked && g_demod.rows_last_field >= g_min_rows) {
+                    u32 now_pub = mono_us();
+                    if (demod_should_publish(&g_demod, now_pub)) {
+                        publish_locked = 1;
+                        g_good_last_pub_us = now_pub;
+                    } else {
+                        g_good_dropped++;
+                    }
+                }
             }
             if (!publish_locked && !g_demod.hsync_locked &&
                 (t_now.tv_sec - last_lock_sec) >= 6 && (head_seq % 64U) == 0U && n >= 256U) {

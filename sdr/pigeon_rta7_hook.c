@@ -10,7 +10,8 @@
  *   mb[0]:  tick counter
  *   mb[1]:  magic 0x50494732 ("PIG2")
  *   mb[2]:  cmd (0=idle, 1=PEEK32, 2=CAP_184K, 3=BURST, 4=STREAM_15M36,
- *                5=SET_NF, 6=STREAM_7M68, 7=MMU_INFO, 8=PIN_GAIN)
+ *                5=SET_NF, 6=STREAM_7M68, 7=MMU_INFO, 8=PIN_GAIN,
+ *                16=DBG_WRITE, 17=X164_BATCH)
  *   mb[3]:  src addr (or NF u16 for SET_NF / gain u16 for PIN_GAIN)
  *   mb[4]:  count / halves limit / table mask / PIN_GAIN mode (1=on, 0=off, 2=once)
  *   mb[5]:  completed count or fault count
@@ -58,6 +59,7 @@ typedef unsigned char u8;
 #define CMD_CALL        14U      /* mb[3]=fn, mb[4]=a0, mb[18]=a1, mb[19]=a2 -> mb[13]=ret */
 #define CMD_WATCH       15U      /* set CP watch=1 and send type96 action3 on current freq */
 #define CMD_DBG_WRITE   16U      /* mb[3]=addr, mb[4]=val, mb[18]=source, mb[19]=type: send type26 */
+#define CMD_X164_BATCH  17U      /* mb[3]=n; MB_OUT_BASE[0..2n) = addr,val pairs: n type26 writes */
 #define MAX_STREAM_HALVES 600U
 #define DEF_STREAM_HALVES 200U
 #define NF_MIN_58G   0x08ECU
@@ -605,6 +607,25 @@ void rta7_hook_body(void) {
         buf[9] = (u8)mb[18]; buf[10] = (u8)mb[19];
         ((void (*)(u32))0x1019C4C0U)((u32)buf);
         mb[13] = 1U;
+        mb[2] = 0U;
+    } else if (cmd == CMD_X164_BATCH) {
+        u32 n = mb[3];
+        if (n > 32U) n = 32U;
+        const volatile u32 *pairs = (const volatile u32 *)MB_OUT_BASE;
+        u8 buf[12];
+        for (u32 i = 0U; i < n; i++) {
+            u32 addr = pairs[i * 2U];
+            u32 val = pairs[i * 2U + 1U];
+            for (u32 j = 0U; j < 12U; j++) buf[j] = 0U;
+            buf[1] = (u8)addr; buf[2] = (u8)(addr >> 8);
+            buf[3] = (u8)(addr >> 16); buf[4] = (u8)(addr >> 24);
+            buf[5] = (u8)val; buf[6] = (u8)(val >> 8);
+            buf[7] = (u8)(val >> 16); buf[8] = (u8)(val >> 24);
+            buf[9] = 1U;  /* processor_source nonzero -> X164 type 26 */
+            buf[10] = 0U; /* data_type */
+            ((void (*)(u32))0x1019C4C0U)((u32)buf);
+        }
+        mb[13] = n;
         mb[2] = 0U;
     } else if (cmd == CMD_POKE32) {
         u32 addr = mb[3] & ~3U;
