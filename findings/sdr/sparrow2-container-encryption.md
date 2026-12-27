@@ -4,8 +4,8 @@
 **Scope:** Sparrow2 radio images (`ap/cp/dsp/l1c/scp.img` + variants) — G3 (`ZV902`) and
 N3 (`ZV300`) product generations.
 
-> **Scope:** container structure and verification only. Static/offline analysis (RX-side only,
-> no RF transmission).
+> **Scope:** container structure and verification only (static/offline analysis; no hardware
+> or RF access in this document).
 
 ---
 

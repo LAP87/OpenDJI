@@ -148,7 +148,7 @@ buttons pressed); `/proc/bus/input/devices` showed `n3_input_probe` added to
 `gpio_keys`/`omc_keys` handlers only; `rmmod_input_rc=0` and handler lists
 returned to their original `kbd event0 evbug` / `sysrq kbd event3 evbug`
 state. This proves passive attach/proc/detach; live key observation with a
-frozen `dji_glasses` and a non-TX emergency combo remains a controlled bench
+frozen `dji_glasses` and a safe emergency combo remains a controlled bench
 step (do not arm or send a combo in a read-only run).
 
 ## 4. PWM / buzzer surface
