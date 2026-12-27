@@ -88,6 +88,12 @@ python3 tools/pigeon/pigeon_patch_analog.py \
   --freq 5804 --out-dir /tmp/pigeon_analog_imgs
 ```
 
+`cp_analog_plain.img` also restores the RXDFE IQ-ring section descriptor in
+`cp_RTOS.bin` (`RTOS[0x23c4ec]`) from stock `0x00020033` (Normal Non-cacheable)
+to `0x00014c32` (Normal Write-Back Cacheable).  Without it RTA7 copies are
+roughly 6–10× slower; the builder verifies the descriptor value and fails
+loudly on an unexpected word.
+
 Output files are named `<image>_<chunk>.bin`, e.g. `normal_KERN.bin`,
 `cp_X164.bin`, `bootarea_BLLK.bin`. The rootfs is written to
 `normal_LRFS.rootfs/`. For `bootarea.img` the tool reports `base=0x400` and

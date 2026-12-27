@@ -36,6 +36,9 @@
 #define RAW_SYNC_AMP_DEN   10U
 #define RAW_SYNC_REF_MIN   16U
 #define RAW_SYNC_DIFF_Q8   146U     /* (u8)(-110) */
+/* Disabled: the R1/G2 sync tip is inside the channel, and the synthetic sync
+ * rewrite fires around the RXDFE DC notch (~28 IRE), blacking out active video. */
+#define RAW_SYNC_REPAIR    0U
 
 typedef u32 au32 __attribute__((may_alias));
 typedef u8  au16_lo __attribute__((may_alias));
@@ -146,7 +149,7 @@ static void convert_raw_half_host(const u8 *raw, i8 *out) {
         a = raw_iq8_abs(ww >> 16); if (a > ref) ref = a;
         a = raw_iq8_abs(ww >> 24); if (a > ref) ref = a;
     }
-    const u32 use_sync = (ref >= RAW_SYNC_REF_MIN) ? 1U : 0U;
+    const u32 use_sync = (RAW_SYNC_REPAIR && ref >= RAW_SYNC_REF_MIN) ? 1U : 0U;
     const u32 thr = (ref * RAW_SYNC_AMP_NUM) / RAW_SYNC_AMP_DEN;
     u32 prev = g_conv_prev_phase;
     u32 in_drop = 0U;
@@ -548,8 +551,8 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
      * look like 32.3 us VBI pulses; that falsely blanked 40-50 active rows per
      * field on G2.  Disable VBI blanking by default on this path. */
     fm_cvbs_set_vbi_blank(&g_demod, 0);
-    fm_cvbs_temporal_attach(&g_demod, g_temporal_prev, 1);
-    log_str("[pigeon_sdr] temporal=on hold=on\n");
+    fm_cvbs_temporal_attach(&g_demod, g_temporal_prev, 0);
+    log_str("[pigeon_sdr] temporal=off hold=off\n");
     if (g_raw_strip_bands) {
         volatile odji_canvas_shm_ext_t *ext =
             (volatile odji_canvas_shm_ext_t *)shm_map;

@@ -331,9 +331,9 @@ static int pick_iq_shift_tier(const volatile u32 *s, u32 *peak_out) {
         if (aq > peak) peak = aq;
     }
     *peak_out = peak;
-    if (peak < 4U) return 0;
-    if (peak <= 7U) return -4;
-    if (peak <= 15U) return -3;
+    /* Do not amplify noise-floor halves: peaks below 16 are the SEARCH AGC
+     * collapse (pk~9), not a weak carrier; left-shifting them raised noise 8-16x. */
+    if (peak < 16U) return 0;
     if (peak <= 31U) return -2;
     if (peak <= 63U) return -1;
     if (peak <= 127U) return 0;

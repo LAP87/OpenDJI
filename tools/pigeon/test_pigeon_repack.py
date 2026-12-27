@@ -150,13 +150,35 @@ class TestPigeonRepack(unittest.TestCase):
 
         rtos = bytearray(0x380000)
         rtos[pa.RTOS_HOOK_CALL_OFF : pa.RTOS_HOOK_CALL_OFF + 3] = pa.RTOS_HOOK_CALL_ORIG
+        struct.pack_into("<I", rtos, pa.RTOS_RXDFE_CACHE_OFF, pa.RTOS_RXDFE_CACHE_NOCACHE)
         hook = b"\x01\x02\x03\x04" * 16
         nf = pa.freq_mhz_to_nf(5804)
         out_rtos = pa.patch_cp_rtos(bytes(rtos), hook, nf)
         self.assertEqual(out_rtos[pa.RTOS_HOOK_CALL_OFF : pa.RTOS_HOOK_CALL_OFF + 3], pa.RTOS_HOOK_CALL_PATCH)
         self.assertEqual(out_rtos[pa.RTOS_HOOK_BIN_OFF : pa.RTOS_HOOK_BIN_OFF + len(hook)], hook)
+        self.assertEqual(
+            struct.unpack_from("<I", out_rtos, pa.RTOS_RXDFE_CACHE_OFF)[0],
+            pa.RTOS_RXDFE_CACHE_WB,
+        )
         for off in pa.RTOS_NF_SLOTS:
             self.assertEqual(struct.unpack_from("<H", out_rtos, off)[0], nf)
+        # Rebuilding an image that already has the cacheable descriptor keeps it.
+        already_cached = bytearray(rtos)
+        struct.pack_into("<I", already_cached, pa.RTOS_RXDFE_CACHE_OFF,
+                         pa.RTOS_RXDFE_CACHE_WB)
+        self.assertEqual(
+            struct.unpack_from(
+                "<I", pa.patch_cp_rtos(bytes(already_cached), hook, nf),
+                pa.RTOS_RXDFE_CACHE_OFF,
+            )[0],
+            pa.RTOS_RXDFE_CACHE_WB,
+        )
+        # An unexpected descriptor value must fail loudly rather than silently
+        # shipping an uncached image again.
+        bad_rtos = bytearray(rtos)
+        struct.pack_into("<I", bad_rtos, pa.RTOS_RXDFE_CACHE_OFF, 0x12345678)
+        with self.assertRaises(ValueError):
+            pa.patch_cp_rtos(bytes(bad_rtos), hook, nf)
 
         x164 = bytearray(0x100000)
         struct.pack_into(
@@ -183,6 +205,7 @@ class TestPigeonRepack(unittest.TestCase):
     def test_patch_analog_lock_5g8_search(self) -> None:
         rtos = bytearray(0x380000)
         rtos[pa.RTOS_HOOK_CALL_OFF : pa.RTOS_HOOK_CALL_OFF + 3] = pa.RTOS_HOOK_CALL_ORIG
+        struct.pack_into("<I", rtos, pa.RTOS_RXDFE_CACHE_OFF, pa.RTOS_RXDFE_CACHE_NOCACHE)
         for off, orig, _ in pa.RTOS_BAND_MODE_PATCH:
             rtos[off : off + len(orig)] = orig
         for off, orig in pa.RTOS_INIT_MOVW_SITES:

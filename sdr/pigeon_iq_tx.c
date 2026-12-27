@@ -316,6 +316,12 @@ static void log_i32_err(i32 v) {
 #define SYNC_AMP_DEN  10U
 #define SYNC_REF_MIN  16U
 #define SYNC_DIFF_Q8  146U  /* (u8)(-110): 146 == -110 phase-diff code */
+/* The C5/G2 R1 sync tip sits well inside the +-5 MHz channel (-3.7 MHz from
+ * the carrier).  Rewriting low-envelope samples with a synthetic sync ramp
+ * misfires on the RXDFE DC notch near 0 Hz deviation (about 28 IRE, the red
+ * bar / gray step 1) and paints black zebra stripes over valid video, so keep
+ * the phase LUT path unconditional. */
+#define IQ_TX_SYNC_REPAIR 0U
 
 static inline u32 iq8_abs(u32 b) {
     b &= 0xFFU;
@@ -377,7 +383,7 @@ static void convert_half_to_fms8(const u32 *uncached_iq32, i8 *dst_fms8,
         a = iq8_abs(ww >> 16); if (a > ref) ref = a;
         a = iq8_abs(ww >> 24); if (a > ref) ref = a;
     }
-    u32 use_sync = (ref >= SYNC_REF_MIN) ? 1U : 0U;
+    u32 use_sync = (IQ_TX_SYNC_REPAIR && ref >= SYNC_REF_MIN) ? 1U : 0U;
     u32 thr = (ref * SYNC_AMP_NUM) / SYNC_AMP_DEN;
 
     for (u32 i = 0; i < n4; i++) {

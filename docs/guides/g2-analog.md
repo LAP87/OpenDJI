@@ -20,7 +20,7 @@ Frequency, standard and received strength were not measured.
 | IQ source | Read-only RTA7 hook ([`sdr/pigeon_rta7_hook.c`](../../sdr/pigeon_rta7_hook.c)) with 4-tier 5-instruction `ubfx` auto-shift (`0/2/4/6`) copies 1.5 ms IQ16 halves from `0xFAD40000` into a 128-slot IQ8 ring at `0x0F000000` via bounded `CMD_STREAM` (44 halves = 66 ms, `ovr=0`, zero watchdog trips) |
 | Discriminator | [`sdr/pigeon_iq_tx.c`](../../sdr/pigeon_iq_tx.c) `2×`-unrolled `clz`-normalized 16 KiB L1-LUT FM-S8 on Pigeon AP0 (`127` codes = π rad), 92 KB batched writes over `/dev/usb-ffs/bulk10` (iface 10, ep `0x8b`) |
 | Host demod | [`sdr/pigeon_sdr_daemon.c`](../../sdr/pigeon_sdr_daemon.c) 16-URB async `usbfs` ring + `20 ms` chunk-gap reset feeds `fm_cvbs_push_phase_i8()` into `fm_cvbs_demod.c` (`analog.status`/`analog.cmd` IPC, 2 s lock holdover).  G2 phase-I8 streaming (`--phase-i8`) uses an 8×46,080 B URB ring, 128 KiB phase ring, direct rolling-strip publish and streaming `until_field` pixel batching. |
-| Display (Route C) | `sdr-canvas.shm` → [`mod_g2_video0.so`](../../mods/mods/g2-video0/README.md) + `mod_display_hook.so` acquires `VIDEO0` (`plane_id=4`, `ARGB8_I32=20014`, `1920×1080`) directly under stock `GRAP0` OSD (`last_rc=0`, 1200+ pushed frames verified live) |
+| Display (Route C) | `sdr-canvas.shm` → [`mod_g2_video0.so`](../../mods/mods/g2-video0/README.md) + `mod_display_hook.so` acquires `VIDEO0` (`plane_id=4`, NV12 `YUV8_SP420_YUV` with 2048-byte stride, visible `1920×1080`) directly under stock `GRAP0` OSD (`last_rc=0`, 900+ pushed frames verified live) |
 | Picture & Tuning | Full `rows=240` fields, `color=1` NTSC lock verified on G2 OLEDs; channel/table changes use `pigeon_patch_analog.py --freq <MHz>` + ~30 s LK reload. Runtime `CMD_SET_NF` (`DACR`+`VBAR`-safe) wrote CP addresses `0x128E…` inside the staged X164 image copy at `0x12804000`, not live X164 external memory, so its no-change 5804 vs 5826 MHz result did not test live X164 table writes; live X164 writes would require type 26 or a reload |
 | One-command launcher | [`sdr/g2_analog_start.sh`](../../sdr/g2_analog_start.sh) (`--start`, `--status`, `--stop`/`--restore`) |
 
@@ -164,13 +164,13 @@ Frequency, standard and received strength were not measured.
 - **2026-12-26 host-only latency pipeline updates (HOST/OFFLINE; live pending):**
   the raw-IQ G2 path (`pigeon_sdr_daemon --raw-iq8`) converts raw IQ8 halves to
   FM-S8 on the host and lets the demod thread publish directly into the
-  extended `sdr-canvas.shm`.  `--strips 4|6|8|0` (default `8`; `0` disables)
+  extended `sdr-canvas.shm`.  `--strips 4|6|8|0` (default `0` / full-frame; strips are opt-in)
   publishes rolling canvas bands as each band's vertical-resampling stencil
   completes, marks holes uncovered until field-end repair, and keeps the legacy
   seqlock odd for the whole field so old full-frame readers still only see
   complete fields.  `mod_g2_video0` auto-detects the extension (requires the
   frame-cycle callback), merges covered bands into a persistent shadow canvas,
-  keeps per-buffer even-row-pair ledgers, scales only dirty ARGB row ranges and
+  keeps per-buffer even-row-pair ledgers, scales only dirty NV12 row ranges and
   keeps up to two app-queued frames (the active/displaying frame plus one
   pending frame) across the three buffers, never writing a queued buffer;
   `/data/local/tmp/odji/g2-video0-nostrip` forces the legacy full-frame path.
@@ -267,14 +267,14 @@ Frequency, standard and received strength were not measured.
   and in-place scanout writes remain unenabled.
 
   ```sh
-  # Full phase-I8 rolling-strip + VIDEO0 + panel pacing session
-  # (rolling strips + ARGB + VBI off still need fresh live re-validation;
-  #  for the last verified visible picture add: touch /data/local/tmp/odji/g2-video0-nostrip)
+  # Preferred 2026-12-27 quick-fix live configuration: full-frame phase-I8 +
+  # VIDEO0 NV12 (2048-byte stride), temporal/hold off, strips and pacing off.
   # --despiker impulse is offline-tested only; use --despiker off as live control.
   bash sdr/g2_analog_start.sh --skip-bringup --transport <tid> \
-      --phase-i8 --strips 8 --route video0 --freq 5809 --std ntsc \
+      --phase-i8 --route video0 --freq 5658 --std ntsc \
       --pq auto --deemph off --despiker off
-  # Optional pre-latch lead in microseconds (default 2500; 2500..7000 tested)
+  # Optional rolling strips (opt-in) and pre-latch lead in microseconds:
+  #   add --strips 8 to the launcher; pacing default 2500 (2500..7000 tested)
   adb -t <tid> shell 'printf "2500\n" > /data/local/tmp/odji/g2-video0-pace'
   # Restore stock Pigeon + stock dji_glasses
   bash sdr/g2_analog_start.sh --stop --transport <tid>
@@ -314,6 +314,35 @@ Frequency, standard and received strength were not measured.
   by CP AGC cycling, and `--despiker impulse` live A/B remains inconclusive
   (keep `--despiker off` as the live control).  N3 was never modified; the
   G2 session restores stock Pigeon/`dji_glasses` at the end.
+
+- **2026-12-27 quick-fix validation — cache descriptor, sync repair off,
+  NV12 2048 stride (`LIVE`; optical G2G pending):** on G2 (`e3t_zv900`,
+  transport 59) with the C5 bench on R1 5658 MHz and a fresh volatile v36
+  quick-fix image (`pigeon_patch_analog.py --freq 5658 --lock-5g8-search`):
+  the builder now unconditionally restores the RXDFE section descriptor in
+  `cp_RTOS.bin` (`RTOS[0x23c4ec]`) from stock `0x00020033` (Normal
+  Non-cacheable) to `0x00014c32` (Normal Write-Back Cacheable), verified in
+  the built `cp_analog_plain.img`.  Live sender copy time dropped to
+  `copy_ms≈230–260` per 960 halves (~0.25 ms/half) versus the multi-second
+  uncached path; `pigeon_iq_tx` ran at 11–15.8 MB/s, `ovr=0`, `wake_err=0`,
+  while CP gain cycling still alternated `sh=6 pk=4095` with `sh=2–3
+  pk≈490–600` (`gap_ms≈55–68`).  The synthetic sync repair was disabled
+  (`IQ_TX_SYNC_REPAIR`/`RAW_SYNC_REPAIR=0`) and the hook clamps
+  `pick_iq_shift_tier()` to `sh=0` for peaks below 16; temporal filter and
+  lost-line hold now default off, and the daemon defaults to no strips.
+  `mod_g2_video0` allocates NV12 `DUSS_PIXFMT_YUV8_SP420_YUV` (fmt 2) with
+  a 2048-byte stride (request width 2048 then rewrite visible width to 1920;
+  `uv_off=2,211,840`) and pushes full frames (`last_rc=0`, `pop≈pushed`,
+  `avg_us≈8.8 ms`, `scale_us≈4.5–10 ms`, kernel `vop 0 - video: lcdc display
+  1st frame`, no stride error).  Demod `pq_step` auto thresholds moved from
+  44/28 dB to 32/16 dB: live `pq_level` settled at 73–99 instead of 239–252,
+  with `fps` 18–29, `rows` 236–240, `rows_interp` 1–4, `lock_duty=100 %` and
+  `pq_snr_db` 25–27.  Colour bars, moving boxes, multiburst and staircase are
+  readable and the white vertical bar is continuous; occasional snapshots
+  still capture a torn/shifted field during CP gain collapse, so SEARCH AGC
+  locking/fast gain remains the primary blocker.  `sh sdr/build.sh`,
+  `make -C mods check-host test-host`, and all `tools/pigeon` tests pass.
+  N3 was not touched; G2 was left running this quick-fix session at 5658 MHz.
 
 Still open: runtime CEVA `X164` frequency-change path without LK reload, a
 stable gain/AGC mode without CP resets, live verification of CP

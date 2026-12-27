@@ -1416,3 +1416,57 @@ Recorded settings and metrics:
   N3 was never modified (all N3 accesses were read-only `cat`/`ls`); a later
   read-only poll at 13:50 showed its Tinkerglass status had moved to
   `state=digital`/`Off` between polls, not caused by any command here.
+
+## 2026-12-27 quick-fix validation (cache descriptor, sync repair, NV12, PQ)
+
+**Device/build:** Goggles 2 (`ZV900`, `e3t_zv900`, transport 59), Pigeon
+volatile v36 quick-fix image at R1 `5658 MHz` (`--lock-5g8-search`), ESP32-C5
+synthetic scene on R1 backoff 80.  **Methods:** LIVE hardware observations,
+HOST/OFFLINE unit tests and source checks; no firmware, partition, `/system`
+or `/vendor` writes were made.  N3 was not touched.  The G2 session was left
+running the quick-fix configuration at the end.
+
+- **RXDFE cache descriptor restored in the reproducible builder (STATIC +
+  LIVE):** `pigeon_patch_analog.py` now verifies and writes
+  `RTOS[0x23c4ec] = 0x00014c32` (Normal Write-Back Cacheable; container file
+  offset `0x23c7ac` after the 0x2c0 RTOS chunk base).  The v35 image had the
+  stock `0x00020033` (Normal Non-cacheable) because the word was previously
+  patched outside the builder; v34/v33/v31b_cache/min_cache all had
+  `0x00014c32`.  In the live quick-fix run `pigeon_iq_tx` reported
+  `copy_ms≈230–260` per 960 halves (~0.25 ms/half) versus the multi-second
+  uncached path, with `kBps` 11–15.8 MB/s, `ovr=0`, `wake_err=0`.
+- **Synthetic sync repair disabled, shift tier clamped (STATIC + LIVE):**
+  `IQ_TX_SYNC_REPAIR` and `RAW_SYNC_REPAIR` are 0 in `pigeon_iq_tx.c` /
+  `pigeon_raw_path.h` (the C5 sync tip is inside the channel; rewriting
+  low-envelope samples near the RXDFE 0 Hz notch blacked out active video at
+  ~28 IRE), and `pick_iq_shift_tier()` returns `sh=0` for `peak < 16`.
+  Live clean snapshots show readable colour bars, moving boxes, multiburst
+  and staircase with a continuous white vertical bar and grey step 1 no
+  longer collapsed to black.  The CP SEARCH gain cycle is still present:
+  the sender alternates `sh=6 pk=4095` with `sh=2–3 pk≈490–600` and
+  `gap_ms≈55–68`; occasional snapshots still capture a torn/shifted field
+  during a gain collapse, so AGC locking/fast gain remains the primary
+  blocker.
+- **Temporal filter / hold and strips default off:** both raw/phase and legacy
+  daemon init paths now call `fm_cvbs_temporal_attach(..., 0)` and log
+  `temporal=off hold=off`; the runtime `analog.cmd temporal on|off` and
+  `hold on|off` controls remain.  The daemon's `--strips` default is now `0`
+  (full-frame); `--strips 4|6|8` remain opt-in.
+- **VIDEO0 NV12 with a 2048-byte stride (LIVE):** `mod_g2_video0` resolves
+  `DUSS_PIXFMT_YUV8_SP420_YUV` (id 2), requests a 2048-wide NV12 allocation
+  so `fb_generate_frame_info()` sizes the ION buffer/descriptors for
+  `stride=2048` (`2048×1080×3/2 = 3.3 MB`), then rewrites the visible width
+  field to 1920.  Live log: three frames with `fmt=2`, `raw_stride=2048`,
+  `uv_stride=2048`, `uv_off=2,211,840`, on-demand `fb_mem_init rc=0`, VIDEO0
+  `plane_id=4 rc=0`, `panel pacing OFF`, `pushed=900 last_rc=0 pop=899`,
+  `avg_us≈8.8 ms`, `scale_us≈4.5–10 ms`, `push_us≈74–196 µs`; kernel dmesg
+  shows `vop 0 - video: lcdc display 1st frame` with no stride error.
+- **PQ auto thresholds lowered (LIVE):** `fm_cvbs_demod.c` uses
+  `pq_step(pq_level, snr, 32.0f, 16.0f)` instead of 44/28 dB, so live
+  `pq_level` settled at 73–99 (was 239–252) while `pq_snr_db` was 25–27;
+  live daemon metrics were `fps` 18–29, `rows` 236–240, `rows_interp` 1–4,
+  `lock_duty=100 %`, `color` occasionally toggling with the gain cycle.
+- **Verification:** `sh sdr/build.sh` (including `TEST24`), `make -C mods
+  check-host test-host` (including NV12 2048-stride scaling tests) and all
+  `tools/pigeon` unit tests (18) pass.  Optical G2G latency was not measured
+  (no capture camera).

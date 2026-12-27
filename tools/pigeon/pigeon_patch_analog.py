@@ -9,11 +9,13 @@ Takes the user's own stock `/vendor/modem_firmware/pigeon/` containers
   - `normal.img`: patches `system/bin/setup_usb.sh` in `LRFS` to enable ADB on
     Pigeon interface 6 (`normal_adb_plain.img`).
   - `cp.img`: installs the read-only RTA7 IQ-ring mailbox hook (`pigeon_rta7_hook.bin`)
-    at `0x10230c00`, widens 5.8 GHz Band 4 to 5470.5-5969.5 MHz (`0x08ec..0x0adf`),
-    and locks the initial search tables to the requested 5.8 GHz channel
-    (`cp_analog_plain.img`). With `--lock-5g8-search`, also locks the X164
-    5.8 GHz scan tuples, hop/racing/channel lists, the six RTOS frequency-plan
-    descriptor blocks, and the tail search lists.
+    at `0x10230c00`, makes the RXDFE IQ-ring section write-back cacheable
+    (stock non-cacheable is ~6x slower to copy on RTA7), widens 5.8 GHz Band 4
+    to 5470.5-5969.5 MHz (`0x08ec..0x0adf`), and locks the initial search
+    tables to the requested 5.8 GHz channel (`cp_analog_plain.img`). With
+    `--lock-5g8-search`, also locks the X164 5.8 GHz scan tuples,
+    hop/racing/channel lists, the six RTOS frequency-plan descriptor blocks,
+    and the tail search lists.
   - `info.img`: repacks plaintext `info_plain.img`.
 
 Output containers are plaintext (`--plaintext`) for volatile LK mode-0 bringup via
@@ -46,6 +48,16 @@ RTOS_HOOK_CALL_ORIG = b"\x52\xf0\xff"
 RTOS_HOOK_CALL_PATCH = b"\x53\xe1\x06"  # bl 0x10230c00
 RTOS_HOOK_BIN_OFF = 0x210C00
 RTOS_HOOK_MAX_BYTES = 0x1000
+
+# RXDFE IQ ring section descriptor in cp_RTOS.bin (maps 0xFAB00000..0xFAEFFFFF,
+# including the 0xFAD40000 ring).  Stock is 0x00020033 (Normal Non-cacheable,
+# TEX=0/C=0/B=0); earlier cached builds patched it to 0x00014c32 (Normal
+# Write-Back Cacheable, TEX=4).  Without this, RTA7 uncached copies are
+# ~6x slower and the 1.5 ms halves cannot be drained in real time.  This patch
+# was lost in the v35 R1 image; keep it in the reproducible builder.
+RTOS_RXDFE_CACHE_OFF = 0x23C4EC
+RTOS_RXDFE_CACHE_NOCACHE = 0x00020033
+RTOS_RXDFE_CACHE_WB = 0x00014C32
 
 RTOS_BAND4_LIMIT_OFF = 0x2BF400
 RTOS_BAND4_LIMIT_PAIRS = 6
@@ -262,6 +274,15 @@ def patch_cp_rtos(
 
     buf[RTOS_HOOK_CALL_OFF : RTOS_HOOK_CALL_OFF + 3] = RTOS_HOOK_CALL_PATCH
     buf[RTOS_HOOK_BIN_OFF : RTOS_HOOK_BIN_OFF + len(hook_bin)] = hook_bin
+
+    cache_word = struct.unpack_from("<I", buf, RTOS_RXDFE_CACHE_OFF)[0]
+    if cache_word not in (RTOS_RXDFE_CACHE_NOCACHE, RTOS_RXDFE_CACHE_WB):
+        raise ValueError(
+            f"unexpected cp_RTOS RXDFE cache word at {RTOS_RXDFE_CACHE_OFF:#x}: "
+            f"{cache_word:#010x} (expected {RTOS_RXDFE_CACHE_NOCACHE:#010x} or "
+            f"{RTOS_RXDFE_CACHE_WB:#010x})"
+        )
+    struct.pack_into("<I", buf, RTOS_RXDFE_CACHE_OFF, RTOS_RXDFE_CACHE_WB)
 
     for i in range(RTOS_BAND4_LIMIT_PAIRS):
         struct.pack_into("<HH", buf, RTOS_BAND4_LIMIT_OFF + 4 * i, BAND4_NF_MIN, BAND4_NF_MAX)

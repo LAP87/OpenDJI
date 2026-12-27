@@ -584,7 +584,7 @@ int c_main(int argc, char **argv) {
     int force_color = 0;
     int raw_iq8 = 0;
     int phase_i8 = 0;
-    u32 raw_strip_bands = 8U;
+    u32 raw_strip_bands = 0U; /* full-frame default; strips are opt-in */
     int ntsc_setup = 0;
     u32 chroma_pct = 100U;
     cvbs_pq_mode_t pq_mode = CVBS_PQ_AUTO;
@@ -718,8 +718,8 @@ int c_main(int argc, char **argv) {
     fm_cvbs_set_deemph(&g_demod, deemph_mode);
     fm_cvbs_set_despiker(&g_demod, despiker_mode);
     fm_cvbs_set_ntsc_setup(&g_demod, ntsc_setup);
-    fm_cvbs_temporal_attach(&g_demod, g_temporal_prev, 1);
-    log_str("[pigeon_sdr] temporal=on hold=on\n");
+    fm_cvbs_temporal_attach(&g_demod, g_temporal_prev, 0);
+    log_str("[pigeon_sdr] temporal=off hold=off\n");
 
     int ufd = (int)sc4(SYS_openat, AT_FDCWD, (i64)usb_path, O_RDWR, 0);
     if (ufd < 0) { log_str("open usb devnode failed\n"); return 4; }

@@ -611,9 +611,9 @@ static void pq_finish_field_noise(fm_cvbs_demod_t *d)
         d->pq_snr_db = snr;
         d->pq_last_clicks = d->pq_field_clicks;
         if (d->pq_mode == CVBS_PQ_AUTO) {
-            /* pq_snr_db reads ~+10 dB above true SNR on the sync-tip meter
-             * (offline sweep); align the filter thresholds with actual noise. */
-            d->pq_level = pq_step(d->pq_level, snr, 44.0f, 28.0f);
+            /* Earlier 44/28 dB thresholds pinned pq_level at 220-256 (maximum
+             * 7-tap blur) even at 31-36 dB, erasing multiburst detail. */
+            d->pq_level = pq_step(d->pq_level, snr, 32.0f, 16.0f);
             d->pq_col_fade = pq_step(d->pq_col_fade, snr, 12.0f, 5.0f);
         }
     }

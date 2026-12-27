@@ -4,20 +4,23 @@
  * Uses the Ghidra-verified G2 HAL + libduml_fb.so symbols (see
  * findings/mods-and-ui/display-compositor-and-ui.md and
  * findings/sdr/g2-pigeon-analog-rx-and-display.md):
- *   - fb_pixfmt_get_id_by_name("DUSS_PIXFMT_ARGB8_I32") (20014 on ZV900)
- *   - fb_mem_alloc_with_info(0, 1920, 1080, fmt, 1, 1, 0, &fb)
+ *   - fb_pixfmt_get_id_by_name("DUSS_PIXFMT_YUV8_SP420_YUV") (NV12, id 2)
+ *   - fb_mem_alloc_with_info(0, 2048, 1080, fmt, 1, 1, 0, &fb)
  *   - duss_hal_display_aquire_plane(inst, 6 (explicit), &plane=4)
  *   - duss_hal_display_plane_blending_set(inst, 4, &disp_blend_t)
  *   - odji_display_hook_push_direct(plane, &fb)  -> real duss_hal_display_push_frame
  *
- * Buffers three 1920x1080 ARGB8_I32 ION frames, scales the live 640x360 ARGB
- * canvas from /data/local/tmp/odji/sdr-canvas.shm, and flips VIDEO0 (plane 4).
- * GRAP0 transparency is handled by mod_display_hook (Mode 1 fullscreen).
+ * Buffers three 1920x1080 NV12 ION frames with a 2048-byte row stride, scales
+ * the live 640x360 ARGB canvas from /data/local/tmp/odji/sdr-canvas.shm, and
+ * flips VIDEO0 (plane 4).  GRAP0 transparency is handled by mod_display_hook
+ * (Mode 1 fullscreen).
  *
- * Why ARGB rather than NV12: the G2 kernel rejects a 1920-byte NV12 luma
- * stride ("stride not aligned to 256: 1920").  ARGB8_I32 has 7680 B/row
- * (30 x 256) and is accepted by VIDEO0; the scalar/NV12 helpers remain as
- * host-test and compatibility code.
+ * Why the 2048-byte stride: the G2 kernel requires a 256-byte aligned stride
+ * and rejected a 1920-byte NV12 stride ("stride not aligned to 256: 1920").
+ * fb_generate_frame_info() derives NV12 stride = width, so we request width
+ * 2048 (allocating the full 2048*1080*3/2 ION buffer with stride 2048) and
+ * then rewrite the frame's visible width to 1920.  This writes 3.3 MB per
+ * full frame instead of 8.3 MB for ARGB8_I32.
  *
  * Tries fb_mem_alloc_with_info() first; stock dji_glasses does not always
  * initialise fb_ion in the modded launch path.  If the first allocation fails,
@@ -49,6 +52,7 @@
 
 #define G2V_OUT_W         1920u
 #define G2V_OUT_H         1080u
+#define G2V_OUT_STRIDE    ((G2V_OUT_W + 255u) & ~255u) /* 2048 B NV12 row stride */
 #define G2V_PLANE_VIDEO0  4
 #define G2V_FMT_NV12      2u
 #define G2V_FMT_ARGB8_I32 20014u
@@ -614,6 +618,11 @@ static uint32_t g2v_frame_u32(const g2_frame_buf_t *f, size_t off)
     return v;
 }
 
+static void g2v_frame_set_u32(g2_frame_buf_t *f, size_t off, uint32_t v)
+{
+    memcpy(f->raw + off, &v, sizeof v);
+}
+
 static int g2v_on_pop(void *inst, int8_t plane, void *fb, void *user)
 {
     (void)inst;
@@ -727,8 +736,8 @@ static uint32_t g2v_scale_dirty_buf(g2v_buf_t *b)
 {
     g2v_ledger_t *led = &g_buf_ledger[b->idx];
     if (!led->valid) {
-        g2v_scale_3x_argb_rows(b->y, b->y_stride, g_strip_shadow,
-                               0u, ODJI_CANVAS_H);
+        g2v_scale_3x_nv12_rows(b->y, b->uv, b->y_stride, b->uv_stride,
+                               g_strip_shadow, 0u, ODJI_CANVAS_H);
         for (uint32_t k = 0; k < G2V_PAIR_ROWS; k++)
             led->pair_ver[k] = g_strip_master_ver[k];
         led->valid = 1;
@@ -738,8 +747,8 @@ static uint32_t g2v_scale_dirty_buf(g2v_buf_t *b)
     uint32_t k0 = 0, k1 = 0;
     while (g2v_ledger_next_dirty(led->pair_ver, g_strip_master_ver, k1,
                                  &k0, &k1)) {
-        g2v_scale_3x_argb_rows(b->y, b->y_stride, g_strip_shadow,
-                               2u * k0, 2u * k1);
+        g2v_scale_3x_nv12_rows(b->y, b->uv, b->y_stride, b->uv_stride,
+                               g_strip_shadow, 2u * k0, 2u * k1);
         dirty += k1 - k0;
     }
     for (uint32_t k = 0; k < G2V_PAIR_ROWS; k++)
@@ -891,11 +900,11 @@ static void *g2v_worker_main(void *arg)
      * stock launch path did not.  Calling fb_mem_init() after stock already
      * initialised it was the earlier exit trigger; the fallback below runs
      * only after the as-is allocation failed. */
-    uint32_t fmt = p_pixfmt ? (uint32_t)p_pixfmt("DUSS_PIXFMT_ARGB8_I32") : 0u;
+    uint32_t fmt = p_pixfmt ? (uint32_t)p_pixfmt("DUSS_PIXFMT_YUV8_SP420_YUV") : 0u;
     int fmt_lookup_ok = (fmt != 0u);
-    if (fmt == 0u) fmt = G2V_FMT_ARGB8_I32;
-    g2v_log("ARGB alloc without fb_mem_init: fmt=%u (lookup=%s) blend=%p onframe=%p",
-            fmt, fmt_lookup_ok ? "ok" : "fallback-20014",
+    if (fmt == 0u) fmt = G2V_FMT_NV12;
+    g2v_log("NV12 alloc without fb_mem_init: fmt=%u (lookup=%s) blend=%p onframe=%p",
+            fmt, fmt_lookup_ok ? "ok" : "fallback-2",
             (void *)p_blend, (void *)p_onframe);
 
     int alloc_ok = 0;
@@ -903,10 +912,13 @@ static void *g2v_worker_main(void *arg)
         memset(g_bufs, 0, sizeof g_bufs);
         alloc_ok = 1;
         for (int i = 0; i < G2V_NBUF; i++) {
-            void *va = p_fb_alloc(0, G2V_OUT_W, G2V_OUT_H, fmt, 1, 1, 0,
+            /* Request the 2048-pixel strided width so fb_generate_frame_info
+             * sizes the ION buffer and descriptors for a 2048-byte NV12
+             * stride, then restore the visible width to 1920. */
+            void *va = p_fb_alloc(0, G2V_OUT_STRIDE, G2V_OUT_H, fmt, 1, 1, 0,
                                   &g_bufs[i].fb);
             if (!va) {
-                g2v_log("ARGB frame %d alloc failed (attempt=%d)", i, attempt);
+                g2v_log("NV12 frame %d alloc failed (attempt=%d)", i, attempt);
                 alloc_ok = 0;
                 break;
             }
@@ -914,17 +926,31 @@ static void *g2v_worker_main(void *arg)
             g_bufs[i].state = G2V_BUF_FREE;
             g_bufs[i].idx = i;
             uint32_t raw_stride = g2v_frame_u32(&g_bufs[i].fb, G2V_FB_OFF_STRIDE);
+            uint32_t uv_stride = g2v_frame_u32(&g_bufs[i].fb, G2V_FB_OFF_UV_STRIDE);
+            uint32_t uv_off = g2v_frame_u32(&g_bufs[i].fb, G2V_FB_OFF_UV_OFF);
             uint32_t fw = g2v_frame_u32(&g_bufs[i].fb, G2V_FB_OFF_W);
             uint32_t fh = g2v_frame_u32(&g_bufs[i].fb, G2V_FB_OFF_H);
             uint32_t ffmt = g2v_frame_u32(&g_bufs[i].fb, G2V_FB_OFF_FMT);
-            /* ARGB8_I32 1920x1080 is linear at 1920 pixels/row (7680 B, 30*256). */
-            g_bufs[i].y_stride = G2V_OUT_W;
-            g_bufs[i].uv_stride = 0;
+            if (ffmt != fmt || fw != G2V_OUT_STRIDE || fh != G2V_OUT_H ||
+                raw_stride < G2V_OUT_W || (raw_stride & 255u) != 0u ||
+                uv_stride != raw_stride ||
+                uv_off < raw_stride * G2V_OUT_H) {
+                g2v_log("frame %d unexpected NV12 layout fmt=%u %ux%u "
+                        "stride=%u uv_stride=%u uv_off=%u (want %u)",
+                        i, ffmt, fw, fh, raw_stride, uv_stride, uv_off,
+                        G2V_OUT_STRIDE);
+                alloc_ok = 0;
+                break;
+            }
+            g2v_frame_set_u32(&g_bufs[i].fb, G2V_FB_OFF_W, G2V_OUT_W);
+            g_bufs[i].y_stride = raw_stride;
+            g_bufs[i].uv_stride = uv_stride;
             g_bufs[i].y = g_bufs[i].va;
-            g_bufs[i].uv = NULL;
-            g2v_log("frame %d va=%p meta(fmt=%u %ux%u raw_stride=%u) -> ARGB stride=%u px (%u B)",
-                    i, (void *)va, ffmt, fw, fh, raw_stride,
-                    g_bufs[i].y_stride, g_bufs[i].y_stride * 4u);
+            g_bufs[i].uv = g_bufs[i].va + uv_off;
+            g2v_log("frame %d va=%p meta(fmt=%u %ux%u raw_stride=%u uv_stride=%u "
+                    "uv_off=%u) -> NV12 visible %ux%u stride=%u B",
+                    i, (void *)va, ffmt, fw, fh, raw_stride, uv_stride,
+                    uv_off, G2V_OUT_W, fh, g_bufs[i].y_stride);
         }
         if (alloc_ok) break;
         g2v_free_frames(p_fb_free);
@@ -933,13 +959,13 @@ static void *g2v_worker_main(void *arg)
              * mode.  Retry once on demand with fb_mem_init(); if stock had
              * already initialised it, the first alloc would have succeeded. */
             int irc = p_fb_init();
-            g2v_log("on-demand fb_mem_init rc=%d; retrying ARGB alloc", irc);
+            g2v_log("on-demand fb_mem_init rc=%d; retrying NV12 alloc", irc);
         } else {
             break;
         }
     }
     if (!alloc_ok) {
-        g2v_log("ARGB allocation failed after retry; leaving legacy path active");
+        g2v_log("NV12 allocation failed after retry; leaving legacy path active");
         g2v_free_frames(p_fb_free);
         return NULL;
     }
@@ -1044,7 +1070,7 @@ static void *g2v_worker_main(void *arg)
                 if (m != MAP_FAILED) {
                     shm_ext = (volatile const odji_canvas_shm_ext_t *)m;
                     shm = &shm_ext->base;
-                    g2v_log("mapped %s (%zu B) -> streaming ARGB to VIDEO0 "
+                    g2v_log("mapped %s (%zu B) -> streaming NV12 to VIDEO0 "
                             "plane %d", G2V_SHM_PATH, shm_map_size, plane);
                 }
             }
@@ -1383,8 +1409,8 @@ static void *g2v_worker_main(void *arg)
             continue;
         }
         uint32_t t_scale0 = g2v_mono_us32();
-        g2v_scale_3x_argb_rows(b->y, b->y_stride, g_snap.pixels,
-                               0u, ODJI_CANVAS_H);
+        g2v_scale_3x_nv12_rows(b->y, b->uv, b->y_stride, b->uv_stride,
+                               g_snap.pixels, 0u, ODJI_CANVAS_H);
         scale_last = g2v_mono_us32() - t_scale0;
         if (g_have_on_pop) {
             pthread_mutex_lock(&g_buf_mtx);
