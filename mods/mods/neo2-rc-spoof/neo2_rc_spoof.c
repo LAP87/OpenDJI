@@ -2,8 +2,9 @@
  * mod_neo2-rc-spoof — Gate 1 observer for Jumper Bumblebee USB-HID on DJI goggles.
  *
  * Reads the Bumblebee evdev node (name contains "Bumblebee"), maps the axes
- * with rc_core, enforces SB=N/S/M and SF=ARM interlock, and logs state. This
- * build is OBSERVE-ONLY: it does not inject into dji_glasses / RC pipeline yet.
+ * with rc_core, enforces SB=N/S/M and SF=ARM interlock, and injects 13-byte
+ * DUSS 0x01/0x02 frames to Sparrow2 host 0x0e00 (air control path). The old
+ * local SpecialManager path was UI-only and has been removed.
  * No RF, no vendor code, no /system writes. MIT, original code.
  */
 #define _GNU_SOURCE
@@ -36,6 +37,7 @@ static pthread_t g_thread;
 static rc_core_t g_core;
 static int g_log_fd = -1;
 static int g_injected;
+static float g_aux; /* centered -1..1 from Bumblebee S1/S2 dial (CH7/CH8) */
 
 static int spoof_active(void)
 {
@@ -88,6 +90,21 @@ int n2_rc_link_status(void *self)
     return call_next_int("_ZN19RCConnectionHandler15getRcLinkStatusEv", self, 0);
 }
 
+/* SpecialManager::specialRemoteControl calls setRCLinkStatus(false) when the
+ * incoming stick mode changes from 255 to our synthetic mode 3.  That makes
+ * the goggles OSD show "remote controller not connected" even though our
+ * getRcLinkStatus() hook says connected.  Keep the link true while spoofing. */
+__attribute__((visibility("default")))
+void n2_rc_set_link(void *self, int connected) __asm__("_ZN19RCConnectionHandler15setRCLinkStatusEb");
+__attribute__((visibility("default")))
+void n2_rc_set_link(void *self, int connected)
+{
+    if (spoof_active()) connected = 1;
+    void (*fn)(void *, int) = (void (*)(void *, int))dlsym(RTLD_NEXT,
+        "_ZN19RCConnectionHandler15setRCLinkStatusEb");
+    if (fn) fn(self, connected);
+}
+
 __attribute__((visibility("default")))
 int n2_gfsk_state(const void *self) __asm__("_ZNK11GfskManager12getGfskStateEv");
 __attribute__((visibility("default")))
@@ -97,47 +114,90 @@ int n2_gfsk_state(const void *self)
     return call_next_int("_ZNK11GfskManager12getGfskStateEv", (void *)self, 0);
 }
 
-/* Force the internal product type + push DeviceRCInfo once per second so EW
- * sees a valid rc171 even though no RF peer exists. */
+static void n2_log(const char *fmt, ...);
+
+/* Force the internal product type + push DeviceRCInfo once the spoof is
+ * active. updateRCInfo() invokes all ~18 registered RC-type callbacks and
+ * rebuilds the RC product object, so calling it every second churns the
+ * UI/EW forever; once is enough because our getters keep returning type 6.
+ * At constructor time pushRCInfo()/CommandManager may not be ready yet, so
+ * retry at 1 Hz until updateRCProductType() stored type 6 at +0x12c. */
 static void force_identity(uint32_t now_ms)
 {
-    static uint32_t last;
-    if (now_ms - last < 1000 && last != 0) return;
-    last = now_ms;
+    static int done;
+    static uint32_t last_try;
+    if (done) return;
+    if (last_try && now_ms - last_try < 1000) return;
+    last_try = now_ms;
     void *(*get_inst)(void) = (void *(*)(void))dlsym(RTLD_DEFAULT,
         "_ZN20RCProductTypeManager11getInstanceEv");
     void (*upd)(void *, int) = (void (*)(void *, int))dlsym(RTLD_DEFAULT,
         "_ZN20RCProductTypeManager12updateRCInfoE7RC_TYPE");
     if (!get_inst || !upd) return;
     void *inst = get_inst();
-    if (inst) upd(inst, 6);
+    if (!inst) return;
+    if (*(volatile int *)((char *)inst + 0x12c) == 6) { done = 1; return; }
+    upd(inst, 6);
+    if (*(volatile int *)((char *)inst + 0x12c) == 6) {
+        done = 1;
+        n2_log("identity pushed (type 6)");
+    }
 }
 
-/* Call SpecialManager::specialRemoteControl with a synthetic DUSS event.
- * Disassembly shows only x0=SpecialManager instance and x2=event pointer are
- * consumed; the event header has len at +0x10 and payload at +0x14. */
-static void inject_stick(const uint8_t payload[13])
+/* Live-verified 2026-12-27 air path: send DUSS 0x01/0x02 (13-byte RC payload)
+ * to host 0x0e00 (vt_gnd:0 / Sparrow2 AP). The stock Sparrow2 firmware accepts
+ * cmd_type push on 0x01/0x02 without auth, stamps the live SSFN and writes a
+ * 26-byte DUML frame (0x0e -> 0xc3 = flight:6) into the HIGH_TRA O4 ring.
+ * The goggles local host 0x1c00 path is UI/OSD only and does not move the
+ * aircraft. Use the already-connected GimbalManager DUSS client from
+ * dji_glasses; duss_event_send is exported by libduml_frwk.so. */
+struct n2_duss_ev {
+    uint32_t msg_id;
+    uint16_t machine;
+    uint16_t host;
+    uint32_t attr;
+    uint16_t seq;
+    uint16_t pad;
+    uint32_t len;
+    uint8_t payload[0x3f0];
+};
+
+static int n2_duss_client(void **out)
 {
-    static void *(*get_inst)(void);
-    static void (*special_rc)(void *, void *, void *, void *);
-    if (!get_inst)
-        get_inst = (void *(*)(void))dlsym(RTLD_DEFAULT,
-            "_ZN14SpecialManager11getInstanceEv");
-    if (!special_rc)
-        special_rc = (void (*)(void *, void *, void *, void *))dlsym(RTLD_DEFAULT,
-            "_ZN14SpecialManager20specialRemoteControlEP17duss_event_clientP10duss_eventPv");
-    if (!get_inst || !special_rc) return;
-    void *self = get_inst();
-    if (!self) return;
-    struct __attribute__((packed)) {
-        uint8_t hdr[20];
-        uint8_t payload[13];
-    } ev;
+    static void **gm_inst;
+    if (!gm_inst)
+        gm_inst = (void **)dlsym(RTLD_DEFAULT, "_ZN13GimbalManager9mInstanceE");
+    if (!gm_inst || !*gm_inst) return 0;
+    void **slot = (void **)((char *)*gm_inst + 0x10);
+    if (!*slot) return 0;
+    *out = *slot;
+    return 1;
+}
+
+static int inject_stick(const uint8_t payload[13])
+{
+    static int (*send_fn)(void *, void *);
+    static int logged_ready;
+    static uint16_t seq;
+    if (!send_fn)
+        send_fn = (int (*)(void *, void *))dlsym(RTLD_DEFAULT, "duss_event_send");
+    void *client = NULL;
+    if (!send_fn || !n2_duss_client(&client)) return -1;
+    if (!logged_ready) {
+        n2_log("Sparrow2 air client ready host=%x",
+               (unsigned)*(uint16_t *)client);
+        logged_ready = 1;
+    }
+    struct n2_duss_ev ev;
     memset(&ev, 0, sizeof ev);
-    ev.hdr[0] = 2; /* cmd_id low byte, matches SpecialCmd::handleCmdReq check */
-    ev.hdr[0x10] = 13;
+    ev.msg_id = 0x00010002u; /* cmd_set 0x01, cmd_id 0x02 */
+    ev.machine = 0;
+    ev.host = 0x0e00;        /* Sparrow2/vt_gnd:0 HIGH_TRA injector */
+    ev.attr = 0;             /* push, no ack */
+    ev.seq = ++seq;
+    ev.len = 13;
     memcpy(ev.payload, payload, 13);
-    special_rc(self, NULL, ev.hdr, NULL);
+    return send_fn(client, &ev);
 }
 
 static uint32_t mono_ms(void)
@@ -194,9 +254,9 @@ static void write_state_file(const rc_state_t *st)
     char buf[512];
     int n = snprintf(buf, sizeof buf,
         "valid=%d failsafe=%d armed=%d arm_switch=%d mode=%d "
-        "roll=%.3f pitch=%.3f throttle=%.3f yaw=%.3f buttons=%08x\n",
+        "roll=%.3f pitch=%.3f throttle=%.3f yaw=%.3f aux=%.3f buttons=%08x\n",
         st->valid, st->failsafe, st->armed, st->arm_switch, st->mode,
-        st->roll, st->pitch, st->throttle, st->yaw, st->buttons);
+        st->roll, st->pitch, st->throttle, st->yaw, st->aux, st->buttons);
     if (n <= 0) return;
     int fd = open(N2_STATE, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd >= 0) { (void)!write(fd, buf, (size_t)n); close(fd); }
@@ -248,7 +308,16 @@ static void *worker(void *arg)
                 for (int i = 0; i < n; i++) {
                     struct input_event *ev = &evs[i];
                     if (ev->type == EV_ABS) {
-                        rc_core_set_abs(&g_core, ev->code, ev->value, now);
+                        if (ev->code == RC_AXIS_THROTTLE ||
+                            ev->code == RC_AXIS_RUDDER ||
+                            ev->code == RC_AXIS_RZ) {
+                            g_aux = rc_norm_centered(ev->value, 0.03f);
+                        }
+                        if (ev->code == RC_AXIS_RZ)
+                            rc_core_set_abs(&g_core, ev->code, ev->value, now);
+                        else if (ev->code != RC_AXIS_THROTTLE &&
+                                 ev->code != RC_AXIS_RUDDER)
+                            rc_core_set_abs(&g_core, ev->code, ev->value, now);
                     } else if (ev->type == EV_KEY) {
                         uint32_t m = key_to_mask((uint32_t)ev->code);
                         if (m) rc_core_set_key(&g_core, m, ev->value ? 1 : 0);
@@ -258,6 +327,7 @@ static void *worker(void *arg)
         }
         rc_core_set_link(&g_core, fd >= 0);
         rc_core_update(&g_core, now, &prev);
+        prev.aux = prev.failsafe ? 0.0f : g_aux;
         /* log on change (~100 ms rate) or 1 s heartbeat */
         static rc_state_t last;
         static int have_last;
@@ -268,13 +338,14 @@ static void *worker(void *arg)
             last.valid != prev.valid ||
             last.buttons != prev.buttons ||
             last.roll != prev.roll || last.pitch != prev.pitch ||
-            last.throttle != prev.throttle || last.yaw != prev.yaw;
+            last.throttle != prev.throttle || last.yaw != prev.yaw ||
+            last.aux != prev.aux;
         if (diff || now - last_state_log >= 1000) {
             n2_log("st valid=%d fs=%d armed=%d sw=%d mode=%d "
-                   "r=%.3f p=%.3f t=%.3f y=%.3f btn=%08x",
+                   "r=%.3f p=%.3f t=%.3f y=%.3f g=%.3f btn=%08x",
                    prev.valid, prev.failsafe, prev.armed, prev.arm_switch,
                    prev.mode, prev.roll, prev.pitch, prev.throttle, prev.yaw,
-                   prev.buttons);
+                   prev.aux, prev.buttons);
             write_state_file(&prev);
             last = prev;
             have_last = 1;
@@ -283,13 +354,24 @@ static void *worker(void *arg)
 
         if (spoof_active()) {
             force_identity(now);
-            if ((fd >= 0 || g_injected) && now - last_inject >= 50) {
+            if (fd >= 0 && now - last_inject >= 20) {
                 uint8_t payload[13];
                 rc_build_stick_payload(&prev, payload);
                 inject_stick(payload);
                 if (!g_injected) n2_log("spoof injection started");
                 g_injected = 1;
                 last_inject = now;
+            } else if (fd < 0 && g_injected) {
+                /* HID link lost: send one neutral frame (throttle low), then
+                 * stop injecting instead of churning SpecialManager forever. */
+                rc_state_t zero;
+                memset(&zero, 0, sizeof zero);
+                zero.mode = prev.mode;
+                uint8_t payload[13];
+                rc_build_stick_payload(&zero, payload);
+                inject_stick(payload);
+                g_injected = 0;
+                n2_log("HID lost; sent neutral and stopped injection");
             }
         } else if (g_injected) {
             /* Spoof disabled or rc-kill: send one neutral frame (throttle low). */
@@ -335,7 +417,7 @@ static int mod_register_menu(const char *label, odji_menu_cb cb, void *ud)
 
 static const odji_mod_t MOD = {
     .name = "neo2-rc-spoof",
-    .version = "0.1.0-observer",
+    .version = "0.2.0-sparrow",
     .api_version = ODJI_MOD_API_VERSION,
     .init = mod_init,
     .exit = mod_exit,

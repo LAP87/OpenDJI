@@ -197,14 +197,20 @@ void rc_build_stick_payload(const rc_state_t *st, uint8_t out[13])
     uint64_t ch1 = (uint64_t)rc_axis_to_11bit_centered(st->pitch) & 0x7ff;
     uint64_t ch2 = (uint64_t)rc_axis_to_11bit_throttle(st->throttle) & 0x7ff;
     uint64_t ch3 = (uint64_t)rc_axis_to_11bit_centered(st->yaw) & 0x7ff;
-    uint64_t ch4 = 1024u & 0x7ff; /* aux/dial neutral until mapped */
+    uint64_t ch4 = (uint64_t)rc_axis_to_11bit_centered(st->aux) & 0x7ff; /* aux/dial */
     uint64_t v = ch0 | (ch1 << 11) | (ch2 << 22) | (ch3 << 33) | (ch4 << 44);
     for (int i = 0; i < 8; i++) out[1 + i] = (uint8_t)((v >> (8 * i)) & 0xff);
     out[0] = 0;
     out[9] = (uint8_t)((RC_STICK_MODE_RC3 & 7) << 2);
     out[10] = 0;
     out[11] = 0;
-    out[12] = 0;
+    /* Live-verified 2026-12-27 via Sparrow2 host 0x0e00 -> HIGH_TRA -> O4:
+     * payload[12] bits 2..3 are the 3-position flight-mode value. With
+     * fswitch_selection_2_0=0x00 (goggle Custom Mode = Manual), 1=Manual
+     * (OSD flyc_state 0), 2=Normal (6), 3=Sport (31). Value 0 also showed
+     * Sport but is treated as undefined; use 3 for Sport. */
+    out[12] = (uint8_t)(((st->mode == RC_MODE_MANUAL) ? 1u :
+                         (st->mode == RC_MODE_SPORT) ? 3u : 2u) << 2);
 }
 
 void rc_build_neutral_payload(uint8_t out[13])

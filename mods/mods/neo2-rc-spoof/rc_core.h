@@ -58,6 +58,7 @@ typedef struct {
     float pitch;
     float throttle; /* unipolar 0..1, 0 = bottom */
     float yaw;
+    float aux;      /* centered -1..1 for 5th channel (gimbal dial test) */
     int mode;       /* RC_MODE_* */
     int arm_switch; /* SF latching switch high */
     int armed;      /* interlocked arm state */
@@ -100,11 +101,16 @@ int rc_mode_from_raw(int raw);
 int rc_axis_to_11bit_centered(float v);
 int rc_axis_to_11bit_throttle(float v);
 
-/* Verified 13-byte goggle 0x01/0x02 payload (W1/W2):
+/* Verified 13-byte goggle 0x01/0x02 payload (W1/W2, live 2026-12-27):
  *   [0]=0; [1..8]=5x11-bit LE at bit offsets 0,11,22,33,44;
- *   [9] bits 2..4 = stick mode (3=RC3); [10..12]=button/record flags (0 here).
+ *   [9] bits 2..4 = stick mode (3=RC3);
+ *   [12] bits 2..3 = flight-mode switch value (1=Manual, 2=Normal, 3=Sport;
+ *        requires FC fswitch_selection_2_0=0x00 for Manual mapping);
+ *   other bits zero here.
  * Channel order default: ch0=roll, ch1=pitch, ch2=throttle, ch3=yaw, ch4=aux
- * (order is a testable assumption; neutral is unambiguous). */
+ * (order is a testable assumption; neutral is unambiguous).
+ * To reach the aircraft, send this as DUSS 0x01/0x02 to host 0x0e00
+ * (Sparrow2/vt_gnd:0), NOT only to local host 0x1c00. */
 void rc_build_stick_payload(const rc_state_t *st, uint8_t out[13]);
 
 /* Neutral/failsafe payload helper. */

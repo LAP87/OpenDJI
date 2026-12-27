@@ -1,7 +1,7 @@
 # Neo 2 RC spoof — live Bumblebee HID mapping and Motion 3 / Neo 2 goggles baseline
 
-**Date:** 2026-12-24/25 · **Status:** ✅ live captures + ⚠️ static RE; B1 identity/observer/spoof
-live-tested on N3 2026-12-26 (see §5), air-stick relay still open.
+**Date:** 2026-12-24/25/27 · **Status:** ✅ live captures + ⚠️ static RE; B1 identity/observer/spoof
+live-tested on N3 2026-12-26 (see §5); **air-stick path found and live-verified 2026-12-27 (see §6)**.
 
 Companion to [`docs/neo2-rc-spoof-workplan.md`](../../docs/neo2-rc-spoof-workplan.md) and the
 `neo2-rc-spoof` mod scaffold (`mods/mods/neo2-rc-spoof/`, `tools/controllers/bumblebee_hid.py`).
@@ -71,10 +71,13 @@ Neo 2 linked (aircraft powered):
 - Manual mode goggle FC path: `FlyCtrlManager` sends `0x03/0xF9` hash writes
   (`fswitch_selection_2_0`, `fpv_mode_type_0`, `manual_limit_enable_0`) + `0x03/0x2A 0x46` to FC host
   `0x0300`; no dedicated arm DUML found (arm/CSC is raw stick/button state).
-- **Open blocker from static RE:** no goggle user-space sender relaying sticks to air was found in
+- ~~**Open blocker from static RE:** no goggle user-space sender relaying sticks to air was found in
   N3/G3 binaries; whether RC3/Motion 3 controls the aircraft directly or via an uninspected
-  WLM/Sparrow2/die path needs live capture (power-off-goggles test). Official Neo 2 manual says
-  Manual mode is RC3-only, enabled in goggles menu, max distance ≥30 m, entry-level limits.
+  WLM/Sparrow2/die path needs live capture (power-off-goggles test).~~ **Resolved 2026-12-27:**
+  the relay is in stock Sparrow2 firmware: nRF52810 forwards GFSK sticks over UART4 directly to
+  Sparrow2, and DUSS `0x01/0x02` sent to host `0x0e00` is accepted by the stock `HIGH_TRA` injector
+  (see §6). Official Neo 2 manual says Manual mode is RC3-only, enabled in goggles menu, max
+  distance ≥30 m, entry-level limits.
 - No real FPV RC3 is available on the bench; B1 spoof + Motion 3 baseline are the comparison path.
 
 ## 4. Neo 2 USB PC/data mode vs O4 link (2026-12-26, read-only)
@@ -144,3 +147,72 @@ through the test. DCS sys_perf hooks were removed afterwards (`hooks=0`). `/vend
   is unchanged, and this test only observed goggle-side `SpecialManager`/EW state. After this test
   N3 log ended in `DevNotify: disconnect with 801` / `uav disconnected` (aircraft state at that
   moment not recorded).
+
+
+## 6. Breakthrough: DUSS 0x01/0x02 to host 0x0e00 drives Neo 2 O4 sticks (live 2026-12-27)
+
+Bench setup: N3 fw `1300` / build `38448` linked to Neo 2 + Digital Transceiver; props off;
+Motion 3 powered off; N3 audio muted (`sounds.mode=all` + `mod_sounds.so`); no arm/start
+command sent. Motion 3 was turned off so its GFSK UART4 frames could not collide with our
+injections.
+
+### 6.1 Path and mechanism
+
+- The goggle Linux `dji_gfsk_agent` → `0x1c00` DUSS path is **UI/OSD/ARHome only** (confirmed by
+  earlier live capture and static analysis) and does **not** carry sticks to the aircraft.
+- The nRF52810/1403 modem is wired by UART4 directly to the Sparrow2 AP, bypassing goggle Linux.
+  The stock Sparrow2 firmware (`dji_hdvt_gnd` / ap image) accepts a **DUSS/DUML v1 push
+  `0x01/0x02`** at host **`0x0e00`** (`vt_gnd:0`) with a 13-byte RC payload, stamps the live
+  SSFN into the payload, and writes a 26-byte DUML v1 frame with sender `0x0e` → receiver `0xc3`
+  (`0x0306` = `flight:6`) into the HIGH_TRA O4 shared-RAM ring. There is no signature/auth or
+  sender allowlist on this handler; only cmd_type push/0x00 and length 13 are required.
+- Linux routing already forwards host `0x0e00` from `dji_glasses` / `duss_shell` through
+  `dji_sys` to `/bulk/s2` (USB IF4 EP 0x05/0x85). `dji_sys` forward capture confirmed
+  `msg_id:0x00010002 ... msg_len:13 sed_host:0x1c00 rec_host:0x0e00 result:0`.
+- Test stream used a small `LD_PRELOAD` helper (`/tmp/opencode/mod_rc_stream.so`, not part of
+  the repo) in `dji_glasses` reusing the existing GimbalManager DUSS client and calling
+  `duss_event_send(client, {msg_id=0x00010002, host=0x0e00, attr=0, len=13, payload})`.
+
+### 6.2 Live result (OSD `0x03/0x43` from `0x0e00` → `0x1c00`; byte30 & 0x7f = `flyc_state`)
+
+- Baseline FC params read via `0x03/0xF8` hashes: `fswitch_selection_2_0=0x07`,
+  `fpv_mode_type_0=0x00`, `manual_limit_enable_0=0x01`.
+- With `fswitch_selection_2_0=0x00` (this is what the goggle Custom Mode = Manual path writes;
+  `gs_fc_set_switch_mode(0)` maps to value 0), neutral 13-byte payload to `0x0e00` changed OSD
+  mode within ~0.5–1 s:
+
+  | `payload[12]` bits 2..3 | OSD `flyc_state` byte30 | Goggles UI / meaning |
+  |---:|---:|---|
+  | 2 (`0x08`) | `6` | **Normal** (user-confirmed on screen) |
+  | 1 (`0x04`) | `0` | **Manual/Acro** (user saw “Manual mode” popup + careful-takeoff warning; Cometa maps `0x00` to Manual) |
+  | 3 (`0x0c`) | `31` (0x1f) | **Sport** (user-confirmed on screen) |
+  | 0 (`0x00`) | `31` | Sport-like/undefined fallback; use 3 for Sport |
+
+  `fswitch_selection_2_0` values `0x07`/`0x08`/`0x0f` did **not** produce Manual for mode value 1
+  (those produced Normal/Sport); value `0x00` + mode value 1 did. Restore stock value `0x07`
+  after tests.
+- Motors remained off (`b32=0`) throughout; no arm/start bits were sent (`payload[11]=0`,
+  `payload[12]` button bits 0/4/5 = 0).
+- Mode switch is edge-triggered / not sticky across a stream gap: when the 13-byte stream
+  stopped, Manual auto-exited back to Normal (`flyc_state 6`); restarting a stream with the
+  same mode value (1) did not re-enter Manual until a different mode value was sent first
+  (e.g. 3 → 1, or 2 → 1). Continuous stream held Manual.
+- `fswitch_selection_2_0=0x08`/`0x0f` writes were confirmed by `0x03/F8` readback; `0x03/F9`
+  writes via push (`attr=0`) were accepted by FC. `0x03/0x2A 0x46` is not required for the
+  ground OSD Manual transition under this path (response byte `04` observed from sync send).
+- Local-only/earlier virtual-stick tests (`0x01/0x0A` to `0x0905` with source host `0x0200`,
+  `0x01/0x02` to `0x1c00`/`0x1c06`) never moved FC mode; only `0x01/0x02` → `0x0e00` did.
+
+### 6.3 Integration notes / open items
+
+- `mods/mods/neo2-rc-spoof` now builds `payload[12]` mode bits (Normal=2, Manual=1, Sport=3)
+  and sends `0x01/0x02` to **host `0x0e00`** through the GimbalManager DUSS client (instead of
+  calling local `SpecialManager::specialRemoteControl`). Host tests updated; build verified
+  with NDK r27c; live N3 test of the patched mod with Bumblebee HID is next.
+- `mod_rc_stream` only achieved ~10–11 Hz because `duss_event_send` to the bulk route blocks
+  ~80–90 ms per call; this is enough for bench mode changes but below the desired 50 Hz for
+  flight. A dedicated sender/queue or higher-rate injection path still needs measuring.
+- Mode value mapping requires FC `fswitch_selection_2_0=0x00`; with the goggle UI's RC3 spoof
+  and Custom Mode = Manual (or direct `0x03/F9` write) this is set. Restore to `0x07` when done.
+- Arm/start-stop and C1/C2/record/shutter button bits remain unverified; keep props off and
+  never send arm patterns until the remaining gates pass.

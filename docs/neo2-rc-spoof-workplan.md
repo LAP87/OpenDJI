@@ -8,6 +8,14 @@
 - All work starts on the bench with props removed. No flight test until the bench gates in W6 pass.
 - Repo scope note: OpenDJI has N3/G3/G2 findings, not Neo 2 firmware. Neo 2 behaviour must be treated as unverified until tested against a real unit.
 
+**Update 2026-12-27 (live-verified bench):** the goggle DUSS `0x01/0x02` path to
+`0x1c00` is UI-only. The actual stock relay is in Sparrow2 firmware: sending 13-byte
+`0x01/0x02` to host `0x0e00` reaches the HIGH_TRA O4 stick channel and changes Neo 2
+OSD flight mode (Normal/Sport/Manual, motors off); see
+`findings/controllers/neo2-rc-spoof-live.md` §6. Manual mode mapping in that bench
+test used `fswitch_selection_2_0=0x00` and `payload[12]` bits 2..3 `1=Manual`,
+`2=Normal`, `3=Sport`.
+
 **Working hypothesis (to be proven/falsified):**
 ```
 Jumper Bumblebee (EdgeTX USB HID)

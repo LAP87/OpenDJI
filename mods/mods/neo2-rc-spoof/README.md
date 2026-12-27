@@ -11,14 +11,20 @@ goggle RC pipeline — no hardware modification, no real RC3.
     normalization, SB (CH6) N/S/M debounce, SF (CH5) ARM, button mapping.
   - `rc_core.c` / `test_rc_core.c`: pure C core + 13-byte DUSS `0x01/0x02`
     payload encoder (W2 golden neutral bytes match) and ARM/failsafe FSM.
-- **Gate 1 scaffold + B1 code (offline built):** scans `/dev/input/event0..31`
-  for a device name containing `Bumblebee`, reads evdev, maps state and logs.
-  With `/data/local/tmp/odji/neo2-rc-spoof-spoof` present it interposes
+- **Gate 1 scaffold + B1/air code:** scans `/dev/input/event0..31` for a device
+  name containing `Bumblebee`, reads evdev, maps state and logs. With
+  `/data/local/tmp/odji/neo2-rc-spoof-spoof` present it interposes
   `RCProductTypeManager::getRCType` (6), `isRCTypeValid` (1),
   `isStandardController` (0), `RCConnectionHandler::getRcLinkStatus` (1),
-  `GfskManager::getGfskState` (4), forces `updateRCInfo(6)` and injects 13-byte
-  `0x01/0x02` into `SpecialManager::specialRemoteControl` at 20 Hz. `rc-kill`
-  disables spoof and sends one neutral frame. **Not yet tested on N3.**
+  `GfskManager::getGfskState` (4), forces `updateRCInfo(6)`, and sends the
+  13-byte DUSS `0x01/0x02` payload to **host `0x0e00`** (Sparrow2/vt_gnd:0
+  `HIGH_TRA` O4 injector) via the GimbalManager DUSS client in `dji_glasses`.
+  `payload[12]` bits 2..3 encode flight mode: `1`=Manual, `2`=Normal,
+  `3`=Sport (live-verified 2026-12-27; Manual requires FC
+  `fswitch_selection_2_0=0x00`, which the goggle Custom Mode = Manual path
+  writes). `rc-kill` disables spoof and sends one neutral frame. **Air path
+  live-verified with a test stream; full patched Bumblebee mod live test is
+  the next gate.**
 
 ## Controls (verified live on Alioth, 2026-12-24)
 

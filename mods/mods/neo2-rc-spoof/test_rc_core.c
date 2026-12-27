@@ -137,10 +137,10 @@ static void test_payload_golden(void)
     st.throttle = 0.5f; /* center = 1024 */
     uint8_t p[13], neutral[13];
     rc_build_stick_payload(&st, p);
-    /* W2 golden neutral payload. */
+    /* Live-verified neutral payload: byte12 bits2..3=2 (Normal). */
     const uint8_t golden_hex[13] = {
         0x00, 0x00, 0x04, 0x20, 0x00, 0x01, 0x08, 0x40,
-        0x00, 0x0c, 0x00, 0x00, 0x00
+        0x00, 0x0c, 0x00, 0x00, 0x08
     };
     memcpy(neutral, golden_hex, 13);
     for (int i = 0; i < 13; i++) {
@@ -156,6 +156,17 @@ static void test_payload_golden(void)
     assert(rc_axis_to_11bit_centered(-1.0f) == 364);
     assert(rc_axis_to_11bit_throttle(0.0f) == 364);
     assert(rc_axis_to_11bit_throttle(1.0f) == 1684);
+
+    /* Mode switch bits: live mapping 1=Manual, 2=Normal, 3=Sport. */
+    st.mode = RC_MODE_MANUAL;
+    rc_build_stick_payload(&st, p);
+    assert(((p[12] >> 2) & 3) == 1);
+    st.mode = RC_MODE_SPORT;
+    rc_build_stick_payload(&st, p);
+    assert(((p[12] >> 2) & 3) == 3);
+    st.mode = RC_MODE_NORMAL;
+    rc_build_stick_payload(&st, p);
+    assert(((p[12] >> 2) & 3) == 2);
 }
 
 int main(void)
