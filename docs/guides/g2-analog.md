@@ -375,6 +375,19 @@ Frequency, standard and received strength were not measured.
   has a `capdiff` subcommand, and `pigeon_rta7_hook.c` restores the
   `CMD_CAP_184K` branch (4078 B).  Full results are in the bench finding.
 
+- **2026-12-27 later — duplicate-half guard (`HOST/OFFLINE`; live pending):**
+  fast USB captures (daemon stopped) showed exact repeated 1.5 ms phase
+  halves: 68/347 pairs at 15.36 MSPS and 104/639 at 7.68 MSPS (bytes 1..end
+  identical, sample 0 differs at the half boundary), stretching V-sync gaps
+  in 23,040-sample steps.  `pigeon_iq_tx.c` now skips exact repeats before
+  USB and logs `dup=`; a `DSB SY` was added in the hook after the ring copy
+  before publishing `mb[8]` (hook 4082 B).  Offline replay of the captures
+  improves 15m `fields 20→21`, `free_wraps 6→0`, `rows 236→240`,
+  `lines 358→262`, and 7m `fields 31→35`, `published 17→21`, `fps 12→17`.
+  Live verification is pending because the G2 host USB disconnected during
+  the fast capture; reconnect/power-cycle the G2 before re-testing.  N3 was
+  not touched.
+
 Still open: runtime CEVA `X164` frequency-change path without LK reload, a
 stable gain/AGC mode without CP resets, live verification of CP
 `0xFEEDFACE` frames on `/dev/dmi_msg_remote_cmd`, and the stock

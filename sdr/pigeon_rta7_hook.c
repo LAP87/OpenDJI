@@ -474,6 +474,7 @@ void rta7_hook_body(void) {
             } else {
                 copy_half_iq8_sh(half_addr, dst, -sh);
             }
+            dsb_sy(); /* publish ring stores before the AP sees mb[8] */
             seq++;
             mb[8] = seq;
             mb[5] = seq;

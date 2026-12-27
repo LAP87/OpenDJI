@@ -154,6 +154,15 @@ static u8  g_phase_lut[65536];
 static u32 g_iq_cached[HALF_IQ8_15M / 4U];
 static i8  g_usb_ring[USB_RING_SLOTS][USB_BATCH_BYTES] __attribute__((aligned(64)));
 static u32 g_usb_ring_len[USB_RING_SLOTS];
+/* Duplicate-half guard: the RXDFE/hook path can repeat the exact previous
+ * 1.5 ms half (same phase samples, only sample 0 differs because prev_ph rolls
+ * over the half boundary).  Re-emitting it stretches fields by 1.5 ms and
+ * causes tearing/stutter.  Compare each converted half against the last
+ * emitted one and skip exact repeats before USB. */
+static i8  g_prev_phase[HALF_FMS8_15M] __attribute__((aligned(4)));
+static u32 g_prev_phase_bytes;
+static u32 g_prev_phase_valid;
+static u32 g_dup_halves;
 
 static u32 g_usb_wr __attribute__((aligned(64)));
 static u32 g_usb_rd __attribute__((aligned(64)));
@@ -402,6 +411,33 @@ static void convert_half_to_fms8(const u32 *uncached_iq32, i8 *dst_fms8,
     *lut_us  += (t2 - t1);
 }
 
+static int phase_half_is_dup_and_save(const i8 *half, u32 len) {
+    const u32 n = len >> 2;
+    const u32 *cur = (const u32 *)half;
+    u32 *prev = (u32 *)g_prev_phase;
+    int same = (g_prev_phase_valid && g_prev_phase_bytes == len && n > 0U);
+    if (same) {
+        /* Byte 0 is the phase difference against the previous half's last
+         * sample and legitimately differs for a repeated half; samples 1..end
+         * are identical for an exact repeat.  Little-endian ARM puts bytes
+         * 1..3 in bits 8..31 of word 0. */
+        if ((cur[0] & 0xFFFFFF00U) != (prev[0] & 0xFFFFFF00U)) {
+            same = 0;
+        } else {
+            for (u32 i = 1U; i < n; i++) {
+                if (cur[i] != prev[i]) { same = 0; break; }
+            }
+        }
+    }
+    if (!same) {
+        for (u32 i = 0U; i < n; i++) prev[i] = cur[i];
+        g_prev_phase_bytes = len;
+        g_prev_phase_valid = 1U;
+        return 0;
+    }
+    return 1;
+}
+
 static i32 write_all_usb(i32 ufd, const i8 *buf, u32 total, u32 *usb_us) {
     if (total == 0U) return 0;
     u32 t0 = now_us();
@@ -642,6 +678,11 @@ int c_main(int argc, char **argv) {
     u32 cur_nf = 0U, chunks = 0U, sent_halves = 0U, overruns = 0U;
     u32 acc_copy = 0U, acc_lut = 0U, acc_usb = 0U, last_wr_us = 0U;
     u32 prev_ph = 0U; /* persist the FM phase reference across stream chunks */
+    /* Keep a partially filled USB batch across hook chunks: duplicate-half
+     * skipping can leave an odd half at a chunk boundary, and bulk writes
+     * must stay full 46,080/92,160-byte (1024-byte packet aligned) batches. */
+    u32 batch_n = 0U, usb_slot = 0U;
+    int slot_held = 0;
     u32 win_t0 = now_us();
     u32 t_chunk_end = 0U, acc_gap = 0U, gap_n = 0U;
 
@@ -669,11 +710,14 @@ int c_main(int argc, char **argv) {
         __asm__ volatile("dsb sy" ::: "memory");
         if (use_wake) cp_wake_stream();
 
-        u32 rd = 0U, batch_n = 0U, usb_slot = 0U;
-        if (acquire_usb_slot(threaded, &usb_slot, &acc_usb) < 0) {
-            mb[2] = 0U;
-            stop_usb_writer(threaded);
-            return 0;
+        u32 rd = 0U;
+        if (!slot_held) {
+            if (acquire_usb_slot(threaded, &usb_slot, &acc_usb) < 0) {
+                mb[2] = 0U;
+                stop_usb_writer(threaded);
+                return 0;
+            }
+            slot_held = 1;
         }
 
         if (chunk_halves <= 64U) {
@@ -694,8 +738,13 @@ int c_main(int argc, char **argv) {
                         else burst_copy_46k(src, (u32 *)(g_usb_ring[usb_slot] + batch_n * half_iq8_b));
                         acc_copy += (now_us() - tc);
                     } else {
-                        convert_half_to_fms8(src, g_usb_ring[usb_slot] + batch_n * half_fms8_b,
-                                             half_samps, is_7m, &prev_ph, &acc_copy, &acc_lut);
+                        i8 *dst = g_usb_ring[usb_slot] + batch_n * half_fms8_b;
+                        convert_half_to_fms8(src, dst, half_samps, is_7m, &prev_ph,
+                                             &acc_copy, &acc_lut);
+                        if (phase_half_is_dup_and_save(dst, half_fms8_b)) {
+                            g_dup_halves++;
+                            continue;
+                        }
                     }
                     sent_halves++;
                     batch_n++;
@@ -731,22 +780,30 @@ int c_main(int argc, char **argv) {
                         overruns += (wr - rd) - 4U;
                         rd = wr - 4U;
                         prev_ph = 0U;
+                        g_prev_phase_valid = 0U;
                     }
                     u32 slot = rd & (RING_SLOTS - 1U);
                     const u32 *src = (const u32 *)(ring_map + (i32)(slot * half_iq8_b));
+                    int dup = 0;
                     if (raw_mode) {
                         u32 tc = now_us();
                         if (is_7m) burst_copy_23k(src, (u32 *)(g_usb_ring[usb_slot] + batch_n * half_iq8_b));
                         else burst_copy_46k(src, (u32 *)(g_usb_ring[usb_slot] + batch_n * half_iq8_b));
                         acc_copy += (now_us() - tc);
                     } else {
-                        convert_half_to_fms8(src, g_usb_ring[usb_slot] + batch_n * half_fms8_b,
-                                             half_samps, is_7m, &prev_ph, &acc_copy, &acc_lut);
+                        i8 *dst = g_usb_ring[usb_slot] + batch_n * half_fms8_b;
+                        convert_half_to_fms8(src, dst, half_samps, is_7m, &prev_ph,
+                                             &acc_copy, &acc_lut);
+                        if (phase_half_is_dup_and_save(dst, half_fms8_b)) {
+                            g_dup_halves++;
+                            dup = 1;
+                        }
                     }
                     rd++;
+                    if ((rd & 63U) == 0U && stop_file_exists()) mb[2] = 0U;
+                    if (dup) continue;
                     sent_halves++;
                     batch_n++;
-                    if ((rd & 63U) == 0U && stop_file_exists()) mb[2] = 0U;
                     if (batch_n >= batch_halves) {
                         if (submit_usb_batch(threaded, ufd, usb_slot, batch_n, out_half_b, &acc_usb) <= 0) {
                             mb[2] = 0U;
@@ -781,14 +838,6 @@ int c_main(int argc, char **argv) {
             }
         }
 
-        if (batch_n > 0U) {
-            if (submit_usb_batch(threaded, ufd, usb_slot, batch_n, out_half_b, &acc_usb) <= 0) {
-                mb[2] = 0U;
-                stop_usb_writer(threaded);
-                return 0;
-            }
-        }
-
         chunks++;
         if (chunks >= 8U) {
             u32 dt_ms = (now_us() - win_t0) / 1000U;
@@ -801,6 +850,7 @@ int c_main(int argc, char **argv) {
             log_str_err(" sh="); log_i32_err((i32)mb[10]);
             log_str_err(" pk="); log_u32_err(mb[11]);
             log_str_err(" zw="); log_u32_err(mb[12]);
+            log_str_err(" dup="); log_u32_err(g_dup_halves);
             log_str_err(" gap_ms="); log_u32_err(acc_gap / 1000U);
             if (use_wake) { log_str_err(" wake_err="); log_u32_err(g_wake_err); }
             log_str_err(" copy_ms="); log_u32_err(acc_copy / 1000U);

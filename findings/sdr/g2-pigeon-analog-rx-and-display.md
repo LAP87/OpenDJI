@@ -1533,3 +1533,51 @@ on reset/re-enumeration.
   copy-time/pacing fix (or DFE-side pacing) is needed before further display
   tuning can remove them.  `pigeon_rta7_hook.c` now restores the
   `CMD_CAP_184K` branch used by `pigeon_amt_rx cap/capdiff` (4078 B binary).
+
+## 2026-12-27 later: fast-host duplicate halves and sender dedup guard
+
+**Device/build:** Goggles 2 (`e3t_zv900`, transport 68), volatile v36
+quick-fix image at R1 `5658 MHz`, ESP32-C5 synthetic scene on R1 backoff 80.
+**Methods:** LIVE fast USB capture on the G2 host plus HOST/OFFLINE replay;
+N3 was not touched and all RF paths stayed receive-only.  No firmware,
+partition, `/system` or `/vendor` write was made.
+
+- **Fast-host capture exposes duplicate halves (LIVE + OFFLINE):** with the
+  daemon stopped, a minimal usbfs reader (`usb_cap`, 8×46,080-byte URBs)
+  captured 8,017,920 bytes of 15.36 MSPS phase data (348 halves, 0.52 s
+  nominal).  Consecutive phase halves in 68 of 347 pairs were identical in
+  bytes 1..23,039 (only sample 0 differed at the `prev_ph` half boundary),
+  i.e. the same 1.5 ms half was emitted twice (`~19.6 %`); the 7.68 MSPS path
+  showed the same in 104 of 639 pairs (`~16.3 %`).  V-sync gaps were stretched
+  in 23,040-sample steps at 15.36 MSPS (11,520 at 7.68 MSPS), matching the
+  earlier `phase_cap` findings; offline demod of the 15m capture gave
+  `fields=20 free_wraps=6 rows=236 lines=358`, while the 7m capture gave
+  `fields=31 pub=17 rows=197`.  Earlier 12.58 MB captures (`phase_cap`,
+  `phase_cap_sync`, `phase_cap_threaded`) had no adjacent identical halves
+  but ~43 KiB segments repeated one 46,080-byte URB apart (~13 %); AP-side
+  `/dev/mem` snapshots (`pigeon_dfe_cycle`) and `CMD_SNAP` remained fresh, so
+  this is not the RF signal or host USB path.  The host rate changes the
+  symptom: when the daemon backpressures the sender (~9 MB/s), repeats are
+  torn/stale suffix segments; with a fast reader, whole 1.5 ms halves repeat.
+  Hook `CMD_STREAM` timing varied 107–232 ms per 64 halves versus 96 ms
+  nominal, so the hook/DFE copy-pacing race remains the leading explanation.
+- **Sender duplicate guard (HOST/OFFLINE-verified, live pending):**
+  `pigeon_iq_tx.c` now compares each converted FM-S8 phase half (bytes
+  1..end, ignoring the half-boundary sample 0) with the last emitted half and
+  skips exact repeats before USB, logging a cumulative `dup=` counter.  A
+  partially filled USB batch is carried across hook chunks so writes remain
+  full 46,080/92,160-byte, 1024-byte-packet-aligned batches.  On
+  the captured streams this removes 348→280 halves (15m) and 640→536 (7m)
+  without changing other content.  Offline replay at 15.36 MSPS then gives
+  `fields=21 free_wraps=0 rows=240 lines=262` (dominant V-sync gap 256,230
+  samples instead of 23,040/302,308 stretches) and the 7.68 MSPS replay gives
+  `fields=35 pub=21 fps=17 rows=198` (was 31/17/12/197).  A `DSB SY` was also
+  added after the hook NEON ring copy before `mb[8]` is published so the AP
+  sender cannot observe the sequence update ahead of ring stores (hook
+  binary 4082 B, still under 4 KiB).
+- **Live validation blocked:** the G2 host USB disappeared at 19:06 during
+  the fast-capture run after a fresh volatile bringup (only N3 and RC 2
+  `2ca3:1021` remained on host USB); no live test of the dedup sender or DSB
+  hook could be run, and stock Pigeon restore was not completed.  The G2
+  needs a power cycle/reconnect before re-testing.  `sh sdr/build.sh` passes
+  after the changes (hook 4082 B, sender 28,760 B, daemon 155,104 B).
