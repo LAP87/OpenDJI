@@ -338,8 +338,10 @@ int odji_pair_stats(const int16_t *iq, uint32_t npairs,
         int32_t dq0 = (int32_t)iq[4u * k + 1u] - m0q;
         int32_t di1 = (int32_t)iq[4u * k + 2u] - m1i;
         int32_t dq1 = (int32_t)iq[4u * k + 3u] - m1q;
-        e0 += (uint64_t)(di0 * di0 + dq0 * dq0);
-        e1 += (uint64_t)(di1 * di1 + dq1 * dq1);
+        /* Widen before squaring: |di| can reach 65535 (full-scale sample
+         * against the window mean) and 65535^2 overflows int32. */
+        e0 += (uint64_t)((int64_t)di0 * di0 + (int64_t)dq0 * dq0);
+        e1 += (uint64_t)((int64_t)di1 * di1 + (int64_t)dq1 * dq1);
         dot += (int64_t)di0 * di1 + (int64_t)dq0 * dq1;
     }
     if (out_pow0) *out_pow0 = e0;
@@ -423,8 +425,10 @@ int odji_div_choose(const int16_t *iq, uint32_t npairs,
         int32_t dq0 = (int32_t)iq[4u * k + 1u] - m0q;
         int32_t di1 = (int32_t)iq[4u * k + 2u] - m1i;
         int32_t dq1 = (int32_t)iq[4u * k + 3u] - m1q;
-        e0 += (uint64_t)(di0 * di0 + dq0 * dq0);
-        e1 += (uint64_t)(di1 * di1 + dq1 * dq1);
+        /* Widen before squaring: |di| can reach 65535 (full-scale sample
+         * against the window mean) and 65535^2 overflows int32. */
+        e0 += (uint64_t)((int64_t)di0 * di0 + (int64_t)dq0 * dq0);
+        e1 += (uint64_t)((int64_t)di1 * di1 + (int64_t)dq1 * dq1);
     }
     if (out_pow0) *out_pow0 = e0;
     if (out_pow1) *out_pow1 = e1;
