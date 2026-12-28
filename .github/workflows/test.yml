@@ -15,6 +15,8 @@ jobs:
           python-version: "3.12"
       - name: mod control-plane tests
         run: python3 -m unittest discover -s mods/tests -p 'test_odji_ctl.py' -v
+      - name: safe-restore offline gate selftest
+        run: python3 tools/safe-restore/safe_restore.py selftest
       - name: sdr host tests
         run: |
           cd sdr
