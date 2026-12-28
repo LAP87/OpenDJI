@@ -313,8 +313,8 @@ TX_BUDGET_ARG=""
 # The stock userspace governor is pinned at 800 MHz, which caps the
 # single-thread phase demodulator near ~10 MB/s.  E3T supports 1.2 GHz at the
 # fixed 1.0 V ACPUs rail; save the boot value so --stop can restore it.
-echo "[CPU] Raising E3T cpufreq userspace target to 1.2 GHz for real-time demod..."
-adb_sh "p=\$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true); if [ -n \"\$p\" ] && [ \"\$p\" != 1200000 ] && [ ! -f $ODJI_DIR/cpu_prev_freq ]; then echo \"\$p\" > $ODJI_DIR/cpu_prev_freq; fi; echo 1200000 > /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true"
+echo "[CPU] Onlining secondary E3T cores and raising cpufreq target to 1.2 GHz for real-time demod..."
+adb_sh "for c in 1 2 3; do echo 1 > /sys/devices/system/cpu/cpu\$c/online 2>/dev/null || true; done; p=\$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true); if [ -n \"\$p\" ] && [ \"\$p\" != 1200000 ] && [ ! -f $ODJI_DIR/cpu_prev_freq ]; then echo \"\$p\" > $ODJI_DIR/cpu_prev_freq; fi; echo 1200000 > /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true"
 
 STREAM_DAEMON_ARG="${RAW_DAEMON_ARG}${PHASE_DAEMON_ARG}"
 echo "[4/5] Starting pigeon_sdr_daemon (-d --${STD} ${DAEMON_RATE_FLAG} ${STREAM_DAEMON_ARG} ${DAEMON_STRIP_ARG} --freq ${FREQ_MHZ} ${DAEMON_PQ_ARGS}) and Pigeon pigeon_iq_tx ${HALVES} ${RAW_TX_ARG} ${WAKE_TX_ARG} ${TX_RATE_ARG} ${TX_CH_ARG} ${TX_BUDGET_ARG}..."

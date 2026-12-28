@@ -36,6 +36,7 @@ typedef int i32;
 #define SYS_write         4
 #define SYS_open          5
 #define SYS_close         6
+#define SYS_ioctl         54
 #define SYS_clone         120
 #define SYS_nanosleep     162
 #define SYS_mmap2         192
@@ -614,6 +615,205 @@ static void emit_tx_log(u32 sent_halves, u32 out_half_b, u32 overruns,
     *win_t0 = now;
 }
 
+
+/* ---- Kmod raw IQ16 source (/dev/analog_iq follow-slot) -------------------
+ * Load sdr/pigeon_kmod/pigeon_analog_dma.ko on Pigeon AP0 first; this mode
+ * bypasses the RTA7 hook mailbox entirely:
+ *   - slot geometry 2 x 92,160 B @ 15.36 MSPS (1.5 ms halves)
+ *   - userspace read() follows completed DMA halves while the kernel flushes
+ *     the cached SRAM view to userspace
+ *   - IQ16 -> IQ8 auto-shift -> phase-I8 LUT -> existing USB writer path
+ */
+#define KMOD_SLOT_BYTES 92160U
+#define KMOD_HALF_SAMPS 23040U
+#define KMOD_IOC_SET_SLOT_BYTES 0x5003U
+#define KMOD_IOC_SET_SLOT_COUNT 0x5004U
+#define KMOD_IOC_FOLLOW_SLOTS   0x500CU
+
+static u32 g_kmod_raw[KMOD_HALF_SAMPS] __attribute__((aligned(64)));
+static u32 g_kmod_iq8[KMOD_HALF_SAMPS / 2U] __attribute__((aligned(64)));
+
+static int kmod_pick_shift(const u32 *raw, u32 *peak_out) {
+    u32 peak = 0U;
+    for (u32 i = 0U; i < 256U; i++) {
+        u32 w = raw[i * 90U];
+        int vi = (short)(w & 0xffffU);
+        int vq = (short)(w >> 16);
+        u32 ai = (u32)(vi < 0 ? -vi : vi);
+        u32 aq = (u32)(vq < 0 ? -vq : vq);
+        if (ai > peak) peak = ai;
+        if (aq > peak) peak = aq;
+    }
+    *peak_out = peak;
+    if (peak < 16U) return 0;
+    if (peak <= 31U) return -2;
+    if (peak <= 63U) return -1;
+    if (peak <= 127U) return 0;
+    if (peak <= 254U) return 1;
+    if (peak <= 508U) return 2;
+    if (peak <= 1016U) return 3;
+    if (peak <= 2032U) return 4;
+    if (peak <= 4064U) return 5;
+    return 6;
+}
+
+__attribute__((naked))
+static void kmod_copy_iq8_sh(u32 src_addr, u32 dst_addr, int neg_sh) {
+    __asm__ volatile(
+        ".fpu neon\n"
+        "push {lr}\n"
+        "vpush {d0-d13}\n"
+        "vdup.16 q6, r2\n"
+        "mov  r2, #1440\n"
+        "1:\n"
+        "vldmia r0!, {d0-d7}\n"
+        "vqshl.s16 q0, q0, q6\n"
+        "vqshl.s16 q1, q1, q6\n"
+        "vqshl.s16 q2, q2, q6\n"
+        "vqshl.s16 q3, q3, q6\n"
+        "vqmovn.s16 d8, q0\n"
+        "vqmovn.s16 d9, q1\n"
+        "vqmovn.s16 d10, q2\n"
+        "vqmovn.s16 d11, q3\n"
+        "vstmia r1!, {d8-d11}\n"
+        "subs r2, r2, #1\n"
+        "bne  1b\n"
+        "vpop {d0-d13}\n"
+        "pop  {pc}\n"
+    );
+}
+
+static void kmod_convert_iq8_to_fms8(const u32 *iq32, i8 *dst_fms8,
+                                     u32 half_samps, u32 *prev_ph,
+                                     u32 *lut_us) {
+    u32 t0 = now_us();
+    u32 *dst32 = (u32 *)dst_fms8;
+    const u8 *lut = g_phase_lut;
+    u32 prev = *prev_ph;
+    u32 in_drop = 0U;
+    u32 n4 = half_samps >> 2;
+    for (u32 i = 0U; i < n4; i++) {
+        u32 w0 = iq32[i * 2U];
+        u32 w1 = iq32[i * 2U + 1U];
+        u32 d0 = lut_or_sync(lut, w0 & 0xFFFFU, &prev, &in_drop, 0U, 0U);
+        u32 d1 = lut_or_sync(lut, w0 >> 16,    &prev, &in_drop, 0U, 0U);
+        u32 d2 = lut_or_sync(lut, w1 & 0xFFFFU, &prev, &in_drop, 0U, 0U);
+        u32 d3 = lut_or_sync(lut, w1 >> 16,    &prev, &in_drop, 0U, 0U);
+        dst32[i] = d0 | (d1 << 8) | (d2 << 16) | (d3 << 24);
+    }
+    *prev_ph = prev;
+    *lut_us += now_us() - t0;
+}
+
+static int run_kmod_mode(int sync_usb) {
+    i32 ifd = sc3(SYS_open, (i32)"/dev/analog_iq", O_RDWR, 0);
+    if (ifd < 0) {
+        log_str_err("[pigeon_iq_tx] open /dev/analog_iq failed\n");
+        return 7;
+    }
+    i32 r1 = sc3(SYS_ioctl, ifd, (i32)KMOD_IOC_SET_SLOT_BYTES, (i32)KMOD_SLOT_BYTES);
+    i32 r2 = sc3(SYS_ioctl, ifd, (i32)KMOD_IOC_SET_SLOT_COUNT, 2);
+    i32 r3 = sc3(SYS_ioctl, ifd, (i32)KMOD_IOC_FOLLOW_SLOTS, 0);
+    log_str_err("[pigeon_iq_tx] kmod setup sb="); log_i32_err(r1);
+    log_str_err(" sc="); log_i32_err(r2);
+    log_str_err(" follow="); log_i32_err(r3); log_str_err("\n");
+    if (r3 < 0) {
+        sc1(SYS_close, ifd);
+        return 8;
+    }
+    i32 ufd = sc3(SYS_open, (i32)"/dev/usb-ffs/bulk10/ep2", O_WRONLY, 0);
+    if (ufd < 0) {
+        log_str_err("[pigeon_iq_tx] open usb ep failed\n");
+        sc1(SYS_close, ifd);
+        return 6;
+    }
+    int threaded = 0;
+    if (!sync_usb) {
+        g_usb_fd = ufd;
+        g_usb_wr = 0U; g_usb_rd = 0U; g_usb_stop = 0U;
+        g_usb_err = 0U; g_usb_done = 0U; g_usb_sleeping = 0U;
+        g_usb_writer_us = 0U;
+        if (spawn_usb_writer(CLONE_THREAD_FLAGS, g_usb_stack + sizeof(g_usb_stack)) > 0)
+            threaded = 1;
+        else
+            log_str_err("[pigeon_iq_tx] USB writer clone failed, sync fallback\n");
+    }
+    g_poll_spin = 1;
+    init_phase_lut();
+    u32 prev_ph = 0U;
+    u32 batch_n = 0U, usb_slot = 0U, sent_halves = 0U;
+    int slot_held = 0;
+    u32 acc_copy = 0U, acc_lut = 0U, acc_usb = 0U, last_wr_us = 0U;
+    u32 win_t0 = now_us();
+    u32 eagain = 0U, stop_checks = 0U;
+    u32 last_peak = 0U; int last_sh = 0;
+    for (;;) {
+        if (threaded && __atomic_load_n(&g_usb_err, __ATOMIC_ACQUIRE)) break;
+        if ((++stop_checks & 63U) == 0U && stop_file_exists()) break;
+        if (!slot_held) {
+            if (acquire_usb_slot(threaded, &usb_slot, &acc_usb) < 0) break;
+            slot_held = 1;
+        }
+        i32 n = sc3(SYS_read, ifd, (i32)g_kmod_raw, (i32)KMOD_SLOT_BYTES);
+        if (n == -11) {
+            eagain++;
+            sc1(SYS_sched_yield, 0);
+            continue;
+        }
+        if (n <= 0) {
+            log_str_err("[pigeon_iq_tx] kmod read err="); log_i32_err(n); log_str_err("\n");
+            break;
+        }
+        if ((u32)n != KMOD_SLOT_BYTES) continue;
+        u32 tc = now_us();
+        u32 peak = 0U;
+        int sh = kmod_pick_shift(g_kmod_raw, &peak);
+        kmod_copy_iq8_sh((u32)g_kmod_raw, (u32)g_kmod_iq8, -sh);
+        acc_copy += now_us() - tc;
+        i8 *dst = g_usb_ring[usb_slot] + batch_n * HALF_FMS8_15M;
+        kmod_convert_iq8_to_fms8(g_kmod_iq8, dst, KMOD_HALF_SAMPS, &prev_ph, &acc_lut);
+        last_peak = peak; last_sh = sh;
+        sent_halves++;
+        batch_n++;
+        if (batch_n >= 2U) {
+            if (submit_usb_batch(threaded, ufd, usb_slot, batch_n, HALF_FMS8_15M, &acc_usb) <= 0) {
+                slot_held = 0;
+                break;
+            }
+            batch_n = 0U;
+            slot_held = 0;
+        }
+        if ((sent_halves & 63U) == 0U && (u32)(now_us() - win_t0) >= 2500000U) {
+            u32 dt_ms = (now_us() - win_t0) / 1000U;
+            if (dt_ms == 0U) dt_ms = 1U;
+            log_str_err("[pigeon_iq_tx] halves="); log_u32_err(sent_halves);
+            log_str_err(" dt_ms="); log_u32_err(dt_ms);
+            log_str_err(" kBps="); log_u32_err((sent_halves * HALF_FMS8_15M) / dt_ms);
+            log_str_err(" ovr=0 sh="); log_i32_err(last_sh);
+            log_str_err(" pk="); log_u32_err(last_peak);
+            log_str_err(" zw="); log_u32_err(eagain);
+            log_str_err(" dup=0 gap_ms=0 wake_err=0 copy_ms="); log_u32_err(acc_copy / 1000U);
+            log_str_err(" lut_ms="); log_u32_err(acc_lut / 1000U);
+            if (threaded) {
+                u32 wr_us = __atomic_load_n(&g_usb_writer_us, __ATOMIC_RELAXED);
+                log_str_err(" usb_wait_ms="); log_u32_err(acc_usb / 1000U);
+                log_str_err(" usb_wr_ms="); log_u32_err((wr_us - last_wr_us) / 1000U);
+                last_wr_us = wr_us;
+            } else {
+                log_str_err(" usb_ms="); log_u32_err(acc_usb / 1000U);
+            }
+            log_str_err("\n");
+            sent_halves = 0U; acc_copy = acc_lut = acc_usb = 0U; eagain = 0U;
+            win_t0 = now_us();
+        }
+    }
+    stop_usb_writer(threaded);
+    log_str_err("[pigeon_iq_tx] kmod stopped cleanly\n");
+    sc1(SYS_close, ifd);
+    sc1(SYS_close, ufd);
+    return 0;
+}
+
 int c_main(int argc, char **argv) {
     u32 chunk_halves = 120U;
     u32 call_budget = 0U;
@@ -626,6 +826,8 @@ int c_main(int argc, char **argv) {
     int chunk_set = 0;
     int budget_set = 0;
     int wakecont_set = 0;
+    int wake_pace = 0;
+    int kmod_mode = 0;
     int poll_spin = 0;
     int poll_sleep = 0;
     for (int i = 1; i < argc; i++) {
@@ -652,6 +854,10 @@ int c_main(int argc, char **argv) {
         } else if (starts_with(argv[i], "wakecont=")) {
             wake_cont_ms = parse_u32_auto(argv[i] + 9);
             wakecont_set = 1;
+        } else if (streq(argv[i], "wakepace")) {
+            wake_pace = 1;
+        } else if (streq(argv[i], "kmod")) {
+            kmod_mode = 1;
         } else if (streq(argv[i], "cont")) {
             chunk_halves = 0x7FFFFFFFU;
             chunk_set = 1;
@@ -662,6 +868,7 @@ int c_main(int argc, char **argv) {
             if (v >= 4U && v <= 0x7FFFFFFFU) { chunk_halves = v; chunk_set = 1; }
         }
     }
+    if (kmod_mode) return run_kmod_mode(sync_usb);
     if (raw_mode) {
         if (!chunk_set) chunk_halves = 200U;
         if (!budget_set) call_budget = 0U;
@@ -678,7 +885,8 @@ int c_main(int argc, char **argv) {
      * budgeted hook call runs immediately instead of waiting for unrelated
      * messages.  10 ms matches the measured chunk-600/budget-8 session;
      * wakecont=0 keeps the old single-wake-per-chunk behaviour. */
-    if (!wakecont_set && call_budget != 0U && use_wake) wake_cont_ms = 10U;
+    if (!wakecont_set && call_budget != 0U && use_wake && !wake_pace) wake_cont_ms = 10U;
+    if (wake_pace) wake_cont_ms = 0U;
 
     u32 half_samps   = is_7m ? HALF_SAMPS_7M : HALF_SAMPS_15M;
     u32 half_iq8_b   = is_7m ? HALF_IQ8_7M   : HALF_IQ8_15M;
@@ -762,6 +970,7 @@ int c_main(int argc, char **argv) {
         __asm__ volatile("dsb sy" ::: "memory");
         mb[2] = stream_cmd;
         __asm__ volatile("dsb sy" ::: "memory");
+        u32 hook_tick = mb[0];
         if (use_wake) cp_wake_stream();
 
         u32 rd = 0U;
@@ -822,6 +1031,13 @@ int c_main(int argc, char **argv) {
             u32 chunk_seen_first = 0U;
             u32 log_tick = 0U;
             for (;;) {
+                if (wake_pace && use_wake) {
+                    u32 tk = mb[0];
+                    if (tk != hook_tick) {
+                        hook_tick = tk;
+                        cp_wake_stream();
+                    }
+                }
                 if ((log_tick++ & 63U) == 0U &&
                     (u32)(now_us() - win_t0) >= 2500000U) {
                     emit_tx_log(sent_halves, out_half_b, overruns, mb,

@@ -1842,3 +1842,74 @@ partition, `/system` or `/vendor` write was made; N3 was not touched.
   (2) `cont` continuous-stream A/B, (3) tightened gate verification and
   sender matrix, (4) X164 3-state differential snapshot/pin if AMT remains
   unusable.
+
+## 2026-12-28 live: clean gate, CPU online, cached-AP0 module and AMT re-test
+
+**Device/build:** Goggles 2 (`e3t_zv900`, build 19109, transport 1; fresh
+boot), ESP32-C5 synthetic scene on R1 `5658 MHz`, volatile v38 image built
+from the v37 Antigravity image with only the updated hook (`MAX_STREAM_HALVES`
+raised), runtime Permissive (`0x12c85b4=0`), audio stop, E3T CPU 1.2 GHz
+with all four cores online.  N3 was not attached or modified.  **Methods:**
+LIVE telemetry, canvas captures, kernel-module load/probe and CP commands;
+no firmware, partition, `/system` or `/vendor` write was made.  Pigeon
+volatile bringup was repeated after resets during sender tests; the final
+session was left running (see below).
+
+- **Fresh boot CPU3 was offline (`LIVE`):** after boot
+  `/sys/devices/system/cpu/online` was `0-2`; onlining cpu3 together with the
+  1.2 GHz userspace target raised daemon throughput from ~11.5–12 MB/s
+  (~37–40 fields/s) to ~14.5–15.0 MB/s (~50–54 fields/s).  The launcher and
+  live suite now online cores 1–3 in addition to setting the CPU target.
+- **Geometry + quality gate gives a clean picture (`LIVE`):** with
+  `goodhold on` (default `goodsnr 22`) plus the tightened geometry gate and
+  `temporal off`, 8–10 s canvas captures passed with **0 anomalies**
+  (267–330 frames, unique clean **~32–33.5 fields/s**, median update gap
+  ~20 ms, p95 ~150–170 ms; occasional ≥100 ms gaps are the held weak-AGC
+  windows).  With `goodhold off`, published rate rises to ~44–46/s but weak
+  AGC fields (`pq_snr_db` ~11–15, `snr_db` ~2–5) flash visually noisy for
+  ~150 ms every ~450 ms.  The normal scene has a ~4-row dark bottom edge
+  (also present in the 2026-12-27 reference snapshot), so canvas anomaly
+  detection uses ≥8 black rows / mean<118 / dark>10%, not the old ≥4-row
+  threshold; the horizontal-gradient noise metric was discarded (scene
+  detail dominates it).  `temporal on` still costs too much CPU (10–12 MB/s,
+  ~31 fields/s), and an adaptive weak-only variant was reverted after it
+  broke `TEST24`; temporal/hold stay off.
+- **Continuous stream pacing (`LIVE`, partial):** v38 hook + `cont` sender
+  with timer `wakecont=10` reset/re-enumerated Pigeon after 2–6 minutes in
+  two runs; the likely cause is unbounded queued wake messages because each
+  budgeted hook call takes ~12 ms while wakes were sent every 10 ms.  Adding
+  `wakepace` (send one wake per observed `mb[0]` hook-call tick) ran >3 min
+  without a CP reset before a test-side parallel `insmod`/`rmmod` race reset
+  Pigeon; a paced 10 s gate capture passed with 0 anomalies, ~33.4 unique
+  fields/s, fields ~49.9/s, but the sender still hit overrun bursts
+  (~195 halves) whenever the host demod (~14.5 MB/s) fell behind the
+  15.36 MB/s source.  Chunk-600/budget-8 remains the stable default; longer
+  `wakepace` soak is still pending.
+- **Cached AP0 kernel module works live (`LIVE`):** the unsigned
+  `pigeon_analog_dma.ko` loaded and unloaded cleanly; `/dev/analog_iq` and
+  `/dev/analog_fm` appeared.  With geometry `2 × 92,160 B @ 15.36 MSPS`,
+  `FOLLOW_SLOTS` read 32 fresh slots in 48.15 ms = **61.2 MB/s** with
+  `dup_hash=0` (the module default 3×61,440 B geometry did not match the G2
+  1.5 ms half cadence and read much slower).  `pigeon_iq_tx kmod` mode
+  (NEON IQ16→IQ8 auto-shift + phase LUT + existing USB writer) produced
+  ~13.8–14.7 MB/s phase-I8 and a 0-anomaly gate capture (~30 clean fields/s),
+  but userspace `read()` EAGAIN polling and single-core conversion limit it
+  below the hook path; it does avoid the RTA7 hook/CP entirely and is the
+  base for a future full-rate or dual-chain implementation.
+- **AMT fixed-gain re-test with the cached reader (`LIVE`, negative at this
+  config):** the CP-native `set=3,id=0x12` mode-3 frame
+  (`0003000000e7ffa80900040300`, nf 0x09a8, bw 4, ant 3, gain -25) moved
+  the CP state byte to 6 (AMT); `pigeon_amt_rx exit` restored SEARCH (7)
+  cleanly without a CP reset.  In AMT the kernel module's follow read saw
+  only ~640 halves per 2.5 s (~5.6 MB/s; one 1.5 ms half every ~4 ms, ~38 %
+  duty), the host demod completed ~0.5 fields/s (`rows≈207`, `vsync_gap=0`,
+  `free_wraps` ~16/s), and the canvas stayed frozen.  This confirms the AMT
+  data path itself (not RTA7 copy time) is non-continuous under this
+  payload; other `DMI[11]`/`DMI[12]`/antenna/dual-chain combinations remain
+  untested.
+- **Session state:** at the end the G2 was left running a clean session:
+  volatile v38 Pigeon image (`pigeon_alive` >13 min), E3T cpu3 online at
+  1.2 GHz, daemon `--ntsc --phase-i8 --freq 5658 --pq auto --deemph off
+  --despiker off`, `goodhold on`, `temporal off`, `hold off`, sender
+  `600 wake budget=8 wakecont=10`, gate PASS with 0 anomalies (~33 clean
+  fields/s).  N3 untouched; no flash/partition/system/vendor writes.

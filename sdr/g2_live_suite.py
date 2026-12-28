@@ -49,10 +49,13 @@ CONFIGS: dict[str, list[str]] = {
     "baseline200": ["200", "wake"],
     "c600_b8_wc0": ["600", "wake", "budget=8", "wakecont=0"],
     "c600_b8_wc10": ["600", "wake", "budget=8", "wakecont=10"],
+    "c600_b8_pace": ["600", "wake", "budget=8", "wakepace"],
     "cont_b8_wc0": ["cont", "wake", "budget=8", "wakecont=0"],
     "cont_b8_wc10": ["cont", "wake", "budget=8", "wakecont=10"],
+    "cont_b8_pace": ["cont", "wake", "budget=8", "wakepace"],
+    "kmod": ["kmod"],
 }
-DEFAULT_CONFIGS = ["baseline200", "c600_b8_wc10", "c600_b8_wc0", "cont_b8_wc10"]
+DEFAULT_CONFIGS = ["baseline200", "c600_b8_wc10", "c600_b8_pace", "cont_b8_pace"]
 
 
 def die(msg: str, rc: int = 2) -> None:
@@ -97,10 +100,11 @@ def find_g2_transport(explicit: str | None) -> str:
 
 
 class Bench:
-    def __init__(self, tid: str, freq: int, std: str) -> None:
+    def __init__(self, tid: str, freq: int, std: str, goodhold: str = "on") -> None:
         self.tid = tid
         self.freq = freq
         self.std = std
+        self.goodhold = goodhold
         self.node: str | None = None
         self.pigeon_adb: str | None = None
         self.sender_pushed = False
@@ -152,7 +156,13 @@ class Bench:
             self.find_node()
         pa = self.ensure_pigeon_adb()
         full = f"{shlex.quote(pa)} {shlex.quote(self.node or '')} {shlex.quote(cmd)}"
-        return self.sh(full, timeout)
+        out = ""
+        for attempt in range(5):
+            out = self.sh(full, timeout)
+            if "claim iface 6 failed" not in out and "open iface" not in out:
+                return out
+            time.sleep(0.15)
+        return out
 
     def push_pigeon(self, local: Path, remote: str) -> None:
         if not local.exists():
@@ -200,7 +210,7 @@ class Bench:
 
     def start_sender(self, args: list[str], push: bool = True) -> None:
         self.find_node()
-        if push or not self.sender_pushed:
+        if push and not self.sender_pushed:
             self.push_pigeon(SDR / "pigeon_iq_tx", "/tmp/pigeon_iq_tx")
             self.sender_pushed = True
         self.stop_sender()
@@ -229,6 +239,8 @@ class Bench:
         self.push_g2(SDR / "pigeon_sdr_daemon", STAGE + "/pigeon_sdr_daemon")
         std_arg = "--ntsc" if self.std == "ntsc" else "--pal"
         self.sh(
+            "for c in 1 2 3; do echo 1 > /sys/devices/system/cpu/cpu$c/online 2>/dev/null || true; done; "
+            "echo 1200000 > /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true; "
             "for p in $(pidof pigeon_sdr_daemon 2>/dev/null); do kill -9 $p; done; "
             "sleep 0.2; rm -f /data/local/tmp/odji/analog.cmd "
             "/data/local/tmp/odji/analog.status; "
@@ -236,7 +248,7 @@ class Bench:
             f"/data/local/tmp/pigeon_sdr_daemon -d {std_arg} --phase-i8 "
             f"--freq {self.freq} --pq auto --deemph off --despiker off "
             f"{shlex.quote(self.node or '')}; sleep 0.4; "
-            "printf 'goodhold off\\ntemporal off\\nhold off\\n' > "
+            f"printf 'goodhold {self.goodhold}\\ntemporal off\\nhold off\\n' > "
             "/data/local/tmp/odji/analog.cmd; "
             "sleep 0.3; ps | grep pigeon_sdr_daemon",
             15.0,
@@ -244,7 +256,7 @@ class Bench:
         )
 
     def daemon_running(self) -> bool:
-        return "pigeon_sdr_daemon" in self.sh("ps | grep pigeon_sdr_daemon", 4.0)
+        return bool(self.sh("pidof pigeon_sdr_daemon 2>/dev/null || true", 4.0).strip())
 
     def status(self) -> dict[str, str]:
         out = self.sh("cat /data/local/tmp/odji/analog.status 2>/dev/null || true", 5.0)
@@ -582,6 +594,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--transport")
     ap.add_argument("--freq", type=int, default=5658)
     ap.add_argument("--std", choices=("ntsc", "pal"), default="ntsc")
+    ap.add_argument("--goodhold", choices=("on", "off"), default="on")
     ap.add_argument("--self-test", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
     sp = sub.add_parser("status")
@@ -615,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.print_help()
         return 0
     tid = find_g2_transport(args.transport)
-    b = Bench(tid, args.freq, args.std)
+    b = Bench(tid, args.freq, args.std, args.goodhold)
     return {
         "status": cmd_status,
         "gate": cmd_gate,

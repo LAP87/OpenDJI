@@ -470,6 +470,33 @@ flash writes) is the next live check for cached AP0 capture and a fixed-gain
 AMT re-test; loading the module and entering AMT remain untested live and
 must be done on a fresh volatile bringup because AMT can reset the CP.
 
+### 2026-12-28 live results
+
+- **Fresh-boot CPU online:** the E3T can boot with cpu3 offline (`online=0-2`).
+  The launcher now onlines cores 1–3 as well as setting the 1.2 GHz target;
+  this raised live phase throughput from ~11.5–12 to ~14.5–15 MB/s.
+- **Clean gate:** `goodhold on` (default `goodsnr 22`) + geometry gate +
+  `temporal off` gives 0-anomaly canvas captures at ~32–33.5 unique clean
+  fields/s (median update gap ~20 ms, p95 ~150–170 ms).  `goodhold off`
+  raises publication to ~44–46/s but exposes noisy weak-AGC fields
+  (`pq_snr` ~11–15) for ~150 ms every ~450 ms.  The normal scene has a
+  4-row dark bottom edge; anomaly checks treat ≥8 black rows as a band.
+- **Continuous pacing:** v38 `cont` + timer `wakecont` reset Pigeon after
+  2–6 minutes; `wakepace` (one wake per `mb[0]` hook-call tick) stayed up
+  >3 min in an interrupted test, and `pigeon_iq_tx` now supports both
+  `kmod` and `wakepace`.  Chunk-600/budget-8 stays the default until a longer
+  `wakepace` soak passes.
+- **Cached AP0 module:** `pigeon_analog_dma.ko` loads/unloads cleanly and
+  `/dev/analog_iq` `2×92,160 B` follow reads deliver fresh raw IQ16 slots at
+  61.2 MB/s (`dup_hash=0`).  `pigeon_iq_tx kmod` mode streams ~14 MB/s
+  phase-I8 and gives a 0-anomaly capture (~30 clean fields/s), limited by
+  follow-read polling/conversion CPU; it bypasses the RTA7 hook/CP.
+- **AMT fixed gain:** CP-native mode-3 entry and clean exit work, but AMT
+  delivers only ~38 % duty (~4 ms per 1.5 ms half), ~0.5 fields/s and a
+  frozen canvas with the cached reader; other `DMI[11]`/`DMI[12]`/antenna
+  combinations are still untested.  Temporal filtering on remains too costly
+  for full-rate live throughput.
+
 Still open: runtime CEVA `X164` frequency-change path without LK reload, a
 stable gain/AGC mode without CP resets, live verification of CP
 `0xFEEDFACE` frames on `/dev/dmi_msg_remote_cmd`, and the stock

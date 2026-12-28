@@ -143,6 +143,7 @@ int c_main(int argc, char **argv) {
     u64 span_us = 0U, dt_max_us = 0U;
     u32 mean_min = 255U, dark_max_pct = 0U;
     u32 top_black_max = 0U, bottom_black_max = 0U;
+    u32 noise_max_x10 = 0U;
     u32 gaps100 = 0U, gaps250 = 0U;
     u32 dur_us = dur_ms * 1000U;
 
@@ -160,9 +161,9 @@ int c_main(int argc, char **argv) {
             sc2(SYS_nanosleep, (i64)&ts, 0);
             continue;
         }
-        u32 sum = 0U, dark = 0U;
+        u32 sum = 0U, dark = 0U, grad = 0U;
         for (u32 y = 0; y < 360U; y++) {
-            u32 rsum = 0U, rdark = 0U;
+            u32 rsum = 0U, rdark = 0U, prev_l = 999U;
             const volatile u32 *row = px + y * 640U;
             for (u32 x = 0; x < 640U; x++) {
                 u32 v = row[x];
@@ -171,6 +172,8 @@ int c_main(int argc, char **argv) {
                 u32 b = v & 255U;
                 u32 lum = (r * 77U + g * 150U + b * 29U) >> 8;
                 rsum += lum;
+                if (prev_l != 999U) grad += (lum > prev_l) ? (lum - prev_l) : (prev_l - lum);
+                prev_l = lum;
                 if (lum < 24U) { dark++; rdark++; }
             }
             sum += rsum;
@@ -197,6 +200,7 @@ int c_main(int argc, char **argv) {
 
         u32 mean = sum / (640U * 360U);
         u32 dark_pct = (dark * 100U) / (640U * 360U);
+        u32 noise_x10 = (grad * 10U) / ((640U - 1U) * 360U);
         u32 topb = 0U, botb = 0U, allb = 0U;
         for (u32 y = 0; y < 360U; y++) {
             allb += row_black[y];
@@ -210,7 +214,8 @@ int c_main(int argc, char **argv) {
         if (dark_pct > dark_max_pct) dark_max_pct = dark_pct;
         if (topb > top_black_max) top_black_max = topb;
         if (botb > bottom_black_max) bottom_black_max = botb;
-        if (mean < 118U || dark_pct > 10U || topb >= 4U || botb >= 4U) {
+        if (noise_x10 > noise_max_x10) noise_max_x10 = noise_x10;
+        if (mean < 118U || dark_pct > 10U || topb >= 8U || botb >= 8U) {
             anomalies++;
             if (anomalies <= 50U) {
                 puts_("ANOM fid="); putu(fid);
@@ -220,6 +225,7 @@ int c_main(int argc, char **argv) {
                 puts_(" top_black="); putu(topb);
                 puts_(" bottom_black="); putu(botb);
                 puts_(" black_rows="); putu(allb);
+                puts_(" noise_x10="); putu(noise_x10);
                 putc_('\n');
                 if (op > sizeof(out) - 512U) flush();
             }
@@ -254,6 +260,7 @@ int c_main(int argc, char **argv) {
     puts_(" dark_max_pct="); putu(dark_max_pct);
     puts_(" top_black_max="); putu(top_black_max);
     puts_(" bottom_black_max="); putu(bottom_black_max);
+    puts_(" noise_x10_max="); putu(noise_max_x10);
     puts_("\n");
     flush();
     return frames ? 0 : 6;

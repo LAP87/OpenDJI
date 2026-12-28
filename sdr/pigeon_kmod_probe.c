@@ -167,6 +167,7 @@ static u32 slot_hash(const u8 *p, u32 len) {
 int c_main(int argc, char **argv) {
     u32 want_slots = 32U;
     int set_mode = 0; /* 0 none, 15, 30 */
+    u32 set_sb = 0U, set_sc = 0U;
     int nofollow = 0;
     int want_fm = 1;
     const char *dump_path = 0;
@@ -176,6 +177,14 @@ int c_main(int argc, char **argv) {
         else if (streq(argv[i], "nofollow")) nofollow = 1;
         else if (streq(argv[i], "nofm")) want_fm = 0;
         else if (starts_with(argv[i], "dump=")) dump_path = argv[i] + 5;
+        else if (starts_with(argv[i], "geom=")) {
+            const char *q = argv[i] + 5;
+            u32 sb = 0, sc = 0;
+            while (*q >= '0' && *q <= '9') sb = sb * 10U + (u32)(*q++ - '0');
+            if (*q == 'x' || *q == 'X' || *q == ',') q++;
+            while (*q >= '0' && *q <= '9') sc = sc * 10U + (u32)(*q++ - '0');
+            if (sb && sc) { set_sb = sb; set_sc = sc; }
+        }
         else if (argv[i][0] >= '0' && argv[i][0] <= '9') {
             want_slots = parse_u32(argv[i]);
             if (want_slots == 0U) want_slots = 1U;
@@ -192,8 +201,11 @@ int c_main(int argc, char **argv) {
         out_str("SET_15M rc="); out_i32((i32)ioc(fd, IOC_SET_15M, 0)); out_str("\n");
     } else if (set_mode == 30) {
         out_str("SET_30M rc="); out_i32((i32)ioc(fd, IOC_SET_30M, 0)); out_str("\n");
+    } else if (set_sb && set_sc) {
+        out_str("SET_SB rc="); out_i32((i32)ioc(fd, 0x5003U, set_sb));
+        out_str(" SET_SC rc="); out_i32((i32)ioc(fd, 0x5004U, set_sc)); out_str("\n");
     }
-    if (set_mode) print_geom("IQ_GEOM_AFTER", fd);
+    if (set_mode || set_sb || set_sc) print_geom("IQ_GEOM_AFTER", fd);
 
     i32 slot_bytes = (i32)ioc(fd, IOC_GET_SLOT_BYTES, 0);
     if (slot_bytes <= 0 || slot_bytes > (i32)sizeof(iq_buf)) {
