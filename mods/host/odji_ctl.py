@@ -721,7 +721,7 @@ def emit(result: dict, as_json: bool) -> None:
         print(f"loader:      {'installed' if st.get('loader_present') else 'missing'} "
               f"({data.get('loader')})")
         print(f"intent:      {', '.join(st.get('intent') or []) or '(manifest defaults)'}")
-        print(f"enabled:     {', '.join(st.get('enabled_markers') or []) or '(enabled/ absent -> all)'}")
+        print(f"enabled:     {', '.join(st.get('enabled_markers') or []) or '(enabled/ absent -> none)'}")
         print(f"preload:     {st.get('preload') or '(none)'}")
         print(f"ui pid:      {st.get('ui_pid') or '(none visible)'}")
         if st.get("frames"):
@@ -808,7 +808,8 @@ def cmd_list(manifest: Manifest, args, apply_mode: bool) -> tuple[int, dict]:
         if state is not None:
             installed = m.so in state.installed
             if not state.enabled_dir:
-                enabled = installed
+                # Fail-closed loader (marker.h): no enabled/ dir => no mod loads.
+                enabled = False
             else:
                 enabled = m.so in state.enabled_markers
         mods.append({
