@@ -13,6 +13,13 @@ $PY tools/controllers/rc_usb_probe.py listen 20 --out rc2.jsonl
 $PY tools/controllers/rc_usb_probe.py raw 30 --out motion3.bin
 ```
 
+`list` only walks descriptors; `duml`, `listen` and `raw` read from the vendor
+interface using pyusb's `timeout=` keyword. Probe versions that passed
+`timeout_ms=` instead raised `TypeError` on every read, swallowed by the read
+loop, so a `0 frames` / `0 byte` / `(no response)` result captured with those
+versions means the probe was broken, not that the device was silent — re-run
+with the fixed probe before drawing conclusions from such a capture.
+
 ## What each controller should look like
 
 | Device | USB ID | Interfaces | What the vendor interface carries |

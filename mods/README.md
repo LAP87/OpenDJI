@@ -149,8 +149,11 @@ as well as the loader's scan directory. `analog-menu` creates/removes
 
 ## Per-Mod Enable Markers & Runtime Flags
 
-- If `/data/local/tmp/odji/enabled/` exists, the loader only loads mods with a
-  matching marker file (`enabled/mod_analog_menu.so`). Manage with
+- The `enabled/` marker filter is fail-closed: the loader only loads mods with
+  a matching marker file (`/data/local/tmp/odji/enabled/mod_analog_menu.so`),
+  and no mod at all when the directory is absent or unreadable.
+  `install_mods.py` materializes markers for every installed mod on a fresh
+  install; manage them afterwards with
   `python3 mods/host/mod_toggle.py --list|--enable|--disable`.
 - Runtime flags (`rt-*` under `/data/local/tmp/odji/`) are cleared by the loader
   at init; persistent flags (`<mod-id>`) survive reboots; `DISABLED` disables

@@ -16,7 +16,10 @@
  *  - F1: reads live dump engine base pointer from L1C DTCM *(0x71201ddc) (fallback 0x50020000)
  *  - F2/F3: uses verified stock clock/reset sequence (base+0x34=1, 0x4000504c..0xb4=0x40060)
  *           and stock Mode A default cfg=0x00130001 (bit8=0)
- *  - F4: bounds CMD_BENCH_TX reads strictly within 0x1e8000 (no OOB past I/Q buffer)
+ *  - F4: CMD_BENCH_TX validates src/total against the IQ dump region clipped to
+ *         the MPU R12 window and answers out-of-region requests with an explicit
+ *         error (review A1; the original adv25 comment claimed a bound the code
+ *         never enforced)
  *  - F5: opens usb0bulk10 cleanly with stock pool settings (zero unverified struct pokes)
  *  - F6: write guard keeps CP/TX core release regs (0x50013150..0x5001315f) blocked; TXDFE is writable
  *  - F7: on-AP FM-S8 discriminator (CMD_IQ_DEMOD_S8) streams phase bytes; 127 codes == pi rad
@@ -201,6 +204,19 @@ typedef int      (*dev_write_fn)(void *dev, uint32_t off, const void *buf, uint3
 #define IQ_CAPTURE_MAX      0x001e8000u  /* ~1.95 MiB (verified via shminfo @ 0x731b6850) */
 #define IQ_DUMP_MAX         0x001e8000u  /* CMD_READ_MEM clamp */
 
+/* MPU R12 window programmed by map_shareram_mpu_r12(): 4 MiB SHARERAM/HARQRAM
+ * at 0x73000000 (RASR SIZE=21 -> 2^(21+1) bytes).  Every IQ buffer above lives
+ * inside it.  On N3 no enabled stock region covers addresses past the end
+ * (PRIVDEFENA=0), so a read that leaves the window matches no region and
+ * MemManage-faults the AP — the M7 has no MMU to catch it (review A1/A2). */
+#define SHARERAM_MPU_BASE   0x73000000u
+#define SHARERAM_MPU_BYTES  0x00400000u
+#define SHARERAM_MPU_END    (SHARERAM_MPU_BASE + SHARERAM_MPU_BYTES)  /* 0x73400000 */
+
+#if IQ_DUMP_DST < SHARERAM_MPU_BASE || IQ_DUMP_DST >= SHARERAM_MPU_END
+#error "IQ_DUMP_DST must lie inside the MPU R12 SHARERAM window"
+#endif
+
 /* Binary USB 3.0 protocol */
 #define ODJI_MAGIC        0x494a444fu  /* "ODJI" little-endian */
 #define CMD_PING          1u
@@ -381,11 +397,11 @@ static uint32_t g_dc_orig[ODJI_G3_DC_WORD_COUNT];
 
 static int usb_send_all(void *dev, const uint8_t *src, uint32_t len);
 
-/* Map 0x73000000..0x733fffff (4 MiB SHARERAM/HARQRAM) RW via unused MPU region R12 */
+/* Map SHARERAM_MPU_BASE..SHARERAM_MPU_END (4 MiB SHARERAM/HARQRAM) RW via unused MPU region R12 */
 static void map_shareram_mpu_r12(void)
 {
     REG32(MPU_RNR)  = 12u;
-    REG32(MPU_RBAR) = 0x73000000u | 0x10u | 12u;
+    REG32(MPU_RBAR) = SHARERAM_MPU_BASE | 0x10u | 12u;
     /* XN=1 (bit28), AP=3 full RW (bits26:24), TEX=0 C=0 B=0 S=0, SIZE=21 (4 MiB -> 0x2a), EN=1 */
     REG32(MPU_RASR) = 0x1308002bu;
     __asm__ volatile("dsb sy\n\tisb sy\n\t" ::: "memory");
@@ -402,11 +418,17 @@ static uint32_t get_live_dump_base(void)
     return base;
 }
 
-/* 5 GHz NF band validator (5.13-5.249 GHz & expanded Band 4: 5.4705-5.9695 GHz) */
+/* 5 GHz NF band validator, aligned with the post-bringup L1C band table
+ * (sdr/s2_ap_bringup.py start/count patches; findings/sdr/pwr-tables.md):
+ * band 1 = 2084..2183 and band 2 = 2184..2283 (both stock, preserved by the
+ * patch), band 4 = 2284..2783 (patched, base_khz 5470500, 1 MHz/NF ->
+ * 5470.5..5969.5 MHz, all 48 analog FPV ch) — continuous coverage 2084..2783.
+ * The previous validator accepted 2064..2183 (20 NF below band 1 that no band
+ * covers) and refused 2184..2283 (100 NF the patched table covers);
+ * review E1/D4. */
 static int is_valid_n3_5g_nf(uint32_t nf)
 {
-    if (nf >= 0x0810u && nf <= 0x0887u) return 1; /* 5130.0 .. 5249.0 MHz */
-    if (nf >= 0x08ecu && nf <= 0x0adfu) return 1; /* 5470.5 .. 5969.5 MHz (all 48 analog FPV ch) */
+    if (nf >= 0x0824u && nf <= 0x0adfu) return 1; /* 2084..2783 */
     return 0;
 }
 
@@ -1727,9 +1749,24 @@ static void odji_sdr_task(void *arg)
             break;
         }
         case CMD_BENCH_TX: {
-            /* Stream a0 total bytes in <=1 MiB chunks strictly inside IQ_DUMP_DST..+IQ_DUMP_MAX (adv25 F4) */
+            /* Stream a0 total bytes in <=1 MiB chunks from a1 src.  The read
+             * must stay inside the IQ dump region [IQ_DUMP_DST,
+             * IQ_DUMP_DST+IQ_DUMP_MAX) clipped to the MPU R12 window: in the
+             * quiet layout the unclipped span reaches past SHARERAM_MPU_END,
+             * and a read outside the window matches no enabled MPU region on
+             * N3 and MemManage-faults the AP (review A1 — the old "strictly
+             * inside" comment described a bound the code never enforced; even
+             * the default arguments read 3.25 MiB past the window end).
+             * Out-of-region requests get an explicit error, not a silent clamp. */
+            uint32_t region_end = IQ_DUMP_DST + IQ_DUMP_MAX;
+            if (region_end > SHARERAM_MPU_END) region_end = SHARERAM_MPU_END;
             uint32_t total = req->a0 ? req->a0 : 0x00400000u;
             uint32_t src   = req->a1 ? req->a1 : IQ_DUMP_DST;
+            if (src < IQ_DUMP_DST || src >= region_end || total > region_end - src) {
+                uint32_t err = 0xe0000002u;
+                send_rsp(opened, CMD_BENCH_TX, err, &err, 4u);
+                break;
+            }
             uint32_t t0 = XTASK_GET_TICK();
             (void)t0;
             struct odji_rsp hdr = { ODJI_MAGIC, CMD_BENCH_TX, t0, total };
@@ -1942,7 +1979,17 @@ static void odji_sdr_task(void *arg)
             uint32_t nsamp = req->a1 ? req->a1 : 16384u;
             uint32_t mode  = req->a2;               /* 0=in-place, 2=copy-only, 3=process-copy */
             if (iters > 1024u) iters = 1024u;
-            if (nsamp > 262144u) nsamp = 262144u;   /* 1 MiB of the 1.95 MiB buffer */
+            /* 4 bytes per sample (fm_fe_m7_run reads iq[2*s]/iq[2*s+1]; mode 2
+             * copies the same span from IQ_DUMP_DST).  Cap nsamp so the read
+             * stays inside the MPU R12 window above IQ_DUMP_DST: the old
+             * 262144-sample ceiling read 256 KiB past the window end in the
+             * quiet layout and faulted the AP (review A2; fault threshold
+             * nsamp > 196608 there).  The 262144 ceiling is kept where the
+             * window above IQ_DUMP_DST is larger (non-quiet layouts), so those
+             * targets keep their previous behavior. */
+            uint32_t max_nsamp = (SHARERAM_MPU_END - IQ_DUMP_DST) / 4u;
+            if (max_nsamp > 262144u) max_nsamp = 262144u;
+            if (nsamp > max_nsamp) nsamp = max_nsamp;
 
             REG32(0xe000edfcu) |= (1u << 24);       /* DEMCR: TRCENA */
             REG32(0xe0001000u) |= 1u;               /* DWT_CTRL: CYCCNTENA */

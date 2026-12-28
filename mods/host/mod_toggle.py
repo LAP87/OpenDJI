@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """mod_toggle.py — manage the loader's device-side enabled/ markers.
 
-The loader loads only mods that have <state>/enabled/<so> when that directory
-exists; without the directory every mod loads. This tool lists the mods in a
-mods directory, enables/disables one, or switches all on/off. It never touches
-/system.
+The loader is fail-closed: it loads only mods that have <state>/enabled/<so>,
+and no mod at all when that directory is absent or unreadable. This tool lists
+the mods in a mods directory, enables/disables one, or switches all on/off. It
+never touches /system.
 
 Examples:
   python3 mods/host/mod_toggle.py --list
@@ -52,7 +52,8 @@ def marker_state(state, mods_dir, serial=None):
                     serial=serial) == "yes"
     mods = list_so(mods_dir, serial=serial)
     if not has_dir:
-        return False, {m: True for m in mods}
+        # Fail-closed loader (marker.h): no enabled/ dir => no mod loads.
+        return False, {m: False for m in mods}
     state_map = {}
     for m in mods:
         on = shell(f"test -e {enabled_dir(state)}/{m} && echo yes || echo no",
@@ -64,15 +65,12 @@ def marker_state(state, mods_dir, serial=None):
 def set_one(state, mods_dir, name, on, serial=None):
     """Enable/disable one mod, keeping the others as they are.
 
-    If enabled/ does not exist yet, disabling one must first materialise the
-    markers for every other mod so the semantics stay "only listed mods load".
+    Fail-closed semantics: without enabled/ every mod is already off, so
+    enabling creates the dir + this marker only, and disabling just removes
+    the marker (a no-op when the dir does not exist). mods_dir is unused now
+    that no implicit "all enabled" state needs materializing; kept for API
+    compatibility.
     """
-    has_dir, state_map = marker_state(state, mods_dir, serial=serial)
-    if not has_dir and not on:
-        shell(f"mkdir -p {enabled_dir(state)}", serial=serial)
-        for m in state_map:
-            if m != name:
-                shell(f"touch {enabled_dir(state)}/{m}", serial=serial)
     if on:
         shell(f"mkdir -p {enabled_dir(state)}; touch {enabled_dir(state)}/{name}",
               serial=serial)
@@ -80,8 +78,15 @@ def set_one(state, mods_dir, name, on, serial=None):
         shell(f"rm -f {enabled_dir(state)}/{name}", serial=serial)
 
 
-def all_on(state, serial=None):
-    shell(f"rm -rf {enabled_dir(state)}", serial=serial)
+def all_on(state, mods_dir=DEFAULT_MODS, serial=None):
+    """Enable every mod found in mods_dir by materializing all markers.
+
+    Removing the dir would DISABLE everything under the fail-closed loader,
+    so all-on must touch one marker per mod instead.
+    """
+    shell(f"mkdir -p {enabled_dir(state)}", serial=serial)
+    for m in list_so(mods_dir, serial=serial):
+        shell(f"touch {enabled_dir(state)}/{m}", serial=serial)
 
 
 def all_off(state, serial=None):
@@ -108,24 +113,29 @@ def _self_test():
     try:
         assert list_so() == ["a.so", "b.so"], list_so()
         has, m = marker_state("/tmp/st", "/tmp/mods")
-        assert has is False and m == {"a.so": True, "b.so": True}, (has, m)
+        assert has is False and m == {"a.so": False, "b.so": False}, (has, m)
         calls.clear()
         set_one("/tmp/st", "/tmp/mods", "a.so", False)
-        assert any("mkdir -p /tmp/st/enabled" in c for c in calls), calls
-        assert any("touch /tmp/st/enabled/b.so" in c for c in calls), calls
         assert any("rm -f /tmp/st/enabled/a.so" in c for c in calls), calls
+        assert not any("touch" in c for c in calls), calls
         calls.clear()
         set_one("/tmp/st", "/tmp/mods", "b.so", True)
+        assert any("mkdir -p /tmp/st/enabled" in c for c in calls), calls
         assert any("touch /tmp/st/enabled/b.so" in c for c in calls), calls
+        assert not any("a.so" in c for c in calls), calls
         calls.clear()
-        all_on("/tmp/st")
-        assert any("rm -rf /tmp/st/enabled" in c for c in calls), calls
+        all_on("/tmp/st", "/tmp/mods")
+        assert any("mkdir -p /tmp/st/enabled" in c for c in calls), calls
+        assert any("touch /tmp/st/enabled/a.so" in c for c in calls), calls
+        assert any("touch /tmp/st/enabled/b.so" in c for c in calls), calls
+        assert not any("rm -rf" in c for c in calls), calls
         calls.clear()
         all_off("/tmp/st")
+        assert any("rm -rf /tmp/st/enabled" in c for c in calls), calls
         assert any("mkdir -p /tmp/st/enabled" in c for c in calls), calls
     finally:
         shell = real
-    print("mod_toggle self-test: OK (list/state/set/all)")
+    print("mod_toggle self-test: OK (list/state/set/all, fail-closed)")
     return 0
 
 
@@ -146,8 +156,8 @@ def main():
         return _self_test()
 
     if a.all_on:
-        all_on(a.state, a.serial)
-        print("all mods enabled (enabled/ removed)")
+        all_on(a.state, a.mods_dir, a.serial)
+        print("all mods enabled (markers materialized)")
         return 0
     if a.all_off:
         all_off(a.state, a.serial)
@@ -164,7 +174,7 @@ def main():
 
     has, m = marker_state(a.state, a.mods_dir, a.serial)
     if not has:
-        print(f"{a.mods_dir}: enabled/ absent -> all mods load")
+        print(f"{a.mods_dir}: enabled/ absent -> no mods load (fail-closed)")
     for name, on in sorted(m.items()):
         print(f"{'on ' if on else 'off'} {name}")
     return 0

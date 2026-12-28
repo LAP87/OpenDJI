@@ -165,7 +165,9 @@ def read_for(dev, ep_in: int, seconds: float, sink=None, quiet=False) -> list:
     frames = []
     while time.monotonic() < deadline:
         try:
-            chunk = dev.read(ep_in, 4096, timeout_ms=250)
+            # pyusb's read() kwarg is ``timeout`` (ms); ``timeout_ms`` would raise
+            # TypeError at call time, swallowed here and reported as device silence.
+            chunk = dev.read(ep_in, 4096, timeout=250)
         except Exception:
             continue
         if not chunk:
@@ -242,7 +244,9 @@ def cmd_raw(args) -> int:
     with out.open("wb") as fh, out.with_suffix(".jsonl").open("w", encoding="utf-8") as meta:
         while time.monotonic() < deadline:
             try:
-                chunk = dev.read(ep_in, 4096, timeout_ms=250)
+                # pyusb's read() kwarg is ``timeout`` (ms); ``timeout_ms`` would raise
+                # TypeError at call time, swallowed here and reported as device silence.
+                chunk = dev.read(ep_in, 4096, timeout=250)
             except Exception:
                 continue
             if not chunk:
