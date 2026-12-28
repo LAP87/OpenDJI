@@ -1913,3 +1913,117 @@ session was left running (see below).
   --despiker off`, `goodhold on`, `temporal off`, `hold off`, sender
   `600 wake budget=8 wakecont=10`, gate PASS with 0 anomalies (~33 clean
   fields/s).  N3 untouched; no flash/partition/system/vendor writes.
+
+## 2026-12-28 follow-up: X164 DTCM write path, AGC state block, weak-state limit and online routes
+
+**Device/build:** Goggles 2 (`e3t_zv900`, build 19109, host ADB transport 2),
+Pigeon `2ca3:5002` node `/dev/bus/usb/002/016`, volatile v38 SEARCH image
+(`/tmp/opencode/test_imgs`) at R1 5658 MHz (`nf=0x09a8`), ESP32-C5 bench VTX
+on. **Methods:** LIVE AP0/CP-hook observations, offline re-analysis of saved
+IQ captures, and public-repository review; no RF transmit and no
+firmware/partition/`/system`/`/vendor` writes.
+
+### X164 DTCM writes and state observations (LIVE)
+
+- **Type-26 writes into X164 internal DTCM persist and are readable from AP0
+  (LIVE):** the AP0 `/dev/mem` alias at `0xF8000000` reads X164 internal
+  memory (`0xF800E4E4=0x00280028` in SAT, `0x000A000A` in MID,
+  `0xFFECFFEC` in WEAK; `0xFFFC111C=0x08..0707` SEARCH).  A type-26 debug
+  write of `0x55667788` to unused DTCM `0x7E00` via
+  `/tmp/pigeon_x164_pin 0 1 7e00:55667788` read back exactly
+  `0x55667788` after 200 ms; the same tool wrote `0x11223344` to AP shared
+  `0x0F801F00` and it read back exactly.  CP state stayed
+  `0x08500707` and the G2 stayed healthy.  This validates type-26 as a
+  runtime DTCM-pin path for the next live test.  (An experimental direct
+  AP0 `/dev/mem` store to DTCM was not carried forward or characterized.)
+- **Full 0..0xE3BF DTCM snapshots across the three gain states (LIVE):**
+  `/tmp/opencode/dt_{sat,mid,weak}.bin` (58,304 B each, triggered on
+  `e4e4` low16 `0x28/0x0a/0xffec`) show 72 16-bit fields carrying the exact
+  triple `{0x28,0x0a,0xffec}` in repeated structures (15 records at
+  `0x33a0+0x40*n` at `+0x12`, 6-byte-stride entries at `0x3a9a..0x3aee`,
+  4×`s16` fields at `0x3d8e..0x3d94` and `0x3dac..0x3db2`, three `0xac`-stride
+  records at `0x8d42` onward, five `0xdc`-stride records at `0xb28c` onward,
+  and the active descriptors at `0xbedc`/`0xe4e4`).
+- **AGC-like state block at DTCM `0x3d5c..0x3db2` (LIVE/OFFLINE):** eight
+  `u32` power-like values at `0x3d5c..0x3d7c`, four `s16` values at
+  `0x3d84..0x3d8a` (e.g. MID `27,23,27,23`, WEAK `-22,-21,-23,-22`), four
+  applied gains at `0x3d8e..0x3d94`, a flag word at `0x3daa` whose bit 0 is
+  `1` only in MID (`0x0301` vs `0x0300`), and mirrored gains at
+  `0x3dac..0x3db2`.  This mirrors the WM150 AGC state-block role, but the
+  layout differs.
+- **State-index candidates and cycle order (LIVE):** a 20 ms live
+  `x164_mon` trace observed SAT `0x28` at t=0–20 ms, WEAK `0xffec` at
+  t=40–120 ms and MID `0x0a` at t=140 ms; the saved `agc_live.csv` repeats
+  the order **SAT → WEAK → MID → SAT**.  Fields `0x1764`, `0x88f6` and
+  `0x8cb8` take `{SAT=0, WEAK=1, MID=2}`, i.e. the step index in cycle
+  order; `0x88f4` takes `{SAT=2, WEAK=0, MID=1}` (`step-1 mod 3`).
+  These are the next pin candidates (pin the predecessor value so the next
+  tick produces MID) and the 1 ms `x164_trace` target.
+
+### Weak-state IQ analysis (OFFLINE re-analysis of saved LIVE captures)
+
+- **The G2 SEARCH weak state carries no recoverable video carrier in these
+  captures:** `wc_weak.bin` (368,640 complex IQ16 samples, 24 ms at
+  15.36 MSPS, captured by `pigeon_state_cap` when chain0 peak `<32`) has
+  raw RMS 2.99 (2.85 after complex DC removal), peak 8, and a line-lag
+  correlation at the 976.214-sample NTSC line period of **0.163**
+  (`0.182` without the complex `[1,2,1]/4` prefilter; `~0.22` best after DC
+  removal).  By comparison `wc_sat.bin` and `wc_mid.bin` score **0.913**
+  with the prefilter (RMS 4677 and 1147).
+- **The apparent 1.5 MHz carrier peak is not coherent:** the normalized raw
+  spectrum shows a low-frequency-channel-filtered noise lobe; per-3 ms-chunk
+  complex phasor coherence at 1.499 MHz is only `0.00–0.02` in WEAK, versus a
+  coherent carrier in SAT/MID.  The earlier `+26 dB over median` figure came
+  from a median dominated by zero bins above the DFE's 10 MHz stopband.
+- **Quantization alone does not explain it (OFFLINE control):** quantizing
+  `wc_sat.bin`/`wc_mid.bin` down to peak 3 (RMS 3.5/1.7) and re-running the
+  same complex-prefilter + phase-difference demod still gives line
+  correlations **0.916 / 0.853** (peak 8: 0.913 / 0.903).  The weak-state loss
+  is therefore genuine carrier/noise-floor loss in the current SEARCH
+  configuration, not merely 3-bit sample quantization; a host-side weak-state
+  prefilter/despiker cannot recover absent carrier.  The WM150
+  `slot_A/B/C` all-states-video result does not transfer to this G2 state.
+
+### Public-repository route check (ONLINE, read-only)
+
+- **`jesuslg123/dji-goggles-v2-analog` (WM150/X164a):** documents the same
+  `[1,2,1]/4` prefilter + exponent scaling + median despiker recipe and the
+  WM150 three AGC states (RMS 4218 / 114 / 8.7 all carrying video).  Its
+  tables/build differ; our G2 `wc_weak.bin` test above shows those claims do
+  not apply to the current G2 SEARCH weak state.
+- **`AndriiShramko/shramko-analog-fpv-link` and `mojavemesa-lgtm/fuck-visor`
+  (Goggles 3/Sparrow2):** the ~507 ms three-state cycle is the stock radio's
+  L1C idle scan.  Their **mute-lock** patches five L1C2 RAM code words to hold
+  the radio listening; holding the gain-table RAM byte in place did nothing
+  (the radio rewrites it; the byte is a copy/label of the real step).  Neither
+  project has G2/Pigeon internal analog reception; G2 packages are built from
+  OpenDJI sources and marked not-run/lottery.  This points to hunting the X164
+  search-gain state machine/timer (or its code) rather than pinning the derived
+  gain copies.
+- **`devilcg/pigeon-view`, `unRealityWorks/OpenG2`, `Twotoz/GxVRX`:** G2
+  root/display/planning work only; no usable G2 internal analog implementation.
+  `devilcg/aerorush-demod` is an external Wi-Fi-SDR demodulator, not a Pigeon
+  path.  The HaloOS G2 Analog guide (closed, no public build/source) states
+  native four-antenna MRC, 30.72 MSPS dual streams, 520-pixel radio lines,
+  60 fps and **held receive-gain presets** (Auto/High/Medium/Low/Lowest), with
+  automatic gain changes pausing reception for a few ms per step; it remains a
+  route hint only, not a source/binary to copy.
+
+### Device disconnect and prepared next live checks
+
+- At ~22:27 CET the G2 host USB (`transport 2`) and Pigeon `2ca3:5002` both
+  disappeared from host USB; at ~22:38 the N3 transport also disappeared (it
+  was not accessed or modified by this session).  No DJI USB device remained,
+  so the following could not be run live:
+  - capture full 64 KiB DTCM snapshots (`0x0000..0xFFFF`) in SAT/MID/WEAK and
+    diff the BSS/descriptor region above `0xE3C0`;
+  - run a 1 ms `x164_trace` of the state candidates and AGC block across
+    repeated transitions to order writes before/after `e4e4`;
+  - pin `0x1764`/`0x88f6`/`0x8cb8` (and `0x88f4`) with type-26 in a batch to
+    test whether forcing the predecessor step (`1` for the 0/1/2 fields,
+    `0` for the 2/0/1 field) holds MID; if the state is computed from a timer
+    rather than read back, locate/patch the X164 search/AGC code path.
+- Prepared helpers (compiled, not yet run on the device):
+  `/tmp/opencode/x164_dump64`, `/tmp/opencode/x164_trace` (279 DTCM words at
+  1 ms; includes `0xE3C0..0xE600`), `/tmp/opencode/analyze_dt64.py`, and
+  `/tmp/opencode/analyze_trace.py`.

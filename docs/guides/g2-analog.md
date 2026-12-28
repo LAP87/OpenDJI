@@ -507,6 +507,32 @@ stock analog video input. This describes the product's supported functions.
 OpenDJI uses [Pigeon](../../sdr/pigeon_sdr_daemon.c) on G2 and
 Sparrow2 on N3/G3.
 
+## 2026-12-28 follow-up: next gain-hold route
+
+- **Type-26 DTCM writes are usable for pin tests (`LIVE`):** X164 internal
+  DTCM is readable from Pigeon AP0 at `0xF8000000`, and a type-26 write to
+  unused `0x7E00` persisted and read back (`0x55667788`) while the CP stayed
+  healthy (`0x08500707`).  The active gain descriptor `0xE4E4` reads
+  `0x00280028` / `0x000A000A` / `0xFFECFFEC` for SAT / MID / WEAK.
+- **State candidates (`LIVE`/offline):** DTCM snapshots across the three states
+  show an AGC-like block at `0x3d5c..0x3db2` (power, per-antenna values, applied
+  gains, MID-only flag at `0x3daa` bit 0).  The cycle order is
+  SAT→WEAK→MID; `0x1764`/`0x88f6`/`0x8cb8` take `SAT=0/WEAK=1/MID=2` and
+  `0x88f4` takes `SAT=2/WEAK=0/MID=1`.  Next live test: trace these at 1 ms
+  and pin the predecessor value with type-26 to see whether the state machine
+  reads the field back; if not, patch the X164 search/AGC timer code (the
+  Goggles 3 analogue is the L1C2 mute-lock, not a gain-copy hold).
+- **Weak state is carrier loss, not just quantization (offline re-analysis):**
+  `wc_weak.bin` has RMS 2.85/peak 8, line-lag correlation 0.16–0.22 and no
+  coherent per-chunk carrier, while SAT/MID score 0.913; quantizing SAT/MID to
+  peak 3 still scores 0.85–0.92.  Host-side weak-state DSP cannot recover this
+  state; remove or hold the weak AGC step instead.
+- **Device lost mid-session:** G2 host/Pigeon USB disappeared at ~22:27 and N3
+  at ~22:38 (untouched).  Prepared but not yet run live: `/tmp/opencode/x164_dump64`,
+  `/tmp/opencode/x164_trace`, `/tmp/opencode/analyze_dt64.py`,
+  `/tmp/opencode/analyze_trace.py` (reconnect/power-cycle G2, fresh volatile
+  bringup, then full 64 KiB DTCM snapshots and 1 ms trace).
+
 ## Earlier host preview and 12 December observations
 
 The 13–14 December device results above supersede the earlier input limitation.
