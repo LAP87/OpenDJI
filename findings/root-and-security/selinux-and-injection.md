@@ -352,7 +352,9 @@ Prerequisites: root ADB for this boot (section 4, step 4), and `cc` with libsepo
 | `enable` | `SELinux: Permissive` |
 | `disable` | `SELinux: Enforcing (su read denied)` |
 
-Policy and mode live in RAM, so a reboot restores both. The parsed rc action also stays in init until
+Run from a fresh boot: `su` was refused `setenforce 0`, then `enable`, `disable` and `enable` gave the
+output above. Policy and mode live in RAM: after a reboot from permissive the unit was Enforcing
+again, with the `su` denials back. The parsed rc action also stays in init until
 the reboot; without the staged file it does nothing.
 
 Limits: one unit, with unrelated mod files in `/vendor` and the stock policy files. The tool refuses
