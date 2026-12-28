@@ -2,6 +2,11 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **N3 runtime permissive through an init policy load.** `tools/root/n3_selinux_policy.py`
+  switches a fw `0900` N3 between enforcing and permissive from the root ADB shell.
+  init loads the unit's own policy, extended with `setenforce` for `su`. No kernel
+  module, partition write or TCP listener. See
+  [runtime permissive via init](findings/root-and-security/selinux-and-injection.md#6-runtime-permissive-via-an-init-policy-load).
 - **N3 1300 `pwr.bin` transmit-power table mechanism mapped; live RAM re-point/restore
   verified.** Added `sdr/pwr_tables.py` (SDRH parser/validator, variant diff,
   byte-compatible container writer, `CMD_W32_BATCH` re-point planner, selftest) and

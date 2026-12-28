@@ -318,3 +318,45 @@ listener, host forward and staging; no `/system` writes. Live identity was
 device `e3t_zv300`/build `32056` with stale `dji.prop.external_version=01.00.09.00`,
 which drove the immutable device/build target-selection fix
 ([Phase 6 §8](phase6-offline-targets.md#8-n3-1000-live-validation-2026-12-23)).
+
+## 6. Runtime Permissive via an init Policy Load
+
+**LIVE** on one N3 (`e3t_zv300`, fw `01.00.0900`, build `29024`, stock Enforcing), 2026-12-28. Tool:
+[`tools/root/n3_selinux_policy.py`](../../tools/root/n3_selinux_policy.py) `status|enable|disable`.
+
+An alternative to [section 4](#4-runtime-permissive-via-a-labelled-module) that works from the root
+ADB shell alone. It needs no kernel module, `dji_services` shell, USB network or TCP listener, and
+writes no partition image or `/vendor` file.
+
+Prerequisites: root ADB for this boot (section 4, step 4), and `cc` with libsepol on the host
+(Debian: `gcc`, `libsepol-dev`). Tested from Linux only.
+
+- **Policy (STATIC, `plat_sepolicy.cil`):** `su` may set `ctl_default_prop` (line 10832), and
+  `ctl.loadrc` has no context of its own, so it falls under `ctl.` → `ctl_default_prop`. `init` may
+  write selinuxfs (line 8912) and `load_policy` (line 8929).
+- **Extended policy:** the host pulls the unit's own `/vendor/etc/selinux/precompiled_sepolicy` and
+  adds three rules with libsepol: `su kernel:security setenforce`, `su selinuxfs:file { open read
+  write getattr }` and `su selinuxfs:dir { search read open getattr }`. Nothing is removed.
+- **Load:** the policy and a small rc are staged in `/data/local/tmp/odji_selinux`, mode `600`,
+  because init skips rc files that group or others may write. `ctl.loadrc` makes init parse the rc,
+  and its property action runs `copy <policy> /sys/fs/selinux/load`. The staged directory is then deleted
+  (an empty `/data/local/tmp` can remain).
+- **Switch:** `setenforce 0` as `su`. The kernel log shows `policyload notice` and then
+  `setenforce notice (enforcing=0)`.
+- **`disable`:** `setenforce 1`, then the same load with the unmodified stock policy. After it `su` is
+  denied `/sys/fs/selinux/enforce` and `/proc/modules` again.
+
+| Command | Expected output |
+|---|---|
+| `status` | `SELinux: Enforcing (su read denied)` on a stock boot |
+| `enable` | `SELinux: Permissive` |
+| `disable` | `SELinux: Enforcing (su read denied)` |
+
+Policy and mode live in RAM, so a reboot restores both. The parsed rc action also stays in init until
+the reboot; without the staged file it does nothing.
+
+Limits: one unit, with unrelated mod files in `/vendor` and the stock policy files. The tool refuses
+every build except `29024`. N3 `1000` ships a byte-identical policy
+([target profiles](../../tools/root/target_profiles.py)), so the method should apply there
+(**HYPOTHESIS**, not run). N3 `1100`/`1300` and G3 were not checked. The
+[limits of permissive](#5-runtime-surface-limits-and-follow-ups) are the same as for the module.
