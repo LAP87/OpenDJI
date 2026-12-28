@@ -46,6 +46,14 @@ Usage:
   exp_blackbox_rce.py --cmd "foo;id > /blackbox/system/odji_id.txt" --send --yes
   exp_blackbox_rce.py --shell --send --yes
   exp_blackbox_rce.py --dst 0x1D --probe --send --yes   # O4 air unit
+  exp_blackbox_rce.py --dst 0x1D --product-prefix O4 --probe --send --yes
+
+Device selection: goggles, O4 air units and SDR receivers share USB
+2ca3:0020 and the factory-default serial 123456789ABCDEF, and the transport
+picks the first matching device.  When more than one attached DJI device
+exposes the DUML pipe the tool REFUSES to run unless --product-prefix
+and/or --bus/--addr identify exactly one device, so RCE frames cannot be
+sent to the wrong physical unit.
 """
 import argparse
 import json
@@ -56,6 +64,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from duml.client import DumlClient          # noqa: E402
 from duml.transport import (                # noqa: E402
+    EP_IN_DUML,
+    EP_OUT_DUML,
+    IFACE_DUML,
     VID_DJI,
     TransportError,
     UsbTransport,
@@ -120,6 +131,85 @@ def probe_usb(vid: int = VID_DJI, pid: int | None = None) -> tuple[bool, str]:
     return True, "\n".join(lines)
 
 
+def _duml_pipe_present(dev) -> bool:
+    """True when the active configuration exposes the DUML pipe.
+
+    Mirrors the interface check in ``UsbTransport.find`` (MI4 with bulk
+    0x04/0x85) so the guard counts exactly the devices ``find`` could pick.
+    """
+    try:
+        cfg = dev.get_active_configuration()
+    except Exception:                               # noqa: BLE001
+        return False
+    for itf in cfg:
+        if itf.bInterfaceNumber == IFACE_DUML:
+            eps = {ep.bEndpointAddress for ep in itf}
+            if EP_OUT_DUML in eps and EP_IN_DUML in eps:
+                return True
+    return False
+
+
+def _describe_dev(dev) -> str:
+    try:
+        product = dev.product
+    except Exception:                               # noqa: BLE001
+        product = None
+    return (f"  {dev.idVendor:04x}:{dev.idProduct:04x} bus {dev.bus} "
+            f"addr {dev.address}" + (f" {product}" if product else ""))
+
+
+def guard_device_selection(product_prefix: str | None, bus: int | None,
+                           address: int | None) -> None:
+    """Refuse to open a transport when the target device is ambiguous.
+
+    Goggles, O4 air units and SDR receivers share USB 2ca3:0020 and the
+    factory-default serial, and ``UsbTransport.find`` picks the first
+    match — without a selector that can send RCE frames to the wrong
+    physical device.  Refuse when more than one attached DJI device
+    exposes the DUML pipe after applying the given filters; with zero or
+    one match ``find`` raises its own actionable error or picks the only
+    candidate.
+    """
+    try:
+        import usb.core
+    except ImportError:
+        return  # UsbTransport.find() reports the missing pyusb itself
+    devs = list(usb.core.find(find_all=True, idVendor=VID_DJI) or [])
+    if bus is not None:
+        devs = [d for d in devs if d.bus == bus]
+    if address is not None:
+        devs = [d for d in devs if d.address == address]
+    if product_prefix:
+        matched = []
+        for d in devs:
+            try:
+                product = d.product or ""
+            except Exception:                       # noqa: BLE001
+                product = ""
+            if product.startswith(product_prefix):
+                matched.append(d)
+        devs = matched
+    duml = [d for d in devs if _duml_pipe_present(d)]
+    if len(duml) <= 1:
+        return
+    listing = "\n".join(_describe_dev(d) for d in duml)
+    if not (product_prefix or bus is not None or address is not None):
+        raise SystemExit(
+            "multiple DJI devices exposing the DUML pipe (MI4 0x04/0x85) are "
+            "attached and no device selector was given; refusing to pick the "
+            "first one implicitly — goggles, O4 air units and SDR receivers "
+            "share USB 2ca3:0020 and the factory-default serial, so frames "
+            "could be sent to the wrong physical device.\n"
+            f"attached DUML devices:\n{listing}\n"
+            "pass --product-prefix (e.g. 'O4') and/or --bus N --addr M, or "
+            "unplug the other devices and retry")
+    raise SystemExit(
+        "device selection is still ambiguous after applying "
+        f"--product-prefix/--bus/--addr: {len(duml)} devices match:\n{listing}\n"
+        "pass a more specific combination (e.g. --bus N --addr M) or unplug "
+        "the other devices and retry")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--probe", action="store_true")
@@ -144,6 +234,15 @@ def main():
     ap.add_argument("--wait", type=float, default=0.6)
     ap.add_argument("--log-dir", default=LOG_DIR,
                     help="optional directory for blackbox-rce.{txt,jsonl}")
+    ap.add_argument("--product-prefix", default=None,
+                    help="only match devices whose USB product string starts "
+                         "with this prefix (e.g. 'O4' for an O4 air unit); "
+                         "combine with --bus/--addr when several DJI devices "
+                         "are attached")
+    ap.add_argument("--bus", type=int, default=None,
+                    help="USB bus number of the target device")
+    ap.add_argument("--addr", type=int, default=None,
+                    help="USB device address on the bus")
     args = ap.parse_args()
 
     if not (args.probe or args.scan or args.marker or args.shell or args.cmd
@@ -209,7 +308,12 @@ def main():
         cmds.append((CS, CID, build_payload(args.raw), f"raw {args.raw!r}"))
 
     try:
-        transport = UsbTransport.find()
+        guard_device_selection(args.product_prefix, args.bus, args.addr)
+        transport = UsbTransport.find(
+            product_prefix=args.product_prefix or None,
+            bus=args.bus,
+            address=args.addr,
+        )
     except TransportError as exc:
         print(f"!! {exc}", file=sys.stderr)
         return 1
