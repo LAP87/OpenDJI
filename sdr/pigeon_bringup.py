@@ -54,6 +54,34 @@ FORBIDDEN_PARTITIONS = frozenset({
 # shares the same ADB serial string.
 _TRANSPORT: str | None = None
 
+RF_NVRAM_SIZE = 114736
+RF_NVRAM_CRC_START = 0x20
+RF_NVRAM_CRC_OFFSET = RF_NVRAM_SIZE - 18
+
+
+def _rf_nvram_crc(data: bytes) -> int:
+    crc = 0x3692
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0x8408 if crc & 1 else crc >> 1
+    return crc
+
+
+def validate_rf_nvram(path: Path) -> None:
+    """Reject a local rf_nvram copy that is not a valid Pigeon SDRH image."""
+    data = path.read_bytes()
+    if len(data) != RF_NVRAM_SIZE:
+        raise RuntimeError(f"rf_nvram {path} size {len(data)} != {RF_NVRAM_SIZE}")
+    if data[:4] != b"SDRH" or data[-16:-12] != b"SDRH":
+        raise RuntimeError(f"rf_nvram {path} lacks the SDRH header/footer")
+    stored = int.from_bytes(data[RF_NVRAM_CRC_OFFSET:RF_NVRAM_CRC_OFFSET + 2], "little")
+    actual = _rf_nvram_crc(data[RF_NVRAM_CRC_START:RF_NVRAM_CRC_OFFSET])
+    if stored != actual:
+        raise RuntimeError(
+            f"rf_nvram {path} checksum mismatch (stored 0x{stored:04x}, computed 0x{actual:04x})"
+        )
+
 
 def adb_shell(cmd: str, serial: str | None = None, check: bool = True, timeout: int = 60) -> str:
     argv = ["adb"]
@@ -137,6 +165,7 @@ def cmd_bringup(
     serial: str | None = None,
     dry_run: bool = False,
     keepalive: bool = False,
+    rf_nvram_img: Path | None = None,
 ) -> int:
     # Sanity-check target device is ZV900.
     dev = adb_shell("getprop ro.product.device", serial=serial)
@@ -146,11 +175,15 @@ def cmd_bringup(
     remote_normal = "/data/local/tmp/normal_volatile.img"
     remote_cp = "/data/local/tmp/cp_volatile.img" if cp_img else "/vendor/modem_firmware/pigeon/cp.img"
     remote_info = "/data/local/tmp/info_volatile.img" if info_img else "/vendor/modem_firmware/pigeon/info.img"
+    remote_rf_nvram = "/data/local/tmp/rf_nvram_volatile.bin" if rf_nvram_img else "/cali/sdr/nvram/rf_nvram.bin"
+    if rf_nvram_img:
+        validate_rf_nvram(rf_nvram_img)
+        print(f"[bringup] volatile rf_nvram copy: {rf_nvram_img} ({rf_nvram_img.stat().st_size} B, CRC ok; /cali untouched)")
 
     plan = [
         ("modem-share_info", remote_info),
         ("modem-rta7_nvram", "/cali/sdr/nvram/rta7_nvram_r2.bin"),
-        ("modem-rf_nvram", "/cali/sdr/nvram/rf_nvram.bin"),
+        ("modem-rf_nvram", remote_rf_nvram),
         ("modem-amt", "/cali/sdr/nvram/amt.bin"),
         ("modem-package", remote_cp),
         ("modem-normal", remote_normal),
@@ -169,6 +202,8 @@ def cmd_bringup(
     print(f"[1/5] pushing volatile images to /data/local/tmp/ ...")
     if info_img:
         adb_push(info_img, remote_info, serial=serial)
+    if rf_nvram_img:
+        adb_push(rf_nvram_img, remote_rf_nvram, serial=serial)
     if cp_img:
         adb_push(cp_img, remote_cp, serial=serial)
     adb_push(normal_img, remote_normal, serial=serial)
@@ -232,6 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--normal", type=Path, help="path to repacked volatile plaintext normal.img")
     p.add_argument("--cp", type=Path, help="path to repacked volatile plaintext cp.img")
     p.add_argument("--info", type=Path, help="path to repacked volatile plaintext info.img")
+    p.add_argument("--rf-nvram", type=Path, help="local rf_nvram.bin copy to stage as volatile modem-rf_nvram (e.g. fixed gain); /cali is never modified")
     p.add_argument("--restore", action="store_true", help="restore 100% stock Pigeon via dji_sdrs_agent")
     p.add_argument("--dry-run", action="store_true", help="print plan without touching hardware")
     p.add_argument("--keepalive", action="store_true", help="re-enable dji.sdrs_agent_service=1 after boot to prevent 45s watchdog reset")
@@ -252,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
         serial=args.serial,
         dry_run=args.dry_run,
         keepalive=args.keepalive,
+        rf_nvram_img=args.rf_nvram,
     )
 
 

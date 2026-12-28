@@ -532,6 +532,33 @@ Sparrow2 on N3/G3.
   `/tmp/opencode/x164_trace`, `/tmp/opencode/analyze_dt64.py`,
   `/tmp/opencode/analyze_trace.py` (reconnect/power-cycle G2, fresh volatile
   bringup, then full 64 KiB DTCM snapshots and 1 ms trace).
+- **Preferred next live route — fixed-gain RF NVRAM (PREPARED, not live-tested
+  on `10.00.81.84`):** external G2 project
+  [`gilboash/naco-goggles2-mod`](https://github.com/gilboash/naco-goggles2-mod)
+  reports that the radio's receive gain is calibrated by the 36 gain ladders in
+  `/cali/sdr/nvram/rf_nvram.bin` (loaded each bringup as `modem-rf_nvram`), not
+  by the X164 image tables.  A per-unit copy with all rows set to one stock
+  gain word (`-50s`: `-50 dB`, and `-70 dB` for rows from `-40 dB` up) keeps the
+  RF gain constant while the X164 search/AGC keeps cycling, removing the weak
+  and overloaded steps; `/cali` is only read and the stock calibration returns
+  on power-cycle/restore.  Clean-room tool
+  [`tools/pigeon/pigeon_rf_nvram_gain.py`](../../tools/pigeon/pigeon_rf_nvram_gain.py)
+  validates and rewrites a copy; `pigeon_bringup.py --rf-nvram PATH` stages it
+  as the volatile partition, and the launcher can pull `/cali` and build it
+  automatically:
+  ```sh
+  bash sdr/g2_analog_start.sh --transport <tid> \
+    --vendor-dir <pigeon_fw_dir> --ogs-path <ogs_dir> \
+    --freq 5658 --lock-5g8-search --phase-i8 --strips 8 \
+    --rf-gain -50 --rf-edge -40 --rf-edge-level -70
+  ```
+  For this bench, compare `--rf-gain -50 --rf-edge -40 --rf-edge-level -70`
+  (`-50s`) against `--rf-gain -44` and
+  `--rf-gain -60 --rf-edge -40 --rf-edge-level -80` (`-60s`) depending on
+  overload/sensitivity.  After bringup, capture `pigeon_state_cap` in
+  SAT/MID/WEAK and run a `goodhold off` gate/canvas check to confirm the three
+  states now carry similar levels and the weak-state dropouts are gone.  The
+  DTCM pinning helpers and X164 traces above remain the fallback.
 
 ## Earlier host preview and 12 December observations
 

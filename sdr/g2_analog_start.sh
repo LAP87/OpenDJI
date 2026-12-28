@@ -8,6 +8,7 @@
 #   ./sdr/g2_analog_start.sh --vendor-dir <pigeon_fw_dir> --ogs-path <ogs_dir>
 #   ./sdr/g2_analog_start.sh --skip-bringup --freq 5804 --std ntsc
 #   ./sdr/g2_analog_start.sh --skip-bringup --phase-i8 --strips 8 --route video0
+#   ./sdr/g2_analog_start.sh --freq 5658 --rf-gain -50 --rf-edge -40 --rf-edge-level -70
 #   ./sdr/g2_analog_start.sh --status
 #   ./sdr/g2_analog_start.sh --stop    # Graceful stop + 100% stock restore
 
@@ -42,6 +43,10 @@ STRIPS=""
 TX_CH_ARG=""
 LOCK_ALL_TABLES=0
 LOCK_5G8_SEARCH=0
+RF_GAIN=""
+RF_EDGE=""
+RF_EDGE_LEVEL=""
+RF_NVRAM_FILE=""
 STAGE_DIR="${ODJI_STAGE_DIR:-/data/local/tmp}"
 ODJI_DIR="${ODJI_DIR:-$STAGE_DIR/odji}"
 VENDOR_DIR="${PIGEON_VENDOR_DIR:-}"
@@ -81,12 +86,16 @@ while [ $# -gt 0 ]; do
         --transport)    need_arg "$1" "${2:-}"; TRANSPORT="$2"; shift 2 ;;
         --lock-all-tables) LOCK_ALL_TABLES=1; shift ;;
         --lock-5g8-search) LOCK_5G8_SEARCH=1; shift ;;
+        --rf-gain)      need_arg "$1" "${2:-}"; RF_GAIN="$2"; shift 2 ;;
+        --rf-edge)      need_arg "$1" "${2:-}"; RF_EDGE="$2"; shift 2 ;;
+        --rf-edge-level) need_arg "$1" "${2:-}"; RF_EDGE_LEVEL="$2"; shift 2 ;;
+        --rf-nvram-file) need_arg "$1" "${2:-}"; RF_NVRAM_FILE="$2"; shift 2 ;;
         --vendor-dir)   need_arg "$1" "${2:-}"; VENDOR_DIR="$2"; shift 2 ;;
         --ogs-path)     need_arg "$1" "${2:-}"; OGS_PATH="$2"; shift 2 ;;
         --key-hex)      need_arg "$1" "${2:-}"; KEY_HEX="$2"; shift 2 ;;
         --out-imgs)     need_arg "$1" "${2:-}"; OUT_IMGS="$2"; shift 2 ;;
         -h|--help)
-            sed -n '2,15p' "$0"
+            sed -n '2,16p' "$0"
             exit 0
             ;;
         *)
@@ -195,6 +204,24 @@ if [ "$RAW_IQ8" -eq 1 ] && [ "$PHASE_IQ8" -eq 1 ]; then
     echo "ERROR: --raw-iq8 and --phase-i8 are mutually exclusive" >&2
     exit 2
 fi
+if [ -n "$RF_NVRAM_FILE" ] && [ -n "$RF_GAIN" ]; then
+    echo "ERROR: --rf-gain and --rf-nvram-file are mutually exclusive" >&2
+    exit 2
+fi
+if [ -n "$RF_EDGE" ] || [ -n "$RF_EDGE_LEVEL" ]; then
+    if [ -z "$RF_EDGE" ] || [ -z "$RF_EDGE_LEVEL" ]; then
+        echo "ERROR: --rf-edge and --rf-edge-level must be given together" >&2
+        exit 2
+    fi
+    if [ -z "$RF_GAIN" ]; then
+        echo "ERROR: --rf-edge/--rf-edge-level require --rf-gain" >&2
+        exit 2
+    fi
+fi
+if [ "$SKIP_BRINGUP" -eq 1 ] && { [ -n "$RF_GAIN" ] || [ -n "$RF_NVRAM_FILE" ]; }; then
+    echo "ERROR: --rf-gain/--rf-nvram-file require volatile Pigeon bringup (remove --skip-bringup)" >&2
+    exit 2
+fi
 if [ "$SKIP_BRINGUP" -eq 0 ]; then
     if [ -z "$VENDOR_DIR" ]; then
         echo "ERROR: --vendor-dir <dir> (holding stock normal.img, cp.img, info.img) is required unless --skip-bringup is set" >&2
@@ -233,11 +260,28 @@ if [ "$SKIP_BRINGUP" -eq 0 ]; then
     elif [ -n "$SERIAL" ]; then
         bringup_serial_args=(-s "$SERIAL")
     fi
+    rf_nvram_args=()
+    if [ -n "$RF_GAIN" ]; then
+        mkdir -p "$OUT_IMGS"
+        rf_stock="$OUT_IMGS/rf_nvram_stock.bin"
+        rf_copy="$OUT_IMGS/rf_nvram_${RF_GAIN}${RF_EDGE:+_${RF_EDGE}_${RF_EDGE_LEVEL}}.bin"
+        echo "[gain] pulling /cali/sdr/nvram/rf_nvram.bin (read-only) for a per-unit fixed-gain copy..."
+        $ADB pull /cali/sdr/nvram/rf_nvram.bin "$rf_stock" >/dev/null
+        gain_args=(--level "$RF_GAIN")
+        if [ -n "$RF_EDGE" ]; then
+            gain_args+=(--edge "$RF_EDGE" --edge-level "$RF_EDGE_LEVEL")
+        fi
+        python3 "$REPO_ROOT/tools/pigeon/pigeon_rf_nvram_gain.py" "$rf_stock" "$rf_copy" "${gain_args[@]}"
+        rf_nvram_args=(--rf-nvram "$rf_copy")
+    elif [ -n "$RF_NVRAM_FILE" ]; then
+        rf_nvram_args=(--rf-nvram "$RF_NVRAM_FILE")
+    fi
     python3 "$SCRIPT_DIR/pigeon_bringup.py" \
         "${bringup_serial_args[@]}" \
         --normal "$OUT_IMGS/normal_adb_plain.img" \
         --cp "$OUT_IMGS/cp_analog_plain.img" \
         --info "$OUT_IMGS/info_plain.img" \
+        "${rf_nvram_args[@]}" \
         --keepalive
 else
     echo "[1-2/5] Skipping Pigeon bringup (--skip-bringup)..."

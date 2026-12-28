@@ -86,6 +86,11 @@ python3 tools/pigeon/pigeon_patch_analog.py \
   --ogs-path /path/to/dji-firmware-tools \
   --hook-bin sdr/pigeon_rta7_hook.bin \
   --freq 5804 --out-dir /tmp/pigeon_analog_imgs
+
+# Build a fixed-receive-gain copy of the stock rf_nvram.bin (read-only input;
+# pass it to sdr/pigeon_bringup.py --rf-nvram or use g2_analog_start.sh --rf-gain)
+python3 tools/pigeon/pigeon_rf_nvram_gain.py rf_nvram.bin rf_nvram_-50s.bin \
+  --level -50 --edge -40 --edge-level -70
 ```
 
 `cp_analog_plain.img` also restores the RXDFE IQ-ring section descriptor in

@@ -10,7 +10,9 @@ import json
 import os
 import shutil
 import stat
+import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,6 +21,22 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SDR_DIR = _REPO_ROOT / "sdr"
 _G2_START = _SDR_DIR / "g2_analog_start.sh"
 _BRINGUP = _SDR_DIR / "pigeon_bringup.py"
+_THIS_DIR = Path(__file__).resolve().parent
+if str(_THIS_DIR) not in sys.path:
+    sys.path.insert(0, str(_THIS_DIR))
+import pigeon_rf_nvram_gain as rng
+
+
+def _make_synthetic_rf_nvram() -> bytes:
+    data = bytearray(rng.RF_NVRAM_SIZE)
+    data[:4] = rng.RF_NVRAM_MAGIC
+    data[-16:-12] = rng.RF_NVRAM_MAGIC
+    for group, off in rng.ladder_offsets():
+        base = 0x10 if group == "A" else 0x20
+        struct.pack_into(f"<{rng.LADDER_ROWS}I", data, off, *[base + i for i in range(rng.LADDER_ROWS)])
+    crc = rng.crc16(data[rng.CRC_START:rng.CRC_OFFSET])
+    struct.pack_into("<H", data, rng.CRC_OFFSET, crc)
+    return bytes(data)
 
 
 def _make_mock_adb(tmp_path: Path, log_file: Path) -> Path:
@@ -52,6 +70,15 @@ if rest and rest[0] == "devices":
     sys.exit(0)
 
 if rest and rest[0] == "push":
+    sys.exit(0)
+
+if rest and rest[0] == "pull":
+    import os
+    src = rest[1] if len(rest) > 1 else ""
+    dst = rest[2] if len(rest) > 2 else ""
+    sample = os.environ.get("MOCK_RF_NVRAM")
+    if sample and src == "/cali/sdr/nvram/rf_nvram.bin" and dst:
+        Path(dst).write_bytes(Path(sample).read_bytes())
     sys.exit(0)
 
 if rest and rest[0] == "shell":
@@ -89,7 +116,9 @@ def _prepare_g2_sandbox(tmp_path: Path) -> Path:
     for src, dst in (
         (_G2_START, sdr / "g2_analog_start.sh"),
         (_BRINGUP, sdr / "pigeon_bringup.py"),
+        (_THIS_DIR / "pigeon_rf_nvram_gain.py", repo / "tools" / "pigeon" / "pigeon_rf_nvram_gain.py"),
     ):
+        dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
         dst.chmod(dst.stat().st_mode | stat.S_IXUSR)
     for name in ("pigeon_adb", "pigeon_sdr_daemon", "pigeon_iq_tx", "pigeon_rta7_hook.bin"):
@@ -185,6 +214,97 @@ class TestG2Launcher(unittest.TestCase):
             for args in entries:
                 self.assertEqual(args[:2], ["-t", "12"], args)
             self.assertTrue(any("getprop ro.product.device" in a[-1] for a in entries))
+
+    def test_pigeon_bringup_rf_nvram_dry_run_uses_volatile_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = _make_mock_adb(tmp, log_file)
+            normal = tmp / "normal.img"
+            normal.write_bytes(b"NORMAL")
+            rf = tmp / "rf_nvram_fixed.bin"
+            rf.write_bytes(_make_synthetic_rf_nvram())
+            env = {**os.environ, "PATH": str(tmp) + os.pathsep + os.environ.get("PATH", "")}
+            res = subprocess.run(
+                ["python3", str(_BRINGUP), "-t", "12", "--normal", str(normal),
+                 "--rf-nvram", str(rf), "--dry-run"],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertIn("CRC ok", res.stdout)
+            self.assertIn("fastboot flash modem-rf_nvram /data/local/tmp/rf_nvram_volatile.bin", res.stdout)
+            self.assertNotIn("/cali/sdr/nvram/rf_nvram.bin", res.stdout)
+
+    def test_pigeon_bringup_rejects_bad_rf_nvram(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            _make_mock_adb(tmp, log_file)
+            normal = tmp / "normal.img"
+            normal.write_bytes(b"NORMAL")
+            bad = bytearray(_make_synthetic_rf_nvram())
+            bad[rng.CRC_OFFSET] ^= 0xFF
+            rf = tmp / "bad_rf_nvram.bin"
+            rf.write_bytes(bytes(bad))
+            env = {**os.environ, "PATH": str(tmp) + os.pathsep + os.environ.get("PATH", "")}
+            res = subprocess.run(
+                ["python3", str(_BRINGUP), "-t", "12", "--normal", str(normal),
+                 "--rf-nvram", str(rf), "--dry-run"],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(res.returncode, 0, res.stdout)
+            self.assertIn("checksum mismatch", res.stderr + res.stdout)
+
+    def test_launcher_rf_gain_pulls_patches_and_passes_rf_nvram(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            _make_mock_adb(tmp, log_file)
+            repo = _prepare_g2_sandbox(tmp)
+            patch_tool = repo / "tools" / "pigeon" / "pigeon_patch_analog.py"
+            patch_tool.write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+            argv_file = tmp / "bringup_argv.json"
+            bringup_stub = repo / "sdr" / "pigeon_bringup.py"
+            bringup_stub.write_text(
+                "import json, sys\n"
+                f"with open({str(argv_file)!r}, 'w') as fh:\n"
+                "    json.dump(sys.argv[1:], fh)\n",
+                encoding="utf-8",
+            )
+            vendor = tmp / "vendor"
+            vendor.mkdir()
+            out_imgs = tmp / "imgs"
+            stock_rf = tmp / "rf_nvram_stock_mock.bin"
+            stock_rf.write_bytes(_make_synthetic_rf_nvram())
+            env = {**os.environ, "ADB": str(tmp / "adb"), "MOCK_RF_NVRAM": str(stock_rf)}
+            res = subprocess.run(
+                [
+                    str(repo / "sdr" / "g2_analog_start.sh"),
+                    "--transport", "12",
+                    "--vendor-dir", str(vendor),
+                    "--out-imgs", str(out_imgs),
+                    "--rf-gain", "-50",
+                    "--rf-edge", "-40",
+                    "--rf-edge-level", "-70",
+                ],
+                env=env,
+                text=True,
+                capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            entries = _read_log(log_file)
+            pulls = [a for a in entries if "-t" in a and "pull" in a]
+            self.assertTrue(any("rf_nvram.bin" in " ".join(a) for a in pulls), entries)
+            fixed_path = out_imgs / "rf_nvram_-50_-40_-70.bin"
+            self.assertTrue(fixed_path.exists(), res.stdout)
+            rng.validate(fixed_path.read_bytes())
+            argv = json.loads(argv_file.read_text(encoding="utf-8"))
+            idx = argv.index("--rf-nvram")
+            self.assertEqual(Path(argv[idx + 1]), fixed_path)
 
     def test_launcher_tuning_flags_reach_daemon_and_sender(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -323,7 +443,7 @@ class TestG2Launcher(unittest.TestCase):
             mock_adb = _make_mock_adb(tmp, log_file)
             repo = _prepare_g2_sandbox(tmp)
             patch_tool = repo / "tools" / "pigeon" / "pigeon_patch_analog.py"
-            patch_tool.parent.mkdir(parents=True)
+            patch_tool.parent.mkdir(parents=True, exist_ok=True)
             patch_tool.write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
             bringup_stub = repo / "sdr" / "pigeon_bringup.py"
             bringup_stub.write_text(

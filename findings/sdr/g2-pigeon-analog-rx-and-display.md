@@ -2027,3 +2027,60 @@ firmware/partition/`/system`/`/vendor` writes.
   `/tmp/opencode/x164_dump64`, `/tmp/opencode/x164_trace` (279 DTCM words at
   1 ms; includes `0xE3C0..0xE600`), `/tmp/opencode/analyze_dt64.py`, and
   `/tmp/opencode/analyze_trace.py`.
+
+## 2026-12-28 follow-up: RF NVRAM fixed-gain route from external G2 work (OFFLINE/PREPARED; live test pending)
+
+**Device/build:** same Goggles 2 (`e3t_zv900`, build 19109, firmware
+`10.00.81.84`); host USB/Pigeon still disconnected, so this section is
+**OFFLINE/PREPARED** and includes an **EXTERNAL** report, not a local live
+measurement. No RF transmit and no firmware/partition/`/system`/`/vendor`
+write was made.
+
+- **External G2 project found (`EXTERNAL`, read-only review):**
+  [`gilboash/naco-goggles2-mod`](https://github.com/gilboash/naco-goggles2-mod)
+  targets Goggles 2 (`e3t_zv900`, firmware `10.00.81.97` / V01.14) and reports a
+  working way to hold receive gain: copy the per-unit
+  `/cali/sdr/nvram/rf_nvram.bin` (114,736 B, `SDRH` header/footer, CRC-16) on the
+  host, set every row of its 45-row receive gain ladders to one stock gain word
+  (recommended setting `-50s`: `-50 dB` everywhere, `-70 dB` for rows from
+  `-40 dB` up), and load that copy as the volatile `modem-rf_nvram` staging
+  partition at LK bringup; `/cali` is read only and a power cycle or restore
+  returns the stock calibration. Their findings (2026-12-24/25, versions
+  0.5.13–0.5.31) report that with `-50s` the three AGC steps' levels were even
+  within ~4 dB, overloaded speckled fields disappeared, and the picture was
+  smooth in flight; `-60s` overloaded close by. They also report that patching
+  the X164 image gain lists had no effect, which is consistent with our earlier
+  X164 gain-table and derived-copy negative results: the active calibration is
+  the `rf_nvram.bin` ladder loaded as `modem-rf_nvram`.
+- **Our unit's stock file matches the documented layout (OFFLINE):**
+  `/home/lenny/Projekt/raven-work/zv900/rf_nvram.bin` (114,736 B, pulled from
+  this G2 on 2026-12-12, SHA-256
+  `882bead19403aaac6481f6e8ee17f835d2f2efd72b3e617348dd16724baab8c5`) has the
+  `SDRH` header/footer, valid CRC-16 (reflected poly `0x8408`, init `0x3692`,
+  over `0x20..len-18`, stored at `len-18` = `0xe6e0`), and exactly 36 ladders
+  (6 A copies at `0x378`/`0x3c7c`/`0x7580` ×2, 30 B copies at
+  `0x4e8`/`0x3dec`/`0x76f0` ×10, 184-byte stride, 45 little-endian `u32` rows
+  each). The SHA-256 must be re-checked against the live `/cali` file before
+  the first live use.
+- **Clean-room tool and bringup integration prepared (HOST/OFFLINE tests
+  pass):** `tools/pigeon/pigeon_rf_nvram_gain.py IN OUT --level LEVEL
+  [--edge EDGE --edge-level LEVEL2]` validates the file and ladders, rewrites
+  the 180-byte row arrays, leaves the 4-byte trailer untouched, and recomputes
+  the CRC. On our unit's stock file, `--level -50 --edge -40 --edge-level -70`
+  produces SHA-256
+  `b96632ceebd5cf8b454a8e21a2dce49bf87f4232b5968103ce07504d42086cca`
+  (1,586 bytes changed), byte-identical to the external tool on the same input.
+  `sdr/pigeon_bringup.py --rf-nvram PATH` validates the copy (size, `SDRH`,
+  CRC), pushes it to `/data/local/tmp/rf_nvram_volatile.bin`, and stages only
+  that volatile partition as `modem-rf_nvram`; `sdr/g2_analog_start.sh
+  --rf-gain -50 --rf-edge -40 --rf-edge-level -70` pulls `/cali` read-only,
+  builds the per-unit copy, and passes it to bringup. Stock restore/power-cycle
+  remains unchanged.
+- **Next live test when G2 returns:** bring up with
+  `g2_analog_start.sh --freq 5658 --lock-5g8-search --rf-gain -50 --rf-edge -40
+  --rf-edge-level -70 ...` (fall back to `--rf-gain -44` or `-60s` =
+  `--rf-gain -60 --rf-edge -40 --rf-edge-level -80` if the bench VTX overloads
+  or is too weak), then capture `pigeon_state_cap` in SAT/MID/WEAK and a
+  `goodhold off` canvas/gate run to confirm the weak-state carrier loss and
+  strong-state flashing are gone. The DTCM pinning helpers above remain a
+  fallback if the fixed-gain table does not transfer to `10.00.81.84`.
