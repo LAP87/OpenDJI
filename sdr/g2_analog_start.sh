@@ -148,6 +148,12 @@ adb_sh() {
     $ADB shell "$@"
 }
 
+# Keep the goggles silent: stop the audio service, mute the board mixer and
+# leave the stock boot-sound markers so a UI restart cannot play a chime.
+mute_audio() {
+    adb_sh "setprop dji.audio_service 0; stop dji_audio 2>/dev/null || true; setprop ctl.stop dji_audio 2>/dev/null || true; for p in \$(pidof dji_audio 2>/dev/null); do kill \$p 2>/dev/null || true; done; tinymix 'Smart PA 0x58' 0 2>/dev/null || true; tinymix 'Smart PA 0x5b' 0 2>/dev/null || true; tinymix 'Mic Volume' 0 0 2>/dev/null || true; tinymix 'Headphone Bypass Volume' 0 0 2>/dev/null || true; tinymix 'Headphone Volume' 0 0 2>/dev/null || true; tinymix 'Digital Playback Volume' 0 0 2>/dev/null || true; tinymix 'Frontend PGA Volume' 0 0 2>/dev/null || true; tinymix 'Headphone Crosstalk Volume' 0 0 2>/dev/null || true; touch /cache/mute_sound /tmp/boot_music_play_done 2>/dev/null || true"
+}
+
 find_pigeon_dev() {
     adb_sh 'for d in /sys/bus/usb/devices/*; do
         [ -f "$d/idVendor" ] || continue
@@ -222,6 +228,7 @@ if [ "$SKIP_BRINGUP" -eq 1 ] && { [ -n "$RF_GAIN" ] || [ -n "$RF_NVRAM_FILE" ]; 
     echo "ERROR: --rf-gain/--rf-nvram-file require volatile Pigeon bringup (remove --skip-bringup)" >&2
     exit 2
 fi
+mute_audio
 if [ "$SKIP_BRINGUP" -eq 0 ]; then
     if [ -z "$VENDOR_DIR" ]; then
         echo "ERROR: --vendor-dir <dir> (holding stock normal.img, cp.img, info.img) is required unless --skip-bringup is set" >&2
@@ -286,6 +293,11 @@ if [ "$SKIP_BRINGUP" -eq 0 ]; then
 else
     echo "[1-2/5] Skipping Pigeon bringup (--skip-bringup)..."
 fi
+
+# E3T's on-device adb server automatically claims Pigeon interface 6 when the
+# Pigeon ADB gadget appears; pigeon_adb needs the raw usbfs claim.  Stop the
+# on-device server (the host PC connection uses E3T's adbd, not this server).
+adb_sh "/system/bin/adb kill-server 2>/dev/null || true"
 
 for f in pigeon_adb pigeon_sdr_daemon pigeon_iq_tx; do
     if [ ! -f "$SCRIPT_DIR/$f" ]; then

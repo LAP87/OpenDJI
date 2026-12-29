@@ -560,6 +560,31 @@ Sparrow2 on N3/G3.
   states now carry similar levels and the weak-state dropouts are gone.  The
   DTCM pinning helpers and X164 traces above remain the fallback.
 
+### 2026-12-29 live validation: fixed RF NVRAM gain, silent audio, launcher fixes
+
+- **Fixed-gain bringup works live (`LIVE`):** on G2 build 19109, the live
+  `/cali` `rf_nvram.bin` was pulled read-only (stock SHA-256 `5731691e…`, CRC
+  `0x184b`) and staged as a volatile `-50s` fixed-gain `modem-rf_nvram` copy
+  (SHA-256 `e0129f62…`); `/cali` remained unchanged.  With the ESP32-C5 bench
+  VTX on R1 5658 MHz and `--phase-i8 --route video0 --pq auto --deemph off
+  --despiker off`, the sender held `sh=3` with `pk` ~525–1013 (no weak-state
+  collapse or clipping), the daemon stayed `locked=1 color=1 rows=240`,
+  `pq_snr_db` 23–24, `mbps` 13.2–14.4, and `goodhold on` + `hold off` gave an
+  8 s canvas result of 45.3 fps, median 20 ms, p95 37 ms, max 54.9 ms,
+  `gaps100=0`, `anomalies=0` (~50–52 fields/s, ~45 published/s).  Keeping
+  `goodhold on` avoids the occasional 210-row field; `goodhold off` raised
+  published rate to ~50/s with one `bottom_black=11` anomaly in 8 s.
+- **Launcher fixes:** `g2_analog_start.sh` now mutes audio at start
+  (`dji.audio_service=0`, `dji_audio` stopped/killed, `tinymix` Smart PA Off
+  and all playback/mic volumes 0, mute markers written) and runs E3T's
+  `/system/bin/adb kill-server` after bringup before `pigeon_adb` so the
+  on-device adb server does not keep Pigeon interface 6 claimed.  The daemon
+  now matches `hold`/`goodhold` commands on whole lines so `goodhold on` no
+  longer also enables `hold on`.  Verified live: audio stayed silent
+  (`dji.audio_service=0`, `dji_audio` stopped, mixer volumes 0) before and
+  after the modded `dji_glasses` start; the clean stream above was taken after
+  the updated daemon restart.
+
 ## Earlier host preview and 12 December observations
 
 The 13–14 December device results above supersede the earlier input limitation.

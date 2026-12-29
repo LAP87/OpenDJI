@@ -2084,3 +2084,56 @@ write was made.
   `goodhold off` canvas/gate run to confirm the weak-state carrier loss and
   strong-state flashing are gone. The DTCM pinning helpers above remain a
   fallback if the fixed-gain table does not transfer to `10.00.81.84`.
+
+## 2026-12-29 live: fixed RF NVRAM gain validated, silent audio and launcher fixes
+
+**Device/build:** Goggles 2 (`e3t_zv900`, build 19109, host ADB transport 8),
+volatile LK mode-0 bringup with `pigeon_patch_analog.py --freq 5658
+--lock-5g8-search` and the per-unit `-50s` fixed-gain `rf_nvram.bin`
+(`--rf-gain -50 --rf-edge -40 --rf-edge-level -70`), ESP32-C5 bench VTX on
+R1 5658 MHz, runtime Permissive, E3T CPU 1.2 GHz. **Methods:** LIVE
+bringup/telemetry/canvas monitor/audio checks; no RF transmit, no
+firmware/partition/`/system`/`/vendor` writes, `/cali` read-only.
+
+- **Fixed RF NVRAM gain works live on `10.00.81.84` (LIVE):** the live
+  `/cali/sdr/nvram/rf_nvram.bin` pulled read-only was 114,736 B, SHA-256
+  `5731691ef7184ec1dd4e6889c35076c74ec22c38517787e9d04dae2074ec852d`,
+  CRC `0x184b`; the generated `-50s` copy had SHA-256
+  `e0129f624ff5da9e113d5f0a9f47dab2708824278473c64f47589ce84257490c` and was
+  staged as the volatile `modem-rf_nvram` partition only. After bringup
+  `/cali/sdr/nvram/rf_nvram.bin` still had the same stock SHA-256. The sender
+  now held `sh=3` with `pk` around 525–1013 across runs instead of collapsing to
+  ~3–8 or clipping at 4095; the daemon stayed `locked=1 color=1 rows=240`
+  with `pq_snr_db` 23–24 and `mbps` 13.2–14.4 (`pigeon_sdr_daemon --ntsc
+  --phase-i8 --freq 5658 --pq auto --deemph off --despiker off`).
+- **Live canvas/gate result (LIVE):** with `hold off` + `goodhold on`
+  (`goodsnr 22`) and full-frame phase-I8 + VIDEO0, an 8 s `g2_canvas_mon`
+  reported `frames=363`, `fps_x100=4529` (45.3 fps), `dt_med_us=20000`,
+  `dt_p95_us=37000`, `dt_max_us=54909`, `gaps100=0`, `anomalies=0`,
+  `bottom_black_max=4`, while `analog.status` reported `fields` advancing
+  ~50–52/s, `published` ~45/s, `rows_held=0`, `rows_interp=0`,
+  `free_wraps=0`. With `goodhold off`, published rate rose to ~50/s but one
+  8 s canvas run saw a single `bottom_black=11` anomaly (the occasional
+  210-row `vsync_gap=225506` field), so `goodhold on` remains the cleaner
+  default. This confirms the weak-state carrier loss and strong-state
+  flashing were removed by the RF NVRAM fixed-gain table.
+- **E3T on-device adb server blocks `pigeon_adb` (LIVE workaround + launcher
+  fix):** after bringup, E3T's `/system/bin/adb` server automatically claimed
+  the Pigeon ADB interface 6, causing `pigeon_adb: claim iface 6 failed` and
+  preventing the launcher's raw-usbfs sender deployment. Running
+  `/system/bin/adb kill-server` on E3T (without calling `/system/bin/adb
+  devices` again) frees interface 6; the host PC connection to E3T uses E3T's
+  `adbd`, not that server. `sdr/g2_analog_start.sh` now runs the kill-server
+  step after bringup before any `pigeon_adb` command.
+- **Audio kept silent (LIVE):** `setprop dji.audio_service 0`, `stop
+  dji_audio`/`setprop ctl.stop dji_audio` and killing `dji_audio`, plus
+  `tinymix` setting `Smart PA 0x58`/`0x5b` Off and `Mic Volume`, `Headphone
+  Volume`, `Digital Playback Volume`, `Frontend PGA Volume` etc. to 0, and
+  `/cache/mute_sound` + `/tmp/boot_music_play_done` markers. Verified
+  `dji.audio_service=0`, `init.svc.dji_audio=stopped`, no `dji_audio` PID and
+  all board volumes 0 both before and after the modded `dji_glasses` start.
+  `g2_analog_start.sh` now calls the same mute sequence at start.
+- **Command parser fix (OFFLINE + LIVE):** `analog.cmd` `goodhold on` used to
+  match the `hold on` substring and silently enable lost-line hold. The daemon
+  now uses whole-line `find_cmd()` matching for `hold`/`goodhold`; live
+  `goodhold on` logged only `cmd goodhold=on` with `hold` left off.

@@ -237,6 +237,21 @@ static const char *find_substr(const char *hay, const char *needle) {
     return NULL;
 }
 
+/* Whole-line command match: "goodhold on" must not match the "hold on"
+ * substring inside it. */
+static const char *find_cmd(const char *buf, const char *cmd) {
+    u64 nlen = xstrlen(cmd);
+    const char *p = buf;
+    while ((p = find_substr(p, cmd)) != NULL) {
+        int before = (p == buf) || p[-1] == '\n' || p[-1] == '\r';
+        int after = (p[nlen] == '\0' || p[nlen] == '\n' || p[nlen] == '\r' ||
+                     p[nlen] == ' ' || p[nlen] == '\t');
+        if (before && after) return p;
+        p += nlen;
+    }
+    return NULL;
+}
+
 static void path_join(char *out, u32 cap, const char *dir, const char *name) {
     char *p = out, *end = out + cap - 1U;
     p = append_str(p, end, dir);
@@ -475,17 +490,17 @@ static void poll_cmd_file(const char *dir, fm_cvbs_demod_t *demod, u32 *freq_mhz
         fm_cvbs_set_temporal(demod, 1);
         log_str("[pigeon_sdr] cmd temporal=on\n");
     }
-    if (find_substr(buf, "hold off")) {
+    if (find_cmd(buf, "hold off")) {
         fm_cvbs_set_hold_lost(demod, 0);
         log_str("[pigeon_sdr] cmd hold=off\n");
-    } else if (find_substr(buf, "hold on")) {
+    } else if (find_cmd(buf, "hold on")) {
         fm_cvbs_set_hold_lost(demod, 1);
         log_str("[pigeon_sdr] cmd hold=on\n");
     }
-    if (find_substr(buf, "goodhold off")) {
+    if (find_cmd(buf, "goodhold off")) {
         g_good_gate = 0U;
         log_str("[pigeon_sdr] cmd goodhold=off\n");
-    } else if (find_substr(buf, "goodhold on")) {
+    } else if (find_cmd(buf, "goodhold on")) {
         g_good_gate = 1U;
         log_str("[pigeon_sdr] cmd goodhold=on\n");
     }
