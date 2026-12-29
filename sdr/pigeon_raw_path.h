@@ -186,6 +186,8 @@ typedef struct {
     u32 rejected_vsync;
     u32 lines_last;
     u32 vsync_gap;
+    u32 gap_events;
+    u32 gap_rows_held;
 } demod_snap_t;
 
 static demod_snap_t g_demod_snap;
@@ -193,6 +195,10 @@ static volatile u32 g_demod_snap_seq;
 static u32 g_fields_seen;
 static u32 g_lock_fields_seen;
 static volatile u32 g_raw_pub_frames;
+static u32 g_gap_repaired_fields;
+static u32 g_gap_detected_fields;
+static u32 g_gap_ambiguous_fields;
+static u32 g_short_missed_fields;
 static volatile odji_canvas_shm_t *g_raw_shm;
 static volatile odji_canvas_shm_ext_t *g_raw_shm_ext;
 static strip_pub_t g_raw_pub;
@@ -224,6 +230,8 @@ static void demod_snap_write(void) {
     g_demod_snap.rejected_vsync = g_demod.rejected_vsync;
     g_demod_snap.lines_last = (u32)g_demod.lines_last_field;
     g_demod_snap.vsync_gap = g_demod.vsync_gap_samples;
+    g_demod_snap.gap_events = (u32)g_demod.gap_events_last;
+    g_demod_snap.gap_rows_held = (u32)g_demod.rows_gap_held;
     __atomic_store_n(&g_demod_snap_seq, s + 2U, __ATOMIC_RELEASE);
 }
 
@@ -269,6 +277,8 @@ static void raw_publish_direct(const fm_cvbs_demod_t *d) {
     fm_cvbs_blit_fb_640x360(d->fb, h, (int)d->pq_mode, d->par_vshift,
                             dst, ODJI_CANVAS_W);
     odji_canvas_shm_finish_publish(shm, seq, mono_us());
+    if (d->gap_events_last == 1u)
+        __atomic_fetch_add(&g_gap_repaired_fields, 1U, __ATOMIC_RELAXED);
     __atomic_fetch_add(&g_raw_pub_frames, 1U, __ATOMIC_RELAXED);
 }
 
@@ -296,6 +306,9 @@ static void raw_pub_hook(void *ctx, fm_cvbs_demod_t *d, int event) {
         strip_pub_set_meta(&g_raw_pub, 1U, g_freq_mhz_shared,
                            (odji_i32)d->est_snr_db, 0U,
                            d->color_locked ? 100U : 80U, g_raw_field_epoch);
+        if (d->gap_events_last == 1u && d->hsync_locked &&
+            d->rows_last_field >= g_min_rows)
+            __atomic_fetch_add(&g_gap_repaired_fields, 1U, __ATOMIC_RELAXED);
         strip_pub_field_final(&g_raw_pub, d);
         __atomic_store_n(&g_raw_pub_frames, g_raw_pub.frames_final,
                          __ATOMIC_RELAXED);
@@ -409,6 +422,14 @@ static __attribute__((used, noreturn)) void raw_demod_entry(void) {
             last_fields = g_demod.frames_completed;
             g_fields_seen += dfields;
             if (g_demod.hsync_locked) g_lock_fields_seen += dfields;
+            if (g_demod.gap_events_last == 1u)
+                __atomic_fetch_add(&g_gap_detected_fields, 1U, __ATOMIC_RELAXED);
+            else if (g_demod.gap_events_last > 1u)
+                __atomic_fetch_add(&g_gap_ambiguous_fields, 1U, __ATOMIC_RELAXED);
+            else if (g_demod.lines_last_field >= 200 &&
+                     g_demod.lines_last_field < 250) {
+                __atomic_fetch_add(&g_short_missed_fields, 1U, __ATOMIC_RELAXED);
+            }
             if (!g_raw_strip_bands &&
                 g_demod.hsync_locked && g_demod.rows_last_field >= g_min_rows) {
                 u32 now_pub = mono_us();
@@ -453,7 +474,7 @@ static __attribute__((naked)) i64 raw_spawn_demod(i64 flags, void *top) {
 static void write_status_file_raw(const char *dir, u32 freq_mhz, const demod_snap_t *snap,
                                   u32 fps, u32 kbps, u32 published, u32 epoch,
                                   u32 lock_duty_pct) {
-    char path[256], tmp[256], buf[512];
+    char path[256], tmp[256], buf[1024];
     path_join(path, sizeof(path), dir, "analog.status");
     path_join(tmp, sizeof(tmp), dir, "analog.status.tmp");
     const char *std_s = (snap->detected_std == CVBS_STD_NTSC) ? "ntsc"
@@ -513,6 +534,18 @@ static void write_status_file_raw(const char *dir, u32 freq_mhz, const demod_sna
     p = append_u32(p, end, snap->lines_last);
     p = append_str(p, end, "\nvsync_gap=");
     p = append_u32(p, end, snap->vsync_gap);
+    p = append_str(p, end, "\ngap_events=");
+    p = append_u32(p, end, snap->gap_events);
+    p = append_str(p, end, "\ngap_rows_held=");
+    p = append_u32(p, end, snap->gap_rows_held);
+    p = append_str(p, end, "\ngap_repaired=");
+    p = append_u32(p, end, __atomic_load_n(&g_gap_repaired_fields, __ATOMIC_RELAXED));
+    p = append_str(p, end, "\ngap_detected=");
+    p = append_u32(p, end, __atomic_load_n(&g_gap_detected_fields, __ATOMIC_RELAXED));
+    p = append_str(p, end, "\ngap_ambiguous=");
+    p = append_u32(p, end, __atomic_load_n(&g_gap_ambiguous_fields, __ATOMIC_RELAXED));
+    p = append_str(p, end, "\nshort_missed=");
+    p = append_u32(p, end, __atomic_load_n(&g_short_missed_fields, __ATOMIC_RELAXED));
     p = append_str(p, end, "\n");
     *p = '\0';
 
@@ -543,6 +576,10 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
     g_raw_stop_flag = 0U;
     g_raw_head = g_raw_tail = g_phase_head = g_phase_tail = 0U;
     g_raw_pub_frames = 0U;
+    g_gap_repaired_fields = 0U;
+    g_gap_detected_fields = 0U;
+    g_gap_ambiguous_fields = 0U;
+    g_short_missed_fields = 0U;
     g_raw_strip_bands = strip_bands;
     g_raw_shm = 0;
     g_raw_shm_ext = 0;

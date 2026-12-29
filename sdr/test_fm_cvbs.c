@@ -2080,6 +2080,195 @@ static int run_strip_tests(void)
     return failures ? 1 : 0;
 }
 
+/* TEST25: bounded mid-field sample-deletion repair.
+ * Delete exactly 30,720 samples (X164 2.000 ms pause) at three different
+ * active rows/fractional phases; repaired fields must keep nominal line count,
+ * place the post-gap marker within +/-1 row, cover the bounded hole from
+ * same-parity history, and never fabricate repair events on clean fields.
+ * A two-cut field must be marked ambiguous (fail closed) and gaprepair off must
+ * restore the legacy short-field behaviour. */
+#define GAP_TEST_MAX_FIELDS 64
+typedef struct {
+    int lines, rows, interp, held, ge, ghold, black, bright, gapsamp;
+} gap_test_rec_t;
+static gap_test_rec_t g_gap_rec[GAP_TEST_MAX_FIELDS];
+static int g_gap_rec_n;
+static uint32_t g_gap_hist[2 * CVBS_OUT_H_MAX * CVBS_OUT_W];
+
+static int gap_test_bright_row(const fm_cvbs_demod_t *d)
+{
+    int best = -1;
+    unsigned bestv = 0;
+    for (int y = 0; y < d->out_h; y++) {
+        unsigned sum = 0;
+        for (int x = 0; x < 640; x += 8)
+            sum += (unsigned)((d->fb[y * 640 + x] >> 16) & 0xffu);
+        if (sum > bestv) { bestv = sum; best = y; }
+    }
+    return best;
+}
+
+static void gap_test_hook(void *ctx, fm_cvbs_demod_t *d, int event)
+{
+    (void)ctx;
+    if (event != FM_CVBS_PUB_FIELD_FINAL) return;
+    if (g_gap_rec_n >= GAP_TEST_MAX_FIELDS) return;
+    gap_test_rec_t *r = &g_gap_rec[g_gap_rec_n++];
+    r->lines = d->cur_line;
+    r->rows = d->rows_last_field;
+    r->interp = d->rows_interp;
+    r->held = d->rows_held;
+    r->ge = d->gap_events_last;
+    r->ghold = d->rows_gap_held;
+    r->black = d->black_rows;
+    r->bright = gap_test_bright_row(d);
+    r->gapsamp = (int)d->vsync_gap_samples;
+}
+
+static int gap_test_run(const int8_t *ph, uint32_t n, int repair_on,
+                        gap_test_rec_t *out, int *out_n)
+{
+    fm_cvbs_demod_t d;
+    fm_cvbs_init(&d, 15360000u, 1);
+    fm_cvbs_set_std(&d, CVBS_STD_NTSC);
+    fm_cvbs_set_deemph(&d, CVBS_DEEMPH_OFF);
+    fm_cvbs_set_despiker(&d, CVBS_DESPIKER_OFF);
+    fm_cvbs_set_pq_mode(&d, CVBS_PQ_SHARP);
+    fm_cvbs_set_gap_repair(&d, repair_on);
+    memset(g_gap_hist, 0, sizeof(g_gap_hist));
+    fm_cvbs_temporal_attach(&d, g_gap_hist, 0);
+    fm_cvbs_set_pub_hook(&d, gap_test_hook, NULL);
+    g_gap_rec_n = 0;
+    uint32_t off = 0, seq = 1;
+    while (off < n) {
+        uint32_t c = n - off;
+        if (c > 46080u) c = 46080u;
+        fm_cvbs_push_phase_i8(&d, ph + off, c, seq++);
+        off += c;
+    }
+    fm_cvbs_flush_fb(&d);
+    int cnt = g_gap_rec_n < GAP_TEST_MAX_FIELDS ? g_gap_rec_n : GAP_TEST_MAX_FIELDS;
+    if (out) memcpy(out, g_gap_rec, (size_t)cnt * sizeof(out[0]));
+    if (out_n) *out_n = cnt;
+    return 0;
+}
+
+static int run_gap_repair_tests(void)
+{
+    const int nfields = 36;
+    uint32_t nsamp = 0;
+    g_rng = 0x13572468u;
+    int16_t *iq = synthesize_fm_iq_vary(nfields, 0, 28.0f, &nsamp);
+    if (!iq) return 1;
+    int8_t *ph = iq_to_fm_s8(iq, nsamp);
+    free(iq);
+    if (!ph) return 1;
+    const double line = 15360000.0 / 15734.2657;
+    const double field_len = 262.0 * line;
+    const struct { int fld, line; double frac; } cuts[3] = {
+        { 7, 50, 0.30 }, { 19, 70, 0.20 }, { 31, 30, 0.70 }
+    };
+    uint32_t cpos[3];
+    for (int i = 0; i < 3; i++)
+        cpos[i] = (uint32_t)((double)cuts[i].fld * field_len +
+                             (double)cuts[i].line * line +
+                             cuts[i].frac * line);
+    if (cpos[0] > cpos[1] || cpos[1] > cpos[2]) { free(ph); return 1; }
+
+    static gap_test_rec_t clean[GAP_TEST_MAX_FIELDS], bad[GAP_TEST_MAX_FIELDS],
+                            off[GAP_TEST_MAX_FIELDS];
+    int nclean = 0, nbad = 0, noff = 0;
+    gap_test_run(ph, nsamp, 1, clean, &nclean);
+
+    uint32_t dlen = nsamp - 3u * 30720u;
+    int8_t *del = (int8_t *)malloc(dlen);
+    if (!del) { free(ph); return 1; }
+    uint32_t out = 0, prev = 0;
+    for (int i = 0; i < 3; i++) {
+        memcpy(del + out, ph + prev, cpos[i] - prev);
+        out += cpos[i] - prev;
+        prev = cpos[i] + 30720u;
+    }
+    memcpy(del + out, ph + prev, nsamp - prev);
+    out += nsamp - prev;
+    gap_test_run(del, out, 1, bad, &nbad);
+    gap_test_run(del, out, 0, off, &noff);
+
+    int ok = (nclean >= 34) && (nbad == nclean) && (noff == nclean);
+    int repaired = 0, clean_ge = 0, off_short = 0, off_ge = 0;
+    int ambiguous_ok = 0;
+    for (int i = 0; i < nclean; i++) {
+        if (clean[i].ge != 0) clean_ge++;
+        if (i < nbad) {
+            if (bad[i].ge == 1) {
+                repaired++;
+                int covered = bad[i].rows + bad[i].interp + bad[i].held;
+                if (bad[i].lines < 256 || bad[i].lines > 268 ||
+                    bad[i].rows < 200 || bad[i].interp > 40 ||
+                    covered < 236 || bad[i].black > 8 ||
+                    bad[i].ghold < 24 ||
+                    abs(bad[i].bright - clean[i].bright) > 1) {
+                    fprintf(stderr, "FAIL TEST25 repair field %d: lines=%d rows=%d "
+                            "interp=%d held=%d ge=%d ghold=%d bright=%d/%d\n",
+                            i, bad[i].lines, bad[i].rows, bad[i].interp,
+                            bad[i].held, bad[i].ge, bad[i].ghold,
+                            bad[i].bright, clean[i].bright);
+                    ok = 0;
+                }
+            } else if (clean[i].rows >= 200 &&
+                       (abs(bad[i].bright - clean[i].bright) > 1 ||
+                        bad[i].rows < 236)) {
+                fprintf(stderr, "FAIL TEST25 unexpected field %d change: lines=%d "
+                        "rows=%d ge=%d bright=%d/%d\n", i, bad[i].lines,
+                        bad[i].rows, bad[i].ge, bad[i].bright, clean[i].bright);
+                ok = 0;
+            }
+        }
+        if (i < noff) {
+            if (off[i].ge != 0) off_ge++;
+            if (off[i].lines > 100 && off[i].lines < 250) off_short++;
+        }
+    }
+    if (clean_ge != 0) { fprintf(stderr, "FAIL TEST25 clean false repairs=%d\n", clean_ge); ok = 0; }
+    if (repaired != 3) { fprintf(stderr, "FAIL TEST25 repaired=%d (want 3)\n", repaired); ok = 0; }
+    if (off_short != 3 || off_ge != 0) {
+        fprintf(stderr, "FAIL TEST25 off rollback short=%d ge=%d\n", off_short, off_ge);
+        ok = 0;
+    }
+
+    /* Two deletions in one field must flag ambiguity (gate will fail closed). */
+    {
+        uint32_t c1 = (uint32_t)(5.0 * field_len + 30.0 * line + 0.2 * line);
+        uint32_t c2 = (uint32_t)(5.0 * field_len + 130.0 * line + 0.6 * line);
+        uint32_t n2 = nsamp - 2u * 30720u;
+        int8_t *dbl = (int8_t *)malloc(n2);
+        if (!dbl) { ok = 0; }
+        else {
+            uint32_t o = 0;
+            memcpy(dbl + o, ph, c1); o += c1;
+            memcpy(dbl + o, ph + c1 + 30720u, c2 - c1 - 30720u); o += c2 - c1 - 30720u;
+            memcpy(dbl + o, ph + c2 + 30720u, nsamp - c2 - 30720u);
+            o += nsamp - c2 - 30720u;
+            static gap_test_rec_t dblrec[GAP_TEST_MAX_FIELDS];
+            int nd = 0;
+            gap_test_run(dbl, o, 1, dblrec, &nd);
+            ambiguous_ok = 0;
+            for (int i = 0; i < nd; i++) if (dblrec[i].ge >= 2) ambiguous_ok++;
+            if (ambiguous_ok != 1) {
+                fprintf(stderr, "FAIL TEST25 ambiguous fields=%d (want 1)\n", ambiguous_ok);
+                ok = 0;
+            }
+            free(dbl);
+        }
+    }
+    printf("TEST25 mid-field 30720-sample gap repair: clean_ge=%d repaired=%d "
+           "off_short=%d off_ge=%d ambiguous=%d -> %s\n",
+           clean_ge, repaired, off_short, off_ge, ambiguous_ok, ok ? "PASS" : "FAIL");
+    free(del);
+    free(ph);
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
 #ifdef ODJI_FM_CVBS_TEST
@@ -3308,6 +3497,7 @@ int main(int argc, char **argv)
 #ifdef ODJI_FM_CVBS_TEST
     failures += run_dsp_tests(ref_img);
 #endif
+    failures += run_gap_repair_tests();
 
     if (ppm_out) {
         save_quad_ppm(ppm_out, ref_img, out_25db, out_10db, out_768m);

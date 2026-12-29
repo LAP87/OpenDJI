@@ -1374,12 +1374,13 @@ static void *g2v_worker_main(void *arg)
             usleep(idle_us < 100000ULL ? 500 : 2000);
             continue;
         }
-        /* Keep at most one frame queued in the display engine so stale
-         * fields cannot accumulate (one field at 60 Hz is 16.7 ms).  The
-         * 50 ms fallback avoids a permanent stall if a platform build does
-         * not actually invoke the frame-cycle callback. */
+        /* The VOP pops the previously active frame only when a newer frame
+         * replaces it, so queued_count()==1 is normal steady state (one
+         * active/displaying + one pending fits in three buffers).  Keep the
+         * same bound as strip mode; waiting for queued_count()==0 stalled
+         * every legacy frame until the 50 ms timeout (~18 Hz / +9 ms). */
         if (g_have_on_pop) {
-            if (g2v_queued_count() > 0 && (now - last_push_us) < 50000ULL) {
+            if (g2v_queued_count() >= 2 && (now - last_push_us) < 50000ULL) {
                 usleep(200);
                 continue;
             }

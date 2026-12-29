@@ -310,8 +310,18 @@ static int demod_should_publish(const fm_cvbs_demod_t *d, u32 now_us) {
         int out_h = pal ? 288 : 240;
         if (d->lines_last_field < sl - 6 || d->lines_last_field > sl + 6)
             return 0;
-        if (d->rows_last_field < out_h - 4)
+        if (d->gap_events_last == 1u) {
+            /* One bounded mid-field gap was placed and its hole filled from
+             * same-parity history: allow only the missing decoded rows, with
+             * the remainder present as repaired rows (fail closed otherwise). */
+            int covered = (int)d->rows_last_field + (int)d->rows_interp +
+                          (int)d->rows_blank;
+            if (d->rows_last_field < out_h - 44) return 0;
+            if (d->rows_interp > 40u) return 0;
+            if (covered < out_h - 4) return 0;
+        } else if (d->rows_last_field < out_h - 4) {
             return 0;
+        }
     }
     if (demod_quality_good(d)) return 1;
     if (g_good_gate && g_good_hold_ms && g_good_last_pub_us &&
@@ -503,6 +513,13 @@ static void poll_cmd_file(const char *dir, fm_cvbs_demod_t *demod, u32 *freq_mhz
     } else if (find_cmd(buf, "goodhold on")) {
         g_good_gate = 1U;
         log_str("[pigeon_sdr] cmd goodhold=on\n");
+    }
+    if (find_cmd(buf, "gaprepair off")) {
+        fm_cvbs_set_gap_repair(demod, 0);
+        log_str("[pigeon_sdr] cmd gaprepair=off\n");
+    } else if (find_cmd(buf, "gaprepair on")) {
+        fm_cvbs_set_gap_repair(demod, 1);
+        log_str("[pigeon_sdr] cmd gaprepair=on\n");
     }
     const char *gp = find_substr(buf, "goodsnr ");
     if (gp) {

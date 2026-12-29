@@ -2161,3 +2161,73 @@ firmware/partition/`/system`/`/vendor` writes, `/cali` read-only.
   ~16.685 ms panel gives full-frame mean **28.5 ms**, p95 36.6 ms, worst
   39.5 ms (strips-8 model: 18.4 ms mean, 31.1 ms worst).  No optical
   glass-to-glass measurement was made.
+
+## 2026-12-29 follow-up: legacy VIDEO0 queue fix and bounded mid-field gap repair
+
+**Device/build:** same Goggles 2 (`e3t_zv900`, build 19109, host ADB
+transport 8), volatile LK mode-0, fixed `-50s` RF NVRAM gain, R1 5658 MHz,
+`--ntsc --phase-i8 --pq sharp --deemph off --despiker off`, sender
+`chunk-600 wake budget=8`, `hold off`, `goodhold off`, `temporal off`,
+audio muted. **Methods:** LIVE status/log/frame traces on G2 and host
+unit tests/sweeps; strictly receive-only, no permanent writes. G2
+disappeared from host USB (`lsusb` no `2ca3` device and `adb devices -l`
+empty) during the final daemon deployment; the last deployed daemon was
+`e662bc22…`, while the final local build `0ac73480…` was verified offline
+only.
+
+- **Legacy `g2_video0` queue stall fixed (LIVE):** the full-frame path waited
+  for `g2v_queued_count() == 0`; with three buffers the steady state is one
+  displaying plus one pending, so every frame waited for the 50 ms fallback.
+  Changing the wait to `>= 2` raised VIDEO0 pushes to the canvas rate and
+  cut field-ready→VIDEO0-push `age_us` from avg 13.9–14.7 ms (max 47–54 ms)
+  to **avg 7.4–8.9 ms, max 15–23 ms** in the live log (`pushed=1800`,
+  `pop=1798`, `last_rc=0`, `scale_us` 3.9–8.2 ms, `frames health=1`).
+- **Cadence discriminator, budget 8 vs 6 (LIVE):** 20 s frame traces at
+  `chunk-600 wake budget=8` and `budget=6` both showed 143–156 dropped
+  fields and a dominant inter-drop interval around **164 ms** (140–185 ms
+  cluster mean 162.8 / 164.1 ms, median 161–162 ms), independent of the
+  hook budget. This supports a time-based ~164 ms source pause rather than
+  a 192 ms ring-wrap period; it does not prove MGAP specifically. The
+  traces also exposed separate **~1.5 ms half-drop gaps**
+  (`vsync_gap≈233,187`) and V-sync-boundary deficits that the 2 ms-only
+  model did not cover.
+- **Bounded host-side gap repair (LIVE + HOST):** `fm_cvbs_demod.c` now
+  detects the one-line H-sync phase jump produced by a contiguous short
+  deletion (2.000 ms = 30,720 samples, ~0.55–0.63 line phase; 1.500 ms =
+  23,040 samples, ~0.38–0.47 line phase), drops the cut line, shifts only
+  the post-gap suffix to its true rows, and closes/reopens the field when
+  the gap straddles the deleted V-sync. A V-sync deficit fallback with a
+  learned clean field interval handles late boundary jumps; bounded holes
+  (<= 40 rows) are filled from same-parity previous-field history even
+  when global `hold` is off. Multiple jumps mark the field ambiguous and
+  fail closed. Runtime `analog.cmd` `gaprepair off|on` restores the legacy
+  behaviour; status exposes `gap_events`, `gap_rows_held`, `gap_detected`,
+  `gap_repaired`, `gap_ambiguous` and `short_missed`.
+  - **Offline:** `test_fm_cvbs` TEST25 passed (3 repairs, 0 false repairs on
+    clean fields, 3 legacy short fields with `gaprepair off`, ambiguous
+    two-cut field rejected). A 524-position synthetic sweep passed 522/524
+    for 30,720-sample gaps and 521/524 for 23,040-sample gaps; the remaining
+    cases are near-field-boundary/half-line edge cases and fail closed.
+  - **Live:** before repair, canvas was 51–54 fps with ~38–65 dropped
+    fields/10 s. Incremental live runs measured 537 frames/10 s (53.7 fps),
+    563 frames/10 s (56.3 fps), and 599 frames/9.995 s (**59.93 fps**,
+    `dropped=5`) with a daemon-only build. With the modded `dji_glasses`
+    active, the last deployed build measured 580 frames/9.998 s (58.0 fps,
+    `dropped=13`, `gap_repaired=62`, `short_missed=4`, `gap_ambiguous=1`);
+    the remaining losses are the boundary/ambiguous cases and occasional
+    other V-sync drops. `g2-video0.log` stayed healthy (`last_rc=0`,
+    avg ~7.4–8.1 ms, max ~14.7–17.5 ms) and audio stayed muted.
+- **Next bounded live tests (not yet run; G2 offline):**
+  1. Deploy the latest daemon build `0ac73480…` (late V-sync deficit
+     repair) and run 10 s frame trace + `g2_canvas_mon` with the stable
+     config; pass ≥59.5 published fps, 0 anomalies, active modded display,
+     `last_rc=0`, audio muted; rollback `gaprepair off`.
+  2. Rolling-strip latency path: unchanged-band precheck, `prep_buf`
+     catch-up before the pacing deadline, per-row/field timestamps, then
+     `--strips 8` with `g2-video0-pace`; compare `age_us` and panel period
+     (`vavg` 16.685 ms vs 9.992 ms) and validate the sub-25 ms model with
+     real display timing.
+  3. Restore `--pq auto` adaptive behavior only after cadence/latency are
+     stable, using lightweight noise telemetry / NEON pixel path and A/B
+     against `--pq sharp`.
+

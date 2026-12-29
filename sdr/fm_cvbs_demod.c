@@ -365,6 +365,7 @@ void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
     uint8_t *p = (uint8_t *)d;
     for (uint32_t i = 0; i < sizeof(*d); i++) p[i] = 0;
     d->vbi_blank_on = 1;
+    d->gap_repair_on = 1;
 
     if (sample_rate_hz == 0) sample_rate_hz = 15360000u;
     d->sample_rate_hz = sample_rate_hz;
@@ -500,6 +501,11 @@ void fm_cvbs_set_temporal(fm_cvbs_demod_t *d, int on)
 void fm_cvbs_set_hold_lost(fm_cvbs_demod_t *d, int on)
 {
     d->hold_lost_on = on ? 1 : 0;
+}
+
+void fm_cvbs_set_gap_repair(fm_cvbs_demod_t *d, int on)
+{
+    d->gap_repair_on = on ? 1 : 0;
 }
 
 #ifdef ODJI_CVBS_NEON
@@ -925,6 +931,34 @@ static int temporal_hold_row(fm_cvbs_demod_t *d, int y)
     return 1;
 }
 
+/* Gap repair uses the same-parity previous-field history even when the global
+ * lost-signal hold is off.  It is limited to the bounded hole left by one
+ * detected mid-field sample deletion, never used for ordinary quality drops. */
+static int gap_can_hold(const fm_cvbs_demod_t *d, int y)
+{
+    if (!d || !d->tf_prev) return 0;
+    if (y < 0 || y >= CVBS_OUT_H_MAX) return 0;
+    const int h = d->out_h > 0 && d->out_h <= CVBS_OUT_H_MAX ? d->out_h : 240;
+    if (y >= h) return 0;
+    const int p = d->field_parity & 1;
+    return d->tf_valid[p][y] && d->tf_held[p][y] < 2 && !d->row_blank[y];
+}
+
+static int gap_hold_row(fm_cvbs_demod_t *d, int y)
+{
+    if (!gap_can_hold(d, y)) return 0;
+    const int p = d->field_parity & 1;
+    const uint32_t *prev = d->tf_prev +
+        (p * CVBS_OUT_H_MAX + y) * CVBS_OUT_W;
+    uint32_t *dst = &d->fb[y * CVBS_OUT_W];
+    for (int x = 0; x < CVBS_OUT_W; x++) dst[x] = prev[x];
+    d->tf_held[p][y]++;
+    d->row_interp[y] = 1;
+    d->interp_rows++;
+    d->rows_gap_held_cur++;
+    return 1;
+}
+
 /* Place the staged lines backwards from a V-sync that just arrived. */
 static __attribute__((noinline)) void place_staged(fm_cvbs_demod_t *d)
 {
@@ -974,6 +1008,18 @@ static __attribute__((noinline)) void interpolate_missing(fm_cvbs_demod_t *d)
         int y0 = y;
         while (y < h && !d->row_written[y]) y++;
         int y1 = y;
+        /* A bounded hole from a detected mid-field deletion gets same-parity
+         * history instead of a 31-row vertical smear. */
+        if (d->gap_events_cur == 1u && (y1 - y0) <= 40) {
+            int all_holdable = 1;
+            for (int r = y0; r < y1; r++) {
+                if (!gap_can_hold(d, r)) { all_holdable = 0; break; }
+            }
+            if (all_holdable) {
+                for (int r = y0; r < y1; r++) gap_hold_row(d, r);
+                continue;
+            }
+        }
         /* Extend #83's repair to 40 rows only between two picture rows.
          * Do not stretch one edge row over a large part of a moving field. */
         int wide_gap = (y1-y0 > 40) ||
@@ -1019,6 +1065,7 @@ static __attribute__((noinline)) void interpolate_missing(fm_cvbs_demod_t *d)
 static void finish_rows(fm_cvbs_demod_t *d, int publish_event)
 {
     uint32_t before = d->interp_rows;
+    d->rows_gap_held_cur = 0;
     interpolate_missing(d);
     d->height_last = d->out_h;
     d->rows_interp = (uint16_t)(d->interp_rows - before);
@@ -1041,6 +1088,9 @@ static void finish_rows(fm_cvbs_demod_t *d, int publish_event)
         previous_black = black;
     }
     d->rows_held = d->height_last - d->rows_last_field - d->rows_interp - d->rows_blank;
+    d->rows_gap_held = d->rows_gap_held_cur;
+    d->gap_events_last = d->gap_events_cur;
+    d->gap_events_cur = 0;
     pq_finish_field_sb(d);
     pq_finish_field_noise(d);
     if (publish_event) pub_notify(d, publish_event);
@@ -2262,6 +2312,56 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
             int min_phase_ok = d->resync ? 1
                               : (d->hsync_locked ? (d->line_pos > d->nom_line_samples * 0.78f)
                                                  : (d->line_pos > d->nom_line_samples * 0.55f));
+            int gap_here = 0;
+            int gap_crossing = 0, gap_field_lines = 0, gap_new_line = 0;
+            if (!min_phase_ok && d->gap_repair_on && d->hsync_locked &&
+                !d->resync && d->vsync_count > 0) {
+                float nls = fm_eff_line_samples(d);
+                float rel = (nls > 1.0f) ? d->line_pos / nls : 0.0f;
+                if (d->cur_line > 200)
+                    d->late_gap_candidate = 1u;
+                /* Known short deletions:
+                 *   2.000 ms (X164 pause) = 30,720 samples -> 0.466 line
+                 *     phase residual, detected edge lands at ~0.55..0.63 L;
+                 *   1.500 ms (dropped hook half) = 23,040 samples -> 0.602 L
+                 *     residual, detected edge lands at ~0.38..0.47 L.
+                 * Normal equalising pulses sit at ~0.54 L (bin below 0.55)
+                 * and are not in either window.  Shift only the post-gap
+                 * suffix; fill the bounded hole from same-parity history. */
+                int is_2ms = (rel >= 0.55f && rel <= 0.63f);
+                int is_1p5ms = (rel >= 0.38f && rel <= 0.47f);
+                if (is_2ms || is_1p5ms) {
+                    if (d->gap_events_cur == 0u) {
+                        uint32_t missing = is_2ms ? (d->sample_rate_hz / 500U)
+                                                  : ((d->sample_rate_hz * 3U) / 2000U);
+                        int miss_lines = (int)((float)missing / nls);
+                        if (miss_lines >= 12 && miss_lines <= 48) {
+                            int field_lines = (d->detected_std == CVBS_STD_PAL) ? 312 : 262;
+                            int new_line = d->cur_line + miss_lines;
+                            gap_here = 1;
+                            d->gap_events_cur = 1u;
+                            d->gap_lines = miss_lines;
+                            gap_field_lines = field_lines;
+                            if (new_line >= field_lines) {
+                                /* The deleted interval straddled the missing
+                                 * V-sync: close the current field now (its
+                                 * bottom rows are history-filled) and start
+                                 * the next field at the wrapped line index. */
+                                gap_crossing = 1;
+                                gap_new_line = new_line - field_lines;
+                            } else {
+                                d->cur_line = new_line;
+                            }
+                        }
+                    } else {
+                        /* Multiple mid-field jumps in one field: mark the
+                         * field ambiguous so the daemon geometry gate keeps
+                         * failing it closed. */
+                        d->gap_events_cur = 2u;
+                    }
+                    min_phase_ok = 1;
+                }
+            }
             if (min_phase_ok) {
                 d->resync = 0;
                 /* Correct small edge jitter only on a plausible, consecutive
@@ -2291,7 +2391,28 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
                     }
                     d->line_len = d->px_min_len;
                 }
-                if (d->skip_line && !d->line_unplaced) {
+                if (gap_here) {
+                    /* The cut line is a mixture of pre- and post-gap samples;
+                     * drop it instead of painting it at an unknown row. */
+                    if (gap_crossing) {
+                        d->cur_line = gap_field_lines;
+                        drain_batches();
+                        finish_rows(d, FM_CVBS_PUB_FIELD_FINAL);
+                        d->lines_last_field = gap_field_lines;
+                        if (d->rows_last_field) d->frames_completed++;
+                        field_done = 1;
+                        d->field_parity ^= 1;
+                        d->cur_line = gap_new_line;
+                        d->field_phase = 0.0f;
+                        d->phase_pos = d->sample_pos;
+                        d->last_vsync_pos = d->sample_pos;
+                        d->vsync_cooldown = 180;
+                        d->resync = 0;
+                        d->skip_line = 0;
+                        d->line_unplaced = 0;
+                        pub_notify(d, FM_CVBS_PUB_FIELD_START);
+                    }
+                } else if (d->skip_line && !d->line_unplaced) {
                     /* Locate this edge, including the partial line since restart. */
                     float at = d->field_phase + (float)(d->sample_pos - d->phase_pos) - lead;
                     float line = fm_eff_line_samples(d);
@@ -2361,18 +2482,50 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
         if (d->sync_run == vsync_s && d->vsync_cooldown == 0) {
             drain_batches();
             d->vsync_count++;
+            uint64_t gap64 = 0u;
             if (d->last_vsync_pos != 0u && d->sample_pos > d->last_vsync_pos) {
-                uint64_t gap = d->sample_pos - d->last_vsync_pos;
-                d->vsync_gap_samples = (gap > 0xffffffffu) ? 0xffffffffu : (uint32_t)gap;
+                gap64 = d->sample_pos - d->last_vsync_pos;
+                d->vsync_gap_samples = (gap64 > 0xffffffffu) ? 0xffffffffu : (uint32_t)gap64;
             }
             /* A partial window is not a measurement of the field period. */
             int full_interval = d->last_vsync_pos != 0 && !d->line_unplaced;
             d->last_vsync_pos = d->sample_pos;
+            /* Late gap repair: a short field whose jump fell in the last few
+             * lines before V-sync (or was otherwise not seen as an early H
+             * edge) still reveals the exact missing sample deficit here.  The
+             * missing rows are at the bottom of the field; pad the line count
+             * and let finish_rows() fill the bounded hole from history. */
+            if (full_interval && gap64 > 0u && gap64 <= 0xffffffffULL &&
+                d->gap_repair_on && d->gap_events_cur == 0u &&
+                d->late_gap_candidate && d->vsync_gap_clean > 100000u) {
+                uint32_t gap32 = (uint32_t)gap64;
+                int deficit = (int)d->vsync_gap_clean - (int)gap32;
+                int miss_lines = 0;
+                if (deficit >= 28500 && deficit <= 31600)
+                    miss_lines = (int)((float)deficit / fm_eff_line_samples(d) + 0.5f);
+                else if (deficit >= 19000 && deficit <= 24000)
+                    miss_lines = (int)((float)deficit / fm_eff_line_samples(d) + 0.5f);
+                if (miss_lines >= 12 && miss_lines <= 48) {
+                    d->gap_events_cur = 1u;
+                    d->gap_lines = miss_lines;
+                    d->cur_line += miss_lines;
+                }
+                d->late_gap_candidate = 0u;
+            }
+            if (full_interval && gap64 > 0u && gap64 <= 0xffffffffULL &&
+                d->gap_events_cur == 0u && d->cur_line >= 250 &&
+                d->cur_line < 350) {
+                uint32_t gap32 = (uint32_t)gap64;
+                float fp = d->field_period;
+                if (fp > 0.0f && (float)gap32 > fp * 0.98f &&
+                    (float)gap32 < fp * 1.02f)
+                    d->vsync_gap_clean = gap32;
+            }
             if (d->line_unplaced) {
                 /* A window boundary left the row unknown: place the staged tail of the
                  * field that just ended, backwards from this V-sync. */
                 place_staged(d);
-            } else if (full_interval && d->cur_line > 200 && d->cur_line < 350) {
+            } else if (full_interval && d->cur_line >= 250 && d->cur_line < 350) {
                 d->field_len_hint = d->cur_line;
             }
             /* Rebuild rows this field never produced, then start a fresh map. */
@@ -2412,6 +2565,7 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
                 field_done = 1;
             }
             d->cur_line = 0;
+            d->late_gap_candidate = 0u;
             d->vsync_cooldown = 180;
             /* The second field of an interlaced source starts half a line later, so its
              * first H-sync lands near half a line in the PLL grid.  Detect that here and

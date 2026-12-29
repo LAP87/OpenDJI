@@ -158,6 +158,16 @@ struct fm_cvbs_demod_t {
     float    field_period;     /* 312.5 (PAL) / 262.5 (NTSC) * nom_line_samples */
     int      field_parity;     /* 0 = first field of the frame, 1 = second */
     int      gap_lines;        /* lines predicted across the last gap (telemetry) */
+    /* Mid-field sample-deletion repair: a contiguous ~2 ms (30,720 sample)
+     * pause leaves a one-line H-sync phase discontinuity and shifts the
+     * following scanlines ~31 rows too high.  Detect the jump, drop the cut
+     * line, shift only the post-gap suffix, and fill the bounded hole. */
+    int      gap_repair_on;    /* runtime switch; default 1 */
+    uint8_t  gap_events_cur;   /* mid-field gaps detected in this field */
+    uint8_t  gap_events_last;  /* mid-field gaps in last completed field */
+    uint8_t  late_gap_candidate; /* boundary H-edge awaiting V-sync deficit */
+    uint16_t rows_gap_held;    /* rows in last field filled from history */
+    uint16_t rows_gap_held_cur;/* ... in current field */
 
     /* Current line scratch buffer (max 2048 samples @ 30.72 MSPS) */
     float    line_buf[2048];
@@ -314,6 +324,7 @@ struct fm_cvbs_demod_t {
     uint64_t sample_pos;
     uint64_t last_vsync_pos;
     uint32_t vsync_gap_samples;
+    uint32_t vsync_gap_clean;  /* last clean field interval, for deficit repair */
     /* Measured H-sync interval, averaged over many lines.  Independent of the
      * configured geometry: PAL is 983.04 samples/line at 15.36 MSPS, NTSC
      * 976.21 — a 0.7 % difference that needs ~1000 averaged lines to resolve.
@@ -394,6 +405,9 @@ void fm_cvbs_set_pq_mode(fm_cvbs_demod_t *d, cvbs_pq_mode_t mode);
 void fm_cvbs_temporal_attach(fm_cvbs_demod_t *d, uint32_t *prev_pixels, int enable);
 void fm_cvbs_set_temporal(fm_cvbs_demod_t *d, int on);
 void fm_cvbs_set_hold_lost(fm_cvbs_demod_t *d, int on);
+/* Enable/disable bounded mid-field gap repair (default on).  When disabled,
+ * short fields keep the legacy fail-closed geometry behaviour. */
+void fm_cvbs_set_gap_repair(fm_cvbs_demod_t *d, int on);
 
 /* Set user chroma saturation in percent (clamped to 10..200, default 100). */
 void fm_cvbs_set_chroma_pct(fm_cvbs_demod_t *d, uint32_t pct);

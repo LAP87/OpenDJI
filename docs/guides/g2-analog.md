@@ -609,6 +609,37 @@ Sparrow2 on N3/G3.
   models full-frame mean 28.5 ms / p95 36.6 ms / worst 39.5 ms (strips-8:
   18.4 / 27.6 / 31.1 ms).  Optical glass-to-glass is still unmeasured.
 
+### 2026-12-29 follow-up: latency fix, bounded gap repair and next tests
+
+- **Legacy VIDEO0 queue fix (`LIVE`):** full-frame mode now allows two
+  queued buffers (`g2v_queued_count() >= 2`) instead of waiting for zero.
+  The live `g2-video0.log` moved from avg 13.9–14.7 ms / max 47–54 ms to
+  **avg 7.4–8.9 ms / max 15–23 ms** (`pushed=1800`, `pop=1798`,
+  `last_rc=0`), with the modded display active and audio muted.
+- **Cadence discriminator (`LIVE`):** 20 s traces at `chunk-600 wake
+  budget=8` and `budget=6` both showed a budget-independent ~164 ms drop
+  cadence, plus separate ~1.5 ms half-drop gaps (`vsync_gap≈233,187`).
+  This supports a time-based source pause but does not identify MGAP.
+- **Host-side gap repair (`LIVE + HOST`):** `fm_cvbs_demod.c` detects the
+  H-edge phase jump for 2.000 ms (30,720-sample) and 1.500 ms
+  (23,040-sample) deletions, drops the cut line, shifts the suffix rows,
+  closes/reopens a field crossed by a deleted V-sync, and fills bounded
+  holes (≤40 rows) from same-parity history. A learned clean-field deficit
+  handles late boundary jumps; multiple jumps fail closed.
+  `analog.cmd gaprepair off|on` rolls back. Offline TEST25 passed and
+  524-position sweeps passed 522/524 (2 ms) and 521/524 (1.5 ms). Live
+  publication improved from 51–54 fps to 537→563→599 frames/10 s (max
+  59.93 fps, 5 drops); with modded display active, the last deployed build
+  measured 580/9.998 s (58.0 fps, 13 drops, `short_missed=4`,
+  `gap_ambiguous=1`). The final local build `0ac73480…` with late V-sync
+  deficit repair was not deployed because G2 left USB.
+- **Next battery window:** deploy `0ac73480…` and verify ≥59.5 published fps
+  with `g2_canvas_mon` and active display; then implement/test rolling-strip
+  unchanged-band precheck, `prep_buf` catch-up and per-row timestamps with
+  `--strips 8` + pacing; optimize `--pq auto` only after cadence/latency are
+  stable. Keep `chunk-600 wake budget=8`, `gaprepair on` (rollback `off`),
+  `goodhold off`, `hold off`, and audio muted.
+
 ## Earlier host preview and 12 December observations
 
 The 13–14 December device results above supersede the earlier input limitation.
