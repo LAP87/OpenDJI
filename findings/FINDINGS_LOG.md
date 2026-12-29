@@ -4,6 +4,14 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2026-12-29
+
+See [29 December 2026](log/2026-12-29.md).
+
+| Finding | Status | Source |
+|---|---|---|
+| N3 `0900` native LCD clock path and camera following at 60 Hz. | **LIVE** · **REPLAY** | [Clock readback and four-run comparison](mods-and-ui/n3-camera-following.md) |
+
 ## 2026-12-26 to 2026-12-27
 
 See [26–27 December 2026](log/2026-12-26-to-27.md).
