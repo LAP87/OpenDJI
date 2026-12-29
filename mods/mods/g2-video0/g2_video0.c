@@ -398,6 +398,37 @@ int g2v_pace_ready(uint64_t now_us, uint64_t last_vsync_us, uint32_t period_us,
     return now_us >= start && now_us < deadline;
 }
 
+/* Recent panel period as a 1/16 us fixed-point average of vsync intervals.
+ * The lifetime mean used before never followed a panel-mode change (9.992 ms
+ * and 16.685 ms were both seen in one process) and kept every callback pause
+ * for good.  One odd interval (a missed callback) is ignored; two that agree
+ * with each other restart the average. */
+uint32_t g2v_period_track(uint32_t avg_q4, uint32_t prev_dt_us, uint32_t dt_us)
+{
+    if (dt_us < 8000u || dt_us > 25000u) return avg_q4;
+    if (!avg_q4) return dt_us << 4;
+    uint32_t cur = avg_q4 >> 4;
+    uint32_t dev = dt_us > cur ? dt_us - cur : cur - dt_us;
+    if (dev * 8u > cur) {
+        uint32_t d2 = dt_us > prev_dt_us ? dt_us - prev_dt_us : prev_dt_us - dt_us;
+        return (d2 * 32u <= dt_us) ? (dt_us << 4) : avg_q4;
+    }
+    return (uint32_t)((int32_t)avg_q4 +
+                      (((int32_t)(dt_us << 4) - (int32_t)avg_q4) >> 3));
+}
+
+/* Estimated wait from a push to the vsync that shows the frame.  The
+ * frame-update IRQ takes the newest queued frame guard_us before vsync
+ * (500 us on G2, by static analysis), so a later push waits one more period.
+ * This is arithmetic on the callback time, not a measurement of the panel. */
+uint32_t g2v_latch_wait_us(uint32_t since_vsync_us, uint32_t period_us,
+                           uint32_t guard_us)
+{
+    if (!period_us) return 0u;
+    uint32_t to_next = period_us - (since_vsync_us % period_us);
+    return to_next > guard_us ? to_next : to_next + period_us;
+}
+
 /* Row-range ARGB8888 scaler for VIDEO0.  G2 kernel requires a 256-byte
  * aligned stride; ARGB 1920x4 = 7680 = 30*256 passes, while NV12 1920 fails
  * ("stride not aligned to 256: 1920").  Each canvas row maps to 3 output rows.
@@ -594,6 +625,7 @@ static volatile uint32_t g_vsync_dt_last;
 static volatile uint32_t g_vsync_dt_max;
 static volatile uint64_t g_vsync_dt_sum;
 static volatile uint32_t g_vsync_dt_n;
+static volatile uint32_t g_vsync_period_q4;   /* g2v_period_track() state */
 static uint32_t g_push_seq;
 static int g_rr_flip;
 static int g_last_pop_idx = -1;
@@ -668,6 +700,12 @@ static int g2v_on_vsync(void *inst, int8_t plane, void *info, void *user)
     if (prev && now > prev) {
         uint64_t dt64 = now - prev;
         uint32_t dt = dt64 > 0xffffffffULL ? 0xffffffffu : (uint32_t)dt64;
+        uint32_t prev_dt = __atomic_load_n(&g_vsync_dt_last, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_vsync_period_q4,
+                         g2v_period_track(__atomic_load_n(&g_vsync_period_q4,
+                                                          __ATOMIC_RELAXED),
+                                          prev_dt, dt),
+                         __ATOMIC_RELAXED);
         __atomic_store_n(&g_vsync_dt_last, dt, __ATOMIC_RELAXED);
         __atomic_fetch_add(&g_vsync_dt_sum, (uint64_t)dt, __ATOMIC_RELAXED);
         __atomic_fetch_add(&g_vsync_dt_n, 1u, __ATOMIC_RELAXED);
@@ -1034,6 +1072,14 @@ static void *g2v_worker_main(void *arg)
     uint64_t next_flag_check_us = 0;
     uint32_t lat_n = 0, lat_sum = 0, lat_max = 0, lat_last = 0;
     uint32_t scale_last = 0, push_last = 0;
+    /* Legacy-path diagnostics, per log window. */
+    int paused = 0;
+    uint64_t gate_since = 0;      /* a new field has been waiting on the queue */
+    uint32_t gate_sum = 0, gate_max = 0;
+    uint32_t latch_sum = 0, latch_max = 0, latch_n = 0;
+    uint32_t svs_last = 0, vper_last = 0;
+    uint32_t field_skips = 0, last_fid = 0, push_fail = 0, hb_skips = 0;
+    int have_fid = 0;
     g2v_buf_t *prep_buf = NULL;   /* scaled free buffer waiting for panel phase */
     uint32_t prep_gen = 0;
     uint32_t prep_dirty = 0;
@@ -1054,10 +1100,19 @@ static void *g2v_worker_main(void *arg)
                         pstate ? "ON" : "OFF", pace_lead_us, g_have_on_vsync);
                 pace_logged = pstate;
             }
-            if (g2v_file_exists(G2V_DISABLE_FLAG)) {
-                usleep(50000);
-                continue;
+            int off = g2v_file_exists(G2V_DISABLE_FLAG);
+            if (off != paused) {
+                g2v_log("VIDEO0 pushes %s (%s)", off ? "paused" : "resumed",
+                        G2V_DISABLE_FLAG);
+                paused = off;
             }
+        }
+        /* The flag is sampled every 200 ms but has to hold in between: with
+         * the test inside the block above the worker slept 50 ms and then
+         * pushed normally for the next 150 ms. */
+        if (paused) {
+            usleep(50000);
+            continue;
         }
         if (!shm) {
             int sfd = open(G2V_SHM_PATH, O_RDONLY);
@@ -1255,10 +1310,10 @@ static void *g2v_worker_main(void *arg)
                                                       __ATOMIC_RELAXED);
                     uint64_t vn = __atomic_load_n(&g_vsync_dt_n,
                                                   __ATOMIC_RELAXED);
-                    uint64_t vsum = __atomic_load_n(&g_vsync_dt_sum,
-                                                    __ATOMIC_RELAXED);
                     if (vn > 0ULL && last_v) {
-                        uint32_t period = g2v_period_est_us(vsum / vn);
+                        uint32_t period = g2v_period_est_us(
+                            __atomic_load_n(&g_vsync_period_q4,
+                                            __ATOMIC_RELAXED) >> 4);
                         /* next-cfg-offset-to-vsync is 500 us on G2; keep a
                          * 1000 us guard so the frame is queued before the
                          * frame-update IRQ selects it. */
@@ -1329,7 +1384,7 @@ static void *g2v_worker_main(void *arg)
                                 "gen=%u dirty_pairs=%u age_us=%u avg_us=%u "
                                 "max_us=%u scale_us=%u push_us=%u pop=%u "
                                 "vsync=%u vdt=%u vavg=%llu vmax=%u since_vs=%u "
-                                "hold=%d",
+                                "vper=%u hold=%d",
                                 pushed, last_rc, g_strip_rt.epoch,
                                 (unsigned long long)g_strip_rt.bands_applied,
                                 (unsigned long long)g_strip_rt.bands_repair,
@@ -1349,7 +1404,10 @@ static void *g2v_worker_main(void *arg)
                                 (unsigned long long)(vn ? vsum / vn : 0u),
                                 __atomic_load_n(&g_vsync_dt_max,
                                                 __ATOMIC_RELAXED),
-                                since_vs, held_ui);
+                                since_vs,
+                                __atomic_load_n(&g_vsync_period_q4,
+                                                __ATOMIC_RELAXED) >> 4,
+                                held_ui);
                         lat_n = lat_sum = lat_max = 0u;
                     }
                 } else {
@@ -1381,6 +1439,7 @@ static void *g2v_worker_main(void *arg)
          * every legacy frame until the 50 ms timeout (~18 Hz / +9 ms). */
         if (g_have_on_pop) {
             if (g2v_queued_count() >= 2 && (now - last_push_us) < 50000ULL) {
+                if (!gate_since) gate_since = now;
                 usleep(200);
                 continue;
             }
@@ -1406,8 +1465,16 @@ static void *g2v_worker_main(void *arg)
         last_activity_us = g2v_mono_us64();
         if (g2v_field_half_black(&g_snap)) {
             g2v_buf_release(b);
+            hb_skips++;
             usleep(300);
             continue;
+        }
+        if (gate_since) {
+            /* Time this field spent waiting for the previous frame's pop. */
+            uint32_t w = (uint32_t)(now - gate_since);
+            gate_sum += w;
+            if (w > gate_max) gate_max = w;
+            gate_since = 0;
         }
         uint32_t t_scale0 = g2v_mono_us32();
         g2v_scale_3x_nv12_rows(b->y, b->uv, b->y_stride, b->uv_stride,
@@ -1443,16 +1510,48 @@ static void *g2v_worker_main(void *arg)
             lat_n++;
             if (age_us > lat_max) lat_max = age_us;
         }
+        if (prc == 0) {
+            /* Canvas fields that never reached the panel: the daemon withheld
+             * them or this loop was still busy with the previous one. */
+            uint32_t fid = g_snap.hdr.reserved[1];
+            if (have_fid) {
+                uint32_t dfid = fid - last_fid;
+                if (dfid > 1u && dfid < 100000u) field_skips += dfid - 1u;
+            }
+            last_fid = fid;
+            have_fid = 1;
+            /* age_us stops at the push.  The frame is shown at the next
+             * vsync that is still more than 500 us away; add that wait. */
+            uint64_t vlast = __atomic_load_n(&g_vsync_last_us, __ATOMIC_RELAXED);
+            vper_last = __atomic_load_n(&g_vsync_period_q4, __ATOMIC_RELAXED) >> 4;
+            if (g_have_on_vsync && vlast && vper_last && epoch &&
+                last_push_us >= vlast) {
+                svs_last = (uint32_t)(last_push_us - vlast);
+                uint32_t l = age_us + g2v_latch_wait_us(svs_last, vper_last, 500u);
+                latch_sum += l;
+                latch_n++;
+                if (l > latch_max) latch_max = l;
+            }
+        } else {
+            push_fail++;
+        }
         pushed++;
         if (pushed == 1u || pushed == 10u || (pushed % 300u) == 0u) {
             g2v_log("pushed=%u last_rc=%d seq=%u field=%u onpop=%d pop=%u "
                     "age_us=%u avg_us=%u max_us=%u scale_us=%u push_us=%u "
-                    "hold=%d",
+                    "hold=%d gate_us=%u/%u vper=%u since_vs=%u "
+                    "est_latch_us=%u/%u skip=%u fail=%u hb=%u",
                     pushed, last_rc, last_seq, g_snap.hdr.reserved[1],
                     g_have_on_pop, (unsigned)__atomic_load_n(&g_pop_count, __ATOMIC_RELAXED),
                     lat_last, lat_n ? lat_sum / lat_n : 0u, lat_max,
-                    scale_last, push_last, held_ui);
+                    scale_last, push_last, held_ui,
+                    lat_n ? gate_sum / lat_n : 0u, gate_max, vper_last, svs_last,
+                    latch_n ? latch_sum / latch_n : 0u, latch_max,
+                    field_skips, push_fail, hb_skips);
             lat_n = lat_sum = lat_max = 0u;
+            gate_sum = gate_max = 0u;
+            latch_sum = latch_max = latch_n = 0u;
+            field_skips = push_fail = hb_skips = 0u;
         }
     }
 

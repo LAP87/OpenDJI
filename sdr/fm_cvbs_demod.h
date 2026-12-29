@@ -40,6 +40,19 @@ int cvbs_start_worker(void);
  * was too small: any window whose first V-sync arrived late overflowed and discarded
  * the whole batch.  Size for a full PAL field plus margin. */
 #define CVBS_STAGE_LINES 352
+/* Short sample-deletion repair: provisional flywheel rows kept per event, and
+ * the telemetry histogram of where a deletion lands inside a capture half. */
+#define CVBS_GAP_SUSPECT_MAX 12
+#define CVBS_GAP_POS_BINS    12
+/* Least room, in samples, that each phase window must leave around a
+ * nominal deletion at the measured line length for the repair to engage; see
+ * fm_cvbs_gap_room().  A synthetic 28 dB source still repaired with 2
+ * samples of room and stopped at 1. */
+#define FM_GAP_ROOM_MIN      4
+/* With the repair on, a field in which no deletion was placed is published
+ * only if its line count is within this many lines of the clean count of its
+ * parity. */
+#define FM_GAP_LEN_TOL       1
 
 typedef enum {
     CVBS_STD_AUTO = 0,
@@ -158,16 +171,109 @@ struct fm_cvbs_demod_t {
     float    field_period;     /* 312.5 (PAL) / 262.5 (NTSC) * nom_line_samples */
     int      field_parity;     /* 0 = first field of the frame, 1 = second */
     int      gap_lines;        /* lines predicted across the last gap (telemetry) */
-    /* Mid-field sample-deletion repair: a contiguous ~2 ms (30,720 sample)
-     * pause leaves a one-line H-sync phase discontinuity and shifts the
-     * following scanlines ~31 rows too high.  Detect the jump, drop the cut
-     * line, shift only the post-gap suffix, and fill the bounded hole. */
-    int      gap_repair_on;    /* runtime switch; default 1 */
-    uint8_t  gap_events_cur;   /* mid-field gaps detected in this field */
-    uint8_t  gap_events_last;  /* mid-field gaps in last completed field */
-    uint8_t  late_gap_candidate; /* boundary H-edge awaiting V-sync deficit */
+    /* Short sample-deletion repair (G2 capture path).  A contiguous 2.0 ms
+     * (30,720 sample) pause or one dropped 1.5 ms (23,040 sample) capture
+     * half removes 31.47 / 23.60 NTSC lines: the H-sync grid jumps by the
+     * fractional line and every later scanline lands 31 / 23 rows too high.
+     *
+     * An off-grid edge inside one of the two phase windows is only a
+     * candidate.  The deletion is confirmed by a second edge one line later
+     * at the same phase with no on-grid edge in between, so a single false
+     * sync edge (or picture content that crosses the sync level on every
+     * line) changes nothing.  Rows painted by the free-running flywheel while
+     * the decision is pending are provisional and are undone on confirmation.
+     *
+     * A confirmed deletion is checked a second time when its field ends: the
+     * field interval has to be short by the same amount.  If it is not, the
+     * edges were not a deletion and the field is marked ambiguous (not
+     * published).  A deletion-sized deficit that cannot be placed costs two
+     * fields.  After three such events within 50 fields the repair suspends
+     * itself for 600 fields and the legacy path (one field per deletion)
+     * runs meanwhile.
+     *
+     * The windows are fractions of a line, the deletions a fixed number of
+     * samples, so the source's line rate moves the residue: at 15.36 MSPS
+     * the 2.0 ms class needs a line of 975.64..978.13 samples (about -1950
+     * to +590 ppm around nominal NTSC), the 1.5 ms class 973.92..977.64.
+     * Above the 2.0 ms window the residue approaches half a line, where the
+     * shifted H-syncs look like the vertical interval's half-line pulses
+     * (exactly so for a 60.00 Hz camera, +1000 ppm).  The line length is
+     * measured from the clean field interval, and unless both windows keep
+     * FM_GAP_ROOM_MIN samples of room around a nominal deletion the repair
+     * stands down to the legacy path (gap_noroom).
+     *
+     * NTSC only: the PAL residuals (0.25 / 0.44 line) collide with the normal
+     * lock window, so PAL keeps the pre-repair behaviour.
+     *
+     * Off by default: the two deletion sizes are a property of the G2 capture
+     * path, and the demodulator is shared with the G3/N3 daemons.  With the
+     * switch off the sync path is the pre-repair one. */
+    int      gap_repair_on;    /* runtime switch; see fm_cvbs_set_gap_repair() */
+    uint8_t  gap_events_cur;   /* this field: 0 none, 1 one placed deletion, 2 ambiguous */
+    uint8_t  gap_events_last;  /* same, for the last completed field */
+    uint8_t  gap_cand_cls;     /* pending candidate class (0 = none) */
+    uint8_t  gap_rephase;      /* next confirmed jump only re-phases the flywheel */
+    uint8_t  gap_sus_n;        /* provisional flywheel rows held below */
+    uint8_t  edge_defer;       /* early edge waiting for the full H-sync width */
+    uint8_t  edge_prev_inc;    /* the last accepted H edge advanced the line index */
+    uint8_t  sh_valid;         /* the grid from before an early edge is still held */
+    uint8_t  vsync_virtual;    /* last field boundary was inferred, not seen */
+    uint8_t  gap_event_cls;    /* class of the H-edge-confirmed deletion in this field */
+    uint16_t gap_fuse;         /* leaky count of deletions the field interval disowned */
+    uint16_t gap_commit_line;  /* 1 + flywheel line at which an on-grid edge last turned
+                                * provisional rows into picture rows; 0 = not in this field */
+    uint16_t gap_suspend;      /* fields left until a tripped repair re-arms */
+    uint8_t  gap_noroom;       /* the measured line length leaves a class window
+                                * less than FM_GAP_ROOM_MIN samples: legacy path */
     uint16_t rows_gap_held;    /* rows in last field filled from history */
     uint16_t rows_gap_held_cur;/* ... in current field */
+    uint16_t field_lines_par[2]; /* clean line count of a field, by its parity */
+    uint16_t field_lines_cand[2];/* a count two or more lines off that, seen once;
+                                  * taken as the reference on its second sighting */
+    float    vph_clean[2];     /* clean V-sync flywheel phase, by the new field's parity */
+    float    gap_cand_line_pos;/* flywheel position of the candidate edge */
+    float    edge_prev_pos;    /* flywheel position just before the last accepted edge */
+    float    sh_pos0;          /* held grid: flywheel position at sh_t0 ... */
+    int32_t  sh_line;          /* ... and the line that was in progress */
+    uint64_t sh_t0;            /* sample position of the early edge */
+    uint64_t gap_cand_pos;     /* sample position of the candidate edge */
+    /* Telemetry: monotonic counters since init. */
+    uint32_t gap_stat_cand;      /* off-grid edges that entered a phase window */
+    uint32_t gap_stat_confirmed; /* confirmed deletions (line index shifted) */
+    uint32_t gap_stat_cross;     /* ... of which closed a field without its V-sync */
+    uint32_t gap_stat_late;      /* deletions placed from the V-sync deficit */
+    uint32_t gap_stat_rephase;   /* re-phases without a line shift */
+    uint32_t gap_stat_ambig;     /* fields marked ambiguous */
+    uint32_t gap_stat_early;     /* early edges followed provisionally */
+    uint32_t gap_stat_refuted;   /* ... that the old grid later disowned */
+    uint32_t gap_stat_unverified;/* confirmed deletions the field interval did not show */
+    uint32_t gap_stat_fuse;      /* times the repair suspended itself */
+    uint32_t gap_stat_len;       /* fields held because their line count was off */
+    /* Short field intervals by size, counted whether or not they were
+     * repaired: [0] ~1.5 ms, [1] ~2.0 ms, [2] ~3.0 ms, [3] any other. */
+    uint32_t gap_deficit_hist[4];
+    int32_t  gap_deficit_last;   /* last field-interval deficit, in samples */
+    /* Deficits within 100 samples of a nominal deletion, as their deviation
+     * from it ([0] 1.5 ms, [1] 2.0 ms): count, sum, smallest, largest.  The
+     * phase windows leave only +14 samples of room above 2.0 ms; this is how
+     * to see where a unit's real deletions sit. */
+    uint32_t gap_dev_n[2];
+    int32_t  gap_dev_sum[2];
+    int16_t  gap_dev_min[2];
+    int16_t  gap_dev_max[2];
+    uint32_t gap_pos_hist[CVBS_GAP_POS_BINS]; /* candidate position modulo one 1.5 ms half */
+    /* Rows decoded on a missed H-sync since the last accepted edge.  If the
+     * missed edges turn out to be a sample deletion, these rows mix pre- and
+     * post-gap samples: the history row each one overwrote is restored and
+     * the hole fill replaces it. */
+    int16_t  gap_sus_y[CVBS_GAP_SUSPECT_MAX];
+    uint8_t  gap_sus_par[CVBS_GAP_SUSPECT_MAX];
+    uint8_t  gap_sus_written[CVBS_GAP_SUSPECT_MAX];
+    uint8_t  gap_sus_hist_ok[CVBS_GAP_SUSPECT_MAX];
+    uint8_t  gap_sus_valid[CVBS_GAP_SUSPECT_MAX];
+    uint8_t  gap_sus_held[CVBS_GAP_SUSPECT_MAX];
+    uint32_t gap_sus_hist[CVBS_GAP_SUSPECT_MAX][CVBS_OUT_W];
+    uint32_t gap_sus_fb[CVBS_GAP_SUSPECT_MAX][CVBS_OUT_W];
 
     /* Current line scratch buffer (max 2048 samples @ 30.72 MSPS) */
     float    line_buf[2048];
@@ -405,9 +511,20 @@ void fm_cvbs_set_pq_mode(fm_cvbs_demod_t *d, cvbs_pq_mode_t mode);
 void fm_cvbs_temporal_attach(fm_cvbs_demod_t *d, uint32_t *prev_pixels, int enable);
 void fm_cvbs_set_temporal(fm_cvbs_demod_t *d, int on);
 void fm_cvbs_set_hold_lost(fm_cvbs_demod_t *d, int on);
-/* Enable/disable bounded mid-field gap repair (default on).  When disabled,
- * short fields keep the legacy fail-closed geometry behaviour. */
+/* Enable/disable the short sample-deletion repair and the interlace
+ * re-phase fix that comes with it.  Off after fm_cvbs_init() unless the
+ * library is built with -DODJI_GAP_REPAIR_DEFAULT=1 (host tests use that to
+ * run the whole suite on both paths); the G2 daemon enables it.  When
+ * disabled, short fields keep the legacy fail-closed geometry behaviour. */
 void fm_cvbs_set_gap_repair(fm_cvbs_demod_t *d, int on);
+/* Mean line length in samples from the last clean field interval; the
+ * H-interval mean, then the nominal length, until one was seen. */
+float fm_cvbs_field_line_samples(const fm_cvbs_demod_t *d);
+/* Room in samples on the tighter side of the 2.0 ms (two_ms != 0) or 1.5 ms
+ * phase window at that line length.  With either below FM_GAP_ROOM_MIN the
+ * repair stands down (gap_noroom). */
+int  fm_cvbs_gap_room(const fm_cvbs_demod_t *d, int two_ms);
+#define ODJI_HAVE_GAP_REPAIR_API 1
 
 /* Set user chroma saturation in percent (clamped to 10..200, default 100). */
 void fm_cvbs_set_chroma_pct(fm_cvbs_demod_t *d, uint32_t pct);

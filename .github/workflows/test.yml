@@ -31,6 +31,16 @@ jobs:
           /tmp/t_cvbs --n3-quad
           /tmp/t_cvbs --n3-sync
           /tmp/t_cvbs --timing
+          gcc -O3 -Wall -Wextra -DODJI_FM_CVBS_TEST -DODJI_GAP_REPAIR_DEFAULT=1 fm_cvbs_demod.c rx_diversity.c test_fm_cvbs.c -lm -o /tmp/t_cvbs_gap && /tmp/t_cvbs_gap
+          /tmp/t_cvbs_gap --transients
+          /tmp/t_cvbs_gap --n3-sync
+          /tmp/t_cvbs_gap --strips
+          gcc -O3 -fopenmp -Wall -Wextra test_gap_sweep.c fm_cvbs_demod.c -lm -o /tmp/t_gap_sweep
+          /tmp/t_gap_sweep --std ntsc-i --step 2 --repair 1 --min-ok 99 --quiet
+          /tmp/t_gap_sweep --std ntsc-i --ppm 116 --noise-only 600 --stream 164 --mix 4 --repair 1 --min-shown 59.5 --quiet
+          /tmp/t_gap_sweep --std ntsc-i --false-edge --false-lines 3 --kill-sync --repair 1 --quiet
+          gcc -O2 -Wall -Wextra test_g2_canvas_disp.c -lm -o /tmp/t_canvas_disp && /tmp/t_canvas_disp
+          python3 g2_live_suite.py --self-test
           bash ../mods/mods/sdr-view/test_host.sh
           gcc -O2 -Wall test_canvas_shm_race.c -o /tmp/t_canvas && /tmp/t_canvas
       - name: N3 AP8 publication and SIMD equivalence (offline AArch64)

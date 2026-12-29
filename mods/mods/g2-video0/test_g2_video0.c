@@ -542,6 +542,56 @@ static void test_panel_pacing_helpers(void)
     assert(!g2v_pace_ready(start - 1ULL, last, period, big_lead, guard));
 }
 
+static void test_period_tracking(void)
+{
+    /* First plausible interval seeds the average; implausible ones never do. */
+    assert(g2v_period_track(0u, 0u, 3000u) == 0u);
+    assert(g2v_period_track(0u, 0u, 40000u) == 0u);
+    uint32_t q = g2v_period_track(0u, 0u, 9992u);
+    assert((q >> 4) == 9992u);
+    /* Jitter is averaged, not followed. */
+    uint32_t prev = 9992u;
+    for (int i = 0; i < 64; i++) {
+        uint32_t dt = (i & 1) ? 10042u : 9942u;
+        q = g2v_period_track(q, prev, dt);
+        prev = dt;
+    }
+    assert((q >> 4) > 9960u && (q >> 4) < 10024u);
+    /* One missed callback (a doubled interval) leaves the average alone. */
+    uint32_t before = q;
+    q = g2v_period_track(q, prev, 19984u);
+    assert(q == before);
+    q = g2v_period_track(q, 19984u, 9992u);
+    assert((q >> 4) > 9960u && (q >> 4) < 10024u);
+    /* A panel-mode change is followed on the second matching interval.  The
+     * lifetime mean used before needed about as long as the earlier runtime. */
+    q = g2v_period_track(q, 9992u, 16685u);
+    assert((q >> 4) < 10024u);
+    q = g2v_period_track(q, 16685u, 16687u);
+    assert((q >> 4) == 16687u);
+    prev = 16687u;
+    for (int i = 0; i < 32; i++) {
+        q = g2v_period_track(q, prev, 16685u);
+        prev = 16685u;
+    }
+    assert((q >> 4) >= 16684u && (q >> 4) <= 16686u);
+    /* ... and back again. */
+    q = g2v_period_track(q, 16685u, 9992u);
+    q = g2v_period_track(q, 9992u, 9993u);
+    assert((q >> 4) == 9993u);
+    assert(g2v_period_est_us(q >> 4) == 9993u);
+
+    /* Wait from a push to the vsync that shows it. */
+    assert(g2v_latch_wait_us(0u, 0u, 500u) == 0u);
+    assert(g2v_latch_wait_us(1000u, 16685u, 500u) == 15685u);
+    assert(g2v_latch_wait_us(16184u, 16685u, 500u) == 501u);
+    /* Inside the last 500 us the frame misses this vsync. */
+    assert(g2v_latch_wait_us(16185u, 16685u, 500u) == 500u + 16685u);
+    assert(g2v_latch_wait_us(16684u, 16685u, 500u) == 1u + 16685u);
+    /* A stale callback time folds back into one period. */
+    assert(g2v_latch_wait_us(16685u + 1000u, 16685u, 500u) == 15685u);
+}
+
 int main(void)
 {
     test_argb_legacy();
@@ -553,6 +603,7 @@ int main(void)
     test_nv12_rows();
     test_merge_and_ledger();
     test_panel_pacing_helpers();
+    test_period_tracking();
     printf("test_g2_video0: PASS (ARGB legacy/row-range scaler + half-black "
            "guard + NV12 helper geometry/range + row-range strips + ledgers + "
            "pacing)\n");

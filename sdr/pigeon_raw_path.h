@@ -188,6 +188,24 @@ typedef struct {
     u32 vsync_gap;
     u32 gap_events;
     u32 gap_rows_held;
+    /* Deletion-repair telemetry (fm_cvbs_demod.h) and field line counts. */
+    u32 gap_stat[10];
+    u32 gap_len_held;
+    u32 gap_on;
+    u32 gap_suspend;
+    u32 gap_noroom;
+    i32 gap_room[2];
+    u32 gap_deficit_hist[4];
+    i32 gap_deficit_last;
+    u32 line_avg_x100;
+    u32 line_field_x100;
+    u32 gap_dev_n[2];
+    i32 gap_dev_sum[2];
+    i32 gap_dev_min[2];
+    i32 gap_dev_max[2];
+    u32 gap_pos_hist[CVBS_GAP_POS_BINS];
+    u32 lines_hist[8];
+    u32 field_lines[2];
 } demod_snap_t;
 
 static demod_snap_t g_demod_snap;
@@ -199,6 +217,15 @@ static u32 g_gap_repaired_fields;
 static u32 g_gap_detected_fields;
 static u32 g_gap_ambiguous_fields;
 static u32 g_short_missed_fields;
+/* Line count of every completed field, relative to the standard's 262/312:
+ * [0] < -62, [1] -62..-13, [2] -12..-2, [3] -1, [4] 0, [5] +1, [6] +2,
+ * [7] >= +3.  An interlaced source alternates between bins 4 and 5. */
+static u32 g_lines_hist[8];
+/* Largest phase-ring fill seen since the last status line, in bytes.  The
+ * ring is the first buffer to fill when the demodulator falls behind, so a
+ * value that stays near one USB batch means no hidden backlog downstream of
+ * the sender. */
+static volatile u32 g_phase_fill_max;
 static volatile odji_canvas_shm_t *g_raw_shm;
 static volatile odji_canvas_shm_ext_t *g_raw_shm_ext;
 static strip_pub_t g_raw_pub;
@@ -232,6 +259,39 @@ static void demod_snap_write(void) {
     g_demod_snap.vsync_gap = g_demod.vsync_gap_samples;
     g_demod_snap.gap_events = (u32)g_demod.gap_events_last;
     g_demod_snap.gap_rows_held = (u32)g_demod.rows_gap_held;
+    g_demod_snap.gap_stat[0] = g_demod.gap_stat_cand;
+    g_demod_snap.gap_stat[1] = g_demod.gap_stat_confirmed;
+    g_demod_snap.gap_stat[2] = g_demod.gap_stat_cross;
+    g_demod_snap.gap_stat[3] = g_demod.gap_stat_late;
+    g_demod_snap.gap_stat[4] = g_demod.gap_stat_rephase;
+    g_demod_snap.gap_stat[5] = g_demod.gap_stat_ambig;
+    g_demod_snap.gap_stat[6] = g_demod.gap_stat_early;
+    g_demod_snap.gap_stat[7] = g_demod.gap_stat_refuted;
+    g_demod_snap.gap_stat[8] = g_demod.gap_stat_unverified;
+    g_demod_snap.gap_stat[9] = g_demod.gap_stat_fuse;
+    g_demod_snap.gap_len_held = g_demod.gap_stat_len;
+    g_demod_snap.gap_on = (u32)(g_demod.gap_repair_on ? 1 : 0);
+    g_demod_snap.gap_suspend = (u32)g_demod.gap_suspend;
+    g_demod_snap.gap_noroom = (u32)g_demod.gap_noroom;
+    g_demod_snap.gap_room[0] = (i32)fm_cvbs_gap_room(&g_demod, 0);
+    g_demod_snap.gap_room[1] = (i32)fm_cvbs_gap_room(&g_demod, 1);
+    for (u32 i = 0; i < 4U; i++)
+        g_demod_snap.gap_deficit_hist[i] = g_demod.gap_deficit_hist[i];
+    g_demod_snap.gap_deficit_last = g_demod.gap_deficit_last;
+    g_demod_snap.line_avg_x100 = g_demod.line_avg_x100;
+    g_demod_snap.line_field_x100 =
+        (u32)(fm_cvbs_field_line_samples(&g_demod) * 100.0f + 0.5f);
+    for (u32 i = 0; i < 2U; i++) {
+        g_demod_snap.gap_dev_n[i] = g_demod.gap_dev_n[i];
+        g_demod_snap.gap_dev_sum[i] = g_demod.gap_dev_sum[i];
+        g_demod_snap.gap_dev_min[i] = g_demod.gap_dev_min[i];
+        g_demod_snap.gap_dev_max[i] = g_demod.gap_dev_max[i];
+    }
+    for (u32 i = 0; i < CVBS_GAP_POS_BINS; i++)
+        g_demod_snap.gap_pos_hist[i] = g_demod.gap_pos_hist[i];
+    for (u32 i = 0; i < 8U; i++) g_demod_snap.lines_hist[i] = g_lines_hist[i];
+    g_demod_snap.field_lines[0] = g_demod.field_lines_par[0];
+    g_demod_snap.field_lines[1] = g_demod.field_lines_par[1];
     __atomic_store_n(&g_demod_snap_seq, s + 2U, __ATOMIC_RELEASE);
 }
 
@@ -383,6 +443,8 @@ static __attribute__((used, noreturn)) void raw_demod_entry(void) {
     for (;;) {
         u32 head = __atomic_load_n(&g_phase_head, __ATOMIC_ACQUIRE);
         u32 avail = head - tail;
+        if (avail > __atomic_load_n(&g_phase_fill_max, __ATOMIC_RELAXED))
+            __atomic_store_n(&g_phase_fill_max, avail, __ATOMIC_RELAXED);
         if (avail < 512U) {
             u32 now = mono_us();
             if (avail == 0U) {
@@ -422,6 +484,13 @@ static __attribute__((used, noreturn)) void raw_demod_entry(void) {
             last_fields = g_demod.frames_completed;
             g_fields_seen += dfields;
             if (g_demod.hsync_locked) g_lock_fields_seen += dfields;
+            {
+                int rel = g_demod.lines_last_field -
+                          ((g_demod.detected_std == CVBS_STD_PAL) ? 312 : 262);
+                u32 bin = rel < -62 ? 0U : rel < -12 ? 1U : rel < -1 ? 2U
+                        : rel >= 3 ? 7U : (u32)(rel + 4);
+                g_lines_hist[bin]++;
+            }
             if (g_demod.gap_events_last == 1u)
                 __atomic_fetch_add(&g_gap_detected_fields, 1U, __ATOMIC_RELAXED);
             else if (g_demod.gap_events_last > 1u)
@@ -474,7 +543,7 @@ static __attribute__((naked)) i64 raw_spawn_demod(i64 flags, void *top) {
 static void write_status_file_raw(const char *dir, u32 freq_mhz, const demod_snap_t *snap,
                                   u32 fps, u32 kbps, u32 published, u32 epoch,
                                   u32 lock_duty_pct) {
-    char path[256], tmp[256], buf[1024];
+    char path[256], tmp[256], buf[2048];
     path_join(path, sizeof(path), dir, "analog.status");
     path_join(tmp, sizeof(tmp), dir, "analog.status.tmp");
     const char *std_s = (snap->detected_std == CVBS_STD_NTSC) ? "ntsc"
@@ -546,6 +615,86 @@ static void write_status_file_raw(const char *dir, u32 freq_mhz, const demod_sna
     p = append_u32(p, end, __atomic_load_n(&g_gap_ambiguous_fields, __ATOMIC_RELAXED));
     p = append_str(p, end, "\nshort_missed=");
     p = append_u32(p, end, __atomic_load_n(&g_short_missed_fields, __ATOMIC_RELAXED));
+    /* switch state, and fields left of a self-imposed suspension */
+    p = append_str(p, end, "\ngap_repair=");
+    p = append_u32(p, end, snap->gap_on);
+    p = append_str(p, end, "\ngap_suspend=");
+    p = append_u32(p, end, snap->gap_suspend);
+    /* 1: this camera's line length leaves a class window too little room
+     * (gap_room_* below), so the repair stands down to the legacy path */
+    p = append_str(p, end, "\ngap_noroom=");
+    p = append_u32(p, end, snap->gap_noroom);
+    /* cand,confirmed,cross,late,rephase,ambiguous,early,refuted,unverified,fuse */
+    p = append_str(p, end, "\ngap_stat=");
+    for (u32 i = 0; i < 10U; i++) {
+        if (i) p = append_str(p, end, ",");
+        p = append_u32(p, end, snap->gap_stat[i]);
+    }
+    /* fields not published because their line count was two or more lines
+     * off the clean count of their parity (repair on) */
+    p = append_str(p, end, "\ngap_len_held=");
+    p = append_u32(p, end, snap->gap_len_held);
+    /* short field intervals: ~1.5 ms, ~2.0 ms, ~3.0 ms, other */
+    p = append_str(p, end, "\ngap_deficit=");
+    for (u32 i = 0; i < 4U; i++) {
+        if (i) p = append_str(p, end, ",");
+        p = append_u32(p, end, snap->gap_deficit_hist[i]);
+    }
+    p = append_str(p, end, "\ngap_deficit_last=");
+    p = append_i32(p, end, snap->gap_deficit_last);
+    /* deficits within 100 samples of 23,040 / 30,720, as their deviation
+     * from it: count,mean,min,max */
+    for (u32 i = 0; i < 2U; i++) {
+        const u32 n = snap->gap_dev_n[i];
+        p = append_str(p, end, i ? "\ngap_dev_2ms=" : "\ngap_dev_1p5ms=");
+        p = append_u32(p, end, n);
+        p = append_str(p, end, ",");
+        p = append_i32(p, end, n ? snap->gap_dev_sum[i] / (i32)n : 0);
+        p = append_str(p, end, ",");
+        p = append_i32(p, end, n ? snap->gap_dev_min[i] : 0);
+        p = append_str(p, end, ",");
+        p = append_i32(p, end, n ? snap->gap_dev_max[i] : 0);
+    }
+    /* mean line length x100: from H intervals (0 until 4096 lines were
+     * averaged) and from the last clean field interval, which the rooms
+     * use; then the room in samples around a nominal deletion before its H
+     * edges leave the phase window: 2.0 ms +14 and 1.5 ms +36 at 976.10
+     * samples per line.  With either below FM_GAP_ROOM_MIN the repair
+     * stands down (gap_noroom=1). */
+    p = append_str(p, end, "\nline_avg=");
+    p = append_u32(p, end, snap->line_avg_x100);
+    p = append_str(p, end, "\nline_field=");
+    p = append_u32(p, end, snap->line_field_x100);
+    p = append_str(p, end, "\ngap_room_2ms=");
+    p = append_i32(p, end, snap->gap_room[1]);
+    p = append_str(p, end, "\ngap_room_1p5ms=");
+    p = append_i32(p, end, snap->gap_room[0]);
+    /* where in a 1.5 ms capture half the first shifted edge fell */
+    p = append_str(p, end, "\ngap_pos=");
+    for (u32 i = 0; i < CVBS_GAP_POS_BINS; i++) {
+        if (i) p = append_str(p, end, ",");
+        p = append_u32(p, end, snap->gap_pos_hist[i]);
+    }
+    /* field line counts around 262/312: <-62,-62..-13,-12..-2,-1,0,+1,+2,>=+3 */
+    p = append_str(p, end, "\nlines_hist=");
+    for (u32 i = 0; i < 8U; i++) {
+        if (i) p = append_str(p, end, ",");
+        p = append_u32(p, end, snap->lines_hist[i]);
+    }
+    p = append_str(p, end, "\nfield_lines=");
+    p = append_u32(p, end, snap->field_lines[0]);
+    p = append_str(p, end, ",");
+    p = append_u32(p, end, snap->field_lines[1]);
+    {
+        /* tenths of a millisecond of stream queued ahead of the demodulator */
+        u32 fill = __atomic_exchange_n(&g_phase_fill_max, 0U, __ATOMIC_RELAXED);
+        u32 fs = g_demod.sample_rate_hz ? g_demod.sample_rate_hz : 15360000U;
+        u32 ms10 = (u32)(((u64)fill * 10000ULL) / fs);
+        p = append_str(p, end, "\nring_ms_max=");
+        p = append_u32(p, end, ms10 / 10U);
+        p = append_str(p, end, ".");
+        p = append_u32(p, end, ms10 % 10U);
+    }
     p = append_str(p, end, "\n");
     *p = '\0';
 
@@ -620,6 +769,10 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
      * look like 32.3 us VBI pulses; that falsely blanked 40-50 active rows per
      * field on G2.  Disable VBI blanking by default on this path. */
     fm_cvbs_set_vbi_blank(&g_demod, 0);
+    /* The 2.0 ms / 1.5 ms sample deletions are a property of this capture
+     * path; the repair is off in the shared demodulator by default.
+     * analog.cmd "gaprepair off" returns to the pre-repair sync path. */
+    fm_cvbs_set_gap_repair(&g_demod, 1);
     fm_cvbs_temporal_attach(&g_demod, g_temporal_prev, 0);
     log_str("[pigeon_sdr] temporal=off hold=off\n");
     if (g_raw_strip_bands) {

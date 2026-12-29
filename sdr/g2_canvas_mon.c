@@ -6,6 +6,15 @@
  * and prints a one-line summary plus anomaly rows.  Freestanding AArch64,
  * no libc; built by sdr/build.sh for the G2 host.
  *
+ * With a static scene in front of the camera it also checks that every
+ * published frame is drawn at the same rows as the ones before it (see
+ * g2_canvas_disp.h): disp_frames counts frames with a block of rows that
+ * matches the running reference better at another vertical offset,
+ * corrupt_frames those with a block that changed without such a match.
+ * disp_valid_min is the smallest number of blocks (of 15) with enough
+ * vertical detail to show a displacement; the check says nothing when it is
+ * low, and nothing about a moving scene (disp_reprime counts restarts).
+ *
  * Usage:
  *   g2_canvas_mon [duration_ms=30000] [max_frames=0]
  */
@@ -110,8 +119,16 @@ static u32 load_seq(const volatile u32 *p) {
     return v;
 }
 
+#include "g2_canvas_disp.h"
+
+static void puti(int v) {
+    if (v < 0) { putc_('-'); putu((u32)(-v)); }
+    else putu((u32)v);
+}
+
 static u8 row_black[360];
 static u32 gap_hist[500]; /* 1 ms buckets; last bucket overflow */
+static g2_disp_t g_disp;
 
 int c_main(int argc, char **argv) {
     u32 dur_ms = argc > 1 ? parse_u32(argv[1]) : 30000U;
@@ -146,6 +163,8 @@ int c_main(int argc, char **argv) {
     u32 noise_max_x10 = 0U;
     u32 gaps100 = 0U, gaps250 = 0U;
     u32 dur_us = dur_ms * 1000U;
+    u32 disp_frames = 0U, corrupt_frames = 0U, disp_judged = 0U;
+    u32 disp_rows_max = 0U, disp_valid_min = 99U, disp_lines = 0U;
 
     while (now_us() - t0 < dur_us) {
         if (max_frames && frames >= max_frames) break;
@@ -164,18 +183,25 @@ int c_main(int argc, char **argv) {
         u32 sum = 0U, dark = 0U, grad = 0U;
         for (u32 y = 0; y < 360U; y++) {
             u32 rsum = 0U, rdark = 0U, prev_l = 999U;
+            u32 bins[G2D_BINS];
             const volatile u32 *row = px + y * 640U;
-            for (u32 x = 0; x < 640U; x++) {
-                u32 v = row[x];
-                u32 r = (v >> 16) & 255U;
-                u32 g = (v >> 8) & 255U;
-                u32 b = v & 255U;
-                u32 lum = (r * 77U + g * 150U + b * 29U) >> 8;
-                rsum += lum;
-                if (prev_l != 999U) grad += (lum > prev_l) ? (lum - prev_l) : (prev_l - lum);
-                prev_l = lum;
-                if (lum < 24U) { dark++; rdark++; }
+            for (u32 bi = 0; bi < G2D_BINS; bi++) {
+                u32 bsum = 0U;
+                for (u32 x = bi * G2D_BIN_PX; x < (bi + 1U) * G2D_BIN_PX; x++) {
+                    u32 v = row[x];
+                    u32 r = (v >> 16) & 255U;
+                    u32 g = (v >> 8) & 255U;
+                    u32 b = v & 255U;
+                    u32 lum = (r * 77U + g * 150U + b * 29U) >> 8;
+                    bsum += lum;
+                    if (prev_l != 999U) grad += (lum > prev_l) ? (lum - prev_l) : (prev_l - lum);
+                    prev_l = lum;
+                    if (lum < 24U) { dark++; rdark++; }
+                }
+                bins[bi] = bsum;
+                rsum += bsum;
             }
+            g2_disp_row(&g_disp, y, bins);
             sum += rsum;
             u32 row_mean = rsum / 640U;
             row_black[y] = (u8)((row_mean < 16U || rdark > 576U) ? 1U : 0U);
@@ -197,6 +223,34 @@ int c_main(int argc, char **argv) {
         last_seq = s1;
         last_fid = fid;
         frames++;
+
+        g2_disp_res_t dr;
+        g2_disp_frame(&g_disp, &dr);
+        if (dr.primed) {
+            disp_judged++;
+            if (dr.valid_blocks < disp_valid_min) disp_valid_min = dr.valid_blocks;
+            if (dr.disp_blocks) {
+                /* One field row is 1.5 canvas rows. */
+                u32 rows = (u32)(dr.shift < 0 ? -dr.shift : dr.shift);
+                rows = (rows * 2U + 1U) / 3U;
+                disp_frames++;
+                if (rows > disp_rows_max) disp_rows_max = rows;
+            } else if (dr.corrupt_blocks) {
+                corrupt_frames++;
+            }
+            if ((dr.disp_blocks || dr.corrupt_blocks) && disp_lines < 50U) {
+                disp_lines++;
+                puts_(dr.disp_blocks ? "DISP fid=" : "CORRUPT fid="); putu(fid);
+                puts_(" t_ms="); putu((u32)((now - t0) / 1000ULL));
+                puts_(" disp_blocks="); putu(dr.disp_blocks);
+                puts_(" corrupt_blocks="); putu(dr.corrupt_blocks);
+                puts_(" first_row="); putu(dr.first_row);
+                puts_(" shift_canvas_rows="); puti(dr.shift);
+                puts_(" valid_blocks="); putu(dr.valid_blocks);
+                putc_('\n');
+                if (op > sizeof(out) - 512U) flush();
+            }
+        }
 
         u32 mean = sum / (640U * 360U);
         u32 dark_pct = (dark * 100U) / (640U * 360U);
@@ -261,6 +315,12 @@ int c_main(int argc, char **argv) {
     puts_(" top_black_max="); putu(top_black_max);
     puts_(" bottom_black_max="); putu(bottom_black_max);
     puts_(" noise_x10_max="); putu(noise_max_x10);
+    puts_(" disp_judged="); putu(disp_judged);
+    puts_(" disp_frames="); putu(disp_frames);
+    puts_(" disp_rows_max="); putu(disp_rows_max);
+    puts_(" corrupt_frames="); putu(corrupt_frames);
+    puts_(" disp_valid_min="); putu(disp_judged ? disp_valid_min : 0U);
+    puts_(" disp_reprime="); putu(g_disp.reprimes);
     puts_("\n");
     flush();
     return frames ? 0 : 6;

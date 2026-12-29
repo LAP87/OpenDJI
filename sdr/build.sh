@@ -141,13 +141,38 @@ if command -v clang >/dev/null 2>&1; then
 fi
 
 if [ -f fm_cvbs_demod.c ] && [ -f test_fm_cvbs.c ] && command -v gcc >/dev/null 2>&1; then
-    gcc -O3 $MATH_FLAG -Wall -Wextra -DODJI_FM_CVBS_TEST fm_cvbs_demod.c rx_diversity.c test_fm_cvbs.c -lm -o "$BUILD_TMP"/test_fm_cvbs_build
-    "$BUILD_TMP"/test_fm_cvbs_build
-    "$BUILD_TMP"/test_fm_cvbs_build --n3-sync
-    "$BUILD_TMP"/test_fm_cvbs_build --transients
-    "$BUILD_TMP"/test_fm_cvbs_build --diversity
-    "$BUILD_TMP"/test_fm_cvbs_build --strips
-    rm -f "$BUILD_TMP"/test_fm_cvbs_build
+    # The short sample-deletion repair is off in the shared demodulator and on
+    # in the G2 daemon.  Run the suite on both sync paths.
+    for gap_default in 0 1; do
+        gcc -O3 $MATH_FLAG -Wall -Wextra -DODJI_FM_CVBS_TEST -DODJI_GAP_REPAIR_DEFAULT=$gap_default fm_cvbs_demod.c rx_diversity.c test_fm_cvbs.c -lm -o "$BUILD_TMP"/test_fm_cvbs_build
+        "$BUILD_TMP"/test_fm_cvbs_build
+        "$BUILD_TMP"/test_fm_cvbs_build --n3-sync
+        "$BUILD_TMP"/test_fm_cvbs_build --transients
+        "$BUILD_TMP"/test_fm_cvbs_build --diversity
+        "$BUILD_TMP"/test_fm_cvbs_build --strips
+        rm -f "$BUILD_TMP"/test_fm_cvbs_build
+    done
+fi
+
+# Deletion repair: one 2.0 ms or 1.5 ms deletion at every second line of an
+# interlaced NTSC frame.  No published field may show a row out of place, and
+# at least 99 % of the positions must keep every source field (the rest are
+# deletions the repair declines and leaves short).  Then the live pattern, at
+# the bench source's line rate: a deletion every 164 ms for 10 s must still
+# show 59.5 fields per second.  The full sweep (--step 0.125, more standards,
+# line rates and noise levels) is run by hand; see test_gap_sweep.c.
+if [ -f fm_cvbs_demod.c ] && [ -f test_gap_sweep.c ] && command -v gcc >/dev/null 2>&1; then
+    SWEEP_OMP=""
+    if echo 'int main(void){return 0;}' | gcc -fopenmp -x c - -o "$BUILD_TMP"/omp_probe 2>/dev/null; then
+        SWEEP_OMP="-fopenmp"
+    fi
+    rm -f "$BUILD_TMP"/omp_probe
+    gcc -O3 $SWEEP_OMP -Wall -Wextra test_gap_sweep.c fm_cvbs_demod.c -lm -o "$BUILD_TMP"/test_gap_sweep_build
+    "$BUILD_TMP"/test_gap_sweep_build --std ntsc-i --step 2 --repair 1 --min-ok 99 --quiet
+    "$BUILD_TMP"/test_gap_sweep_build --std ntsc-i --ppm 116 --noise-only 600 --stream 164 --mix 4 \
+        --repair 1 --min-shown 59.5 --quiet
+    "$BUILD_TMP"/test_gap_sweep_build --std ntsc-i --false-edge --false-lines 3 --kill-sync --repair 1 --quiet
+    rm -f "$BUILD_TMP"/test_gap_sweep_build
 fi
 
 if [ -f analog_routes.c ] && [ -f test_analog_routes.c ] && command -v gcc >/dev/null 2>&1; then
@@ -341,6 +366,13 @@ if command -v clang >/dev/null 2>&1; then
         clang $G2_AARCH64_FLAGS g2_canvas_mon.c -o g2_canvas_mon
         echo "Built g2_canvas_mon ($(stat -c%s g2_canvas_mon) bytes)"
     fi
+fi
+if [ -f g2_canvas_disp.h ] && [ -f test_g2_canvas_disp.c ] && command -v gcc >/dev/null 2>&1; then
+    # Static-scene row placement check of g2_canvas_mon (host).
+    gcc -O2 -Wall -Wextra test_g2_canvas_disp.c -lm -o "$BUILD_TMP"/test_g2_canvas_disp_build
+    "$BUILD_TMP"/test_g2_canvas_disp_build >/dev/null
+    rm -f "$BUILD_TMP"/test_g2_canvas_disp_build
+    echo "g2_canvas_disp host test: OK"
 fi
 if [ -f g2_live_suite.py ] && command -v python3 >/dev/null 2>&1; then
     python3 g2_live_suite.py --self-test >/dev/null

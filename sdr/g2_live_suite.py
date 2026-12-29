@@ -100,11 +100,14 @@ def find_g2_transport(explicit: str | None) -> str:
 
 
 class Bench:
-    def __init__(self, tid: str, freq: int, std: str, goodhold: str = "on") -> None:
+    def __init__(self, tid: str, freq: int, std: str, goodhold: str = "on",
+                 pq: str = "auto", gaprepair: str = "on") -> None:
         self.tid = tid
         self.freq = freq
         self.std = std
         self.goodhold = goodhold
+        self.pq = pq
+        self.gaprepair = gaprepair
         self.node: str | None = None
         self.pigeon_adb: str | None = None
         self.sender_pushed = False
@@ -246,9 +249,10 @@ class Bench:
             "/data/local/tmp/odji/analog.status; "
             ": > /data/local/tmp/odji/pigeon-daemon.log; "
             f"/data/local/tmp/pigeon_sdr_daemon -d {std_arg} --phase-i8 "
-            f"--freq {self.freq} --pq auto --deemph off --despiker off "
+            f"--freq {self.freq} --pq {self.pq} --deemph off --despiker off "
             f"{shlex.quote(self.node or '')}; sleep 0.4; "
-            f"printf 'goodhold {self.goodhold}\\ntemporal off\\nhold off\\n' > "
+            f"printf 'goodhold {self.goodhold}\\ntemporal off\\nhold off\\n"
+            f"gaprepair {self.gaprepair}\\n' > "
             "/data/local/tmp/odji/analog.cmd; "
             "sleep 0.3; ps | grep pigeon_sdr_daemon",
             15.0,
@@ -297,13 +301,48 @@ def parse_kv_line(prefix: str, line: str) -> dict[str, int]:
 
 
 def parse_canvas_mon(text: str) -> dict:
-    res: dict = {"summary": {}, "anomalies": []}
+    res: dict = {"summary": {}, "anomalies": [], "placement": []}
     for line in text.splitlines():
         if line.startswith("SUMMARY "):
             res["summary"] = parse_kv_line("SUMMARY", line)
         elif line.startswith("ANOM "):
             res["anomalies"].append(parse_kv_line("ANOM", line))
+        elif line.startswith("DISP ") or line.startswith("CORRUPT "):
+            d = parse_kv_line("", line)
+            d["displaced"] = 1 if line.startswith("DISP ") else 0
+            res["placement"].append(d)
     return res
+
+
+# Fewest picture blocks (of 15) with vertical detail for the static-scene
+# placement check of g2_canvas_mon to mean anything.
+PLACEMENT_MIN_VALID = 6
+
+
+def gate_verdict(summary: dict) -> tuple[bool, str]:
+    """PASS/FAIL of one canvas capture, and the reason.
+
+    A published frame counts towards the frame rate whether or not its rows
+    are in the right place, so the rate and the black-band anomalies alone
+    cannot pass a capture: with a static scene every frame must also sit
+    where the ones before it did.
+    """
+    anomalies = int(summary.get("anomalies", -1))
+    if anomalies != 0:
+        return False, f"anomalies={anomalies}"
+    if "disp_frames" not in summary:
+        return True, "anomalies=0 (monitor without placement check)"
+    disp = int(summary.get("disp_frames", 0))
+    valid = int(summary.get("disp_valid_min", 0))
+    reprime = int(summary.get("disp_reprime", 0))
+    note = (f"anomalies=0 disp_frames={disp} disp_rows_max={summary.get('disp_rows_max', 0)} "
+            f"corrupt_frames={summary.get('corrupt_frames', 0)} disp_valid_min={valid} "
+            f"disp_reprime={reprime}")
+    if disp:
+        return False, note
+    if valid < PLACEMENT_MIN_VALID or reprime or int(summary.get("disp_judged", 0)) == 0:
+        return True, note + " (placement NOT checked: needs a static, detailed scene)"
+    return True, note
 
 
 def parse_sender_log(text: str) -> dict:
@@ -325,11 +364,23 @@ def parse_sender_log(text: str) -> dict:
         "kbps_avg": int(avg),
         "ovr_sum": sum(d.get("ovr", 0) for d in parsed),
         "dup_last": parsed[-1].get("dup", 0),
+        # most 1.5 ms halves queued in the hook ring: latency carried with ovr=0
+        "bk_max": max(d.get("bk", 0) for d in parsed),
         "zw_sum": sum(d.get("zw", 0) for d in parsed),
         "gap_ms_sum": sum(d.get("gap_ms", 0) for d in parsed),
         "wake_err_last": parsed[-1].get("wake_err", 0),
         "last": parsed[-1],
     }
+
+
+# analog.status keys of the deletion repair, printed with every capture so a
+# run records the line length, the window room and the measured deletion
+# sizes next to the frame rate (docs/guides/g2-analog.md).
+REPAIR_KEYS = (
+    "gap_repair", "gap_suspend", "gap_noroom", "line_field", "gap_room_2ms",
+    "gap_room_1p5ms", "gap_dev_2ms", "gap_dev_1p5ms", "gap_deficit", "gap_stat",
+    "gap_len_held", "lines_hist", "field_lines", "ring_ms_max",
+)
 
 
 def status_rates(before: dict[str, str], after: dict[str, str], elapsed_s: float) -> dict:
@@ -393,11 +444,18 @@ def run_one_config(b: Bench, name: str, args: list[str], sec: float, warmup: flo
         "frames", "fps_x100", "dt_med_us", "dt_p95_us", "dt_max_us",
         "gaps100", "anomalies", "mean_min", "dark_max_pct",
         "top_black_max", "bottom_black_max",
+        "disp_judged", "disp_frames", "disp_rows_max", "corrupt_frames",
+        "disp_valid_min", "disp_reprime",
     ) if k in summary})
     for a in canvas.get("anomalies", [])[:5]:
         print("  anom:", a)
+    for a in canvas.get("placement", [])[:5]:
+        print("  placement:", a)
     print("status_rates:", {k: rates[k] for k in rates if k.endswith("_per_s")})
     print("status_now:", {k: rates.get(k) for k in ("fps", "mbps", "rows", "lines_last", "vsync_gap")})
+    repair = {k: after[k] for k in REPAIR_KEYS if k in after}
+    if repair:
+        print("repair:", repair)
     print("sender:", slog)
     return {
         "config": name,
@@ -424,9 +482,8 @@ def cmd_gate(b: Bench, args: argparse.Namespace) -> int:
     res = run_one_config(b, cfg, CONFIGS[cfg], args.sec)
     if args.json:
         Path(args.json).write_text(json.dumps(res, indent=2))
-    anomalies = int(res["canvas"].get("summary", {}).get("anomalies", -1))
-    ok = anomalies == 0
-    print("\nGATE:", "PASS" if ok else "FAIL", f"(anomalies={anomalies})")
+    ok, why = gate_verdict(res["canvas"].get("summary", {}))
+    print("\nGATE:", "PASS" if ok else "FAIL", f"({why})")
     if not args.leave:
         b.stop_sender()
     return 0 if ok else 1
@@ -573,6 +630,12 @@ def self_test() -> int:
         "dup=0 gap_ms=14 wake_err=0 copy_ms=400 lut_ms=430 usb_wait_ms=100 usb_wr_ms=900\n"
     )
     assert s["windows"] == 1 and s["kbps_avg"] == 14745 and s["zw_sum"] == 1, s
+    assert s["bk_max"] == 0, s
+    s = parse_sender_log(
+        "[pigeon_iq_tx] halves=1600 dt_ms=2500 kBps=14745 ovr=0 sh=4 pk=1200 zw=1 "
+        "dup=0 bk=37 gap_ms=14 copy_ms=400 lut_ms=430 usb_wait_ms=100 usb_wr_ms=900\n"
+    )
+    assert s["bk_max"] == 37, s
     c = parse_canvas_mon(
         "ANOM fid=971 t_ms=141 mean=107 dark_pct=8 top_black=0 bottom_black=12 black_rows=12\n"
         "SUMMARY frames=10 span_ms=400 fps_x100=2500 dt_med_us=20000 dt_p95_us=30000 "
@@ -581,6 +644,26 @@ def self_test() -> int:
     )
     assert c["summary"]["frames"] == 10 and c["summary"]["anomalies"] == 1
     assert c["anomalies"][0]["bottom_black"] == 12
+    assert gate_verdict(c["summary"])[0] is False
+    c = parse_canvas_mon(
+        "DISP fid=412 t_ms=3050 disp_blocks=8 corrupt_blocks=0 first_row=120 "
+        "shift_canvas_rows=46 valid_blocks=14\n"
+        "CORRUPT fid=500 t_ms=4500 disp_blocks=0 corrupt_blocks=2 first_row=0 "
+        "shift_canvas_rows=0 valid_blocks=14\n"
+        "SUMMARY frames=600 span_ms=9990 fps_x100=5996 dt_med_us=17000 dt_p95_us=18000 "
+        "dt_max_us=34000 gaps100=0 anomalies=0 mean_min=130 dark_max_pct=2 "
+        "top_black_max=0 bottom_black_max=0 noise_x10_max=40 disp_judged=568 "
+        "disp_frames=1 disp_rows_max=31 corrupt_frames=1 disp_valid_min=14 disp_reprime=0\n"
+    )
+    assert len(c["placement"]) == 2 and c["placement"][0]["shift_canvas_rows"] == 46
+    assert c["placement"][0]["displaced"] == 1 and c["placement"][1]["displaced"] == 0
+    ok, why = gate_verdict(c["summary"])
+    assert ok is False and "disp_frames=1" in why, why
+    clean = dict(c["summary"], disp_frames=0, corrupt_frames=0)
+    assert gate_verdict(clean) == (True, gate_verdict(clean)[1]) and "NOT checked" not in gate_verdict(clean)[1]
+    flat = dict(clean, disp_valid_min=2)
+    assert gate_verdict(flat)[0] is True and "NOT checked" in gate_verdict(flat)[1]
+    assert gate_verdict({"anomalies": 0})[0] is True
     rows = [(i * 10000, 1, i * 640, 4 if i % 45 < 15 else 6, 6 if i % 45 < 15 else (1000 if i % 45 < 30 else 4095), 0, 0)
             for i in range(90)]
     a = summarize_agc(rows)
@@ -595,6 +678,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--freq", type=int, default=5658)
     ap.add_argument("--std", choices=("ntsc", "pal"), default="ntsc")
     ap.add_argument("--goodhold", choices=("on", "off"), default="on")
+    ap.add_argument("--pq", choices=("auto", "sharp", "rescue"), default="auto",
+                    help="picture mode for --restart-daemon; the 60 fields/s "
+                         "runs of 2026-12-29 used sharp with --goodhold off")
+    ap.add_argument("--gaprepair", choices=("on", "off"), default="on",
+                    help="short-deletion repair for --restart-daemon; off is "
+                         "the pre-repair sync path (one field lost per deletion)")
     ap.add_argument("--self-test", action="store_true")
     sub = ap.add_subparsers(dest="cmd")
     sp = sub.add_parser("status")
@@ -628,7 +717,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.print_help()
         return 0
     tid = find_g2_transport(args.transport)
-    b = Bench(tid, args.freq, args.std, args.goodhold)
+    b = Bench(tid, args.freq, args.std, args.goodhold, args.pq, args.gaprepair)
     return {
         "status": cmd_status,
         "gate": cmd_gate,

@@ -168,6 +168,10 @@ static i8  g_prev_phase[HALF_FMS8_15M] __attribute__((aligned(4)));
 static u32 g_prev_phase_bytes;
 static u32 g_prev_phase_valid;
 static u32 g_dup_halves;
+/* Most 1.5 ms halves waiting in the hook ring at once in this log window.
+ * The sender only skips ahead above 100 (150 ms), so a backlog below that
+ * is carried as latency with ovr=0; this is the one place it shows. */
+static u32 g_backlog_max;
 
 static u32 g_usb_wr __attribute__((aligned(64)));
 static u32 g_usb_rd __attribute__((aligned(64)));
@@ -599,6 +603,8 @@ static void emit_tx_log(u32 sent_halves, u32 out_half_b, u32 overruns,
     log_str_err(" pk="); log_u32_err(mb[11]);
     log_str_err(" zw="); log_u32_err(mb[12]);
     log_str_err(" dup="); log_u32_err(g_dup_halves);
+    log_str_err(" bk="); log_u32_err(g_backlog_max);
+    g_backlog_max = 0U;
     log_str_err(" gap_ms="); log_u32_err(acc_gap / 1000U);
     log_str_err(" copy_ms="); log_u32_err(acc_copy / 1000U);
     log_str_err(" lut_ms="); log_u32_err(acc_lut / 1000U);
@@ -1063,6 +1069,7 @@ int c_main(int argc, char **argv) {
                         }
                         chunk_seen_first = 1U;
                     }
+                    if ((wr - rd) > g_backlog_max) g_backlog_max = wr - rd;
                     if ((wr - rd) > 100U) {
                         overruns += (wr - rd) - 4U;
                         rd = wr - 4U;

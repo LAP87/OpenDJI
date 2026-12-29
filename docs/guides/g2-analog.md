@@ -640,6 +640,129 @@ Sparrow2 on N3/G3.
   stable. Keep `chunk-600 wake budget=8`, `gaprepair on` (rollback `off`),
   `goodhold off`, `hold off`, and audio muted.
 
+### 2026-12-29 review: repair hardening, placement check and live test order
+
+Host review of `f151bb9` on a machine without the G2: synthetic FM-CVBS
+replay through the demodulator (`REPLAY`) and code reading (`STATIC`).
+Nothing in this section has run on hardware.  Method, tables and limits are
+in the [gap-repair and latency review](../../findings/sdr/g2-analog-gap-repair-review.md).
+
+**What changed and why**
+
+- On an interlaced source `f151bb9` published fields with rows at the wrong
+  height: 5.1 % of the positions a 2.0 ms deletion can take and 4.6 % for
+  1.5 ms (`REPLAY`).  A deletion that starts 3 to 9.5 lines after a field
+  start puts the whole field 31 or 32 lines off (23 or 24 for 1.5 ms); in a
+  four-minute replay of the live pattern that happened 17 times.  The canvas
+  monitor's `anomalies` (mean luma, dark share, black bands) does not count
+  such a field, so `anomalies=0` at 59.93 fps did not show whether the
+  picture stayed in place.
+- The repair now accepts a deletion only when two consecutive H edges agree
+  and, at the field end, the field interval is short by the same amount.  A
+  deletion it cannot place is left short and not published.  Same sweep on
+  this branch: 2100/2100 positions keep every field in place for 2.0 ms,
+  2094/2100 for 1.5 ms (six positions lose two fields), none displaced.
+  The four-minute replay shows 14,397 of 14,403 fields, none out of place
+  (`f151bb9`: 14,328, with 21 displaced and 286 one row off).
+- With the repair on, a field in which no deletion was placed is published
+  only if its line count is within one line of the clean count for its
+  parity.  This holds the 266-line field, four rows off, that the pre-repair
+  path publishes after some deletions close to n + 1/2 lines
+  (`gap_len_held`).
+- `gaprepair off` is the sync path of `e2b380b`, bit for bit (`REPLAY` hash
+  comparison).  The repair is off by default in the demodulator that the
+  G3/N3 daemons share; `pigeon_sdr_daemon` turns it on.  It applies to NTSC
+  only.
+- `--pq sharp` passes the quality gate.  Before, `--pq sharp` with the
+  default `goodhold on` published nothing in the full-frame path
+  (`pq_snr_db` stays 0 in that mode).
+- `sdr/build.sh` exits non-zero on `f151bb9` in the review environment
+  (gcc 13.3: `test_fm_cvbs --n3-sync`, line 1196) before it builds the G2
+  binaries.  CI runs the same test, but the branch had no pull request and
+  therefore no CI run.  The test passes on this branch with the repair
+  default off and on.
+
+**The repair depends on the camera's line rate.**  A deletion is a fixed
+number of samples and the phase windows are fractions of a line.  At the
+976.10 samples per line measured for the ESP32-C5 bench source the 2.0 ms
+window has 14 samples of room; at +550 ppm line rate it has none, and for a
+60.00 Hz camera (+1000 ppm) a 2.0 ms deletion is exactly 31.5 lines.  The
+daemon measures the line length from the field interval and stands down to
+the pre-repair path when either window has less than 4 samples of room
+(`gap_noroom=1`).  In `REPLAY` the repair stayed engaged from -1200 to
++425 ppm.
+
+**`analog.status` keys**
+
+| Key | Meaning |
+|---|---|
+| `gap_repair`, `gap_suspend`, `gap_noroom` | Switch; fields left of a self-imposed 600-field suspension; `1` when the line length leaves a window too little room |
+| `line_avg`, `line_field` | Mean line length x100 from H intervals and from the clean field interval (the second is the one used) |
+| `gap_room_2ms`, `gap_room_1p5ms` | Samples of room around a nominal deletion; below 4 the repair stands down |
+| `gap_dev_2ms`, `gap_dev_1p5ms` | Short field intervals within 100 samples of 30,720 / 23,040, as `count,mean,min,max` of the deviation.  Recorded with the repair off as well: this is the measured deletion size |
+| `gap_deficit`, `gap_deficit_last` | Short field intervals by size (about 1.5 ms, 2.0 ms, 3.0 ms, other); the last deficit in samples |
+| `gap_stat` | `cand,confirmed,cross,late,rephase,ambiguous,early,refuted,unverified,fuse` |
+| `gap_len_held` | Fields not published because their line count was two or more lines off |
+| `lines_hist` | Field line counts relative to 262: `<-62, -62..-13, -12..-2, -1, 0, +1, +2, >=+3` |
+| `field_lines` | Learned clean line count per field parity |
+| `ring_ms_max` | Most stream queued ahead of the demodulator since the last status write, in ms |
+
+The sender log line carries `bk=`: the most 1.5 ms halves waiting in the
+hook ring in that log window.  The mod's legacy log line carries `gate_us`,
+`vper`, `since_vs`, `est_latch_us` and `skip`
+([`mod_g2_video0`](../../mods/mods/g2-video0/README.md#runtime-flags-datalocaltmpodji)).
+
+**Canvas monitor.**  `g2_canvas_mon` now compares each published frame with
+a running reference and reports blocks of rows that match better at another
+vertical offset (`DISP` lines, `disp_frames`, `disp_rows_max` in field rows)
+or changed without such a match (`CORRUPT`, `corrupt_frames`).  It needs a
+static scene with horizontal detail in at least 6 of its 15 row blocks
+(`disp_valid_min`); colour bars have none, and a moving scene restarts the
+reference (`disp_reprime`).  `g2_live_suite.py gate` fails on `anomalies` or
+`disp_frames`, and prints `placement NOT checked` when the scene did not
+allow the check.
+
+**Live test order** (receive-only; no step writes firmware, partitions,
+`/system` or `/vendor`):
+
+1. *Build.*  `sh sdr/build.sh` must exit 0, including the deletion sweep,
+   the 10 s deletion stream and the canvas placement test.
+2. *Baseline, repair off.*  Start the session as on 2026-12-29 with
+   `--pq sharp`, then
+   `python3 sdr/g2_live_suite.py --transport <tid> --freq 5658 --pq sharp --goodhold off --gaprepair off gate --restart-daemon --sec 20 --leave`
+   and keep the `repair:` line it prints (the same keys are in
+   `analog.status`): `line_field`, `gap_room_2ms`, `gap_room_1p5ms`,
+   `gap_dev_2ms`, `gap_dev_1p5ms`, `gap_deficit`, `lines_hist`,
+   `ring_ms_max`, and the sender's `bk_max`.  Go on only if both
+   rooms are 6 or more and the mean of each `gap_dev_*` is closer to zero
+   than its room minus 4 (for the bench source: within 10 samples for
+   2.0 ms and 32 for 1.5 ms).  Otherwise the deletions do not fit the model:
+   stay with the repair off and keep the numbers.
+3. *Repair on, static detailed scene.*  The same command without
+   `--gaprepair off`.  Pass: `GATE: PASS` without the `placement NOT
+   checked` note, at least 59.5 canvas fps, `gap_suspend=0`, `gap_noroom=0`,
+   and no growth of `gap_len_held` or of the `unverified` and `fuse` fields
+   of `gap_stat`.  A `DISP` line is a field drawn at the wrong height: keep
+   the line, `gap_stat` and `gap_deficit_last`, and roll back with
+   `echo 'gaprepair off' > /data/local/tmp/odji/analog.cmd`.
+4. *Ten minutes.*  `g2_canvas_mon 600000` with the modded display active,
+   and the `g2-video0.log` lines.  `skip` counts canvas fields that never
+   reached the panel: those the daemon withheld, plus about one per one to
+   three minutes that the mod has to drop even when every field is
+   published, because the panel period (16.685 ms) is longer than the field
+   period (16.681 ms for the bench source) and a page-flipped plane cannot
+   follow the slip.
+5. *Latency.*  `age_us` ends at the push.  Record `est_latch_us`, `gate_us`
+   and `since_vs` with it, plus `bk=` and `ring_ms_max` for queued stream.
+   For an optical figure, switch a LED in front of the camera, film LED and
+   eyepiece together at 240 fps or more and count frames over at least 30
+   switches; note the LED's height in the picture, because the delay differs
+   between the top and bottom rows.  With the bench generator, a photodiode
+   on the eyepiece against the generator's own pattern switch measures the
+   receive-and-display part alone.
+
+Rollback for any step: `gaprepair off`, or the binaries of `f151bb9`.
+
 ## Earlier host preview and 12 December observations
 
 The 13–14 December device results above supersede the earlier input limitation.

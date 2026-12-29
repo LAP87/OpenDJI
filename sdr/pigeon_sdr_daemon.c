@@ -293,6 +293,10 @@ static u32 g_good_dropped;
 static int demod_quality_good(const fm_cvbs_demod_t *d) {
     if (!d->hsync_locked || d->rows_last_field < g_min_rows) return 0;
     if (!g_good_gate) return 1;
+    /* --pq sharp skips the sync-tip noise meter, so pq_snr_db stays 0: the
+     * gate would withhold every field, and its timeout never starts because
+     * it counts from the last publication.  No measurement, no gate. */
+    if (d->pq_mode == CVBS_PQ_SHARP) return 1;
     return d->pq_snr_db >= (float)g_good_min_pq_snr;
 }
 
@@ -310,6 +314,9 @@ static int demod_should_publish(const fm_cvbs_demod_t *d, u32 now_us) {
         int out_h = pal ? 288 : 240;
         if (d->lines_last_field < sl - 6 || d->lines_last_field > sl + 6)
             return 0;
+        /* More than one deletion in the field, or a field that started on an
+         * unexplained V-sync deficit: its row placement is not known. */
+        if (d->gap_events_last > 1u) return 0;
         if (d->gap_events_last == 1u) {
             /* One bounded mid-field gap was placed and its hole filled from
              * same-parity history: allow only the missing decoded rows, with
@@ -622,6 +629,7 @@ static int run_bench_stdin(u32 freq_mhz, u32 sample_rate, int enable_color, cvbs
     fm_cvbs_set_deemph(&g_demod, deemph_mode);
     fm_cvbs_set_despiker(&g_demod, despiker_mode);
     fm_cvbs_set_ntsc_setup(&g_demod, ntsc_setup);
+    fm_cvbs_set_gap_repair(&g_demod, 1);
 #ifdef ODJI_CVBS_WORKER
     int worker_ok = cvbs_start_worker();
     log_str("[pigeon_sdr] bench-stdin worker=");
@@ -824,6 +832,7 @@ int c_main(int argc, char **argv) {
     fm_cvbs_set_deemph(&g_demod, deemph_mode);
     fm_cvbs_set_despiker(&g_demod, despiker_mode);
     fm_cvbs_set_ntsc_setup(&g_demod, ntsc_setup);
+    fm_cvbs_set_gap_repair(&g_demod, 1);
     fm_cvbs_temporal_attach(&g_demod, g_temporal_prev, 0);
     log_str("[pigeon_sdr] temporal=off hold=off\n");
 

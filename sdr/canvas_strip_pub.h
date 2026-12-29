@@ -331,7 +331,8 @@ static inline void strip_pub_row(strip_pub_t *p, fm_cvbs_demod_t *d)
     int y = d->cur_line - p->first_active;
     if (y < 0 || y >= p->src_h) return;
     if (y > p->processed_max) p->processed_max = y;
-    if (!p->allow_roll || !d->hsync_locked) return;
+    /* Rows of a field whose placement became ambiguous are not rolled out. */
+    if (!p->allow_roll || !d->hsync_locked || d->gap_events_cur > 1u) return;
     while (p->next_band < p->band_count) {
         odji_u32 row0 = 0, row1 = 0;
         strip_pub_band_rows(p, p->next_band, &row0, &row1);
@@ -345,7 +346,8 @@ static inline void strip_pub_row(strip_pub_t *p, fm_cvbs_demod_t *d)
 
 static inline void strip_pub_field_final(strip_pub_t *p, fm_cvbs_demod_t *d)
 {
-    int good = (d->hsync_locked && d->rows_last_field >= p->min_rows);
+    int good = (d->hsync_locked && d->rows_last_field >= p->min_rows &&
+                d->gap_events_last <= 1u);
     if (!good) {
         if (p->legacy_open && p->field_published_any) p->legacy_dirty = 1u;
         p->field_active = 0u;
