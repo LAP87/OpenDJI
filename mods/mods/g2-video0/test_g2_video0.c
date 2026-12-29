@@ -443,6 +443,41 @@ static void test_nv12_rows(void)
     free(src);
 }
 
+#if defined(__aarch64__)
+/* Compare every byte, including row padding and the end guards. Exercise
+ * all 8^4 combinations of RGB cube corners in a 2x2 cell, then random data. */
+static void test_wide_nv12(uint32_t ys, uint32_t us)
+{
+    uint32_t *src = alloc_src();
+    uint32_t rng = 0x63287abc;
+    for (uint32_t i = 0; i < ODJI_CANVAS_PIXELS; i++) {
+        rng = rng * 1664525u + 1013904223u;
+        src[i] = rng;
+    }
+    for (uint32_t n = 0; n < 4096; n++) {
+        uint32_t i = (n / 320) * 2 * ODJI_CANVAS_W + (n % 320) * 2;
+        for (unsigned k = 0; k < 4; k++) {
+            uint32_t rgb = n >> (3 * k);
+            src[i + (k & 1) + (k >> 1) * ODJI_CANVAS_W] =
+                ((rgb & 1) ? 0xff0000u : 0) | ((rgb & 2) ? 0xff00u : 0) |
+                ((rgb & 4) ? 0xffu : 0);
+        }
+    }
+    size_t off = ys * G2V_OUT_H + 64u;
+    size_t size = off + us * (G2V_OUT_H / 2u) + 64u;
+    uint8_t *old = malloc(size), *wide = malloc(size);
+    assert(old && wide);
+    memset(old, 0xA5, size);
+    memset(wide, 0xA5, size);
+    g2v_scale_3x_nv12(old, old + off, ys, us, src);
+    g2v_scale_wide(wide, wide + off, ys, us, src);
+    assert(memcmp(old, wide, size) == 0);
+    free(wide);
+    free(old);
+    free(src);
+}
+#endif
+
 static void test_merge_and_ledger(void)
 {
     static uint32_t shadow[ODJI_CANVAS_PIXELS];
@@ -601,6 +636,12 @@ int main(void)
     test_nv12_uniform_and_range();
     test_nv12_geometry();
     test_nv12_rows();
+#if defined(__aarch64__)
+    test_wide_nv12(1920u, 1920u);
+    test_wide_nv12(2048u, 2048u);
+    test_wide_nv12(2048u, 2304u);
+    puts("test_g2_video0: wide NEON full-frame NV12 byte comparison PASS");
+#endif
     test_merge_and_ledger();
     test_panel_pacing_helpers();
     test_period_tracking();

@@ -155,6 +155,7 @@ int c_main(int argc, char **argv) {
 
     u32 frames = 0U, anomalies = 0U;
     u32 last_seq = 0U, last_fid = 0U;
+    u32 epoch = 0U, epoch_changes = 0U, fid_rewinds = 0U;
     u64 t0 = now_us();
     u64 first_t = 0U, last_t = 0U;
     u64 span_us = 0U, dt_max_us = 0U;
@@ -175,6 +176,7 @@ int c_main(int argc, char **argv) {
             continue;
         }
         u32 fid = hdr[10]; /* reserved[1] = field_id at byte offset 40 */
+        u32 current_epoch = hdr[12]; /* reserved[3] = daemon instance */
         if (fid == last_fid && frames > 0U) {
             struct timespec ts = {0, 1000000};
             sc2(SYS_nanosleep, (i64)&ts, 0);
@@ -206,6 +208,8 @@ int c_main(int argc, char **argv) {
             u32 row_mean = rsum / 640U;
             row_black[y] = (u8)((row_mean < 16U || rdark > 576U) ? 1U : 0U);
         }
+        /* Finish all pixel reads before the final seqlock check. */
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
         u32 s1 = load_seq(&hdr[3]);
         if (s0 != s1 || (s1 & 1U)) continue;
         u64 now = now_us();
@@ -221,6 +225,9 @@ int c_main(int argc, char **argv) {
         }
         last_t = now;
         last_seq = s1;
+        if (frames && current_epoch != epoch) epoch_changes++;
+        if (frames && fid - last_fid >= 0x80000000U) fid_rewinds++;
+        epoch = current_epoch;
         last_fid = fid;
         frames++;
 
@@ -302,6 +309,9 @@ int c_main(int argc, char **argv) {
     if (frames > 1U && span_us > 0U)
         fps_x100 = (u32)(((u64)(frames - 1U) * 100000000ULL) / span_us);
     puts_("SUMMARY frames="); putu(frames);
+    puts_(" epoch="); putu(epoch);
+    puts_(" epoch_changes="); putu(epoch_changes);
+    puts_(" fid_rewinds="); putu(fid_rewinds);
     puts_(" span_ms="); putu((u32)(span_us / 1000ULL));
     puts_(" fps_x100="); putu(fps_x100);
     puts_(" dt_med_us="); putu(dt_med_us);

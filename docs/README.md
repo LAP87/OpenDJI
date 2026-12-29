@@ -5,6 +5,7 @@ Start with the [model selector](../README.md) or go to [research by device](../f
 ## Guides
 
 - [Goggles 2 analog bench](guides/g2-analog.md) covers the Pigeon receiver and preview.
+- [Goggles 2 full-frame cadence test](guides/g2-display-cost.md) compares the daemon and VIDEO0 scalers with a static placement target.
 - [Goggles 3 and N3 quick start](../README.md#quick-start) covers the Sparrow2 stack.
 - [Controllers over USB](guides/rc-and-motion-usb.md) lists expected devices and observations.
 - [Windows field notes](guides/windows-field-notes.md) cover drivers and USB capture.

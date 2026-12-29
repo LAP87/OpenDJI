@@ -40,10 +40,9 @@ helpers remain in the source only for host tests/compatibility.
    `odji_display_hook_push_direct(4, &fb)`, keeping at most two frames
    queued (one displaying plus one pending) when the frame-cycle callback is
    available.  The queue test runs before the canvas is read, so a field that
-   arrives while two frames are queued waits for the next pop.  On AArch64
-   the scaler expands
-   four source pixels to twelve output pixels with `vqtbl1q_u8` and fuses the
-   chroma row pair; the scalar path is bit-identical.
+   arrives while two frames are queued waits for the next pop. On AArch64
+   the default scaler processes eight source pixels per row in each pair.
+   The optional wide scaler processes sixteen and uses 16-bit chroma sums.
 5. Rolling-strip mode (opt-in: the daemon advertises the appended
    `ODJI_CANVAS_STRIP_FEATURE` only when started with `--strips 4|6|8`, and
    the frame-cycle callback must be registered): merges only covered canvas
@@ -67,6 +66,7 @@ The daemon now defaults to **no strips** (`--strips 0`, full-frame) and
 |---|---|
 | `g2-video0-off` | Pause `VIDEO0` pushes without unloading the mod. The flag is sampled every 200 ms and holds in between; the log records `VIDEO0 pushes paused/resumed`. The UI hold taken for the video plane is not released while paused (not exercised on hardware). |
 | `g2-video0-nostrip` | Force the legacy full-frame snapshot path |
+| `g2-video0-wide` | Select the 16-pixel AArch64 NV12 scaler for full frames only. Remove the flag to restore the baseline. See the [cadence test](../../../docs/guides/g2-display-cost.md). |
 | `g2-video0-pace` | Enable pre-latch panel pacing; optional integer lead time in µs (default `2500`, range 500..10000). Uses the measured G2 vsync period (nominal ~9.992 ms / 100.079 Hz, but a live 2026-12-27 session measured ~16.685 ms / 59.94 Hz after stock `OMX.dji.iv_renderer` called `simple_panel_refresh_diff_vfp vfp:48`; `g2v_period_est_us` accepts 8–25 ms) and a 1000 µs guard before the frame-update IRQ (500 µs before vsync). The period is a running average of recent vsync intervals (`g2v_period_track`: one odd interval is ignored, two that agree restart the average), so it follows a panel-mode change; the lifetime mean used before did not. The worker scales the free frame before the pacing wait so scaling does not overrun the latch guard; a lead of 1000 µs was too narrow in live tests (missed windows), while 2500–7000 µs landed in the window. |
 
 The worker logs `strip pushed=...` (every 100 pushes) and legacy `pushed=...`
@@ -85,6 +85,12 @@ Legacy log fields added for the latency work (all reset at each log line):
 | `est_latch_us=avg/max` | `age_us` plus the arithmetic wait to the first vsync more than 500 µs after the push. The 500 µs frame-update offset comes from static analysis; this is an estimate, not a panel measurement. |
 | `skip` | Canvas field ids (`reserved[1]`, the demodulator's field counter) that never reached the panel: fields the daemon withheld plus fields this loop skipped. |
 | `fail` / `hb` | Failed pushes / fields skipped by the half-black guard. |
+| `wide` / `samples` | Active full-frame scaler and number of frames in the cost window. Changing the scaler resets this window. |
+| `snap_us` / `scale_window_us` | Mean/maximum time in microseconds spent on the successful snapshot and on scaling, respectively. |
+
+The full-frame log also reports cumulative successful submissions (`push_ok`),
+the low 32 bits of monotonic milliseconds (`mono_ms`) and the daemon
+`epoch`. These three values persist across log windows.
 
 The strip log carries `vper` as well.  In strip mode `age_us` is the time
 since the previous push when newer strips were already waiting at that push

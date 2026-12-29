@@ -356,6 +356,10 @@ if command -v clang >/dev/null 2>&1; then
         # The live G2 analog daemon needs the extra headroom for the internal
         # 15.36 MSPS stream; host DSP tests keep strict IEEE semantics.
         G2_DAEMON_OPT="-ffast-math"
+        # Opt in to the bit-exact 16-bit vertical filter on G2 only.
+        if [ "${ODJI_G2_FAST_BLIT:-0}" = 1 ]; then
+            G2_DAEMON_OPT="$G2_DAEMON_OPT -DODJI_G2_FAST_BLIT=1"
+        fi
         if command -v ld.lld >/dev/null 2>&1; then
             G2_DAEMON_OPT="$G2_DAEMON_OPT -flto -fuse-ld=lld -Wl,-u,c_main"
         fi

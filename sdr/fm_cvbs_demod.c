@@ -3640,6 +3640,42 @@ void fm_cvbs_blit_fb_640x360_rows(const uint32_t *fb, int src_h, int pq_mode,
 
         int x = 0;
 #if defined(__aarch64__) && defined(ODJI_CVBS_NEON)
+#if defined(ODJI_G2_FAST_BLIT) && ODJI_G2_FAST_BLIT
+        /* For 0 <= t <= 1 each outer tap has magnitude <= 128*2/27
+         * before rounding. Allow 10 for -w0 and 11 for -w3 (residual
+         * of three rounded taps). With the 8192 bias all partial sums
+         * fit in [8192 - 21*255, 8192 + 149*255]. Rounding can make w3
+         * positive. Use a signed first multiply with (b3 - 128) and
+         * compensate in the seed, leaving 8192 + b3*w3 in each lane. */
+        const uint8x16_t vw0 = vdupq_n_u8((uint8_t)-w0);
+        const uint8x16_t vw1 = vdupq_n_u8((uint8_t)w1);
+        const uint8x16_t vw2 = vdupq_n_u8((uint8_t)w2);
+        const int8x16_t vw3 = vdupq_n_s8((int8_t)w3);
+        const int16x8_t seed = vdupq_n_s16((int16_t)(8192 + 128 * w3));
+        const uint16x8_t bias = vdupq_n_u16(8192);
+        for (; x + 4 <= CVBS_OUT_W; x += 4) {
+            uint8x16_t b0 = vreinterpretq_u8_u32(vld1q_u32(s0 + x));
+            uint8x16_t b1 = vreinterpretq_u8_u32(vld1q_u32(s1 + x));
+            uint8x16_t b2 = vreinterpretq_u8_u32(vld1q_u32(s2 + x));
+            uint8x16_t b3 = vreinterpretq_u8_u32(vld1q_u32(s3 + x));
+            int8x16_t centered = vreinterpretq_s8_u8(veorq_u8(b3, vdupq_n_u8(128)));
+            uint16x8_t lo = vreinterpretq_u16_s16(
+                vmlal_s8(seed, vget_low_s8(centered), vget_low_s8(vw3)));
+            uint16x8_t hi = vreinterpretq_u16_s16(vmlal_high_s8(seed, centered, vw3));
+            lo = vmlal_u8(lo, vget_low_u8(b1), vget_low_u8(vw1));
+            hi = vmlal_high_u8(hi, b1, vw1);
+            lo = vmlal_u8(lo, vget_low_u8(b2), vget_low_u8(vw2));
+            hi = vmlal_high_u8(hi, b2, vw2);
+            lo = vmlsl_u8(lo, vget_low_u8(b0), vget_low_u8(vw0));
+            hi = vmlsl_high_u8(hi, b0, vw0);
+            /* Saturating subtraction clips negatives, then round
+             * (sum + 64) >> 7 and clamp to 255 while narrowing. */
+            uint8x8_t a = vqrshrn_n_u16(vqsubq_u16(lo, bias), 7);
+            uint8x16_t packed = vqrshrn_high_n_u16(a, vqsubq_u16(hi, bias), 7);
+            vst1q_u32(dst + x, vorrq_u32(vreinterpretq_u32_u8(packed),
+                                         vdupq_n_u32(0xff000000u)));
+        }
+#else
         const int16x8_t vw0 = vdupq_n_s16((int16_t)w0);
         const int16x8_t vw1 = vdupq_n_s16((int16_t)w1);
         const int16x8_t vw2 = vdupq_n_s16((int16_t)w2);
@@ -3673,6 +3709,7 @@ void fm_cvbs_blit_fb_640x360_rows(const uint32_t *fb, int src_h, int pq_mode,
             uint32x4_t packed = vreinterpretq_u32_u8(vcombine_u8(vmovn_u16(lo), vmovn_u16(hi)));
             vst1q_u32(dst + x, vorrq_u32(packed, vdupq_n_u32(0xff000000u)));
         }
+#endif
 #endif
         for (; x < CVBS_OUT_W; x++) {
             uint32_t p0 = s0[x], p1 = s1[x], p2 = s2[x], p3 = s3[x];

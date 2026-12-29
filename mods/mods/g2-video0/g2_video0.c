@@ -63,6 +63,7 @@
 #define G2V_SHM_PATH      G2V_DIR "/sdr-canvas.shm"
 #define G2V_DISABLE_FLAG  G2V_DIR "/g2-video0-off"
 #define G2V_STRIP_OFF_FLAG G2V_DIR "/g2-video0-nostrip"
+#define G2V_WIDE_FLAG     G2V_DIR "/g2-video0-wide"
 #define G2V_PACE_FLAG     G2V_DIR "/g2-video0-pace"
 #define G2V_LOG_PATH      G2V_DIR "/g2-video0.log"
 
@@ -104,8 +105,7 @@ static inline g2v_disp_blend_t g2v_video0_blend_cfg(void)
 }
 
 /* Exact 3x full-screen upscale: 640x360 -> 1920x1080 ARGB8888.
- * Kept as the baseline for host equivalence tests; the live path uses the
- * row-range ARGB scaler below. */
+ * Kept as the baseline for host equivalence tests. VIDEO0 uses NV12. */
 void g2v_scale_3x_argb(uint32_t *dst, const uint32_t *src)
 {
     if (!dst || !src) return;
@@ -326,6 +326,80 @@ void g2v_scale_3x_nv12(uint8_t *dst_y, uint8_t *dst_uv,
     g2v_scale_3x_nv12_rows(dst_y, dst_uv, y_stride, uv_stride, src,
                            0u, ODJI_CANVAS_H);
 }
+
+#if defined(__aarch64__)
+/* The BT.709 luma coefficients sum to 220. The unsigned product sum is
+ * at most 56100, so rounding and adding 16 already gives [16,235]. */
+static inline uint8x16_t g2v_y16(uint8x16x4_t p)
+{
+    uint16x8_t lo = vmull_u8(vget_low_u8(p.val[0]), vdup_n_u8(16));
+    uint16x8_t hi = vmull_high_u8(p.val[0], vdupq_n_u8(16));
+    lo = vmlal_u8(lo, vget_low_u8(p.val[1]), vdup_n_u8(157));
+    hi = vmlal_high_u8(hi, p.val[1], vdupq_n_u8(157));
+    lo = vmlal_u8(lo, vget_low_u8(p.val[2]), vdup_n_u8(47));
+    hi = vmlal_high_u8(hi, p.val[2], vdupq_n_u8(47));
+    return vaddq_u8(vrshrn_high_n_u16(vrshrn_n_u16(lo, 8), hi, 8), vdupq_n_u8(16));
+}
+
+/* Divide the even chroma coefficients by two. Each side is <= 56*1020
+ * before subtraction. UHSUB halves the widened difference before narrowing,
+ * so its signed result fits [-28560,28560]. Rounding after that floor gives
+ * exactly (pos - neg + 256) >> 9, including negative ties. */
+static inline uint8x8_t g2v_chroma8(uint16x8_t pos, uint16x8_t neg)
+{
+    int16x8_t half = vreinterpretq_s16_u16(vhsubq_u16(pos, neg));
+    return vadd_u8(vreinterpret_u8_s8(vrshrn_n_s16(half, 8)), vdup_n_u8(128));
+}
+
+static inline void g2v_store_rows(uint8_t *dst, uint32_t stride,
+                                  uint8x16_t pixels, const uint8_t idx[48])
+{
+    uint8x16x3_t row = {{
+        vqtbl1q_u8(pixels, vld1q_u8(idx)),
+        vqtbl1q_u8(pixels, vld1q_u8(idx + 16)),
+        vqtbl1q_u8(pixels, vld1q_u8(idx + 32))
+    }};
+    vst1q_u8_x3(dst, row);
+    vst1q_u8_x3(dst + stride, row);
+    vst1q_u8_x3(dst + 2u * stride, row);
+}
+
+/* Opt-in full-frame path. Process 16 pixels from each row per iteration.
+ * The UV lookup interleaves [U0..7,V0..7] and repeats each pair three times.
+ * Every store covers 48 visible bytes. Never read or overwrite ION padding. */
+static void g2v_scale_wide(uint8_t *dy, uint8_t *duv, uint32_t ys, uint32_t us,
+                           const uint32_t *src)
+{
+    static const uint8_t yi[48] = {
+        0,0,0, 1,1,1, 2,2,2, 3,3,3, 4,4,4, 5,5,5, 6,6,6, 7,7,7,
+        8,8,8, 9,9,9, 10,10,10, 11,11,11, 12,12,12, 13,13,13, 14,14,14, 15,15,15
+    };
+    static const uint8_t uvi[48] = {
+        0,8,0,8,0,8, 1,9,1,9,1,9, 2,10,2,10,2,10, 3,11,3,11,3,11,
+        4,12,4,12,4,12, 5,13,5,13,5,13, 6,14,6,14,6,14, 7,15,7,15,7,15
+    };
+    _Static_assert(ODJI_CANVAS_W % 16 == 0 && ODJI_CANVAS_H % 2 == 0, "row geometry");
+    for (uint32_t y = 0; y < ODJI_CANVAS_H; y += 2u) {
+        const uint32_t *s = src + y * ODJI_CANVAS_W;
+        uint8_t *luma = dy + y * 3u * ys;
+        uint8_t *uv = duv + (y / 2u) * 3u * us;
+        for (uint32_t x = 0; x < ODJI_CANVAS_W; x += 16u) {
+            uint8x16x4_t a = vld4q_u8((const uint8_t *)(s + x));
+            uint8x16x4_t b = vld4q_u8((const uint8_t *)(s + x + ODJI_CANVAS_W));
+            uint16x8_t sb = vpadalq_u8(vpaddlq_u8(a.val[0]), b.val[0]);
+            uint16x8_t sg = vpadalq_u8(vpaddlq_u8(a.val[1]), b.val[1]);
+            uint16x8_t sr = vpadalq_u8(vpaddlq_u8(a.val[2]), b.val[2]);
+            uint8x8_t u = g2v_chroma8(vmulq_n_u16(sb, 56),
+                                      vmlaq_n_u16(vmulq_n_u16(sr, 13), sg, 43));
+            uint8x8_t v = g2v_chroma8(vmulq_n_u16(sr, 56),
+                                      vmlaq_n_u16(vmulq_n_u16(sb, 5), sg, 51));
+            g2v_store_rows(luma + 3u*x, ys, g2v_y16(a), yi);
+            g2v_store_rows(luma + 3u*x + 3u*ys, ys, g2v_y16(b), yi);
+            g2v_store_rows(uv + 3u*x, us, vcombine_u8(u, v), uvi);
+        }
+    }
+}
+#endif
 
 /* Pure rolling-strip merge helper (host-testable): copy the covered rows of
  * one validated band into the persistent shadow canvas and mark the affected
@@ -1073,6 +1147,9 @@ static void *g2v_worker_main(void *arg)
     uint32_t lat_n = 0, lat_sum = 0, lat_max = 0, lat_last = 0;
     uint32_t scale_last = 0, push_last = 0;
     /* Legacy-path diagnostics, per log window. */
+    int wide = 0;
+    uint32_t snap_sum = 0, snap_max = 0, scale_sum = 0, scale_max = 0;
+    uint32_t samples = 0, push_ok = 0;
     int paused = 0;
     uint64_t gate_since = 0;      /* a new field has been waiting on the queue */
     uint32_t gate_sum = 0, gate_max = 0;
@@ -1089,6 +1166,14 @@ static void *g2v_worker_main(void *arg)
         if (now >= next_flag_check_us) {
             next_flag_check_us = now + 200000ULL;
             strip_off = g2v_file_exists(G2V_STRIP_OFF_FLAG);
+#if defined(__aarch64__)
+            int next_wide = g2v_file_exists(G2V_WIDE_FLAG);
+            if (next_wide != wide) {
+                wide = next_wide;
+                snap_sum = snap_max = scale_sum = scale_max = samples = 0;
+                g2v_log("full-frame wide=%d", wide);
+            }
+#endif
             {
                 struct stat st;
                 if (stat(G2V_SHM_PATH, &st) == 0) shm_file_size = st.st_size;
@@ -1451,6 +1536,7 @@ static void *g2v_worker_main(void *arg)
             usleep(500);
             continue;
         }
+        uint32_t t_snap0 = g2v_mono_us32();
         if (odji_canvas_shm_read(shm, &g_snap, 3) != 0 ||
             g_snap.hdr.magic != ODJI_CANVAS_MAGIC ||
             g_snap.hdr.w != ODJI_CANVAS_W ||
@@ -1463,6 +1549,7 @@ static void *g2v_worker_main(void *arg)
         }
         last_seq = g_snap.hdr.seq;
         last_activity_us = g2v_mono_us64();
+        uint32_t snap_us = (uint32_t)last_activity_us - t_snap0;
         if (g2v_field_half_black(&g_snap)) {
             g2v_buf_release(b);
             hb_skips++;
@@ -1477,9 +1564,18 @@ static void *g2v_worker_main(void *arg)
             gate_since = 0;
         }
         uint32_t t_scale0 = g2v_mono_us32();
-        g2v_scale_3x_nv12_rows(b->y, b->uv, b->y_stride, b->uv_stride,
-                               g_snap.pixels, 0u, ODJI_CANVAS_H);
+#if defined(__aarch64__)
+        if (wide)
+            g2v_scale_wide(b->y, b->uv, b->y_stride, b->uv_stride, g_snap.pixels);
+        else
+#endif
+            g2v_scale_3x_nv12(b->y, b->uv, b->y_stride, b->uv_stride, g_snap.pixels);
         scale_last = g2v_mono_us32() - t_scale0;
+        snap_sum += snap_us;
+        scale_sum += scale_last;
+        if (snap_us > snap_max) snap_max = snap_us;
+        if (scale_last > scale_max) scale_max = scale_last;
+        samples++;
         if (g_have_on_pop) {
             pthread_mutex_lock(&g_buf_mtx);
             b->seq = g_push_seq++;
@@ -1511,6 +1607,7 @@ static void *g2v_worker_main(void *arg)
             if (age_us > lat_max) lat_max = age_us;
         }
         if (prc == 0) {
+            push_ok++;
             /* Canvas fields that never reached the panel: the daemon withheld
              * them or this loop was still busy with the previous one. */
             uint32_t fid = g_snap.hdr.reserved[1];
@@ -1540,14 +1637,20 @@ static void *g2v_worker_main(void *arg)
             g2v_log("pushed=%u last_rc=%d seq=%u field=%u onpop=%d pop=%u "
                     "age_us=%u avg_us=%u max_us=%u scale_us=%u push_us=%u "
                     "hold=%d gate_us=%u/%u vper=%u since_vs=%u "
-                    "est_latch_us=%u/%u skip=%u fail=%u hb=%u",
+                    "est_latch_us=%u/%u skip=%u fail=%u hb=%u "
+                    "wide=%d samples=%u snap_us=%u/%u scale_window_us=%u/%u "
+                    "push_ok=%u mono_ms=%u epoch=%u",
                     pushed, last_rc, last_seq, g_snap.hdr.reserved[1],
                     g_have_on_pop, (unsigned)__atomic_load_n(&g_pop_count, __ATOMIC_RELAXED),
                     lat_last, lat_n ? lat_sum / lat_n : 0u, lat_max,
                     scale_last, push_last, held_ui,
                     lat_n ? gate_sum / lat_n : 0u, gate_max, vper_last, svs_last,
                     latch_n ? latch_sum / latch_n : 0u, latch_max,
-                    field_skips, push_fail, hb_skips);
+                    field_skips, push_fail, hb_skips,
+                    wide, samples, snap_sum / samples, snap_max,
+                    scale_sum / samples, scale_max, push_ok,
+                    (uint32_t)(g2v_mono_us64() / 1000ULL), epoch);
+            snap_sum = snap_max = scale_sum = scale_max = samples = 0;
             lat_n = lat_sum = lat_max = 0u;
             gate_sum = gate_max = 0u;
             latch_sum = latch_max = latch_n = 0u;

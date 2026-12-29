@@ -169,6 +169,7 @@ static void convert_raw_half_host(const u8 *raw, i8 *out) {
 
 typedef struct {
     u32 fields;
+    u32 published;
     u32 lock_fields;
     u32 rows;
     u32 rows_interp;
@@ -194,6 +195,7 @@ typedef struct {
     u32 gap_on;
     u32 gap_suspend;
     u32 gap_noroom;
+    u32 gap_unavailable;
     i32 gap_room[2];
     u32 gap_deficit_hist[4];
     i32 gap_deficit_last;
@@ -216,6 +218,7 @@ static volatile u32 g_raw_pub_frames;
 static u32 g_gap_repaired_fields;
 static u32 g_gap_detected_fields;
 static u32 g_gap_ambiguous_fields;
+static u32 g_gap_unavailable_fields;
 static u32 g_short_missed_fields;
 /* Line count of every completed field, relative to the standard's 262/312:
  * [0] < -62, [1] -62..-13, [2] -12..-2, [3] -1, [4] 0, [5] +1, [6] +2,
@@ -238,8 +241,11 @@ static u32 g_raw_cmd_tick;
 
 static void demod_snap_write(void) {
     u32 s = __atomic_load_n(&g_demod_snap_seq, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_demod_snap_seq, s + 1U, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_demod_snap_seq, s + 1U, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     g_demod_snap.fields = g_demod.frames_completed;
+    g_demod_snap.published = __atomic_load_n(&g_raw_pub_frames, __ATOMIC_RELAXED);
+    g_demod_snap.gap_unavailable = g_gap_unavailable_fields;
     g_demod_snap.lock_fields = g_lock_fields_seen;
     g_demod_snap.rows = g_demod.rows_last_field;
     g_demod_snap.rows_interp = g_demod.rows_interp;
@@ -300,6 +306,7 @@ static void demod_snap_read(demod_snap_t *out) {
         u32 s1 = __atomic_load_n(&g_demod_snap_seq, __ATOMIC_ACQUIRE);
         if (s1 & 1U) continue;
         *out = g_demod_snap;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
         u32 s2 = __atomic_load_n(&g_demod_snap_seq, __ATOMIC_ACQUIRE);
         if (s1 == s2) return;
     }
@@ -483,6 +490,9 @@ static __attribute__((used, noreturn)) void raw_demod_entry(void) {
             u32 dfields = (u32)fields_done;
             last_fields = g_demod.frames_completed;
             g_fields_seen += dfields;
+            /* Catch transient repair outages between one-second status reads. */
+            if (!g_demod.gap_repair_on || g_demod.gap_suspend || g_demod.gap_noroom)
+                g_gap_unavailable_fields += dfields;
             if (g_demod.hsync_locked) g_lock_fields_seen += dfields;
             {
                 int rel = g_demod.lines_last_field -
@@ -541,7 +551,7 @@ static __attribute__((naked)) i64 raw_spawn_demod(i64 flags, void *top) {
 }
 
 static void write_status_file_raw(const char *dir, u32 freq_mhz, const demod_snap_t *snap,
-                                  u32 fps, u32 kbps, u32 published, u32 epoch,
+                                  u32 fps, u32 kbps, u32 status_mono_ms, u32 epoch,
                                   u32 lock_duty_pct) {
     char path[256], tmp[256], buf[2048];
     path_join(path, sizeof(path), dir, "analog.status");
@@ -578,7 +588,14 @@ static void write_status_file_raw(const char *dir, u32 freq_mhz, const demod_sna
     p = append_str(p, end, "\nfields=");
     p = append_u32(p, end, snap->fields);
     p = append_str(p, end, "\npublished=");
-    p = append_u32(p, end, published);
+    p = append_u32(p, end, snap->published);
+    p = append_str(p, end, "\nstatus_mono_ms=");
+    p = append_u32(p, end, status_mono_ms);
+#if defined(ODJI_G2_FAST_BLIT) && ODJI_G2_FAST_BLIT
+    p = append_str(p, end, "\nfast_blit=1");
+#else
+    p = append_str(p, end, "\nfast_blit=0");
+#endif
     p = append_str(p, end, "\nrows_interp=");
     p = append_u32(p, end, snap->rows_interp);
     p = append_str(p, end, "\nrows_held=");
@@ -624,6 +641,8 @@ static void write_status_file_raw(const char *dir, u32 freq_mhz, const demod_sna
      * (gap_room_* below), so the repair stands down to the legacy path */
     p = append_str(p, end, "\ngap_noroom=");
     p = append_u32(p, end, snap->gap_noroom);
+    p = append_str(p, end, "\ngap_unavailable=");
+    p = append_u32(p, end, snap->gap_unavailable);
     /* cand,confirmed,cross,late,rephase,ambiguous,early,refuted,unverified,fuse */
     p = append_str(p, end, "\ngap_stat=");
     for (u32 i = 0; i < 10U; i++) {
@@ -728,6 +747,7 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
     g_gap_repaired_fields = 0U;
     g_gap_detected_fields = 0U;
     g_gap_ambiguous_fields = 0U;
+    g_gap_unavailable_fields = 0U;
     g_short_missed_fields = 0U;
     g_raw_strip_bands = strip_bands;
     g_raw_shm = 0;
@@ -932,10 +952,16 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
             u64 dt_ms = (dt_ns > 1000000LL) ? (u64)(dt_ns / 1000000LL) : 1000ULL;
             u32 raw_kbps = (u32)(win_bytes / dt_ms);
             u32 eq_kbps = g_stream_phase_input ? raw_kbps : (raw_kbps / 2U);
-            u32 fps = g_raw_pub_frames - last_pub_sec;
-            last_pub_sec = g_raw_pub_frames;
             demod_snap_t snap;
             demod_snap_read(&snap);
+            /* The USB loop can block on ring space. Timestamp the status
+             * sample here, not at loop entry or at the host's ADB read. */
+            struct timespec sampled = {0, 0};
+            sc2(SYS_clock_gettime, CLOCK_MONOTONIC, (i64)&sampled);
+            u32 status_mono_ms = (u32)((u64)sampled.tv_sec * 1000ULL +
+                                       (u64)sampled.tv_nsec / 1000000ULL);
+            u32 fps = snap.published - last_pub_sec;
+            last_pub_sec = snap.published;
             u32 dfields = snap.fields - last_fields;
             u32 dlock = snap.lock_fields - last_lock_fields;
             last_fields = snap.fields;
@@ -945,9 +971,9 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
             win_bytes = 0U;
 
             write_status_file_raw(odji_dir, g_freq_mhz_shared, &snap, fps, eq_kbps,
-                                  g_raw_pub_frames, g_raw_field_epoch, lock_duty_pct);
+                                  status_mono_ms, g_raw_field_epoch, lock_duty_pct);
             log_str("[pigeon_sdr] raw fps="); log_u32(fps);
-            log_str(" total="); log_u32(g_raw_pub_frames);
+            log_str(" total="); log_u32(snap.published);
             log_str(" fields="); log_u32(snap.fields);
             log_str(" lock_duty="); log_u32(lock_duty_pct);
             log_str(" kBps="); log_u32(eq_kbps);

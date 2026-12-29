@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """G2 / Pigeon live bench suite for the next charged session.
 
-Runs only against an attached DJI Goggles 2 (`e3t_zv900`) and is strictly
-receive-only: it starts/stops Pigeon AP0 sender/daemon processes, reads the
+The live suite requires an attached DJI Goggles 2 (`e3t_zv900`) and is strictly
+receive-only. It starts/stops Pigeon AP0 sender/daemon processes, reads the
 mailbox, captures the canvas shared memory, and optionally loads the prepared
 unsigned Pigeon AP0 kernel module for `/dev/analog_iq` read tests.  It never
 writes firmware, partitions, `/system`, `/vendor`, or enables RF transmit.
@@ -10,6 +10,7 @@ writes firmware, partitions, `/system`, `/vendor`, or enables RF transmit.
 Subcommands:
   status   print G2/Pigeon/daemon/sender state
   gate     run one sender + canvas capture and report anomalies / rates
+  check-gate  apply the strict repair-on gate to saved JSON offline
   matrix   A/B sender configs (chunk 200 baseline, chunk 600/budget 8/wakecont,
            continuous `cont` with the v38 hook image) with canvas + status + sender metrics
   agc      poll the RTA7 mailbox (pigeon_mb_poll) and classify WEAK/MID/SAT duty
@@ -21,6 +22,8 @@ Examples:
   python3 sdr/g2_live_suite.py --transport 75 status
   python3 sdr/g2_live_suite.py --transport 75 --sec 15 matrix
   python3 sdr/g2_live_suite.py --transport 75 gate
+  python3 sdr/g2_live_suite.py --pq sharp --goodhold off gate --strict --restart-daemon --sec 20 --json gate.json
+  python3 sdr/g2_live_suite.py check-gate gate.json
   python3 sdr/g2_live_suite.py --transport 75 agc
   python3 sdr/g2_live_suite.py --transport 75 kmod --kmod /path/to/pigeon_analog_dma.ko
 """
@@ -279,6 +282,13 @@ class Bench:
         )
         return parse_canvas_mon(out)
 
+    def video0_samples(self, sec: float) -> list[dict]:
+        # Full-frame VIDEO0 logs every 300 pushes plus startup and mode events.
+        n = int(sec / 3) + 32
+        out = self.sh(f"tail -n {n} {ODJI}/g2-video0.log 2>/dev/null || true")
+        return [parse_kv_line("", line) for line in out.splitlines()
+                if line.startswith("[g2-video0] pushed=") and "mono_ms=" in line]
+
     def mb_poll(self, dur_ms: int, iv_us: int = 10000) -> list[tuple[int, ...]]:
         self.push_pigeon(SDR / "pigeon_mb_poll", "/tmp/pigeon_mb_poll")
         out = self.psh(f"/tmp/pigeon_mb_poll {int(dur_ms)} {int(iv_us)}", timeout=dur_ms / 1000.0 + 8.0)
@@ -317,6 +327,7 @@ def parse_canvas_mon(text: str) -> dict:
 # Fewest picture blocks (of 15) with vertical detail for the static-scene
 # placement check of g2_canvas_mon to mean anything.
 PLACEMENT_MIN_VALID = 6
+MIN_FPS_X100 = 5950
 
 
 def gate_verdict(summary: dict) -> tuple[bool, str]:
@@ -343,6 +354,129 @@ def gate_verdict(summary: dict) -> tuple[bool, str]:
     if valid < PLACEMENT_MIN_VALID or reprime or int(summary.get("disp_judged", 0)) == 0:
         return True, note + " (placement NOT checked: needs a static, detailed scene)"
     return True, note
+
+
+def _counter(value: int | str, key: str) -> int:
+    """Counters are unsigned integers in the monitor and strings in analog.status."""
+    if not re.fullmatch(r"[0-9]{1,10}", str(value)) or int(value) > 0xffffffff:
+        raise ValueError(f"invalid {key}")
+    return int(value)
+
+
+def _status_ms(before: dict, after: dict) -> int:
+    # The daemon writes status once per second. Its u32 clock wraps after 49 days.
+    key = "status_mono_ms"
+    dt = (_counter(after[key], key) - _counter(before[key], key)) & 0xffffffff
+    if not 0 < dt < 0x80000000:
+        raise ValueError("stale or reversed status_mono_ms")
+    return dt
+
+
+def _video0_window(capture: dict, duration: int, dt: int) -> tuple[int, int, int]:
+    """Measure successful pushes between log samples inside this daemon run."""
+    before = capture["status_before"]
+    epoch = _counter(before["epoch"], "epoch")
+    start = int(before["status_mono_ms"])
+    rows = []
+    for row in capture["video0"]:
+        if _counter(row["epoch"], "epoch") != epoch:
+            continue
+        elapsed = (_counter(row["mono_ms"], "mono_ms") - start) & 0xffffffff
+        if elapsed <= dt:
+            samples = {k: _counter(row[k], k) for k in
+                       ("wide", "onpop", "last_rc", "pop", "push_ok", "fail", "hb")}
+            rows.append((elapsed, samples))
+    if not epoch or len(rows) < 2:
+        raise ValueError("insufficient VIDEO0 samples in this epoch")
+    elapsed = rows[-1][0] - rows[0][0]
+    # Allow one incomplete 300-push interval at either end of the capture.
+    if elapsed < duration // 2 or rows[0][0] > 5500 or dt - rows[-1][0] > 5500:
+        raise ValueError("insufficient VIDEO0 time coverage")
+    wide = rows[0][1]["wide"]
+    for i, (t, row) in enumerate(rows):
+        if wide > 1 or row["wide"] != wide or row["onpop"] != 1 or row["last_rc"] != 0:
+            raise ValueError("VIDEO0 mode change, missing callback or push failure")
+        if i:
+            prev_t, prev = rows[i - 1]
+            if (t <= prev_t or row["pop"] <= prev["pop"] or row["push_ok"] <= prev["push_ok"]
+                    or row["fail"] or row["hb"]):
+                raise ValueError("VIDEO0 stalled, restarted or dropped a frame")
+    count = rows[-1][1]["push_ok"] - rows[0][1]["push_ok"]
+    return count, elapsed, wide
+
+
+def strict_gate_verdict(capture: dict) -> tuple[bool, str]:
+    """Require repair, placement and successful full-frame pushes. Optics are separate."""
+    issues = []
+    try:
+        s = capture["canvas"]["summary"]
+        for key in ("anomalies", "disp_frames", "corrupt_frames", "disp_reprime", "gaps100"):
+            if _counter(s[key], key):
+                issues.append(f"{key}={s[key]}")
+        if not PLACEMENT_MIN_VALID <= _counter(s["disp_valid_min"], "disp_valid_min") <= 15:
+            issues.append(f"disp_valid_min={s['disp_valid_min']}")
+        frames = _counter(s["frames"], "frames")
+        judged = _counter(s["disp_judged"], "disp_judged")
+        if not judged or judged != frames - 32:  # G2D_PRIME in g2_canvas_disp.h
+            issues.append(f"disp_judged={judged} of {frames}")
+        # g2_canvas_mon counts changed field IDs. Its fps excludes idle time
+        # before the first and after the last sample, so check both intervals.
+        fps = _counter(s["fps_x100"], "fps_x100")
+        if fps < MIN_FPS_X100:
+            issues.append(f"canvas={fps / 100:.2f} fps")
+        before, after = capture["status_before"], capture["status_after"]
+        if (_counter(s["epoch"], "epoch") != _counter(before["epoch"], "epoch")
+                or _counter(s["epoch_changes"], "epoch_changes")
+                or _counter(s["fid_rewinds"], "fid_rewinds")):
+            issues.append("canvas epoch mismatch or field ID rewind")
+        duration = _counter(capture["monitor_ms"], "monitor_ms")
+        if not 0 < duration <= 0xffffffff // 1000:  # monitor uses u32 microseconds
+            raise ValueError("invalid monitor_ms")
+        if frames * 100000 < MIN_FPS_X100 * duration:
+            issues.append(f"{frames} frames in {duration} ms")
+        dt = _status_ms(before, after)
+        if dt < duration:
+            issues.append("status interval shorter than monitor run")
+        # A stopped daemon can leave a well-formed file on disk. A new
+        # sample must have arrived after the monitor returned.
+        stop = _counter(capture["status_at_stop_ms"], "status_at_stop_ms")
+        if ((stop - int(before["status_mono_ms"])) & 0xffffffff) >= dt:
+            issues.append("no fresh status after monitor exit")
+        published = _counter(after["published"], "published") - _counter(before["published"], "published")
+        if published * 100000 < MIN_FPS_X100 * dt:
+            issues.append(f"published={published * 1000 / dt:.3f}/s")
+
+        # Status always reports ten counters, ending in unverified and fuse.
+        # gap_unavailable also covers transient suspension or loss of room.
+        snapshots = []
+        for st in (before, after):
+            for key, expected in (("gap_repair", 1), ("gap_suspend", 0), ("gap_noroom", 0)):
+                if _counter(st[key], key) != expected:
+                    issues.append(f"{key}={st[key]}")
+            counters = {k: _counter(st[k], k) for k in ("epoch", "gap_len_held", "gap_unavailable")}
+            stats = [_counter(v, "gap_stat") for v in str(st["gap_stat"]).split(",")]
+            if len(stats) != 10:
+                raise ValueError("invalid gap_stat length")
+            counters["gap_stat.unverified"], counters["gap_stat.fuse"] = stats[8:]
+            snapshots.append(counters)
+        start, end = snapshots
+        for key in start:
+            if start[key] != end[key]:
+                issues.append(f"{key}={start[key]}->{end[key]}")
+        pushes, push_ms, wide = _video0_window(capture, duration, dt)
+        if pushes * 100000 < MIN_FPS_X100 * push_ms:
+            issues.append(f"VIDEO0={pushes * 1000 / push_ms:.3f}/s")
+    except KeyError as exc:
+        issues.append(f"missing {exc.args[0]}")
+    except TypeError:
+        issues.append("invalid gate capture")
+    except ValueError as exc:
+        issues.append(str(exc))
+    if issues:
+        return False, ", ".join(issues)
+    return True, (f"canvas={fps / 100:.2f} fps, published={published * 1000 / dt:.3f}/s, "
+                  f"VIDEO0={pushes * 1000 / push_ms:.3f}/s over {push_ms} ms (wide={wide}), "
+                  f"disp_valid_min={s['disp_valid_min']}, optical latency unmeasured")
 
 
 def parse_sender_log(text: str) -> dict:
@@ -379,7 +513,7 @@ def parse_sender_log(text: str) -> dict:
 REPAIR_KEYS = (
     "gap_repair", "gap_suspend", "gap_noroom", "line_field", "gap_room_2ms",
     "gap_room_1p5ms", "gap_dev_2ms", "gap_dev_1p5ms", "gap_deficit", "gap_stat",
-    "gap_len_held", "lines_hist", "field_lines", "ring_ms_max",
+    "gap_len_held", "gap_unavailable", "lines_hist", "field_lines", "ring_ms_max",
 )
 
 
@@ -428,7 +562,8 @@ def print_status(b: Bench) -> None:
     print("display_state:", health, "frames:", frames)
 
 
-def run_one_config(b: Bench, name: str, args: list[str], sec: float, warmup: float = 2.0) -> dict:
+def run_one_config(b: Bench, name: str, args: list[str], sec: float, warmup: float = 2.0,
+                   strict: bool = False) -> dict:
     print(f"\n=== config {name}: {' '.join(args)} ===")
     b.start_sender(args)
     time.sleep(warmup)
@@ -437,6 +572,15 @@ def run_one_config(b: Bench, name: str, args: list[str], sec: float, warmup: flo
     canvas = b.canvas_mon(int(sec * 1000))
     elapsed = max(0.001, time.monotonic() - t0)
     after = b.status()
+    status_at_stop_ms = after.get("status_mono_ms")
+    if strict:
+        # Include the last monitored field in the once-per-second counters.
+        time.sleep(1.05)
+        after = b.status()
+        try:
+            elapsed = _status_ms(before, after) / 1000
+        except (KeyError, ValueError):
+            elapsed = time.monotonic() - t0  # Diagnostic estimate only. Strict verdict fails below.
     slog = parse_sender_log(b.sender_log())
     rates = status_rates(before, after, elapsed)
     summary = canvas.get("summary", {})
@@ -461,9 +605,13 @@ def run_one_config(b: Bench, name: str, args: list[str], sec: float, warmup: flo
         "config": name,
         "args": args,
         "elapsed_s": round(elapsed, 2),
+        "monitor_ms": int(sec * 1000),
         "canvas": canvas,
         "status_rates": rates,
+        "status_before": before,
+        "status_at_stop_ms": status_at_stop_ms,
         "status_after": after,
+        "video0": b.video0_samples(sec) if strict else [],
         "sender": slog,
     }
 
@@ -473,20 +621,27 @@ def cmd_status(b: Bench, args: argparse.Namespace) -> int:
     return 0
 
 
+def print_gate(res: dict, strict: bool) -> int:
+    ok, why = strict_gate_verdict(res) if strict else gate_verdict(res["canvas"].get("summary", {}))
+    print("\nGATE:", "PASS" if ok else "FAIL", f"({why})")
+    return 0 if ok else 1
+
+
 def cmd_gate(b: Bench, args: argparse.Namespace) -> int:
+    if args.strict and not 1 <= args.sec * 1000 <= 0xffffffff // 1000:
+        die("--sec must fit the monitor's unsigned 32-bit microsecond timer")
     if args.restart_daemon:
         b.restart_daemon()
     elif not b.daemon_running():
         die("daemon not running; pass --restart-daemon or start the session first")
     cfg = args.config
-    res = run_one_config(b, cfg, CONFIGS[cfg], args.sec)
+    res = run_one_config(b, cfg, CONFIGS[cfg], args.sec, strict=args.strict)
     if args.json:
         Path(args.json).write_text(json.dumps(res, indent=2))
-    ok, why = gate_verdict(res["canvas"].get("summary", {}))
-    print("\nGATE:", "PASS" if ok else "FAIL", f"({why})")
+    rc = print_gate(res, args.strict)
     if not args.leave:
         b.stop_sender()
-    return 0 if ok else 1
+    return rc
 
 
 def cmd_matrix(b: Bench, args: argparse.Namespace) -> int:
@@ -688,11 +843,15 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd")
     sp = sub.add_parser("status")
     sp = sub.add_parser("gate")
+    sp.add_argument("--strict", action="store_true",
+                    help="require static placement, 59.5 fps with active VIDEO0 and clean repair counters")
     sp.add_argument("--config", default="c600_b8_wc10", choices=sorted(CONFIGS))
     sp.add_argument("--sec", type=float, default=15.0)
     sp.add_argument("--restart-daemon", action="store_true")
     sp.add_argument("--leave", action="store_true")
     sp.add_argument("--json")
+    sp = sub.add_parser("check-gate", help="strict offline check of a gate JSON capture")
+    sp.add_argument("capture", type=Path)
     sp = sub.add_parser("matrix")
     sp.add_argument("--configs", default=",".join(DEFAULT_CONFIGS))
     sp.add_argument("--sec", type=float, default=12.0)
@@ -716,6 +875,11 @@ def main(argv: list[str] | None = None) -> int:
     if not args.cmd:
         ap.print_help()
         return 0
+    if args.cmd == "check-gate":
+        try:
+            return print_gate(json.loads(args.capture.read_text(encoding="utf-8-sig")), True)
+        except (OSError, ValueError) as exc:
+            die(f"cannot read {args.capture}: {exc}")
     tid = find_g2_transport(args.transport)
     b = Bench(tid, args.freq, args.std, args.goodhold, args.pq, args.gaprepair)
     return {
