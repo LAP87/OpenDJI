@@ -2137,3 +2137,27 @@ firmware/partition/`/system`/`/vendor` writes, `/cali` read-only.
   match the `hold on` substring and silently enable lost-line hold. The daemon
   now uses whole-line `find_cmd()` matching for `hold`/`goodhold`; live
   `goodhold on` logged only `cmd goodhold=on` with `hold` left off.
+- **`--pq sharp` reaches full input rate; remaining drops are 2 ms DFE gaps
+  (LIVE, later session):** with fixed RF gain, `hold off`, `goodhold off` and
+  `--pq sharp` (`pq_snr_db` stays 0, so the quality gate must be off), the
+  phase-I8 stream runs at **15.1–16.4 MB/s** and the daemon decodes
+  **~59–61 fields/s** (vs ~50–52/s with `--pq auto`).  The sender with
+  `cont wake budget=8 wakepace` logged full rate (`halves≈1647/2.5 s`,
+  `gap_ms=0`, `ovr=0`), so the remaining dropped fields are not sender chunk
+  gaps.  The hard geometry gate still drops **~8–12 %** of fields because
+  periodic ~2.0 ms short fields (`vsync_gap≈225,5xx` samples, `rows≈210–211`)
+  occur roughly 5 times/s; the canvas monitor sees ~51–54 fps, median 17–18 ms,
+  p95 29–32 ms, max 40–49 ms, 0 anomalies.  The short fields are consistent
+  with an X164/RXDFE schedule pause (MGAP/search) or hook copy pacing; host
+  `hold on` did not make them pass the geometry gate.  `cont/wakepace` ran
+  full-rate but Pigeon re-enumerated twice after several minutes; chunk-600
+  `wake budget=8` remains the stable default.
+- **Latency at this configuration (LIVE + HOST MODEL):** the `mod_g2_video0`
+  log reports field-ready→VIDEO0-push `age_us` averaging **13.9–14.7 ms**
+  (last 6.5–17 ms, max 47–54 ms), with `scale_us` 4.1–6.2 ms and `push_us`
+  72–122 µs (one 4.2 ms outlier); the canvas monitor reports median update
+  interval 17–18 ms, p95 29–32 ms, max 40–49 ms.  This excludes panel
+  latch/scanout and RF/VTX/camera; the offline timing model with the live
+  ~16.685 ms panel gives full-frame mean **28.5 ms**, p95 36.6 ms, worst
+  39.5 ms (strips-8 model: 18.4 ms mean, 31.1 ms worst).  No optical
+  glass-to-glass measurement was made.

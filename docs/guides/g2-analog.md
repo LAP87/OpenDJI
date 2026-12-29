@@ -585,6 +585,30 @@ Sparrow2 on N3/G3.
   after the modded `dji_glasses` start; the clean stream above was taken after
   the updated daemon restart.
 
+### 2026-12-29 later: full-rate path and latency
+
+- **`--pq sharp` removes the demod CPU bottleneck (`LIVE`):** with fixed gain,
+  `hold off`, `goodhold off` and `--pq sharp` (`pq_snr_db` stays 0, so the
+  quality gate must be off), phase-I8 runs at **15.1–16.4 MB/s** and the
+  daemon decodes **~59–61 fields/s** (vs ~50–52/s with `--pq auto`).
+  `pigeon_iq_tx cont wake budget=8 wakepace` logged full sender rate
+  (`halves≈1647/2.5 s`, `gap_ms=0`, `ovr=0`), so remaining lost fields are not
+  sender chunk gaps.  The hard geometry gate still drops ~8–12 % of fields on
+  periodic ~2.0 ms short fields (`vsync_gap≈225,5xx` samples,
+  `rows≈210–211`, roughly 5/s); canvas monitor is ~51–54 fps, median 17–18 ms,
+  p95 29–32 ms, max 40–49 ms, 0 anomalies.  These short fields are consistent
+  with an X164/RXDFE schedule pause (MGAP/search) or hook pacing; `hold on`
+  did not make them pass the geometry gate.  `cont/wakepace` re-enumerated
+  Pigeon twice after several minutes; use chunk-600 `wake budget=8` for long
+  sessions.
+- **Current software latency (`LIVE` + offline model):** `mod_g2_video0` logs
+  field-ready→VIDEO0-push `age_us` averaging **13.9–14.7 ms** (last 6.5–17 ms,
+  max 47–54 ms), `scale_us` 4.1–6.2 ms, `push_us` 72–122 µs; canvas update
+  interval median 17–18 ms, p95 29–32 ms, max 40–49 ms.  This excludes panel
+  scanout and RF/VTX/camera; `g2_latency_sim.py --panel-period-us 16685`
+  models full-frame mean 28.5 ms / p95 36.6 ms / worst 39.5 ms (strips-8:
+  18.4 / 27.6 / 31.1 ms).  Optical glass-to-glass is still unmeasured.
+
 ## Earlier host preview and 12 December observations
 
 The 13–14 December device results above supersede the earlier input limitation.
