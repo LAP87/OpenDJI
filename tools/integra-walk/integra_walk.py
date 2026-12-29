@@ -300,8 +300,8 @@ def get_stock_cfg(offline=False):
     bundled = os.path.join(HERE, "files", "zv901.cfg.sig")
     if offline or not _adb_ok():
         if not os.path.exists(bundled):
-            sys.exit("no cfg: extract zv901.cfg.sig from your firmware "
-                     "package into files/ or pass --cfg (see README)")
+            sys.exit("no cfg: pull zv901.cfg.sig from the device into "
+                     "files/ or pass --cfg (see README)")
         b = open(bundled, "rb").read()
         log("local stock cfg (%d B, md5 %s)" %
             (len(b), hashlib.md5(b).hexdigest()))

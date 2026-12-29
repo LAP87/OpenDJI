@@ -68,8 +68,8 @@ the device returns to idle by itself.
   what makes the run work. Forging remains closed.
 - **Failure janitor:** a failed verification triggers a cleanup that
   deletes files under `/data` — including `/data/enable_uvc`, which
-  re-enables ADB at next boot. After a failed run on a rooted unit:
-  `adb shell touch /data/enable_uvc`.
+  removes root ADB at next boot on rooted units. After a failed run on
+  a rooted unit: `adb shell touch /data/enable_uvc`.
 - `0x83` payload `04` is an *action* (starts a session), not a status
   query. A refused session self-heals after a goggle reboot.
 

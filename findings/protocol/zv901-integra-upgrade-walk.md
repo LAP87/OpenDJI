@@ -84,7 +84,7 @@ publishes status 5 to registered peers.
 | `signimgs/` wipe keeps only root-level `.sig` files | LIVE | Archive entries never reach parse |
 | Config container fully authenticated (IM*H v2, RSA-3072) | LIVE | Every byte of the declared region |
 | Forged config rejected | LIVE | Key-name lookup is name-based in the verifier (`0xffff0006`); no public key matches; byte flips fail (`0xfffffff3`), envelope damage fails (`0xffff0007`) |
-| ZIP-slip at extraction | LIVE | Bundled `unzip` (busybox 1.26.2) does not sanitize `../` entry names — separate write primitive |
+| ZIP-slip at extraction | LIVE (closed on 01.11) | Marker entries with `../` produced no `/data` escape; busybox 1.26.2 sanitized the names and the mv-wipe clears `signimgs/` ~1 s later |
 | Verification failure deletes files under `/data` | LIVE | Automated janitor incl. settings databases and community root markers; targeted DoS primitive |
 | Escalation to code execution | ❌ closed under stated conditions | Healthy RSA-3072 config signature; remaining avenue: a bug in the verifier itself |
 
@@ -111,8 +111,9 @@ no flash writes, no `/system` writes, no eFuse/OTP access, and nothing
 is flashed when all module versions already match. The walk does write
 files under `/blackbox/upgrade/` and drives the stock upgrade service;
 a verification failure triggers an automated cleanup that deletes files
-under `/data` (including settings databases and community root
-markers) — a targeted DoS primitive in its own right, and the reason a
+under `/data` (including settings databases, community root markers and
+`/data/enable_uvc`, which removes root ADB at next boot on rooted
+units) — a targeted DoS primitive in its own right, and the reason a
 walker should verify the cfg version against the device build before
 entering.
 
@@ -157,5 +158,6 @@ The storage-path `busybox unzip -o <tmp> -d <base>/signimgs/` runs
 never survive to parse. Entry names containing `..` components are
 sanitized by busybox 1.26.2 — no `/data` escape appears at any census
 point, re-confirming on `01.11` that the traversal class is closed.
-Because the service deletes root-owned files elsewhere, the only bound
-on the write primitive is the busybox name sanitizer, not uid/SELinux.
+Because the service deletes root-owned files elsewhere, uid/SELinux is
+not a bound on extraction; the observed bound is the busybox `..` name
+sanitizer, and the mv-wipe clears `signimgs/` before parse.

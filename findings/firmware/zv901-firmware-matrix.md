@@ -74,7 +74,11 @@ all chunks AES-encrypted. Chunk maps parse with
 
 - **`amt.bin` (131,120 B) is not an `IM*H` container** — magic `SDRH`
   (two concatenated header copies, LE32 fields). A separate container
-  family on ZV901; not yet decoded.
+  family on ZV901; not yet decoded. The N3/G3 `SDRH` data layout,
+  including the `pwr.bin` tables, is handled by
+  [`sdr/pwr_tables.py`](../../sdr/pwr_tables.py) and
+  [power tables](../sdr/pwr-tables.md); the ZV901 `amt.bin` payload has
+  not been matched to that schema yet.
 - `rf_nvram.bin` / `rta7_nvram_r2.bin` — runtime NVRAM blobs.
 
 ### TBIE content key (open)
@@ -94,11 +98,14 @@ module key policy is TA-held and efuse-derived on this generation.
 |---|---|---|
 | CPLD generation | `2803` v`22.10.10.00` | `2803` v`34.08.30.02` |
 | cfg shape | 3,200 B `IM*H` v2 `CNFG`, XML@608 — same shape | same |
-| Module rows | 2 (`2803`, `2805`) | 3-ish (`2803`, `2805`, camera/CPLD variants per build) |
+| Module rows | 2 (`2803`, `2805`) | 2 (`2803`, `2805`) |
 | 2805 module key | `UFIE`, efuse-derived (published keys fail) | `UFIE`, public-key decryptable via on-device oracle |
 | Pigeon | `PRAK`/`TBIE`, public keys fail plaintext cksum | `PRAK`/`TBIE`, `TBIE-2020-02` works |
-| 01.11 overlay | HaloOS persistence under `/blackbox/halo/*` | stock DJI system |
 | Android base | 9 (`PD1A.180720.031`, incremental `39158`) | 9 per build (see ZV900 matrix) |
+
+The live test unit also carried `/blackbox/halo/*` (HaloOS persistence),
+a unit-local overlay rather than a stock ZV901/ZV900 platform delta, so
+it is excluded from the comparison above.
 
 ## Download catalog
 
