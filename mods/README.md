@@ -63,7 +63,7 @@ mods/host/*.py                                N3: /vendor/libodji_loader.so + mo
   Zero partition writes; never `/system` (dm-verity), never OTP/RPMB. **N3
   `1300` boot start:** the `odji_agent.sh install-persist` hook in
   `/data/dji/boot-adb.sh` depends on the `sys_perf` perma-root path, which does
-  not survive `1300` cold-boot rotation. Use the prepared stock
+  not survive `1300` cold-boot rotation. Use the live-verified stock
   `upgrade_test`/`ctl.loadrc` carrier in
   [`../tools/root/n3_mods_boot.py`](../tools/root/n3_mods_boot.py) instead (see
   [`../findings/mods-and-ui/n3-mods-boot-carrier.md`](../findings/mods-and-ui/n3-mods-boot-carrier.md)).
