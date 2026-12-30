@@ -50,7 +50,9 @@ For DJI Goggles 2 (G2, `ZV900`), see the [Pigeon tools](pigeon/README.md) and [G
 - [`tools/ghidra/README.md`](ghidra/README.md) — `ExportSummary.java` plus raw Cortex-M vector/seed/xref helpers used for offline firmware RE (e.g. N3 `1403`); no device access.
 
 ### `tools/rc-gfsk-fpv3-sim/` — nRF52840 FPV3 GFSK RC Simulator
-- [`tools/rc-gfsk-fpv3-sim/README.md`](rc-gfsk-fpv3-sim/README.md) — bare-metal Seeed XIAO nRF52840 RC-side simulator for the FPV3 2.4 GHz GFSK link (S13 stick/button block, 0x0605 calibration stream, USB CDC console); protocol notes in [FPV3 GFSK RC link](../findings/rc-gfsk-fpv3-sim.md).
+- [`tools/rc-gfsk-fpv3-sim/README.md`](rc-gfsk-fpv3-sim/README.md) — bare-metal Seeed XIAO nRF52840 RC-side simulator for the FPV3 2.4 GHz GFSK link (S13 stick/button block, O3 16-channel SBUS map, 0x0605 calibration stream, CRSF failsafe, USB CDC console); protocol notes in [FPV3 GFSK RC link](../findings/rc-gfsk-fpv3-sim.md).
+- [`tools/rc-gfsk-fpv3-sim/CHANNEL-MAP.md`](rc-gfsk-fpv3-sim/CHANNEL-MAP.md) — CRSF input → S13 → O3 SBUS channel map, mode-3 fields, bench probes and serial test commands.
+- [`tools/rc-gfsk-fpv3-sim/enclosure/README.md`](rc-gfsk-fpv3-sim/enclosure/README.md) — `nano-sim.3mf` printable enclosure, preview images, print profile and checksums.
 - `tools/rc-gfsk-fpv3-sim/build_zig.py` — portable `zig cc` build (or `make ZIG=1`); `build_xiao.py` targets the XIAO UF2 layout.
 
 ### `tools/kernel/` — Offline Kernel ABI & Artifact Checks
