@@ -4,8 +4,10 @@ import os, shutil, struct, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BUILD = os.path.join(HERE, "build")
+APP_BASE = 0x00027000          # nrf52840_bl.ld / Seeed XIAO UF2 bootloader layout
+UF2_FAMILY = 0x28860045        # Seeed XIAO nRF52840 (as in CURRENT.UF2)
 SRCS = ["fastscan_main.c", "startup.c", "libc_min.c"]
-ARCH = ["-target", "thumb-freestanding-eabi", "-mcpu=cortex-m4", "-mfloat-abi=soft"]
+ARCH = ["-target", "thumb-freestanding-eabi", "-mcpu=cortex_m4", "-mfloat-abi=soft"]
 CFLAGS = ARCH + ["-O2", "-Wall", "-Wextra", "-Wno-unused-parameter",
                  "-DNRF52840_XXAA", "-DBOARD_XIAO_NRF52840",
                  "-ffreestanding", "-fno-common",
@@ -51,7 +53,9 @@ def elf_to_bin(path):
         off = e_phoff + i * e_phentsize
         p_type, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, _, _ = \
             struct.unpack_from("<IIIIIIII", data, off)
-        if p_type == 1 and p_filesz:
+        # The ELF carries a spurious PT_LOAD at 0x20000 (the ELF header mapping).
+        # Only segments in the XIAO application flash area belong in the image.
+        if p_type == 1 and p_filesz and APP_BASE <= p_paddr < 0x00100000:
             segs.append((p_paddr, p_offset, p_filesz))
     if not segs:
         raise SystemExit("no loadable segments in ELF")
@@ -68,10 +72,9 @@ def write_uf2(blob, base, path, chunk=256):
     out = bytearray()
     for i in range(count):
         real = blob[i * chunk:(i + 1) * chunk]
-        psz = len(real)
-        data = real + b"\0" * (chunk - psz)
+        data = real + b"\xFF" * (chunk - len(real))
         hdr = struct.pack("<IIIIIIII", 0x0A324655, 0x9E5D5157, 0x00002000,
-                          base + i * chunk, psz, i, count, 0xADA52840)
+                          base + i * chunk, chunk, i, count, UF2_FAMILY)
         out += hdr + data + b"\0" * (476 - chunk) + struct.pack("<I", 0x0AB16F30)
     open(path, "wb").write(out)
 

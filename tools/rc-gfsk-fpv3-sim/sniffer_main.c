@@ -130,6 +130,14 @@ static uint8_t  s_crsf_pstate, s_crsf_plen, s_crsf_pidx;
 static uint8_t  s_crsf_pbuf[64];
 static uint16_t s_crsf_ch[16];
 static uint32_t s_crsf_ok, s_crsf_badcrc, s_crsf_notrc;
+
+/* 2026-12-30: CRSF-loss failsafe + mode4 experiments ---------------------- */
+static uint16_t g_fs_timeout_ms = 500u;  /* CRSF 失联超过此 ms → 停发 ver1 (模拟遥控丢失 → FC failsafe)；0=关。'6<ms>' */
+static uint8_t  g_fs_active;             /* 1 = 当前处于 failsafe (停发) */
+static uint32_t g_crsf_last_ok_us;       /* 最近一次有效 CRSF 帧的 hw_time_us(); 0=还没收到过 */
+static uint8_t  g_s11_exp;               /* '7': mode4 把 CH12..15 (idx11..14) 2-bit 编码进 S11 (实验) */
+static uint8_t  g_aux3pos;               /* '8': mode4 S10 low6 三个 2-bit 字段按 3 档 level 直接编码 (0/1/2) */
+static uint32_t g_extra_bits;            /* '9<8hex>': 未用位探针 — b0→S12 OR, b1→S8, b2→S7.7, b3→S9 OR */
 static uint8_t  s_crsf_raw[64];
 static volatile uint32_t s_crsf_rawlen;
 static uint32_t s_crsf_last_report_us;
@@ -236,6 +244,7 @@ static void crsf_feed_byte(uint8_t b)
         if (s_crsf_pbuf[2] != 0x16u || s_crsf_plen < 24u) { s_crsf_notrc++; return; }
         crsf_unpack11(&s_crsf_pbuf[3], s_crsf_ch);
         s_crsf_ok++;
+        g_crsf_last_ok_us = hw_time_us();   /* 2026-12-30: failsafe 计时锚点 (UARTE1 源) */
     }
 }
 
@@ -947,6 +956,7 @@ static uint8_t g_bphoto, g_bstop, g_bc1;
 static uint8_t g_btn_photo_down, g_btn_photo_long; static uint32_t g_btn_photo_td;
 static uint8_t g_btn_stop_down, g_btn_stop_long;   static uint32_t g_btn_stop_td;
 static uint8_t g_btn_c1_down; static uint32_t g_btn_c1_td, g_btn_c1_tu;
+static uint8_t g_c1_dbl;           /* 1 = this held press is the 2nd of a double-click (mode3 S11=0x0e) */
 
 static uint8_t sim_crc8(const uint8_t *d, uint32_t n)
 {
@@ -992,6 +1002,16 @@ static uint16_t sim_axis(uint16_t v)
     }
     /* mode4: 192..1792, centre 992 */
     return (uint16_t)(192u + ((uint32_t)(v - 172u) * 1600u + 819u) / 1639u);
+}
+
+/* 2026-12-30: 拨轮/channel_4 与 stick mode 无关 — 真 RC 两模式都是 0x16..0x40..0x69
+ * (channel_4 364..1024..1684; REAL-RC-S13-MODE4 基线 S7=0x40, rc_bridge 的 dial 也恒定 0x16..0x69)。
+ * 之前 mode4 也套 sim_axis 的 192..1792 → 中心发 0x3E/992 (47%)，与真机 0x40/1024 不符。 */
+static uint16_t sim_axis_dial(uint16_t v)
+{
+    if (v < 172u) { v = 172u; }
+    if (v > 1811u) { v = 1811u; }
+    return (uint16_t)(364u + ((uint32_t)(v - 172u) * 1320u + 819u) / 1639u);
 }
 
 /* ================================================================== */
@@ -1278,25 +1298,43 @@ static void sim_bind_poll(uint32_t now)
     }
 }
 
-/* ---- msg_type 4 (stick mode 4) encoding, ch1..ch9 final mapping ---------
-   ch1..4 = Roll, Pitch, Throttle, Yaw  (4x11bit; centre 992, range 192..1792)
-   ch5  mode  -> S12 bits2-3: 0x00 / 0x04 / 0x08
-   ch6  C2    -> S10 bits7-6: (u<<6)|low   u=0->0x2a, 1->0x6a, 2->0xaa
-   S10 low6 from the REAL RC capture: idle 0x15, stop long 0x16,
-        photo short 0x26, photo long 0x2a (latched state).
-   CRSF buttons use the 18:40 user order: ch7=stop, ch8=photo, ch11=C1;
-        the old short/long gesture FSM feeds the mode4 state above.
-   S7=0x40, S8=0x00, S9=0x12 (msg_type=4), S11=0x00, S12 only mode bits.
+/* ---- stick mode 3/4 encoding, channel order 2026-12-28 -------------------
+   ch1..4 = Roll, Pitch, Throttle, Yaw
+   ch5  mode -> S12 bits2-3
+   ch6  C2   -> S10 bits7-6
+   ch8  Shutter/Record (CRSF idx7)  S12 bit0 short / bit5 long  (both modes)   [12:2x split]
+   ch9  pause / RTH    (CRSF idx8)  mode3: S12 bit4 short / bit7 long; mode4: S10 b1b0 toggle
+   ch7  C1             (CRSF idx6)  mode3: S11 0x0d/0x0e; mode4: S10 b5b4 toggle
+   ch10 Start/Stop     (CRSF idx9)  mode4: S10 b3b2 toggle (mode3: no S13 encoding in captures)
+   mode3 (S9=0x0c, axes 364..1024..1684):
+     S10 bits7-6 = C2: low 0x80 / mid 0x40 / high 0x00
+     S12 = mode bits (low 0x00, mid 0x08, high 0x04) | pause short 0x10 / long 0x80
+           | photo short 0x01 / long 0x20
+     S11 = 0x0c idle | 0x0d single click | 0x0e double click (ch7 C1)
+   mode4 (S9=0x12, axes 192..992..1792):
+     S10 bits7-6 = C2: low 0x00 / mid 0x40 / high 0x80 (with low6 0x15 -> 0x15/0x55/0x95)
+     S10 low6 = C1 b5b4 | Start/Stop b3b2 | pause b1b0   (2-bit: 01 idle <-> 10 toggled, rising edge)
+     S11 = 0x00; S12 = mode bits (low 0x00, mid 0x04, high 0x08) | photo short 0x01 / long 0x20
+     S7=0x40, S8=0x00.
    ---------------------------------------------------------------------- */
 static uint8_t g_m4_c1, g_m4_start, g_m4_pause;
+static uint8_t g_m4_prev_p, g_m4_prev_s, g_m4_prev_c;   /* prev ch9/ch10/ch7 level (rising-edge toggles) */
+static void sim_m4_latches_reset(void)
+{
+    g_m4_c1 = 0u; g_m4_start = 0u; g_m4_pause = 0u;
+    g_m4_prev_p = 0u; g_m4_prev_s = 0u; g_m4_prev_c = 0u;
+}
 
 static void sim_buttons_update(uint32_t now_ms)
 {
-    /* 2026-12-18 18:40 user channel order (0-based CRSF idx):
-     * photo=idx7 (ch8), stop=idx6 (ch7), C1=idx10 (ch11). */
+    /* 2026-12-28 12:2x: split the two buttons that used to share ch8:
+     *   ch8  (idx7) = Shutter/Record  -> S12 bit0 short / bit5 long  (both modes)
+     *   ch9  (idx8) = pause / RTH
+     *   ch7  (idx6) = C1
+     *   ch10 (idx9) = Start/Stop      -> mode4 S10 b3b2 toggle only (mode3: unused) */
     uint8_t pl = (uint8_t)(g_sim_ch[7] > 1400u);
-    uint8_t sl = (uint8_t)(g_sim_ch[6] > 1400u);
-    uint8_t cl = 0u;   /* CH11 is the wheel now (was C1) — C1 unused in mode4 */
+    uint8_t sl = (uint8_t)(g_sim_ch[8] > 1400u);
+    uint8_t cl = (uint8_t)(g_sim_ch[6] > 1400u);
 
     g_bphoto = SIM_KEY_IDLE; g_bstop = SIM_KEY_IDLE; g_bc1 = 0u;
 
@@ -1322,7 +1360,10 @@ static void sim_buttons_update(uint32_t now_ms)
         if (!g_btn_stop_long) { g_bstop = SIM_KEY_SHORT; }
     }
 
-    if (cl && !g_btn_c1_down) { g_btn_c1_down = 1u; g_btn_c1_td = now_ms; }
+    if (cl && !g_btn_c1_down) {
+        g_btn_c1_down = 1u; g_btn_c1_td = now_ms;
+        g_c1_dbl = (g_btn_c1_tu != 0u && (uint32_t)(now_ms - g_btn_c1_tu) <= SIM_BTN_DOUBLE_MS) ? 1u : 0u;
+    }
     if (!cl && g_btn_c1_down) {
         uint32_t dur = (uint32_t)(now_ms - g_btn_c1_td);
         g_btn_c1_down = 0u;
@@ -1335,6 +1376,7 @@ static void sim_buttons_update(uint32_t now_ms)
         } else {
             g_btn_c1_tu = 0u;
         }
+        g_c1_dbl = 0u;
     }
 }
 
@@ -1342,13 +1384,20 @@ static void sim_buttons_update(uint32_t now_ms)
  * idle 0x15, stop long 0x16, photo short 0x26, photo long 0x2a. */
 static void sim_m4_buttons_update(uint32_t now_ms)
 {
-    sim_buttons_update(now_ms);
-    /* 2026-12-26: real-RC decode (S13-FULL-CROSSCHECK §5): S10 low6 = three 2-bit toggle bits:
-     *   b5b4 C1 (ch9), b3b2 start/stop (ch8), b1b0 pause/RTH (ch7); each press toggles its own bit;
-     *   idle = 0x15 (all 0). The old mapping (ch8 -> C1=1,pause=1,start=0 = 0x26) never set the
-     *   'start' bit -> the Start/Stop key was never actually sent. */
-    if (g_bstop == SIM_KEY_SHORT)  { g_m4_pause ^= 1u; }   /* ch7 = pause / RTH */
-    if (g_bphoto == SIM_KEY_SHORT) { g_m4_start ^= 1u; }   /* ch8 = Start/Stop */
+    /* 2026-12-28: mode4 only.  Toggle on the RISING edge of the channel (press moment):
+     *   ch9 (idx8) pause/RTH  -> S10 b1b0
+     *   ch10(idx9) Start/Stop -> S10 b3b2
+     *   ch7 (idx6) C1         -> S10 b5b4
+     * S10 low6 = three 2-bit fields (01 idle <-> 10 toggled); idle 0x15.
+     * (was: toggled on g_bstop/g_bphoto SIM_KEY_SHORT — only after release; C1 not wired.) */
+    uint8_t p = (uint8_t)(g_sim_ch[8] > 1400u);
+    uint8_t s = (uint8_t)(g_sim_ch[9] > 1400u);
+    uint8_t c = (uint8_t)(g_sim_ch[6] > 1400u);
+    (void)now_ms;
+    if (p && !g_m4_prev_p) { g_m4_pause ^= 1u; }
+    if (s && !g_m4_prev_s) { g_m4_start ^= 1u; }
+    if (c && !g_m4_prev_c) { g_m4_c1 ^= 1u; }
+    g_m4_prev_p = p; g_m4_prev_s = s; g_m4_prev_c = c;
 }
 
 static void sim_update_s13(void)
@@ -1367,20 +1416,22 @@ static void sim_update_s13(void)
     st[3] = sim_axis(g_sim_ch[3]);   /* CH4 -> Yaw */
     val = (uint64_t)st[0] | ((uint64_t)st[1] << 11) | ((uint64_t)st[2] << 22) | ((uint64_t)st[3] << 33);
     /* mode4: 波轮 = S13 channel_4 (bits44..54, cross payload[6]hi-nibble + payload[7]); was left 1024 (never connected) */
-    { uint16_t wv = sim_axis(g_sim_ch[g_wheel_idx]);
+    { uint16_t wv = sim_axis_dial(g_sim_ch[g_wheel_idx]);
       val |= (uint64_t)(wv & 0x7FFu) << 44;
       s7 = (uint8_t)((wv >> 4) & 0x7Fu); }
 
     /* 2026-12-27: dual stick-mode layout (g_sim_mode3). */
-    u = (uint8_t)(2u - sim_zone3(g_sim_ch[5]));   /* ch6 = C2 */
-    sim_m4_buttons_update(hw_time_us() / 1000u);
+    u = (uint8_t)(2u - sim_zone3(g_sim_ch[5]));   /* ch6 = C2 (mode3 order) */
     if (g_sim_mode3) {
+        sim_buttons_update(hw_time_us() / 1000u);
         /* mode3: ch6=C2 -> S10 bits7-6 (0x00/0x40/0x80); ch9=C1 -> S11 0x0c/0x0d;
          * ch5=mode -> S12 bits2-3 (mid=0x08->ch0=N, high=0x04->ch2=M, low=0x00->ch7=31);
          * ch7=pause -> S12 bit4(short)/bit7(long); ch8=photo -> S12 bit0(short)/bit5(long). */
         s10 = (uint8_t)(u << 6);
-        { uint8_t c1 = (uint8_t)(g_sim_ch[8] > 1400u);
-          s11 = (uint8_t)(0x0cu | c1); }
+        { uint8_t c1b = 0u;
+          if (g_btn_c1_down) { c1b = g_c1_dbl ? 0x02u : 0x01u; }        /* held: 0x0d single / 0x0e double */
+          else if (g_bc1 != 0u) { c1b = (uint8_t)(g_bc1 & 0x03u); }   /* release pulse: 1 -> 0x0d, 2 -> 0x0e */
+          s11 = (uint8_t)(0x0cu | c1b); }
         sim_bind_check(hw_time_us());
         {
           uint8_t z7 = sim_zone3(g_sim_ch[4]);
@@ -1391,18 +1442,45 @@ static void sim_update_s13(void)
         }
     } else {
         /* mode4 (O3/O4 air unit): original layout. */
-        lo = (uint8_t)((g_m4_c1 ? 0x20u : 0x10u) | (g_m4_start ? 0x08u : 0x04u) | (g_m4_pause ? 0x02u : 0x01u));
-        s10 = (uint8_t)((u << 6) | lo);
+        uint8_t zc = sim_zone3(g_sim_ch[5]);   /* 2026-12-28: mode4 C2 = plain order: low 0x00 (0x15), mid 0x40 (0x55), high 0x80 (0x95) */
+        sim_buttons_update(hw_time_us() / 1000u);   /* 2026-12-28: ch8 Shutter/Record -> S12 b0/b5 in mode4 too */
+        sim_m4_buttons_update(hw_time_us() / 1000u);
+        if (g_aux3pos) {
+            /* '8' 3-档 AUX 实验: 三个 2-bit 字段按 sim_zone3 level 直编 (0/1/2 → 00/01/10)
+             *   CH7  → b5b4 (C1 位),  CH10 → b3b2 (start 位),  CH9 → b1b0 (pause 位)
+             *   中位 level1 → 0x15, 高位 level2 → 0x2a; 低位 level0 → 0x00/0x04/0x10 (第 3 档) */
+            lo = (uint8_t)((sim_zone3(g_sim_ch[6]) << 4) |
+                           (sim_zone3(g_sim_ch[9]) << 2) |
+                            sim_zone3(g_sim_ch[8]));
+        } else {
+            lo = (uint8_t)((g_m4_c1 ? 0x20u : 0x10u) | (g_m4_start ? 0x08u : 0x04u) | (g_m4_pause ? 0x02u : 0x01u));
+        }
+        s10 = (uint8_t)((zc << 6) | lo);
         sim_bind_check(hw_time_us());
-        s11 = 0x00u;
+        if (g_s11_exp) {
+            /* '7' 实验: CH12..15 (idx11..14) 的 3 档 level → S11 2-bit×4 (0/1/2 → 00/01/10) */
+            s11 = (uint8_t)((sim_zone3(g_sim_ch[11]) & 3u) |
+                            ((sim_zone3(g_sim_ch[12]) & 3u) << 2) |
+                            ((sim_zone3(g_sim_ch[13]) & 3u) << 4) |
+                            ((sim_zone3(g_sim_ch[14]) & 3u) << 6));
+        } else {
+            s11 = 0x00u;
+        }
         { uint8_t z7 = sim_zone3(g_sim_ch[4]);   /* ch5 = mode 3-pos */
-          uint8_t mv = (z7 == 1u) ? 2u : ((z7 == 2u) ? 1u : 0u);
-          s12 = (uint8_t)((mv & 3u) << 2); }
+          /* 2026-12-28: mode4 (O3) uses the plain order: low 0x00, mid 0x04, high 0x08.
+           * The mode3 mid<->high swap must NOT be applied here (O3 read mid as 2000 before). */
+          s12 = (uint8_t)((z7 & 3u) << 2);
+          /* 2026-12-28: mode4 S12 bit0/bit5 = 拍摄/录像 (full5 83.90->0x05, 87.86->0x24) */
+          if (g_bphoto == SIM_KEY_SHORT) { s12 |= 0x01u; } else if (g_bphoto == SIM_KEY_LONG) { s12 |= 0x20u; } }
     }
 
     ns[0] = 0u;
     for (int i = 0; i < 6; i++) { ns[1 + i] = (uint8_t)((val >> (8 * i)) & 0xFFu); }
-    ns[7] = s7; ns[8] = 0x00u; ns[9] = g_sim_mode3 ? 0x0cu : 0x12u; ns[10] = s10; ns[11] = s11; ns[12] = s12;
+    ns[7] = (uint8_t)(s7 | ((g_extra_bits >> 16) & 0x80u));
+    ns[8] = (uint8_t)((g_extra_bits >> 8) & 0xFFu);
+    ns[9] = (uint8_t)((g_sim_mode3 ? 0x0cu : 0x12u) | ((g_extra_bits >> 24) & 0xFFu));
+    ns[10] = s10; ns[11] = s11;
+    ns[12] = (uint8_t)(s12 | (g_extra_bits & 0xFFu));
     if (g_sim_jitter) { g_sim_jit++; ns[1] = (uint8_t)(ns[1] ^ (g_sim_jit & 1u)); }
 
     if (!g_sim_s13_valid || memcmp(ns, g_sim_s13, 13u) != 0u) {
@@ -1448,6 +1526,7 @@ static void sim_frame_done(void)
         acc >>= 11; nb -= 11u;
     }
     g_sim_frames++;
+    g_crsf_last_ok_us = hw_time_us();   /* 2026-12-30: failsafe 计时锚点 (edge 源) */
     if (near) { g_ok_ntx++; } else { g_ok_ftx++; }
     if (!g_crsf_freeze) { sim_update_s13(); }
 }
@@ -1868,6 +1947,7 @@ static void sim_auto_mode_from_poll(const uint8_t *pl)
     want = (b2 == 0x58u) ? 0u : 1u;   /* 0x58 -> mode4 (O3); 0x33 -> mode3 (Avata2) */
     if (g_sim_mode3 != want) {
         g_sim_mode3 = want;
+        sim_m4_latches_reset();          /* clean mode4 AUX latches on every mode switch */
         g_sim_s13_valid = 0u;
         sim_update_s13();
         emit_text(want ? "SIMMODE 3 (auto poll_b2=0x33 Avata2)" : "SIMMODE 4 (auto poll_b2=0x58 O3)");
@@ -2188,7 +2268,7 @@ static void sim_rx(const uint8_t *pl, const rx_info_t *ri)
         /* 卡顿 fix: removed the synchronous rebuild here.  When S13 changed (stick moving) this did
          * sim_ver1_build + sim_build_f58 (~0.8 ms) inside the reply window -> lat spikes 700-1027 us.
          * Rely on the staged sim_poll rebuild; a reply during the sub-ms staging uses the previous ver1. */
-        if (g_sim_silent) { goto sim_reply_done; }   /* listen-only: follow the poll but never TX */
+        if (g_sim_silent || g_fs_active) { goto sim_reply_done; }   /* listen-only / failsafe: follow the poll but never TX */
         while ((int32_t)(hw_time_us() - hnow) < (int32_t)dly) { }
         {
             uint8_t rbuf[128];
@@ -2323,6 +2403,12 @@ static void sim_poll(void)
 {
     uint32_t now;
     if (!g_sim_on) { return; }
+    {   /* 2026-12-30: CRSF 失联 → failsafe (停发 ver1；goggles 判 RC 丢失 → FC failsafe)。
+         * 仅当收到过至少一帧 CRSF 后才计时 (用 V<ch>,<val> 手动注入时不受影响)。 */
+        uint32_t fnow = hw_time_us();
+        g_fs_active = (uint8_t)((g_fs_timeout_ms != 0u && g_crsf_last_ok_us != 0u &&
+                                 (uint32_t)(fnow - g_crsf_last_ok_us) > (uint32_t)g_fs_timeout_ms * 1000u) ? 1u : 0u);
+    }
     sim_decode_poll();
     if (g_sim_dirty) {
         uint32_t tb = hw_time_us();
@@ -2436,6 +2522,11 @@ static void sim_report(void)
         q = crsf_app_s(b1b, q, " c605="); q = crsf_app_u(b1b, q, g_cali_n);
         q = crsf_app_s(b1b, q, " cst="); q = crsf_app_u(b1b, q, g_cali_on);
         q = crsf_app_s(b1b, q, " cdn="); q = crsf_app_u(b1b, q, g_cali_done);
+        q = crsf_app_s(b1b, q, " fs="); q = crsf_app_u(b1b, q, g_fs_active);
+        q = crsf_app_s(b1b, q, " fsm="); q = crsf_app_u(b1b, q, g_fs_timeout_ms);
+        q = crsf_app_s(b1b, q, " s11e="); q = crsf_app_u(b1b, q, g_s11_exp);
+        q = crsf_app_s(b1b, q, " a3p="); q = crsf_app_u(b1b, q, g_aux3pos);
+        q = crsf_app_s(b1b, q, " e9="); q = crsf_app_hex8(b1b, q, g_extra_bits);
         b1b[q] = 0;
         emit_text(b1b);
         {
@@ -2907,12 +2998,52 @@ static void handle_command(char cmd, const char *arg)
             g_cali_force = 1u;
             emit_text("SIMCALI force-finish armed (ack3 on next 0x60003)");
             break;
-        case '3':   /* stick mode 3: Avata2/wa520 (364..1024..1684, S9=0x0c, mode3 button layout) */
-            g_sim_mode3 = 1u; g_sim_s13_valid = 0u; g_sim_auto = 0u; sim_update_s13();
+    case '6': { /* 6<ms>: CRSF 失联 failsafe 超时 (默认 500; 0=关); 6 = 报告 */
+        int tv = 0;
+        if (arg && parse_dec(arg, &tv) && tv >= 0 && tv <= 60000) {
+            g_fs_timeout_ms = (uint16_t)tv;
+            g_crsf_last_ok_us = 0u; g_fs_active = 0u;   /* re-arm: 下一帧 CRSF 重新起算 */
+        }
+        { char b[64]; uint32_t q = 0;
+          q = crsf_app_s(b, q, "SIMFS timeout="); q = crsf_app_u(b, q, g_fs_timeout_ms);
+          q = crsf_app_s(b, q, " active="); q = crsf_app_u(b, q, g_fs_active);
+          b[q] = 0; emit_text(b); }
+        break;
+    }
+    case '7':   /* 7: toggle S11 experiment (mode4: CH12..15 -> S11 2-bit x4) */
+        g_s11_exp = (uint8_t)(1u - g_s11_exp);
+        g_sim_s13_valid = 0u; sim_update_s13();
+        emit_text(g_s11_exp ? "SIMS11 on (CH12-15 -> S11, mode4)" : "SIMS11 off");
+        break;
+    case '8':   /* 8: toggle 3-pos AUX level mode (mode4 S10 low6) */
+        g_aux3pos = (uint8_t)(1u - g_aux3pos);
+        g_sim_s13_valid = 0u; sim_update_s13();
+        emit_text(g_aux3pos ? "SIMA3P on (mode4 S10 low6 = 3-pos level)" : "SIMA3P off");
+        break;
+    case '9': { /* 9<8hex>: 未用位探针 (b0→S12 OR, b1→S8 赋值, b2→S7.7 OR, b3→S9 OR); 9 单发=报告 */
+        if (arg && *arg) {
+            uint32_t v = 0; int ok = 1;
+            for (const char *p = arg; *p; p++) {
+                char c = *p; uint32_t d;
+                if (c >= '0' && c <= '9') d = (uint32_t)(c - '0');
+                else if (c >= 'a' && c <= 'f') d = (uint32_t)(c - 'a' + 10);
+                else if (c >= 'A' && c <= 'F') d = (uint32_t)(c - 'A' + 10);
+                else { ok = 0; break; }
+                v = (v << 4) | d;
+            }
+            if (ok) { g_extra_bits = v; g_sim_s13_valid = 0u; sim_update_s13(); }
+        }
+        { char b[64]; uint32_t q = 0;
+          q = crsf_app_s(b, q, "SIME9 "); q = crsf_app_hex8(b, q, g_extra_bits);
+          b[q] = 0; emit_text(b); }
+        break;
+    }
+    case '3':   /* stick mode 3: Avata2/wa520 (364..1024..1684, S9=0x0c, mode3 button layout) */
+        g_sim_mode3 = 1u; sim_m4_latches_reset(); g_sim_s13_valid = 0u; g_sim_auto = 0u; sim_update_s13();
             emit_text("SIMMODE 3 (Avata2/wa520)");
             break;
-        case '4':   /* stick mode 4: O3/O4 air unit (192..992..1792, S9=0x12, mode4 layout) */
-            g_sim_mode3 = 0u; g_sim_s13_valid = 0u; g_sim_auto = 0u; sim_update_s13();
+    case '4':   /* stick mode 4: O3/O4 air unit (192..992..1792, S9=0x12, mode4 layout) */
+        g_sim_mode3 = 0u; sim_m4_latches_reset(); g_sim_s13_valid = 0u; g_sim_auto = 0u; sim_update_s13();
             emit_text("SIMMODE 4 (O3/O4 air unit)");
             break;
         case '0':   /* 0: USB soft reboot (stay in app): SYSRESETREQ via AIRCR */
@@ -2928,7 +3059,7 @@ static void handle_command(char cmd, const char *arg)
             *(volatile uint32_t *)0xE000ED0Cu = 0x05FA0004u;
             for (;;) { }
             break;
-        case 'i':   /* i<idx>: CRSF channel (0-based) feeding S13 channel_4 = 波轮; default 8 (CH9) */
+        case 'i':   /* i<idx>: CRSF channel (0-based) feeding S13 channel_4 = wheel; default 10 (CH11) */
             if (parse_dec(arg, &v) && v >= 0 && v <= 15) {
                 g_wheel_idx = (uint8_t)v;
                 sim_update_s13();
@@ -2990,6 +3121,7 @@ static void handle_command(char cmd, const char *arg)
             while (*arg >= '0' && *arg <= '9') { val = val * 10 + (*arg - '0'); arg++; }
         }
         if (ch >= 0 && ch < 16) { g_sim_ch[ch] = (uint16_t)val; sim_update_s13(); }
+        g_crsf_last_ok_us = 0u; g_fs_active = 0u;   /* 手动注入接管 → 撤掉 failsafe 计时 */
         break;
     }
     case 'N':   /* N: force-start bind (same as CH16>1600 5s); N0: abort */
@@ -3451,7 +3583,7 @@ static void sim_start(void)
     }
 
     for (int i = 0; i < 16; i++) { g_sim_ch[i] = 992u; }
-    g_sim_ch[8] = 992u;   /* ch9 (idx8) = old wheel channel; mode4 S7 is fixed 0x40, C1 is idx10 */
+    g_sim_ch[8] = 992u;   /* CH9 / idx8 (pause-RTH); the wheel uses idx10 (CH11) by default */
     g_sim_s13_valid = 0u;
     sim_update_s13();
 
@@ -3702,6 +3834,11 @@ void sniffer_test_set_ch(int i, uint16_t v) { if (i >= 0 && i < 16) { g_sim_ch[i
 void sniffer_test_buttons_at(uint32_t now_ms) { sim_m4_buttons_update(now_ms); }
 void sniffer_test_update_s13(void) { sim_update_s13(); }
 uint8_t sniffer_test_s13(int i) { return (i >= 0 && i < 13) ? g_sim_s13[i] : 0u; }
+int sniffer_test_fs_active(void) { return (int)g_fs_active; }
+uint16_t sniffer_test_fs_timeout_ms(void) { return g_fs_timeout_ms; }
+uint32_t sniffer_test_crsf_last_us(void) { return g_crsf_last_ok_us; }
+int sniffer_test_s11_exp(void) { return (int)g_s11_exp; }
+int sniffer_test_aux3pos(void) { return (int)g_aux3pos; }
 #endif
 
 #ifndef SIM_BUILD

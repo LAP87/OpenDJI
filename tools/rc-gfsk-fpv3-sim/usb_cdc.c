@@ -93,6 +93,16 @@
 
 #define UD_IRQNUM 39u
 
+/* 2026-12-28: per-event USBD ISR logging is OFF by default.
+ * The old `U:epd` line was printed on EVERY bulk-IN completion; that queued bytes
+ * into the USB TX ring again -> self-sustaining flood (~160 KB/s measured),
+ * plus ISR/main-loop TX-ring races (audit F2); the host WriteFile to bulk OUT
+ * eventually timed out (Windows error 121) and only a replug recovered.
+ * Set USB_ISR_LOG=1 only while debugging. */
+#ifndef USB_ISR_LOG
+#define USB_ISR_LOG 0
+#endif
+
 /* nRF52840 USBD errata 199 ("USBD cannot receive tasks during DMA"): while an EasyDMA
  * transfer is in progress the controller may drop an incoming SETUP/IN/OUT token.
  * Latch the undocumented DMA-in-progress test register around the transfer, exactly as
@@ -187,6 +197,8 @@ static uint8_t  s_line_coding[7] = { 0x00, 0xC2, 0x01, 0x00, 0, 0, 8 }; /* 11520
 static volatile uint8_t s_up;         /* USBD.ENABLE set, waiting for power/ready */
 static volatile uint8_t s_connected;  /* pull-up on */
 static volatile uint8_t s_configured;
+static volatile uint32_t s_epdata_n;     /* EPDATA events since boot (diagnostics) */
+static volatile uint32_t s_ev_suspend_n, s_ev_resume_n;
 
 
 /* ===================================================================== */
@@ -495,23 +507,29 @@ void USBD_IRQHandler(void)
     if (UD_EVENTS_USBRESET) {
         UD_EVENTS_USBRESET = 0;
         bus_reset();
+#if USB_ISR_LOG
         LG_BEGIN(); lg_s("U:reset"); lg_end();
+#endif
     }
     if (UD_EVENTS_USBEVENT) {
         UD_EVENTS_USBEVENT = 0;
         uint32_t c = UD_EVENTCAUSE;
         UD_EVENTCAUSE = c;
-        if (c & (1u << 8)) UD_LOWPOWER = 1;         /* SUSPEND */
-        if (c & (1u << 9)) UD_LOWPOWER = 0;         /* RESUME  */
+        if (c & (1u << 8)) { UD_LOWPOWER = 1; s_ev_suspend_n++; }   /* SUSPEND */
+        if (c & (1u << 9)) { UD_LOWPOWER = 0; s_ev_resume_n++; }    /* RESUME  */
+#if USB_ISR_LOG
         LG_BEGIN(); lg_s("U:ev "); lg_hex(c); lg_end();
+#endif
     }
     if (UD_EVENTS_EP0SETUP) {
         UD_EVENTS_EP0SETUP = 0;
+#if USB_ISR_LOG
         LG_BEGIN(); lg_s("U:su bm="); lg_hex((uint8_t)UD_BMREQUESTTYPE);
         lg_s(" br="); lg_hex((uint8_t)UD_BREQUEST);
         lg_s(" v="); lg_hex((uint8_t)UD_WVALUEL | ((uint32_t)(uint8_t)UD_WVALUEH << 8));
         lg_s(" l="); lg_hex((uint8_t)UD_WLENGTHL | ((uint32_t)(uint8_t)UD_WLENGTHH << 8));
         lg_end();
+#endif
         handle_setup();
     }
     if (UD_EVENTS_ENDEPIN(0)) {
@@ -529,20 +547,27 @@ void USBD_IRQHandler(void)
     }
     if (UD_EVENTS_EP0DATADONE) {
         UD_EVENTS_EP0DATADONE = 0;
+#if USB_ISR_LOG
         LG_BEGIN(); lg_s("U:dd dir="); lg_hex(s_ep0_dir); lg_s(" off="); lg_hex(s_ep0_off); lg_end();
+#endif
         ep0_datadone();
     }
     if (UD_EVENTS_EPDATA) {
         UD_EVENTS_EPDATA = 0;
         uint32_t ds = UD_EPDATASTATUS;
         UD_EPDATASTATUS = ds;
+        s_epdata_n++;
+#if USB_ISR_LOG
         LG_BEGIN(); lg_s("U:epd "); lg_hex(ds); lg_end();
+#endif
         handle_epdata(ds);
     }
     if (UD_EVENTS_ENDEPOUT(0)) {
         UD_EVENTS_ENDEPOUT(0) = 0;
         UD_ERRATA199 = 0;
+#if USB_ISR_LOG
         LG_BEGIN(); lg_s("U:eo0"); lg_end();
+#endif
         ep0_out_done();
     }
 }
@@ -646,7 +671,10 @@ void usb_cdc_poll(void)
             LG_BEGIN(); lg_s("U:st up="); lg_hex(s_up); lg_s(" conn="); lg_hex(s_connected);
             lg_s(" cfg="); lg_hex(s_configured); lg_s(" cause="); lg_hex(UD_EVENTCAUSE);
             lg_s(" ev="); lg_hex(UD_EVENTS_USBEVENT); lg_s(" en="); lg_hex(UD_ENABLE);
-            lg_s(" epst="); lg_hex(UD_EPSTATUS); lg_end();
+            lg_s(" epst="); lg_hex(UD_EPSTATUS);
+            lg_s(" epdn="); lg_hex(s_epdata_n);
+            lg_s(" sus="); lg_hex(s_ev_suspend_n); lg_s(" res="); lg_hex(s_ev_resume_n);
+            lg_end();
         }
     }
 
