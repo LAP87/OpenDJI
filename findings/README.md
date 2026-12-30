@@ -20,7 +20,7 @@
 | [Firmware](firmware/README.md) | Build matrices, media and device observations |
 | [Protocols and USB](protocol/README.md) | Controller communications, RC-N3 tracks and field hosts |
 | [Controllers](controllers/README.md) | RC-N3 / RC151 USB evidence, Neo 2 / ELRS / RC Bridge status, RC Bridge 1403 handoff and UI/state spoof assessment |
-| [FPV3 GFSK RC link](rc-gfsk-fpv3-sim.md) | Goggles 3 + Avata 2 GFSK S13 stick frame, mode-switch/arm gestures and nRF52840 RC simulator |
+| [FPV3 GFSK RC link](rc-gfsk-fpv3-sim.md) | Goggles 3 + Avata 2/O3 GFSK S13 stick frame, O3 16-channel SBUS map, mode-switch/arm gestures, nRF52840 RC simulator and enclosure |
 | [Display and mods](mods-and-ui/README.md) | Compositor, module lifecycle and comparisons |
 | [Boot and recovery](root-and-security/README.md) | Device-specific observations and recovery research |
 | [Reversing](reversing/README.md) | Cross-version symbol tables and analysis artifacts |
