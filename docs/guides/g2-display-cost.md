@@ -120,11 +120,18 @@ wide flag and select the base daemon as above. End the bench session with
 - VIDEO0 must log successful full-frame pushes at ≥59.5/s in the same epoch.
   The check uses the interval between the first and last eligible log lines,
   requires advancing pop callbacks, a stable scaler setting and no failed
-  pushes or half-black skips in the intervening log windows. Samples must
-  cover at least half the run and come within 5.5 seconds of each status
-  endpoint. At 300 pushes per line, use at least 20 seconds for comparisons.
+  pushes or half-black skips in the intervening log windows. Each complete
+  window must account for its pushes in the scaler sample count (at most
+  300). The source field counter must advance by the pushes plus recorded
+  skips. Preserve all log lines. Missing windows can hide errors because
+  the mod resets these counts at every log. Samples must cover at least
+  half the run and come within 5.5 seconds of each status endpoint. At 300
+  pushes per line, use at least 20 seconds for comparisons.
 
-The gate evaluates averages and sampled queue activity. It cannot certify
+The placement monitor learns its reference during priming. Compare the
+first frame to the source too. A fixed offset present from startup can
+pass the relative check. The gate evaluates averages and sampled queue
+activity. It cannot certify
 every panel latch, one-row accuracy, moving-scene quality or optical latency.
 For glass-to-glass latency use synchronized optical measurements at top,
 center and bottom, at least 30 transitions each, preferably 1000 fps.

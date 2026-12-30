@@ -384,7 +384,8 @@ def _video0_window(capture: dict, duration: int, dt: int) -> tuple[int, int, int
         elapsed = (_counter(row["mono_ms"], "mono_ms") - start) & 0xffffffff
         if elapsed <= dt:
             samples = {k: _counter(row[k], k) for k in
-                       ("wide", "onpop", "last_rc", "pop", "push_ok", "fail", "hb")}
+                       ("wide", "onpop", "last_rc", "pop", "push_ok", "fail", "hb",
+                        "samples", "field", "skip")}
             rows.append((elapsed, samples))
     if not epoch or len(rows) < 2:
         raise ValueError("insufficient VIDEO0 samples in this epoch")
@@ -401,6 +402,15 @@ def _video0_window(capture: dict, duration: int, dt: int) -> tuple[int, int, int
             if (t <= prev_t or row["pop"] <= prev["pop"] or row["push_ok"] <= prev["push_ok"]
                     or row["fail"] or row["hb"]):
                 raise ValueError("VIDEO0 stalled, restarted or dropped a frame")
+            # The mod logs at most 300 attempts per full-frame window. It
+            # resets samples at every log and whenever the scaler changes.
+            # Only the first window can start before this measurement.
+            pushes = row["push_ok"] - prev["push_ok"]
+            if pushes > 300 or row["samples"] != pushes:
+                raise ValueError("incomplete VIDEO0 log window or scaler reset")
+            # skip counts missing source IDs between successful pushes.
+            if ((row["field"] - prev["field"]) & 0xffffffff) != pushes + row["skip"]:
+                raise ValueError("VIDEO0 source field progression mismatch")
     count = rows[-1][1]["push_ok"] - rows[0][1]["push_ok"]
     return count, elapsed, wide
 

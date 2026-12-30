@@ -23,6 +23,7 @@ def capture():
                  gap_stat="2,1,0,0,0,0,0,0,1,0")
     end = dict(start, status_mono_ms="21000", published="1289", gap_stat="6,5,0,0,0,0,0,0,1,0")
     video0 = [dict(epoch=25, push_ok=300 * i, pop=300 * i - 2, fail=0, hb=0,
+                   field=300 * i, skip=0, samples=300,
                    mono_ms=5000 * i, wide=1, onpop=1, last_rc=0) for i in range(1, 5)]
     return dict(monitor_ms=20000, canvas=dict(summary=summary), status_before=start, video0=video0,
                 status_at_stop_ms="20000", status_after=end)
@@ -89,6 +90,23 @@ class StrictGateTests(unittest.TestCase):
         self.assertTrue(suite.strict_gate_verdict(run)[0])
         run["video0"] = []
         self.assertFalse(suite.strict_gate_verdict(run)[0])
+
+    def test_video0_window_integrity(self):
+        run = capture()
+        del run["video0"][1]  # lost the window reporting fail/hb
+        self.assertFalse(suite.strict_gate_verdict(run)[0])
+        run = capture()
+        run["video0"][1]["samples"] = 47  # scaler reset between two log lines
+        self.assertFalse(suite.strict_gate_verdict(run)[0])
+        run = capture()
+        run["video0"][-1]["field"] -= 1
+        self.assertFalse(suite.strict_gate_verdict(run)[0])
+        run = capture()
+        for row in run["video0"]:
+            row["field"] = (row["field"] - 505) & 0xffffffff
+        run["video0"][-1]["field"] += 2
+        run["video0"][-1]["skip"] = 2
+        self.assertTrue(suite.strict_gate_verdict(run)[0])
 
     def test_video0_log_parser(self):
         bench = suite.Bench("test", 5658, "ntsc")
