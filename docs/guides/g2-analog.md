@@ -888,7 +888,13 @@ as legacy full-frame:
   `gap_stat.unverified=0→0`, `fuse=0→0`, `gap_unavailable=0`, sender
   `ovr_sum=0`. The initial `3`s were startup/sender-restart remnants present
   after warmup and did not grow during the measured window. Evidence:
-  `/tmp/opencode/strip_strict60_b.json`.
+  `/tmp/opencode/strip_strict60_b.json`. A second consecutive 60 s strict gate
+  on the final sender build also passed: canvas 60.02 fps, published
+  59.951/s, VIDEO0 strips 60.040 fields/s over 60,543 ms, zero
+  anomalies/displacement, `strip_missing=0`, `strip_incomplete=0`,
+  `unverified=2→2`, `held=16→16`, `unavailable=1→1` (cumulative baselines
+  from earlier sender-restart tests, unchanged during the window), sender
+  `ovr_sum=0` (`/tmp/opencode/strip_strict60_c.json`).
 - **Remaining limitation:** a 30 s sample kept 59.97 fields/s with no
   overruns, but `ring_ms_max` still spikes to ~68 ms in some seconds
   (typically 9–13 ms) while sender `bk` alternates ~8/70–84 halves; the CP

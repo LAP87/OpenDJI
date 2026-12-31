@@ -2464,6 +2464,20 @@ firmware/partition/`/system`/`/vendor` writes.
   `ovr_sum=0`, `bk_max=80`, `gap_ms=0`, `dup=0`, `wake_err=0`. The mod's
   absolute `fields_incomplete` baseline was 2 from the mod restart before
   this session; it stayed 2 through the measured window.
+- **Second consecutive 60 s strict gate (LIVE PASS, `/tmp/opencode/strip_strict60_c.json`):**
+  also `GATE: PASS` on the final sender build with `wake_ms`/`to` telemetry:
+  canvas `60.02 fps` (`fps_fid_x100=6002`, 3602 complete fields,
+  `fid_span=3601`), `dt_med=16 ms`, `dt_p95=21 ms`, `gaps100=0`,
+  `anomalies=0`, `disp_frames=0`, `corrupt_frames=0`, `disp_valid_min=15`,
+  `strip_missing=0`, `strip_incomplete=0`, `strip_retries=1`,
+  `strip_repairs=39`; status fields/published `59.95/s`, VIDEO0 strips
+  `60.040 fields/s` over 60,543 ms, `good_dropped=0`, `free_wraps=0`,
+  `rejected_vsync=0`, `gap_len_held=16→16`, `gap_unavailable=1→1`,
+  `gap_stat` unverified `2→2`, fuse `0→0`, ambiguous `19→19`, lines_hist
+  unchanged in its stale bins; sender `ovr_sum=0`, `bk_max=87`,
+  `wake_err=0`. The non-zero cumulative baselines pre-dated this window
+  (sender restart/discontinuity tests between the two gates) and did not
+  change during the measured window.
 - **Remaining latency limitation (LIVE + MODEL):** a 30 s sample of the passing
   setup kept fields at `59.97/s` with `ovr_sum=0` and
   `gap_stat.unverified=0`, but `ring_ms_max` still spiked to ~68 ms in 9 of
