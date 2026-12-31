@@ -225,6 +225,59 @@ class TestPigeonRepack(unittest.TestCase):
         for off in pa.X164_EXTRA_NF_SLOTS:
             self.assertEqual(struct.unpack_from("<H", out_x164_all, off)[0], nf)
 
+    def test_build_analog_uses_cp_img_override(self) -> None:
+        try:
+            pu._aes_ecb_decrypt(b"\x00" * 16, b"\x00" * 16)
+        except RuntimeError:
+            self.skipTest("AES backend unavailable")
+        key = bytes.fromhex("00112233445566778899aabbccddeeff")
+        orig_usb = (
+            "#!/system/bin/sh\n"
+            "if [ $mpstate -eq 0 ] && ([ $sec_state -eq 0 ] || [ $sec_exist -ne 0 ]); then\n"
+            "  setprop sys.usb.config rndis,mass_storage,bulk,acm\n"
+            "else\n"
+            "  setprop sys.usb.config rndis,mass_storage,bulk,acm,adb\n"
+            "fi\n"
+        ).encode("utf-8")
+        lrfs = gzip.compress(_make_synthetic_cpio({"system/bin/setup_usb.sh": orig_usb}))
+        rtos = bytearray(0x380000)
+        rtos[pa.RTOS_HOOK_CALL_OFF : pa.RTOS_HOOK_CALL_OFF + 3] = pa.RTOS_HOOK_CALL_ORIG
+        struct.pack_into("<I", rtos, pa.RTOS_RXDFE_CACHE_OFF, pa.RTOS_RXDFE_CACHE_NOCACHE)
+        struct.pack_into("<I", rtos, pa.RTOS_DMI10_PRIORITY_OFF, pa.RTOS_DMI10_PRIORITY_STOCK)
+        x164 = bytearray(0x100000)
+        struct.pack_into(
+            "<HHI", x164, pa.X164_BAND4_DESC_OFF,
+            0x09EB, 0x0A80, pa.X164_BAND4_ORIG_BASE_KHZ,
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            vendor = root / "vendor"
+            vendor.mkdir()
+            _make_synthetic_container(vendor / "normal.img", key, [("LRFS", lrfs, 0x06000000)])
+            _make_synthetic_container(vendor / "info.img", key, [("INFO", b"I" * 64, 0x01000000)])
+            alt_cp = _make_synthetic_container(
+                root / "pigeon_wm169_cp.img", key,
+                [("RTOS", bytes(rtos), 0x10020000), ("X164", bytes(x164), 0x12804000)],
+            )
+            hook = root / "hook.bin"
+            hook.write_bytes(b"\x01\x02\x03\x04" * 8)
+            out = root / "out"
+            n_out, c_out, i_out = pa.build_analog_images(
+                vendor, out, key, hook, freq_mhz=5804, freeze_agc=False, cp_img=alt_cp,
+            )
+            self.assertTrue(n_out.exists() and c_out.exists() and i_out.exists())
+            c = pu.parse_container(c_out)
+            rtos_chunk = next(ch for ch in c.chunks if ch.id == "RTOS")
+            rtos_out = c.payload[rtos_chunk.offset : rtos_chunk.offset + rtos_chunk.size]
+            self.assertEqual(
+                rtos_out[pa.RTOS_HOOK_CALL_OFF : pa.RTOS_HOOK_CALL_OFF + 3],
+                pa.RTOS_HOOK_CALL_PATCH,
+            )
+            self.assertEqual(
+                struct.unpack_from("<I", rtos_out, pa.RTOS_DMI10_PRIORITY_OFF)[0],
+                pa.RTOS_DMI10_PRIORITY_PATCH,
+            )
+
     def test_patch_analog_freeze_agc(self) -> None:
         x164 = bytearray(0x100000)
         struct.pack_into(

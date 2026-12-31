@@ -2337,6 +2337,42 @@ firmware/partition/`/system`/`/vendor` writes; `/cali` read-only.
   103 complete full-frame snapshots in 20 s (the legacy full-frame seqlock
   is held open for the field in strip mode). This path does not pass the
   strict gate under observer load and was reverted to full-frame mode.
+- **10.00.81.98 stock-container support via `--cp-img` (LIVE):** the live
+  81.98 unit's active `/vendor/modem_firmware/pigeon/cp.img` is the newer
+  `za530` layout (`RTOS` 3,819,304 B / `X164` 1,007,584 B; hook bytes
+  `7c108d`), which the 81.84 patcher rejects. The same 81.98 unit also ships
+  `/vendor/modem_firmware/pigeon_wm169/cp.img` (6,015,040 B, SHA-256
+  `510368dc636c13978cb1ec1abe783b3b7f77a13c9eb91efbb2d9fd0ce52d9a3a`),
+  whose decrypted plaintext chunks are byte-identical to the validated
+  81.84 `pigeon_wm169` CP image (`RTOS` SHA-256 `e2d7f538…`, hook bytes
+  `52f0ff`, `X164` `b08e0adb…`). `pigeon_patch_analog.py` and
+  `g2_analog_start.sh` now accept `--cp-img PATH`; using the pulled
+  `pigeon_wm169/cp.img` together with the unit's own 81.98 `normal.img` and
+  `info.img` built and booted live, and a 60 s strict gate retry passed
+  (canvas 59.90 fps, published 59.869/s, VIDEO0 59.948/s over 55,048 ms,
+  `gap_len_held=0`, `gap_unavailable=0`, `gap_stat.unverified=0`, `fuse=0`,
+  sender `ovr_sum=0`). The first 60 s attempt failed only on
+  `gap_len_held=0->1` (placement/anomalies and unverified/fuse were clean);
+  the retry was clean. The active `za530` container layout itself remains
+  unsupported and would need its own offset work.
+- **Rolling-strip scaling work (HOST + LIVE NEGATIVE):** `mod_g2_video0` no
+  longer copies all eight strip bands out of shared memory on every event:
+  it now checks each band's seqlock/epoch and skips unchanged bands before
+  `odji_canvas_strip_read_band()`. It also uses a wide NEON row-range NV12
+  scaler for strip ledgers (QEMU AArch64 test proves byte-identical output to
+  the default row scaler across full-frame and partial ranges). Nevertheless
+  strips-8 still failed live even without `g2_canvas_mon`: fields were
+  573/10 s (~57.3/s), published 570/10 s (~57/s), sender `ovr_sum=1780`
+  (USB wait 1451 ms / write 2582 ms in the last 2.5 s window),
+  `gap_len_held=10`, `gap_stat` `30,15,0,3,0,0,6,0,9,0` (unverified=9), and
+  the mod still logged `dirty_pairs=180` at every ~100 Hz push
+  (`scale_us` ~4.2–5.2 ms). With three buffers rotating across active/pending
+  frames, each buffer is reused after ~20–30 ms (more than one field), so
+  every band is dirty and the full 1080p NV12 frame is rewritten ~100 times/s
+  (~311 MB/s ION writes), saturating G2 memory/CPU alongside the demod and
+  strip publisher. This is still not a passing strict-gate candidate; the
+  next optimization must avoid full-frame NV12 rescaling per strip push or
+  lower the push/scanout cost. Reverted to full-frame mode.
 - **Latency boundary (LIVE + HOST MODEL):** the active full-frame mod log
   reports `age_us` averaging ~8.5 ms (max 19–27 ms, `scale_us` ~5–6 ms,
   `push_us` ~80–180 µs) from canvas field-ready to VIDEO0 push; this

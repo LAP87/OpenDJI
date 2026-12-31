@@ -364,12 +364,22 @@ static inline void g2v_store_rows(uint8_t *dst, uint32_t stride,
     vst1q_u8_x3(dst + 2u * stride, row);
 }
 
-/* Opt-in full-frame path. Process 16 pixels from each row per iteration.
+/* Wide NV12 path. Process 16 pixels from each row per iteration.
  * The UV lookup interleaves [U0..7,V0..7] and repeats each pair three times.
- * Every store covers 48 visible bytes. Never read or overwrite ION padding. */
-static void g2v_scale_wide(uint8_t *dy, uint8_t *duv, uint32_t ys, uint32_t us,
-                           const uint32_t *src)
+ * Every store covers 48 visible bytes. Never read or overwrite ION padding.
+ * row0/row1 use the same pair expansion as g2v_scale_3x_nv12_rows(). */
+static void g2v_scale_wide_rows(uint8_t *dy, uint8_t *duv, uint32_t ys,
+                                uint32_t us, const uint32_t *src,
+                                uint32_t row0, uint32_t row1)
 {
+    if (!dy || !duv || !src) return;
+    if (ys < G2V_OUT_W) ys = G2V_OUT_W;
+    if (us < G2V_OUT_W) us = G2V_OUT_W;
+    if (row0 >= ODJI_CANVAS_H || row1 == 0u || row1 <= row0) return;
+    if (row1 > ODJI_CANVAS_H) row1 = ODJI_CANVAS_H;
+    row0 &= ~1u;
+    row1 = (row1 + 1u) & ~1u;
+    if (row1 > ODJI_CANVAS_H) row1 = ODJI_CANVAS_H;
     static const uint8_t yi[48] = {
         0,0,0, 1,1,1, 2,2,2, 3,3,3, 4,4,4, 5,5,5, 6,6,6, 7,7,7,
         8,8,8, 9,9,9, 10,10,10, 11,11,11, 12,12,12, 13,13,13, 14,14,14, 15,15,15
@@ -379,7 +389,7 @@ static void g2v_scale_wide(uint8_t *dy, uint8_t *duv, uint32_t ys, uint32_t us,
         4,12,4,12,4,12, 5,13,5,13,5,13, 6,14,6,14,6,14, 7,15,7,15,7,15
     };
     _Static_assert(ODJI_CANVAS_W % 16 == 0 && ODJI_CANVAS_H % 2 == 0, "row geometry");
-    for (uint32_t y = 0; y < ODJI_CANVAS_H; y += 2u) {
+    for (uint32_t y = row0; y < row1; y += 2u) {
         const uint32_t *s = src + y * ODJI_CANVAS_W;
         uint8_t *luma = dy + y * 3u * ys;
         uint8_t *uv = duv + (y / 2u) * 3u * us;
@@ -398,6 +408,12 @@ static void g2v_scale_wide(uint8_t *dy, uint8_t *duv, uint32_t ys, uint32_t us,
             g2v_store_rows(uv + 3u*x, us, vcombine_u8(u, v), uvi);
         }
     }
+}
+
+static void g2v_scale_wide(uint8_t *dy, uint8_t *duv, uint32_t ys, uint32_t us,
+                           const uint32_t *src)
+{
+    g2v_scale_wide_rows(dy, duv, ys, us, src, 0u, ODJI_CANVAS_H);
 }
 #endif
 
@@ -844,12 +860,24 @@ static void g2v_strip_reset_state(void)
 
 /* Bring one FREE ARGB buffer up to the latest shadow canvas using per-even-
  * row-pair version ledgers.  Returns number of canvas row pairs scaled. */
+static void g2v_scale_nv12_rows_fast(uint8_t *dy, uint8_t *duv,
+                                     uint32_t ys, uint32_t us,
+                                     const uint32_t *src,
+                                     uint32_t row0, uint32_t row1)
+{
+#if defined(__aarch64__)
+    g2v_scale_wide_rows(dy, duv, ys, us, src, row0, row1);
+#else
+    g2v_scale_3x_nv12_rows(dy, duv, ys, us, src, row0, row1);
+#endif
+}
+
 static uint32_t g2v_scale_dirty_buf(g2v_buf_t *b)
 {
     g2v_ledger_t *led = &g_buf_ledger[b->idx];
     if (!led->valid) {
-        g2v_scale_3x_nv12_rows(b->y, b->uv, b->y_stride, b->uv_stride,
-                               g_strip_shadow, 0u, ODJI_CANVAS_H);
+        g2v_scale_nv12_rows_fast(b->y, b->uv, b->y_stride, b->uv_stride,
+                                 g_strip_shadow, 0u, ODJI_CANVAS_H);
         for (uint32_t k = 0; k < G2V_PAIR_ROWS; k++)
             led->pair_ver[k] = g_strip_master_ver[k];
         led->valid = 1;
@@ -859,8 +887,8 @@ static uint32_t g2v_scale_dirty_buf(g2v_buf_t *b)
     uint32_t k0 = 0, k1 = 0;
     while (g2v_ledger_next_dirty(led->pair_ver, g_strip_master_ver, k1,
                                  &k0, &k1)) {
-        g2v_scale_3x_nv12_rows(b->y, b->uv, b->y_stride, b->uv_stride,
-                               g_strip_shadow, 2u * k0, 2u * k1);
+        g2v_scale_nv12_rows_fast(b->y, b->uv, b->y_stride, b->uv_stride,
+                                 g_strip_shadow, 2u * k0, 2u * k1);
         dirty += k1 - k0;
     }
     for (uint32_t k = 0; k < G2V_PAIR_ROWS; k++)
@@ -1313,6 +1341,17 @@ static void *g2v_worker_main(void *arg)
                     bc = ODJI_CANVAS_STRIP_MAX_BANDS;
                 int epoch_changed = 0;
                 for (uint32_t i = 0; i < bc; i++) {
+                    /* Skip unchanged bands before copying their pixels out of
+                     * shared memory: read_band copies the full covered band
+                     * into the stage buffer, which is far too expensive to do
+                     * for all eight bands on every event. */
+                    volatile const odji_canvas_strip_band_t *vb =
+                        &shm_ext->strips.bands[i];
+                    odji_u32 bs0 = __atomic_load_n(&vb->seq, __ATOMIC_ACQUIRE);
+                    odji_u32 bepoch = __atomic_load_n(&vb->epoch, __ATOMIC_ACQUIRE);
+                    if ((bs0 & 1u) == 0u && bs0 == g_strip_applied_seq[i] &&
+                        bepoch == g_strip_applied_epoch[i])
+                        continue;
                     odji_canvas_strip_band_t desc;
                     int rc = odji_canvas_strip_read_band(
                         shm_ext, i, &desc, g_strip_stage);

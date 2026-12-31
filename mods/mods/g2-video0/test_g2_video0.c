@@ -476,6 +476,36 @@ static void test_wide_nv12(uint32_t ys, uint32_t us)
     free(old);
     free(src);
 }
+
+static void test_wide_nv12_rows(uint32_t ys, uint32_t us)
+{
+    uint32_t *src = alloc_src();
+    uint32_t rng = 0x91e10da5u;
+    for (uint32_t i = 0; i < ODJI_CANVAS_PIXELS; i++) {
+        rng = rng * 1664525u + 1013904223u;
+        src[i] = rng;
+    }
+    size_t off = ys * G2V_OUT_H + 64u;
+    size_t size = off + us * (G2V_OUT_H / 2u) + 64u;
+    uint8_t *old = malloc(size), *wide = malloc(size);
+    assert(old && wide);
+    const uint32_t ranges[][2] = {
+        {0u, ODJI_CANVAS_H}, {47u, 169u}, {0u, 1u}, {359u, 360u},
+        {180u, 226u}, {24u, 72u}, {288u, 360u}, {100u, 100u},
+        {360u, 400u}
+    };
+    for (size_t ri = 0; ri < sizeof ranges / sizeof ranges[0]; ri++) {
+        uint32_t r0 = ranges[ri][0], r1 = ranges[ri][1];
+        memset(old, 0xA5, size);
+        memset(wide, 0xA5, size);
+        g2v_scale_3x_nv12_rows(old, old + off, ys, us, src, r0, r1);
+        g2v_scale_wide_rows(wide, wide + off, ys, us, src, r0, r1);
+        assert(memcmp(old, wide, size) == 0);
+    }
+    free(wide);
+    free(old);
+    free(src);
+}
 #endif
 
 static void test_merge_and_ledger(void)
@@ -640,7 +670,10 @@ int main(void)
     test_wide_nv12(1920u, 1920u);
     test_wide_nv12(2048u, 2048u);
     test_wide_nv12(2048u, 2304u);
-    puts("test_g2_video0: wide NEON full-frame NV12 byte comparison PASS");
+    test_wide_nv12_rows(1920u, 1920u);
+    test_wide_nv12_rows(2048u, 2048u);
+    test_wide_nv12_rows(2048u, 2304u);
+    puts("test_g2_video0: wide NEON full-frame/row-range NV12 byte comparison PASS");
 #endif
     test_merge_and_ledger();
     test_panel_pacing_helpers();

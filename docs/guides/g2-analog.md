@@ -822,6 +822,24 @@ Live results with the fixed-gain (-60s) R1 5658 MHz bench, `--ntsc --phase-i8
   glass-to-glass below 25 ms remains unmeasured without a synchronized
   high-speed camera or photodiode.
 
+- **10.00.81.98 stock containers (follow-up):** the live unit's active
+  `pigeon/cp.img` is the newer `za530` layout (unsupported by the 81.84
+  patcher), but the unit also ships `/vendor/modem_firmware/pigeon_wm169/cp.img`
+  whose decrypted chunks match the validated 81.84 `pigeon_wm169` image.
+  Pull that container and pass it with `--cp-img`: `pigeon_patch_analog.py
+  --vendor-dir <dir-with-81.98-normal-info> --cp-img <pigeon_wm169-cp.img>
+  ...` (or `g2_analog_start.sh --cp-img ...`). A live build from the unit's
+  own 81.98 `normal.img`/`info.img` plus `pigeon_wm169/cp.img` booted and a
+  60 s strict gate retry passed (canvas 59.90 fps, published 59.869/s,
+  VIDEO0 59.948/s, `gap_len_held=0`, `gap_unavailable=0`, unverified/fuse=0,
+  sender `ovr_sum=0`; first attempt had one held field, clean otherwise).
+- **Rolling strips follow-up:** the mod now skips unchanged strip bands
+  before copying and uses a bit-exact wide NEON row-range scaler, but
+  strips-8 still fails live (even without the canvas monitor): 57.3 fields/s,
+  sender overruns 1780, `gap_len_held=10`, unverified=9, because the
+  3-buffer rotation rescales the full 1080p NV12 frame at ~100 Hz
+  (`dirty_pairs=180`, ~4.6 ms/push). Full-frame remains the passing mode.
+
 `pigeon_bringup.py --keepalive` sets `dji.sdrs_agent_service_startup=1` to
 prevent an immediate stock re-flash at bringup; it did not survive a CP crash
 (observed on the earlier HLC-priority crashes), so keep the fixed image and

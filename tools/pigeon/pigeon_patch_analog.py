@@ -545,6 +545,7 @@ def build_analog_images(
     lock_5g8_search: bool = False,
     hold_5g8_search: bool = False,
     freeze_agc: bool = False,
+    cp_img: Path | None = None,
 ) -> tuple[Path, Path, Path]:
     nf = freq_mhz_to_nf(freq_mhz)
     hook_bin = hook_bin_path.read_bytes()
@@ -558,7 +559,8 @@ def build_analog_images(
         pr.repack_container(normal_c, tbie_key, chunk_overrides={"LRFS": patched_lrfs}, plaintext=True)
     )
 
-    cp_c = pu.parse_container(vendor_dir / "cp.img")
+    cp_path = cp_img if cp_img is not None else vendor_dir / "cp.img"
+    cp_c = pu.parse_container(cp_path)
     cp_plain = pu.decrypt_container(cp_c, tbie_key, verify=True)
     patched_rtos = patch_cp_rtos(
         cp_plain["RTOS"],
@@ -610,6 +612,11 @@ def _resolve_key(args: argparse.Namespace) -> bytes:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--vendor-dir", type=Path, required=True, help="Directory holding stock normal.img, cp.img, info.img")
+    p.add_argument(
+        "--cp-img",
+        type=Path,
+        help="alternate stock cp.img container (for example /vendor/modem_firmware/pigeon_wm169/cp.img on 10.00.81.98 units whose active pigeon/cp.img layout differs)",
+    )
     p.add_argument("--out-dir", type=Path, required=True, help="Output directory for volatile plaintext images")
     p.add_argument(
         "--hook-bin",
@@ -656,6 +663,7 @@ def main(argv: list[str] | None = None) -> int:
         lock_5g8_search=args.lock_5g8_search,
         hold_5g8_search=args.hold_5g8_search,
         freeze_agc=args.freeze_agc,
+        cp_img=args.cp_img,
     )
     print(f"Built {n_out} ({n_out.stat().st_size} B)")
     print(f"Built {c_out} ({c_out.stat().st_size} B, freq={args.freq} MHz nf={freq_mhz_to_nf(args.freq):#x})")

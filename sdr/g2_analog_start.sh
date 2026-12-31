@@ -49,6 +49,7 @@ RF_GAIN=""
 RF_EDGE=""
 RF_EDGE_LEVEL=""
 RF_NVRAM_FILE=""
+CP_IMG=""
 STAGE_DIR="${ODJI_STAGE_DIR:-/data/local/tmp}"
 ODJI_DIR="${ODJI_DIR:-$STAGE_DIR/odji}"
 VENDOR_DIR="${PIGEON_VENDOR_DIR:-}"
@@ -94,6 +95,7 @@ while [ $# -gt 0 ]; do
         --rf-edge)      need_arg "$1" "${2:-}"; RF_EDGE="$2"; shift 2 ;;
         --rf-edge-level) need_arg "$1" "${2:-}"; RF_EDGE_LEVEL="$2"; shift 2 ;;
         --rf-nvram-file) need_arg "$1" "${2:-}"; RF_NVRAM_FILE="$2"; shift 2 ;;
+        --cp-img)       need_arg "$1" "${2:-}"; CP_IMG="$2"; shift 2 ;;
         --vendor-dir)   need_arg "$1" "${2:-}"; VENDOR_DIR="$2"; shift 2 ;;
         --ogs-path)     need_arg "$1" "${2:-}"; OGS_PATH="$2"; shift 2 ;;
         --key-hex)      need_arg "$1" "${2:-}"; KEY_HEX="$2"; shift 2 ;;
@@ -258,11 +260,14 @@ if [ "$SKIP_BRINGUP" -eq 0 ]; then
     echo "[1/5] Building volatile plaintext Pigeon images (freq=${FREQ_MHZ} MHz)..."
     freeze_args=()
     [ "$FREEZE_AGC" -eq 1 ] && freeze_args+=(--freeze-agc)
+    cp_img_args=()
+    [ -n "$CP_IMG" ] && cp_img_args+=(--cp-img "$CP_IMG")
     python3 "$REPO_ROOT/tools/pigeon/pigeon_patch_analog.py" \
         --vendor-dir "$VENDOR_DIR" \
         --hook-bin "$SCRIPT_DIR/pigeon_rta7_hook.bin" \
         --freq "$FREQ_MHZ" \
         --out-dir "$OUT_IMGS" \
+        "${cp_img_args[@]}" \
         "${freeze_args[@]}" \
         "${key_args[@]}"
 
