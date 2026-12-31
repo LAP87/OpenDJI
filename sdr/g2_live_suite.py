@@ -225,6 +225,11 @@ class Bench:
         args_s = " ".join(shlex.quote(a) for a in args)
         cmd = (
             "setprop ctl.stop dji_hdvt_gnd; sleep 0.15; "
+            # Pigeon Linux is single-core; stock console_hb wakes every 5 s and
+            # forks ~13 toybox/busybox processes, stalling pigeon_iq_tx long
+            # enough to build a ~70-84-half RTA7 backlog.  Stop it for the run.
+            "setprop ctl.stop console_hb 2>/dev/null || true; "
+            "busybox pkill -f '[c]onsole_hb.sh' 2>/dev/null || true; "
             "rm -f /tmp/pigeon_stop /tmp/iq_tx.log; "
             f"setsid /tmp/pigeon_iq_tx {args_s} >/tmp/iq_tx.log 2>&1 < /dev/null & "
             "sleep 0.4; ps | grep pigeon_iq_tx"

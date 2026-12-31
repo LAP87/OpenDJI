@@ -99,6 +99,16 @@ to `0x00014c32` (Normal Write-Back Cacheable).  Without it RTA7 copies are
 roughly 6–10× slower; the builder verifies the descriptor value and fails
 loudly on an unexpected word.
 
+Both `cp_RTOS.bin` and `cp_X164.bin` offsets are validated for the `wm169`
+(10.00.81.84) and `za530` (10.00.81.98/39158) layouts; `pigeon_patch_analog.py`
+auto-detects each layout, rejects mixed RTOS/X164 layouts, and guards the
+stock bytes.  The default wm169-linked hook binary is relocated for the za530
+`0x10244a7c` cave when needed.  See
+[`findings/sdr/g2-za530-cp-layout.md`](../../findings/sdr/g2-za530-cp-layout.md)
+and [`findings/sdr/g2-za530-x164.md`](../../findings/sdr/g2-za530-x164.md) for
+the za530 offset tables; live RF validation of the za530 container remains
+pending.
+
 Output files are named `<image>_<chunk>.bin`, e.g. `normal_KERN.bin`,
 `cp_X164.bin`, `bootarea_BLLK.bin`. The rootfs is written to
 `normal_LRFS.rootfs/`. For `bootarea.img` the tool reports `base=0x400` and

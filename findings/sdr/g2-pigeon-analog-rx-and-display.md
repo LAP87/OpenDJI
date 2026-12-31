@@ -2478,6 +2478,22 @@ firmware/partition/`/system`/`/vendor` writes.
   `wake_err=0`. The non-zero cumulative baselines pre-dated this window
   (sender restart/discontinuity tests between the two gates) and did not
   change during the measured window.
+- **Pigeon `console_hb` live A/B (LIVE PASS):** after static/Ghidra analysis
+  tied the ~5.07 s 70–84-half backlog to the single-core Pigeon stock
+  `console_hb` fork/exec heartbeat, the launcher/live suite stop it at sender
+  start (`setprop ctl.stop console_hb; busybox pkill -f '[c]onsole_hb.sh'`).
+  On a fresh wm169 DMI-30 strips-8/in-place bringup the 60 s strict gate
+  passed (`/tmp/opencode/strip_strict60_consolehb2.json`): canvas 59.93 fps,
+  published 59.951/s, VIDEO0 strips 59.944 fields/s over 60,974 ms,
+  `anomalies=0`, `disp_frames=0`, `corrupt_frames=0`, `strip_missing=0`,
+  `strip_incomplete=0`, `gap_stat.unverified=0→0`, `fuse=0→0`, sender
+  `bk_max=39` (previously 80–87), `ovr_sum=0`, `to=0`; the last 20 sender
+  windows were `bk=7–8` except one 28. A 20 s follow-up sample had
+  `ring_ms_max` 9–14 ms in 18/20 seconds, one 26.9 ms and one 66.1 ms
+  outlier; the regular 5 s alternation is gone but rare non-`console_hb`
+  outliers remain. A first gate attempt failed only on one live ambiguous
+  field (`strip_incomplete=1`, `gap_stat.ambiguous +1`) with no sender
+  overrun or CPU backlog.
 - **Remaining latency limitation (LIVE + MODEL):** a 30 s sample of the passing
   setup kept fields at `59.97/s` with `ovr_sum=0` and
   `gap_stat.unverified=0`, but `ring_ms_max` still spiked to ~68 ms in 9 of

@@ -896,13 +896,51 @@ as legacy full-frame:
   from earlier sender-restart tests, unchanged during the window), sender
   `ovr_sum=0` (`/tmp/opencode/strip_strict60_c.json`).
 - **Remaining limitation:** a 30 s sample kept 59.97 fields/s with no
-  overruns, but `ring_ms_max` still spikes to ~68 ms in some seconds
-  (typically 9–13 ms) while sender `bk` alternates ~8/70–84 halves; the CP
-  hook/RTA7 backlog cause is under Ghidra/static analysis. Optical
+  overruns, but `ring_ms_max` spiked to ~68 ms in some seconds (typically
+  9–13 ms) while sender `bk` alternated ~8/70–84 halves. The 5 s alternation
+  was traced to Pigeon's single-core `console_hb` service and fixed in the
+  launcher/live suite (see below); residual non-5 s ring outliers remain
+  occasionally. Optical
   glass-to-glass sub-25 ms is still unmeasured (no synchronized high-speed
   camera/photodiode). The strips-8 offline model remains mean 15.09 / p95
   21.83 / worst 24.49 ms and is not optical proof. Active `za530` CP container
-  layout remains unsupported pending offset analysis.
+  layout is now supported offline (see below); live validation remains
+  pending.
+
+### 2027-01-01: za530 CP container support and Pigeon `console_hb`
+
+`pigeon_patch_analog.py` now auto-detects the `wm169` (10.00.81.84) and
+`za530` (10.00.81.98/39158) layouts for both `cp_RTOS.bin` and `cp_X164.bin`,
+rejects mixed layouts, guards stock bytes, and relocates the default wm169
+hook binary to the za530 `0x10244a7c` cave. Static Ghidra/objdump offsets and
+synthetic tests are in `findings/sdr/g2-za530-cp-layout.md` and
+`findings/sdr/g2-za530-x164.md`; no live RF validation of the active za530
+container has been run yet.
+
+Pigeon Linux is single-core (the live 39158 `normal.img` DTB has only
+`cpu@0`). Stock `init.rc` starts `console_hb`, whose script wakes every 5 s,
+forks about 13 `toybox`/`busybox` processes and writes two lines to
+`/dev/console`. On the single core that pauses `pigeon_iq_tx` for roughly
+70–80 ms every 5.07 s, so the CP hook keeps filling the RTA7 ring to 70–84
+halves while the sender is descheduled; the catch-up burst then fills the
+host 1 MiB phase ring (`ring_ms_max` ≈ 68 ms). The launcher and live suite
+now run `setprop ctl.stop console_hb; busybox pkill -f '[c]onsole_hb.sh'`
+on Pigeon before starting the sender (volatile runtime state only; the
+bracket pattern avoids the remote shell matching itself). No hook or firmware
+change is required. Static CP DMI/ACK analysis and host tests are in the
+[CP hook latency finding](../../findings/sdr/g2-cp-hook-latency.md).
+
+Live A/B on a fresh wm169 DMI-30 strips-8/in-place bringup confirmed it: the
+60 s strict gate passed (`/tmp/opencode/strip_strict60_consolehb2.json`) with
+canvas 59.93 fps, published 59.951/s, VIDEO0 strips 59.944 fields/s over
+60,974 ms, zero anomalies/displacement, `strip_missing=0`,
+`strip_incomplete=0`, sender `bk_max=39` (vs 80–87 before), `ovr_sum=0`,
+`to=0`, and the last 20 sender windows mostly `bk=7–8`. A 20 s sample after
+the gate held `ring_ms_max` 9–14 ms in 18/20 seconds, with one 26.9 ms and
+one 66.1 ms outlier; the regular ~5.07 s alternation is gone, but occasional
+non-`console_hb` outliers remain. One first gate attempt failed only on a
+live ambiguous field (`strip_incomplete=1`, `gap_stat.ambiguous` +1) with no
+sender overrun or CPU backlog.
 
 ## Earlier host preview and 12 December observations
 

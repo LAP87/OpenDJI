@@ -347,6 +347,8 @@ class TestG2Launcher(unittest.TestCase):
                 if "/tmp/pigeon_iq_tx 90" in c and "budget=6" in c and "base64 -d" in c
             ]
             self.assertEqual(len(senders), 1, shell_cmds)
+            self.assertIn("setprop ctl.stop console_hb", senders[0])
+            self.assertIn("pkill -f '[c]onsole_hb.sh'", senders[0])
 
     def test_launcher_impulse_despiker_flag_reaches_daemon(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -433,6 +435,8 @@ class TestG2Launcher(unittest.TestCase):
             ]
             self.assertEqual(len(senders), 1, shell_cmds)
             self.assertIn("setprop ctl.stop dji_hdvt_gnd", senders[0])
+            self.assertIn("setprop ctl.stop console_hb", senders[0])
+            self.assertIn("pkill -f '[c]onsole_hb.sh'", senders[0])
             self.assertTrue(any("mod_g2_video0.so" in c for c in shell_cmds))
             self.assertTrue(any("g2-grap0-transparent" in c for c in shell_cmds))
 

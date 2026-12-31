@@ -22,7 +22,10 @@ Takes the user's own stock `/vendor/modem_firmware/pigeon/` containers
 
 With `--freeze-agc`, the X164 AGC update calls are NOPed so the frozen AGC
 state stops the 2 ms DFE pauses (recommended for fixed-gain phase-I8 bench
-runs; guarded by exact stock bytes).
+runs; guarded by exact stock bytes). Both the `wm169` (10.00.81.84) and
+`za530` (10.00.81.98/39158) `cp_RTOS.bin` and `cp_X164.bin` layouts are
+auto-detected and guarded; the hook binary is relocated for the za530
+0x10244a7c cave when needed.
 
 Output containers are plaintext (`--plaintext`) for volatile LK mode-0 bringup via
 `sdr/pigeon_bringup.py` (never flashes `modem-pub_key`, never touches OTP/efuse,
@@ -35,6 +38,7 @@ import argparse
 import os
 import struct
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 _THIS_DIR = Path(__file__).resolve().parent
@@ -272,11 +276,441 @@ X164_5G8_SEARCH_NF_SLOTS: tuple[int, ...] = (
     *X164_5G8_RACING_SLOTS,
 )
 
+# --- za530 layout (10.00.81.98, active `pigeon` cp.img) ---
+# The newer build moves the display-test .text cave to 0x10244A7C and the
+# corresponding DMI_10_TX hook call to 0x10078F84 (original target 0x10074C80).
+# The default hook binary is linked for the wm169 cave; patch_cp_rtos()
+# relocates its absolute literal-pool pointers before installing it.
+ZA530_RTOS_HOOK_CALL_OFF = 0x058F84
+ZA530_RTOS_HOOK_CALL_ORIG = bytes.fromhex("3defff")
+ZA530_RTOS_HOOK_CALL_PATCH = bytes.fromhex("bc2e07")  # bl 0x10244a7c
+ZA530_RTOS_HOOK_BASE_VA = 0x10244A7C
+ZA530_RTOS_HOOK_BIN_OFF = 0x224A7C
+ZA530_RTOS_HOOK_OLD_BASE_VA = 0x10230C00
+ZA530_HOOK_ABS_REMAP = {
+    0x100747FC: 0x10074C80,  # original DMI_10_TX call target
+    0x102146BC: 0x10226C50,
+    0x10213C0C: 0x10225608,
+    0x101D6E10: 0x101E544C,
+    0x102149D8: 0x10226F6C,
+    0x1019C4C0: 0x101A7258,
+}
+ZA530_RTOS_RXDFE_CACHE_OFF = 0x25062C
+ZA530_RTOS_RXDFE_CACHE_NOCACHE = 0x00020033
+ZA530_RTOS_RXDFE_CACHE_WB = 0x00014C32
+ZA530_RTOS_DMI10_PRIORITY_OFF = 0x2544AC
+ZA530_RTOS_DMI10_PRIORITY_STOCK = 0x00180004
+ZA530_RTOS_DMI10_PRIORITY_PATCH = 0x001E0004
+ZA530_RTOS_BAND4_LIMIT_OFF = 0x2D7834
+ZA530_RTOS_BAND4_LIMIT_PAIRS = 6
+ZA530_RTOS_BAND_MODE_PATCH: tuple[tuple[int, bytes, bytes], ...] = (
+    # za530 folded the removed wm169 r4==3 normalization block into the helper;
+    # force band r4=2 directly after the helper call in FUN_101984e4.
+    (0x1784F4, bytes.fromhex("0040a0e1"), bytes.fromhex("0240a0e3")),
+    # FUN_10239b9c band bitmap: NOP the branch and the +2 band-bit ORR.
+    (0x219BB4, bytes.fromhex("0100001a"), bytes.fromhex("00f020e3")),
+    (0x219C30, bytes.fromhex("024084e3"), bytes.fromhex("00f020e3")),
+)
+ZA530_RTOS_INIT_MOVW_SITES: tuple[tuple[int, bytes], ...] = (
+    (0x1C75DC, bytes.fromhex("f20300e3")),
+    (0x1C75FC, bytes.fromhex("f60900e3")),
+    (0x1C761C, bytes.fromhex("f20300e3")),
+    (0x1C7628, bytes.fromhex("f60900e3")),
+    (0x1C7664, bytes.fromhex("f20300e3")),
+)
+ZA530_RTOS_FUN_10216A74_COUNT_OFF = 0x2093C0
+ZA530_RTOS_FUN_10216A74_COUNT_ORIG = bytes.fromhex("0200a0e3")
+ZA530_RTOS_FUN_10216A74_COUNT_PATCH = bytes.fromhex("0100a0e3")
+ZA530_RTOS_FUN_10216A74_MOVW_SITES: tuple[tuple[int, bytes], ...] = (
+    (0x2093D8, bytes.fromhex("000a00e3")),  # band 3: movw r0, #0xa00
+    (0x209414, bytes.fromhex("000a00e3")),  # band 2 branch 0: movw r0, #0xa00
+    (0x20941C, bytes.fromhex("420a00e3")),  # band 2 branch 0: movw r0, #0xa42
+    (0x209428, bytes.fromhex("420a00e3")),  # band 2 branch 1: movw r0, #0xa42
+    (0x209430, bytes.fromhex("000a00e3")),  # band 2 branch 1: movw r0, #0xa00
+)
+ZA530_RTOS_NF_SLOTS: tuple[int, ...] = (
+    0x2D6FA2, 0x2D6FA4, 0x2D6FA6, 0x2D6FA8, 0x2D6FAA, 0x2D6FAC, 0x2D6FAE, 0x2D6FB0,
+    0x2D6FB6, 0x2D6FB8, 0x2D6FBE, 0x2D6FC0, 0x2D6FC2, 0x2D6FC4, 0x2D6FC6, 0x2D6FC8,
+    0x2D6FCA, 0x2D6FCC, 0x2D6FCE, 0x2D6FD0, 0x2D6FD2, 0x2D6FD4, 0x2D6FD8, 0x2D6FDA,
+    0x2D6FE0, 0x2D6FE2, 0x2D6FE4, 0x2D6FE6, 0x2D6FE8, 0x2D6FEA, 0x2D7180, 0x2D7182,
+    0x2D7184, 0x2D7186, 0x2D718A, 0x2D718C, 0x2D718E, 0x2D7190, 0x2D71E6, 0x2D71E8,
+    0x2D71EA, 0x2D71EC, 0x2D71EE, 0x2D71F0, 0x2D71F2, 0x2D71F4, 0x2D71F6, 0x2D71F8,
+    0x2D71FA, 0x2D71FC, 0x2D71FE, 0x2D7200, 0x2D721C, 0x2D721E, 0x2D7220, 0x2D7222,
+    0x2D7224, 0x2D7226, 0x2D7228, 0x2D7380, 0x2D7382, 0x2D7384, 0x2D7386, 0x2D7388,
+    0x2D738A, 0x2D738E, 0x2D7390, 0x2D7392, 0x2D7394, 0x2D7396, 0x2D7398, 0x2D739A,
+    0x2D739C, 0x2D739E, 0x2D73A0, 0x2D73A2, 0x3A2F08, 0x3A2F0A, 0x3A2F0C, 0x3A2F40,
+    0x3A2F42, 0x3A2F44, 0x3A2F46, 0x3A2F48, 0x3A2F4A, 0x3A33C6, 0x3A33C8, 0x3A33CA,
+    0x3A33CC,
+)
+ZA530_RTOS_EXTRA_NF_SLOTS: tuple[int, ...] = (
+    0x2D7188, 0x2D7192, 0x2D7194, 0x2D7196, 0x2D7198, 0x2D7202, 0x2D7204, 0x2D7206,
+    0x2D7208, 0x2D720A, 0x2D720C, 0x2D720E, 0x2D7210, 0x2D7212, 0x2D7214, 0x2D7216,
+    0x2D7218, 0x2D721A,
+)
+ZA530_RTOS_5G8_TUPLE_BASE = 0x2D73A4
+ZA530_RTOS_5G8_TUPLE_COUNT = 132
+ZA530_RTOS_TAIL_COUNT_OFF = 0x3A2F02
+ZA530_RTOS_TAIL_COUNT_EXPECTED = 7
+ZA530_RTOS_5G8_PLAN_RECORDS: tuple[tuple[int, int], ...] = (
+    (0x2D7928, 1), (0x2D794C, 3), (0x2D7970, 3),
+    (0x2D7A00, 1), (0x2D7A24, 2), (0x2D7A48, 2),
+    (0x2D7AD8, 4), (0x2D7AFC, 8), (0x2D7B20, 8),
+    (0x2D7BB0, 1), (0x2D7BD4, 3), (0x2D7BF8, 3),
+    (0x2D7C88, 1), (0x2D7CAC, 3), (0x2D7CD0, 3),
+    (0x2D7D60, 1), (0x2D7D84, 2), (0x2D7DA8, 2),
+    (0x2D7E38, 3), (0x2D7E5C, 7), (0x2D7E80, 7),
+)
+ZA530_RTOS_5G8_PLAN_VALUES = sum(count for _, count in ZA530_RTOS_5G8_PLAN_RECORDS)
+ZA530_RTOS_5G8_SEARCH_NF_SLOTS: tuple[int, ...] = (
+    *range(0x2D719A, 0x2D71E6, 2),  # wm169 0x2BEDEE..0x2BEE3A (+0x183AC)
+    *[
+        o + k
+        for o in range(
+            ZA530_RTOS_5G8_TUPLE_BASE,
+            ZA530_RTOS_5G8_TUPLE_BASE + ZA530_RTOS_5G8_TUPLE_COUNT * 8,
+            8,
+        )
+        for k in (0, 6)
+    ],
+    *range(0x2D77E4, 0x2D7834, 2),  # wm169 0x2BF3B0..0x2BF400 (+0x18434)
+    *range(0x2D784C, 0x2D78BC, 2),  # wm169 0x2BF418..0x2BF488 (+0x18434)
+    0x3A2F04, 0x3A2F06, 0x3A2F08, 0x3A2F0A, 0x3A2F0C, 0x3A2F0E, 0x3A2F10,
+    *range(0x3A2F2C, 0x3A2F38, 2),  # wm169 0x375AF8..0x375B04 (+0x2D434)
+)
+
+
+# cp_X164.bin patch points for the ZV900 Pigeon 10.00.81.98 `za530` layout
+# (chunk size 1,007,584 B).  The 249-record za530 image reorders several
+# type-2 records and tables relative to the 247-record wm169 image:
+#   * band descriptor table at wm 0x09A010 -> za 0x09CF58 (+0x2F48); za adds
+#     a leading 5150 MHz descriptor entry before the four wm169 entries;
+#   * 5-entry channel list 0x0DE92C -> 0x0E103C (+0x2710);
+#   * default channel slots 0x0B3C38 -> 0x0B67D8 (+0x2BA0);
+#   * 0x20-entry scan tables 0x0E4CD0 -> 0x0E73DC (+0x270C; a 4-byte zero
+#     pad at wm 0x0E4CBE..0x0E4CC2 is absent);
+#   * frequency/limit/tuple tables around wm 0x0E8A40..0x0E8DF4 shift +0x2A7C
+#     until wm 0x0E8B64, +0x2A9C through the inserted 0x20-byte descriptor at
+#     za 0x0EB5E0..0x0EB600, then back to +0x2A7C after the matching descriptor
+#     at wm 0x0E8EC0..0x0E8EE0 is absent (tables at wm 0x0E90C4 -> 0x0EBB40);
+#   * hop list 0x0EB7D0 -> 0x0EE320 (+0x2B50) and racing list 0x0EB8BC ->
+#     0x0EE428 (+0x2B6C; an intervening error string changed length);
+#   * AGC-freeze call sites in the type-1 code segment at 0x35000:
+#     logical VAs 0x35906/0x35912 (wm 0x35F5E/0x35F6A, -0x658), calling the
+#     AGC overlay functions 0x11419652/0x11419A78 (wm 0x11418C3E/0x1141905E).
+# Every offset below is guarded by the stock-byte checks in patch_cp_x164().
+X164_ZA530_SIZE = 1007584
+X164_ZA530_BAND4_DESC_OFF = 0x09CF58
+X164_ZA530_BAND4_LIMIT_OFFS = (0x0EB50C, 0x0EB64C)
+
+X164_ZA530_NF_SLOTS: tuple[int, ...] = (
+    *range(0x0E103C, 0x0E1044, 2),
+    *range(0x0EB534, 0x0EB54C, 2),
+    *range(0x0EB680, 0x0EB688, 2),
+    *range(0x0EB6D8, 0x0EB6E0, 2),
+    *range(0x0EB6E2, 0x0EB6EA, 2),
+    *range(0x0EB860, 0x0EB876, 2),
+    *range(0x0EE318, 0x0EE320, 2),
+)
+
+X164_ZA530_AGC_FREEZE_PATCHES: tuple[tuple[int, bytes, bytes], ...] = (
+    (0x35906, bytes.fromhex("00f88322659b9f94"), bytes.fromhex("a03ca03ca03ca03c")),
+    (0x35912, bytes.fromhex("00f88322669b1f9e"), bytes.fromhex("a03ca03ca03ca03c")),
+)
+
+X164_ZA530_EXTRA_NF_SLOTS: tuple[int, ...] = (
+    *range(0x0EB6C0, 0x0EB6D6, 2),
+    0x0EB6E0,
+    *range(0x0EB6EA, 0x0EB6F2, 2),
+    *range(0x0EB740, 0x0EB774, 2),
+    *range(0x0EB878, 0x0EB890, 2),
+)
+
+X164_ZA530_5G8_SCAN_TUPLES_OFF = 0x0EBB40
+X164_ZA530_5G8_SCAN_TUPLES_ORIG = X164_5G8_SCAN_TUPLES_ORIG
+X164_ZA530_5G8_SCAN_TUPLE_NF_SLOTS = (
+    0x0EBB42, 0x0EBB44, 0x0EBB4A, 0x0EBB4C, 0x0EBB52, 0x0EBB54,
+)
+X164_ZA530_5G8_HOP_OFF = 0x0EE320
+X164_ZA530_5G8_HOP_ORIG = X164_5G8_HOP_ORIG
+X164_ZA530_5G8_HOP_SLOTS = tuple(range(0x0EE320, 0x0EE328, 2))
+X164_ZA530_5G8_RACING_SLOTS = tuple(range(0x0EE428, 0x0EE448, 2))
+X164_ZA530_5G8_CHANNEL5_SLOT = 0x0E1044
+X164_ZA530_5G8_CHANNEL5_ORIG = X164_5G8_CHANNEL5_ORIG
+
+X164_ZA530_5G8_TUPLE_BASE = 0x0EB54C
+X164_ZA530_5G8_TUPLE_COUNT = 18
+X164_ZA530_5G8_TUPLE2_BASE = 0x0EBB40
+X164_ZA530_5G8_TUPLE2_COUNT = 3
+
+X164_ZA530_5G8_SEARCH_NF_SLOTS: tuple[int, ...] = (
+    0x0B67D8, 0x0B67E0, 0x0B67E8, 0x0B67F0,
+    *range(0x0E1044, 0x0E1056, 2),
+    0x0E73DC, 0x0E73DE,
+    *range(0x0E73E2, 0x0E7422, 2),
+    0x0E7424, 0x0E7426,
+    *range(0x0E742A, 0x0E746A, 2),
+    0x0E746C, 0x0E746E,
+    *range(0x0E7472, 0x0E74B2, 2),
+    *range(0x0EB4BC, 0x0EB534, 2),
+    0x0EB54E, 0x0EB550, 0x0EB556, 0x0EB558, 0x0EB55E, 0x0EB560,
+    0x0EB566, 0x0EB568, 0x0EB56E, 0x0EB570, 0x0EB576, 0x0EB578,
+    0x0EB57E, 0x0EB580, 0x0EB586, 0x0EB588, 0x0EB58E, 0x0EB590,
+    0x0EB596, 0x0EB598, 0x0EB59E, 0x0EB5A0, 0x0EB5A6, 0x0EB5A8,
+    0x0EB5AE, 0x0EB5B0, 0x0EB5B6, 0x0EB5B8, 0x0EB5BE, 0x0EB5C0,
+    0x0EB5C6, 0x0EB5C8, 0x0EB5CE, 0x0EB5D0, 0x0EB5D6, 0x0EB5D8,
+    0x0EB5DC, 0x0EB5DE,
+    *range(0x0EB600, 0x0EB674, 2),
+    0x0EB688,
+    *range(0x0EB68C, 0x0EB696, 2),
+    *range(0x0EB698, 0x0EB6A2, 2),
+    *range(0x0EB6A4, 0x0EB6BE, 2),
+    *range(0x0EB6F2, 0x0EB740, 2),
+    *range(0x0EB7E4, 0x0EB7F0, 2),
+    0x0EBB42, 0x0EBB44, 0x0EBB4A, 0x0EBB4C, 0x0EBB52, 0x0EBB54,
+    *range(0x0EE320, 0x0EE328, 2),
+    *range(0x0EE428, 0x0EE448, 2),
+)
+
+
+@dataclass(frozen=True)
+class _X164Layout:
+    name: str
+    band4_desc_off: int
+    band4_orig_prefix: bytes
+    band4_limit_offs: tuple[int, ...]
+    band4_limit_pairs: int
+    nf_slots: tuple[int, ...]
+    extra_nf_slots: tuple[int, ...]
+    scan_tuples_off: int
+    scan_tuples_orig: bytes
+    hop_off: int
+    hop_orig: bytes
+    channel5_slot: int
+    channel5_orig: bytes
+    search_nf_slots: tuple[int, ...]
+    tuple_base: int
+    tuple_count: int
+    tuple2_base: int
+    tuple2_count: int
+    agc_freeze_patches: tuple[tuple[int, bytes, bytes], ...]
+
+
+_X164_LAYOUT_WM169 = _X164Layout(
+    name="wm169",
+    band4_desc_off=X164_BAND4_DESC_OFF,
+    band4_orig_prefix=X164_BAND4_ORIG_PREFIX,
+    band4_limit_offs=X164_BAND4_LIMIT_OFFS,
+    band4_limit_pairs=X164_BAND4_LIMIT_PAIRS,
+    nf_slots=X164_NF_SLOTS,
+    extra_nf_slots=X164_EXTRA_NF_SLOTS,
+    scan_tuples_off=X164_5G8_SCAN_TUPLES_OFF,
+    scan_tuples_orig=X164_5G8_SCAN_TUPLES_ORIG,
+    hop_off=X164_5G8_HOP_OFF,
+    hop_orig=X164_5G8_HOP_ORIG,
+    channel5_slot=X164_5G8_CHANNEL5_SLOT,
+    channel5_orig=X164_5G8_CHANNEL5_ORIG,
+    search_nf_slots=X164_5G8_SEARCH_NF_SLOTS,
+    tuple_base=X164_5G8_TUPLE_BASE,
+    tuple_count=X164_5G8_TUPLE_COUNT,
+    tuple2_base=X164_5G8_TUPLE2_BASE,
+    tuple2_count=X164_5G8_TUPLE2_COUNT,
+    agc_freeze_patches=X164_AGC_FREEZE_PATCHES,
+)
+
+_X164_LAYOUT_ZA530 = _X164Layout(
+    name="za530",
+    band4_desc_off=X164_ZA530_BAND4_DESC_OFF,
+    band4_orig_prefix=X164_BAND4_ORIG_PREFIX,
+    band4_limit_offs=X164_ZA530_BAND4_LIMIT_OFFS,
+    band4_limit_pairs=X164_BAND4_LIMIT_PAIRS,
+    nf_slots=X164_ZA530_NF_SLOTS,
+    extra_nf_slots=X164_ZA530_EXTRA_NF_SLOTS,
+    scan_tuples_off=X164_ZA530_5G8_SCAN_TUPLES_OFF,
+    scan_tuples_orig=X164_ZA530_5G8_SCAN_TUPLES_ORIG,
+    hop_off=X164_ZA530_5G8_HOP_OFF,
+    hop_orig=X164_ZA530_5G8_HOP_ORIG,
+    channel5_slot=X164_ZA530_5G8_CHANNEL5_SLOT,
+    channel5_orig=X164_ZA530_5G8_CHANNEL5_ORIG,
+    search_nf_slots=X164_ZA530_5G8_SEARCH_NF_SLOTS,
+    tuple_base=X164_ZA530_5G8_TUPLE_BASE,
+    tuple_count=X164_ZA530_5G8_TUPLE_COUNT,
+    tuple2_base=X164_ZA530_5G8_TUPLE2_BASE,
+    tuple2_count=X164_ZA530_5G8_TUPLE2_COUNT,
+    agc_freeze_patches=X164_ZA530_AGC_FREEZE_PATCHES,
+)
+
+
+def _select_x164_layout(blob: bytes) -> _X164Layout:
+    """Detect the stock cp_X164.bin table layout from its size/descriptor."""
+    if len(blob) == X164_ZA530_SIZE:
+        return _X164_LAYOUT_ZA530
+    orig_desc = struct.pack("<HHI", 0x09EB, 0x0A80, X164_BAND4_ORIG_BASE_KHZ)
+    za_off = X164_ZA530_BAND4_DESC_OFF
+    wm_off = X164_BAND4_DESC_OFF
+    za_match = len(blob) >= za_off + len(orig_desc) and bytes(
+        blob[za_off : za_off + len(orig_desc)]
+    ) == orig_desc
+    wm_match = len(blob) >= wm_off + len(orig_desc) and bytes(
+        blob[wm_off : wm_off + len(orig_desc)]
+    ) == orig_desc
+    if za_match and not wm_match:
+        return _X164_LAYOUT_ZA530
+    return _X164_LAYOUT_WM169
+
 
 def freq_mhz_to_nf(freq_mhz: int) -> int:
     if freq_mhz < 5470 or freq_mhz > 5969:
         raise ValueError(f"freq_mhz {freq_mhz} outside widened Band 4 (5470..5969 MHz)")
     return BAND4_NF_MIN + (freq_mhz - 5470)
+
+
+def _is_za530_rtos(rtos_blob: bytes) -> bool:
+    end = ZA530_RTOS_HOOK_CALL_OFF + len(ZA530_RTOS_HOOK_CALL_ORIG)
+    return len(rtos_blob) >= end and rtos_blob[ZA530_RTOS_HOOK_CALL_OFF:end] == ZA530_RTOS_HOOK_CALL_ORIG
+
+
+def _relocate_hook_bin_za530(hook_bin: bytes) -> bytes:
+    """Rebase absolute literal-pool pointers in the wm169-linked hook binary.
+
+    The default `pigeon_rta7_hook.bin` is linked for 0x10230c00 and contains
+    one absolute pointer into its own .rodata plus literal-pool copies of the
+    hooked callee and the optional watch/debug helpers.  The za530 image uses
+    the 0x10244a7c display-test cave and shifted helper addresses; rebase those
+    words while leaving PC-relative code untouched.  A hook binary already
+    built for za530 is passed through unchanged.
+    """
+    buf = bytearray(hook_bin)
+    delta = ZA530_RTOS_HOOK_BASE_VA - ZA530_RTOS_HOOK_OLD_BASE_VA
+    old_lo = ZA530_RTOS_HOOK_OLD_BASE_VA
+    old_hi = old_lo + len(hook_bin)
+    for off in range(0, len(buf) - 3, 4):
+        word = struct.unpack_from("<I", buf, off)[0]
+        if old_lo <= word < old_hi:
+            struct.pack_into("<I", buf, off, word + delta)
+        elif word in ZA530_HOOK_ABS_REMAP:
+            struct.pack_into("<I", buf, off, ZA530_HOOK_ABS_REMAP[word])
+    return bytes(buf)
+
+
+def _patch_cp_rtos_za(
+    rtos_blob: bytes,
+    hook_bin: bytes,
+    nf: int,
+    lock_all_tables: bool = False,
+    lock_5g8_search: bool = False,
+    hold_5g8_search: bool = False,
+) -> bytes:
+    if len(hook_bin) > RTOS_HOOK_MAX_BYTES:
+        raise ValueError(f"hook binary too large ({len(hook_bin)} > {RTOS_HOOK_MAX_BYTES})")
+    if nf < BAND4_NF_MIN or nf > BAND4_NF_MAX:
+        raise ValueError(f"nf {nf:#x} out of range [{BAND4_NF_MIN:#x}..{BAND4_NF_MAX:#x}]")
+
+    hook_bin = _relocate_hook_bin_za530(hook_bin)
+    buf = bytearray(rtos_blob)
+    if (
+        buf[ZA530_RTOS_HOOK_CALL_OFF : ZA530_RTOS_HOOK_CALL_OFF + 3]
+        != ZA530_RTOS_HOOK_CALL_ORIG
+    ):
+        raise ValueError(
+            f"unexpected cp_RTOS bytes at {ZA530_RTOS_HOOK_CALL_OFF:#x}: "
+            f"{buf[ZA530_RTOS_HOOK_CALL_OFF : ZA530_RTOS_HOOK_CALL_OFF + 3].hex()}"
+        )
+
+    buf[ZA530_RTOS_HOOK_CALL_OFF : ZA530_RTOS_HOOK_CALL_OFF + 3] = ZA530_RTOS_HOOK_CALL_PATCH
+    buf[
+        ZA530_RTOS_HOOK_BIN_OFF : ZA530_RTOS_HOOK_BIN_OFF + RTOS_HOOK_MAX_BYTES
+    ] = b"\x00" * RTOS_HOOK_MAX_BYTES
+    buf[ZA530_RTOS_HOOK_BIN_OFF : ZA530_RTOS_HOOK_BIN_OFF + len(hook_bin)] = hook_bin
+
+    cache_word = struct.unpack_from("<I", buf, ZA530_RTOS_RXDFE_CACHE_OFF)[0]
+    if cache_word not in (ZA530_RTOS_RXDFE_CACHE_NOCACHE, ZA530_RTOS_RXDFE_CACHE_WB):
+        raise ValueError(
+            f"unexpected cp_RTOS RXDFE cache word at {ZA530_RTOS_RXDFE_CACHE_OFF:#x}: "
+            f"{cache_word:#010x} (expected {ZA530_RTOS_RXDFE_CACHE_NOCACHE:#010x} or "
+            f"{ZA530_RTOS_RXDFE_CACHE_WB:#010x})"
+        )
+    struct.pack_into("<I", buf, ZA530_RTOS_RXDFE_CACHE_OFF, ZA530_RTOS_RXDFE_CACHE_WB)
+
+    dmi10_prio = struct.unpack_from("<I", buf, ZA530_RTOS_DMI10_PRIORITY_OFF)[0]
+    if dmi10_prio not in (ZA530_RTOS_DMI10_PRIORITY_STOCK, ZA530_RTOS_DMI10_PRIORITY_PATCH):
+        raise ValueError(
+            f"unexpected cp_RTOS DMI_10_TX priority at {ZA530_RTOS_DMI10_PRIORITY_OFF:#x}: "
+            f"{dmi10_prio:#010x} (expected {ZA530_RTOS_DMI10_PRIORITY_STOCK:#010x} or "
+            f"{ZA530_RTOS_DMI10_PRIORITY_PATCH:#010x})"
+        )
+    struct.pack_into("<I", buf, ZA530_RTOS_DMI10_PRIORITY_OFF, ZA530_RTOS_DMI10_PRIORITY_PATCH)
+
+    for i in range(ZA530_RTOS_BAND4_LIMIT_PAIRS):
+        struct.pack_into(
+            "<HH", buf, ZA530_RTOS_BAND4_LIMIT_OFF + 4 * i, BAND4_NF_MIN, BAND4_NF_MAX
+        )
+
+    for off in ZA530_RTOS_NF_SLOTS:
+        struct.pack_into("<H", buf, off, nf)
+    if lock_all_tables or lock_5g8_search:
+        for off in ZA530_RTOS_EXTRA_NF_SLOTS:
+            struct.pack_into("<H", buf, off, nf)
+    if lock_5g8_search:
+        for off, orig, patch in ZA530_RTOS_BAND_MODE_PATCH:
+            actual = bytes(buf[off : off + len(orig)])
+            if actual != orig:
+                raise ValueError(
+                    f"unexpected cp_RTOS bytes at {off:#x}: {actual.hex()} (expected {orig.hex()})"
+                )
+            buf[off : off + len(patch)] = patch
+        actual = bytes(
+            buf[
+                ZA530_RTOS_FUN_10216A74_COUNT_OFF : ZA530_RTOS_FUN_10216A74_COUNT_OFF
+                + len(ZA530_RTOS_FUN_10216A74_COUNT_ORIG)
+            ]
+        )
+        if actual != ZA530_RTOS_FUN_10216A74_COUNT_ORIG:
+            raise ValueError(
+                f"unexpected cp_RTOS FUN_10216a74 count at {ZA530_RTOS_FUN_10216A74_COUNT_OFF:#x}: "
+                f"{actual.hex()} (expected {ZA530_RTOS_FUN_10216A74_COUNT_ORIG.hex()})"
+            )
+        fun_movw_patch = struct.pack(
+            "<I", 0xE3000000 | ((nf & 0xF000) << 4) | (nf & 0x0FFF)
+        )
+        for off, orig in ZA530_RTOS_FUN_10216A74_MOVW_SITES:
+            actual = bytes(buf[off : off + 4])
+            if actual != orig:
+                raise ValueError(
+                    f"unexpected cp_RTOS FUN_10216a74 movw at {off:#x}: "
+                    f"{actual.hex()} (expected {orig.hex()})"
+                )
+            buf[off : off + 4] = fun_movw_patch
+        movw_patch = struct.pack("<HH", nf, 0xE300)
+        for off, orig in ZA530_RTOS_INIT_MOVW_SITES:
+            actual = bytes(buf[off : off + 4])
+            if actual != orig:
+                raise ValueError(
+                    f"unexpected cp_RTOS movw bytes at {off:#x}: {actual.hex()} (expected {orig.hex()})"
+                )
+            buf[off : off + 4] = movw_patch
+        tail_count = struct.unpack_from("<H", buf, ZA530_RTOS_TAIL_COUNT_OFF)[0]
+        if tail_count != ZA530_RTOS_TAIL_COUNT_EXPECTED:
+            raise ValueError(
+                f"unexpected cp_RTOS tail list count at {ZA530_RTOS_TAIL_COUNT_OFF:#x}: "
+                f"{tail_count} (expected {ZA530_RTOS_TAIL_COUNT_EXPECTED})"
+            )
+        for rec, count in ZA530_RTOS_5G8_PLAN_RECORDS:
+            actual = struct.unpack_from("<I", buf, rec)[0]
+            if actual != count:
+                raise ValueError(
+                    f"unexpected cp_RTOS plan record count at {rec:#x}: "
+                    f"{actual} (expected {count})"
+                )
+            for i in range(count):
+                struct.pack_into("<I", buf, rec + 4 + 4 * i, nf)
+        for off in ZA530_RTOS_5G8_SEARCH_NF_SLOTS:
+            struct.pack_into("<H", buf, off, nf)
+        if hold_5g8_search:
+            for i in range(ZA530_RTOS_5G8_TUPLE_COUNT):
+                struct.pack_into("<H", buf, ZA530_RTOS_5G8_TUPLE_BASE + 8 * i + 4, 1)
+
+    return bytes(buf)
+
 
 
 def patch_cp_rtos(
@@ -287,6 +721,15 @@ def patch_cp_rtos(
     lock_5g8_search: bool = False,
     hold_5g8_search: bool = False,
 ) -> bytes:
+    if _is_za530_rtos(rtos_blob):
+        return _patch_cp_rtos_za(
+            rtos_blob,
+            hook_bin,
+            nf,
+            lock_all_tables=lock_all_tables,
+            lock_5g8_search=lock_5g8_search,
+            hold_5g8_search=hold_5g8_search,
+        )
     if len(hook_bin) > RTOS_HOOK_MAX_BYTES:
         raise ValueError(f"hook binary too large ({len(hook_bin)} > {RTOS_HOOK_MAX_BYTES})")
     if nf < BAND4_NF_MIN or nf > BAND4_NF_MAX:
@@ -461,76 +904,76 @@ def patch_cp_x164(
     if nf < BAND4_NF_MIN or nf > BAND4_NF_MAX:
         raise ValueError(f"nf {nf:#x} out of range [{BAND4_NF_MIN:#x}..{BAND4_NF_MAX:#x}]")
 
+    layout = _select_x164_layout(x164_blob)
     buf = bytearray(x164_blob)
-    if buf[X164_BAND4_DESC_OFF : X164_BAND4_DESC_OFF + 4] != X164_BAND4_ORIG_PREFIX:
+    desc_off = layout.band4_desc_off
+    if buf[desc_off : desc_off + 4] != layout.band4_orig_prefix:
         raise ValueError(
-            f"unexpected cp_X164 Band 4 descriptor at {X164_BAND4_DESC_OFF:#x}: "
-            f"{buf[X164_BAND4_DESC_OFF : X164_BAND4_DESC_OFF + 8].hex()}"
+            f"unexpected cp_X164 Band 4 descriptor at {desc_off:#x}: "
+            f"{buf[desc_off : desc_off + 8].hex()}"
         )
 
-    if lock_all_tables or lock_5g8_search:
-        # Keep the stock Band 4 descriptor intact.  It already spans
-        # 0x09EB..0x0A80 = 5725.5..5874.5 MHz, but its base must remain
-        # 5725500 kHz (500 kHz offset): the old 5470000+(lo-2284)*1000
-        # formula cancelled lo and pinned 0x0A42 to 5812.0 MHz on every build.
-        # Do not widen it to 0x08EC..0x0ADF; that overlaps Band 3 and Band 5.
-        orig_desc = struct.pack("<HHI", 0x09EB, 0x0A80, X164_BAND4_ORIG_BASE_KHZ)
-        actual_desc = bytes(buf[X164_BAND4_DESC_OFF : X164_BAND4_DESC_OFF + 8])
-        if actual_desc != orig_desc:
-            raise ValueError(
-                f"unexpected cp_X164 Band 4 descriptor at {X164_BAND4_DESC_OFF:#x}: "
-                f"{actual_desc.hex()} (expected {orig_desc.hex()})"
-            )
-        for base in X164_BAND4_LIMIT_OFFS:
-            for i in range(X164_BAND4_LIMIT_PAIRS):
-                struct.pack_into("<HH", buf, base + 4 * i, BAND4_NF_MIN, BAND4_NF_MAX)
-    else:
-        orig_desc = struct.pack("<HHI", 0x09EB, 0x0A80, X164_BAND4_ORIG_BASE_KHZ)
-        actual_desc = bytes(buf[X164_BAND4_DESC_OFF : X164_BAND4_DESC_OFF + 8])
-        if actual_desc != orig_desc:
-            raise ValueError(
-                f"unexpected cp_X164 Band 4 descriptor at {X164_BAND4_DESC_OFF:#x}: "
-                f"{actual_desc.hex()} (expected {orig_desc.hex()})"
-            )
-        for base in X164_BAND4_LIMIT_OFFS:
-            for i in range(X164_BAND4_LIMIT_PAIRS):
-                struct.pack_into("<HH", buf, base + 4 * i, BAND4_NF_MIN, BAND4_NF_MAX)
+    # Keep the stock Band 4 descriptor intact.  It already spans
+    # 0x09EB..0x0A80 = 5725.5..5874.5 MHz, but its base must remain
+    # 5725500 kHz (500 kHz offset): the old 5470000+(lo-2284)*1000
+    # formula cancelled lo and pinned 0x0A42 to 5812.0 MHz on every build.
+    # Do not widen it to 0x08EC..0x0ADF; that overlaps Band 3 and Band 5.
+    orig_desc = struct.pack("<HHI", 0x09EB, 0x0A80, X164_BAND4_ORIG_BASE_KHZ)
+    actual_desc = bytes(buf[desc_off : desc_off + 8])
+    if actual_desc != orig_desc:
+        raise ValueError(
+            f"unexpected cp_X164 Band 4 descriptor at {desc_off:#x}: "
+            f"{actual_desc.hex()} (expected {orig_desc.hex()})"
+        )
+    for base in layout.band4_limit_offs:
+        for i in range(layout.band4_limit_pairs):
+            struct.pack_into("<HH", buf, base + 4 * i, BAND4_NF_MIN, BAND4_NF_MAX)
 
-    for off in X164_NF_SLOTS:
+    for off in layout.nf_slots:
         struct.pack_into("<H", buf, off, nf)
     if lock_all_tables or lock_5g8_search:
-        for off in X164_EXTRA_NF_SLOTS:
+        for off in layout.extra_nf_slots:
             struct.pack_into("<H", buf, off, nf)
     if lock_5g8_search:
         actual = bytes(
-            buf[X164_5G8_SCAN_TUPLES_OFF : X164_5G8_SCAN_TUPLES_OFF + len(X164_5G8_SCAN_TUPLES_ORIG)]
+            buf[
+                layout.scan_tuples_off : layout.scan_tuples_off
+                + len(layout.scan_tuples_orig)
+            ]
         )
-        if actual != X164_5G8_SCAN_TUPLES_ORIG:
+        if actual != layout.scan_tuples_orig:
             raise ValueError(
-                f"unexpected cp_X164 5.8 GHz scan tuples at {X164_5G8_SCAN_TUPLES_OFF:#x}: "
-                f"{actual.hex()} (expected {X164_5G8_SCAN_TUPLES_ORIG.hex()})"
+                f"unexpected cp_X164 5.8 GHz scan tuples at {layout.scan_tuples_off:#x}: "
+                f"{actual.hex()} (expected {layout.scan_tuples_orig.hex()})"
             )
-        actual = bytes(buf[X164_5G8_HOP_OFF : X164_5G8_HOP_OFF + len(X164_5G8_HOP_ORIG)])
-        if actual != X164_5G8_HOP_ORIG:
+        actual = bytes(
+            buf[layout.hop_off : layout.hop_off + len(layout.hop_orig)]
+        )
+        if actual != layout.hop_orig:
             raise ValueError(
-                f"unexpected cp_X164 5.8 GHz hop list at {X164_5G8_HOP_OFF:#x}: "
-                f"{actual.hex()} (expected {X164_5G8_HOP_ORIG.hex()})"
+                f"unexpected cp_X164 5.8 GHz hop list at {layout.hop_off:#x}: "
+                f"{actual.hex()} (expected {layout.hop_orig.hex()})"
             )
-        actual = bytes(buf[X164_5G8_CHANNEL5_SLOT : X164_5G8_CHANNEL5_SLOT + len(X164_5G8_CHANNEL5_ORIG)])
-        if actual != X164_5G8_CHANNEL5_ORIG:
+        actual = bytes(
+            buf[
+                layout.channel5_slot : layout.channel5_slot
+                + len(layout.channel5_orig)
+            ]
+        )
+        if actual != layout.channel5_orig:
             raise ValueError(
-                f"unexpected cp_X164 channel-5 slot at {X164_5G8_CHANNEL5_SLOT:#x}: "
-                f"{actual.hex()} (expected {X164_5G8_CHANNEL5_ORIG.hex()})"
+                f"unexpected cp_X164 channel-5 slot at {layout.channel5_slot:#x}: "
+                f"{actual.hex()} (expected {layout.channel5_orig.hex()})"
             )
-        for off in X164_5G8_SEARCH_NF_SLOTS:
+        for off in layout.search_nf_slots:
             struct.pack_into("<H", buf, off, nf)
         if hold_5g8_search:
-            for i in range(X164_5G8_TUPLE_COUNT):
-                struct.pack_into("<H", buf, X164_5G8_TUPLE_BASE + 8 * i, 1)
-            for i in range(X164_5G8_TUPLE2_COUNT):
-                struct.pack_into("<H", buf, X164_5G8_TUPLE2_BASE + 8 * i, 1)
+            for i in range(layout.tuple_count):
+                struct.pack_into("<H", buf, layout.tuple_base + 8 * i, 1)
+            for i in range(layout.tuple2_count):
+                struct.pack_into("<H", buf, layout.tuple2_base + 8 * i, 1)
     if freeze_agc:
-        buf = bytearray(patch_x164_logical(bytes(buf), X164_AGC_FREEZE_PATCHES))
+        buf = bytearray(patch_x164_logical(bytes(buf), layout.agc_freeze_patches))
 
     return bytes(buf)
 
@@ -562,6 +1005,10 @@ def build_analog_images(
     cp_path = cp_img if cp_img is not None else vendor_dir / "cp.img"
     cp_c = pu.parse_container(cp_path)
     cp_plain = pu.decrypt_container(cp_c, tbie_key, verify=True)
+    rtos_za530 = _is_za530_rtos(cp_plain["RTOS"])
+    x164_za530 = _select_x164_layout(cp_plain["X164"]).name == "za530"
+    if rtos_za530 != x164_za530:
+        raise ValueError("mixed cp.img layouts between RTOS and X164 chunks (wm169/za530)")
     patched_rtos = patch_cp_rtos(
         cp_plain["RTOS"],
         hook_bin,

@@ -359,6 +359,14 @@ fi
 PHASE_DAEMON_ARG=""
 WAKE_TX_ARG=""
 PHASE_STOP_HDVT=""
+# Pigeon Linux is single-core (LDTB has one cpu@0) and stock init.rc starts
+# console_hb (/system/bin/console_hb.sh): every 5 s it forks ~13 toybox/busybox
+# processes and writes two lines to /dev/console.  That burst steals ~70-80 ms
+# from pigeon_iq_tx roughly every 5.07 s, letting RTA7 fill 70-84 halves
+# (105-126 ms) of backlog and later flushing the host phase ring (ring_ms_max
+# ~68 ms).  Stop the init service and any live script process at session start;
+# this is volatile runtime state (nothing on /system or flash changes).
+PIGEON_QUIET="setprop ctl.stop console_hb 2>/dev/null || true; busybox pkill -f '[c]onsole_hb.sh' 2>/dev/null || true; "
 if [ "$PHASE_IQ8" -eq 1 ]; then
     # Direct FM phase-I8 stream from Pigeon AP0: half the USB bytes of raw
     # IQ8, no host LUT converter, and one persistent local_cmd wake fd.  Wake
@@ -408,7 +416,7 @@ while [ "$pos" -lt "$len" ]; do
     adb_sh "$STAGE_DIR/pigeon_adb $DEV 'printf %s $chunk >> /tmp/tx.b64'" >/dev/null
     pos=$((pos + 1600))
 done
-adb_sh "$STAGE_DIR/pigeon_adb $DEV '${PHASE_STOP_HDVT}busybox base64 -d /tmp/tx.b64 > /tmp/pigeon_iq_tx && chmod +x /tmp/pigeon_iq_tx && busybox nohup /tmp/pigeon_iq_tx $HALVES $RAW_TX_ARG $WAKE_TX_ARG $TX_RATE_ARG $TX_CH_ARG $TX_BUDGET_ARG >/tmp/iq_tx.log 2>&1 </dev/null &'"
+adb_sh "$STAGE_DIR/pigeon_adb $DEV '${PIGEON_QUIET}${PHASE_STOP_HDVT}busybox base64 -d /tmp/tx.b64 > /tmp/pigeon_iq_tx && chmod +x /tmp/pigeon_iq_tx && busybox nohup /tmp/pigeon_iq_tx $HALVES $RAW_TX_ARG $WAKE_TX_ARG $TX_RATE_ARG $TX_CH_ARG $TX_BUDGET_ARG >/tmp/iq_tx.log 2>&1 </dev/null &'"
 
 start_modded_glasses() {
     # init's stock dji_glasses service can win the race if we launch before
