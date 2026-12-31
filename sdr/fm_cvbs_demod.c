@@ -2507,8 +2507,11 @@ static inline float gap_ref_pos(const fm_cvbs_demod_t *d, float pos, float lag,
 static inline int hsync_edge_defer(fm_cvbs_demod_t *d, int lag)
 {
     if (lag != 0 || !gap_live(d)) return 0;
-    if (d->line_pos > d->nom_line_samples * 0.78f &&
-        d->line_pos < d->nom_line_samples * 0.95f) {
+    int active_h = (d->detected_std == CVBS_STD_PAL) ? 288 : 240;
+    int active_line = d->cur_line >= d->first_active &&
+                      d->cur_line < d->first_active + active_h;
+    if (d->line_pos < d->nom_line_samples * 0.95f &&
+        (active_line || d->line_pos > d->nom_line_samples * 0.78f)) {
         d->edge_defer = 1;
         return 1;
     }
@@ -2654,12 +2657,21 @@ static inline __attribute__((always_inline)) int process_baseband_sample(fm_cvbs
         const int edge_need = (d->resync || d->edge_defer) ? resync_run : min_hsync_s;
         if (!d->in_sync && d->sync_run >= edge_need &&
             !hsync_edge_defer(d, edge_need - min_hsync_s)) {
+            int was_deferred = d->edge_defer;
             d->in_sync = 1;
             d->edge_defer = 0;
             /* Flywheel position at which the 2.0 us run was reached. */
             const float pos = d->line_pos - (float)(edge_need - min_hsync_s);
+            int active_h = (d->detected_std == CVBS_STD_PAL) ? 288 : 240;
+            int active_line = d->cur_line >= d->first_active &&
+                              d->cur_line < d->first_active + active_h;
+            /* A deferred edge on an active line is followed only inside the
+             * plausible lock window; a mid-line false edge (e.g. 0.4 L) is
+             * still rejected after proving its width. */
+            int extend_ok = was_deferred && active_line &&
+                            pos > d->nom_line_samples * 0.55f;
             int min_phase_ok = d->resync ? 1
-                              : (d->hsync_locked ? (pos > d->nom_line_samples * 0.78f)
+                              : (d->hsync_locked ? ((pos > d->nom_line_samples * 0.78f) || extend_ok)
                                                  : (pos > d->nom_line_samples * 0.55f));
             int gap_here = 0;       /* confirmed deletion: the line index moves */
             int gap_drop_line = 0;  /* the line in progress mixes two lines */

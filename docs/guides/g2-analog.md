@@ -447,7 +447,13 @@ the AGC is locked or the cached AP0 DMA/AMT capture path works.
 ### Prepared next-live bench suite
 
 `sh sdr/build.sh` also builds the on-device bench tools and checks the host
-suite parser:
+suite parser. The G2 daemon's bit-exact vertical filter is now on by default
+(`ODJI_G2_FAST_BLIT=1`); build with `ODJI_G2_FAST_BLIT=0` only for the scalar
+comparison, because active-display cadence falls below 60 fps without it.
+`pigeon_bringup.py --keepalive` sets `dji.sdrs_agent_service_startup=1`
+before re-enabling `dji.sdrs_agent_service=1`, so the stock agent provides its
+watchdog keepalive without re-flashing stock modem images over the volatile
+ones.
 
 - `sdr/g2_canvas_mon.c` → `g2_canvas_mon` (E3T): reads `sdr-canvas.shm`,
   reports unique canvas fps, gap median/p95/max, mean/dark anomalies and
@@ -762,6 +768,60 @@ allow the check.
    receive-and-display part alone.
 
 Rollback for any step: `gaprepair off`, or the binaries of `f151bb9`.
+
+### 2026-12-31 live: DMI_10_TX priority fix and 600 s full-frame soak
+
+Volatile image builder: `pigeon_patch_analog.py --freq 5658
+--lock-5g8-search --freeze-agc --hook-bin sdr/pigeon_rta7_hook.bin`.
+The builder now lowers the `DMI_10_TX` task priority at RTOS VA `0x102602ec`
+from 24 to 30 (`0x00180004` → `0x001E0004`) and keeps stock HLC priority 27.
+The earlier HLC priority patch (27 → 23) did not stop a CP `p_out_sig`
+assertion: the busy-polling stream hook runs inside `DMI_10_TX`, and at
+priority 24 it starved equal/lower CP channel tasks (25–29) until the shared
+message pool was exhausted after ~70–100 s. Pool 1 total free space was
+unchanged by a 10 s stream after stop (2,047,320 B vs 2,047,464 B), and was
+2,047,376 B after a 600 s run, confirming queue starvation rather than a
+permanent leak. The builder also zero-fills the 4 KiB hook window and rejects
+hook binaries larger than `0x1000` bytes; the built image matches
+`f00d02db0fa51455662a44c3a4e50a5b96ade3a083e68fdd3d5a2bc619e6cab7`.
+
+Live results with the fixed-gain (-60s) R1 5658 MHz bench, `--ntsc --phase-i8
+--pq sharp --deemph off --despiker off`, `fast_blit=1`, active modded
+`dji_glasses`/VIDEO0 and audio muted:
+
+- **90 s strict gate: PASS** — canvas 59.96 fps (`fps_fid`), published
+  59.96/s, VIDEO0 59.902/s over 90.1 s, `anomalies=0`, `disp_frames=0`,
+  `disp_valid_min=15`, `gap_len_held=0`, `gap_unavailable=0`,
+  `gap_stat="40,20,2,0,0,0,0,0,0,0"` (unverified=0, fuse=0), sender
+  15,355 kB/s, `wake_err=0`.
+- **600 s strict gate: PASS** — 35,893 canvas frames, field-ID rate
+  59.92 fps, published 59.93/s, VIDEO0 59.825/s over 596.7 s,
+  `anomalies=0`, `corrupt_frames=0`, `disp_frames=0`, `disp_valid_min=15`,
+  `gap_len_held=0`, `gap_unavailable=0`, `gap_stat="247,121,13,3,0,0,2,0,0,0"`
+  (unverified=0, fuse=0), sender avg 15,353 kB/s, `gap_ms=0`, `dup=0`,
+  `wake_err=0` (one transient 103-half window overrun, all others 0).
+  Pigeon stayed up 779 s with no CP/AP crash assertion; pool 1 free after the
+  run matched baseline.
+- **Full-frame recheck after strip test: PASS** — 60 s gate, canvas 59.89 fps,
+  published 59.952/s, VIDEO0 59.862/s, `anomalies=0`, `disp_frames=0`,
+  `gap_len_held=0`, `gap_unavailable=0`, sender `ovr_sum=0`.
+- **Rolling strips-8 live test (negative under observer):** with
+  `--strips 8` and `g2-video0-pace=2500`, the mod pushed at ~100 Hz with all
+  180 even-row pairs dirty per push; sender overruns rose to 1272, fields
+  fell to 54.5/s, `gap_len_held=4`, `gap_stat.unverified=8`, and the
+  full-frame monitor saw only 103 complete snapshots in 20 s because the
+  legacy seqlock is held for the field. Reverted to full-frame mode.
+- **Latency boundary:** live `age_us` (canvas-ready to push) averages ~8.5 ms
+  (max 19–27 ms). The offline model gives full-frame worst 32.85 ms and
+  strips-8 worst 24.49 ms at the measured 9.992 ms panel, but optical
+  glass-to-glass below 25 ms remains unmeasured without a synchronized
+  high-speed camera or photodiode.
+
+`pigeon_bringup.py --keepalive` sets `dji.sdrs_agent_service_startup=1` to
+prevent an immediate stock re-flash at bringup; it did not survive a CP crash
+(observed on the earlier HLC-priority crashes), so keep the fixed image and
+avoid reboot. Details and raw log references are in the
+[G2 Pigeon analog RX and display bench](../../findings/sdr/g2-pigeon-analog-rx-and-display.md#2026-12-31-live-dmi_10_tx-priority-fix-90-s-strict-gate-and-600-s-soak).
 
 ## Earlier host preview and 12 December observations
 

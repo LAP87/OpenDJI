@@ -1,11 +1,14 @@
 # Goggles 2 full-frame cadence test
 
-Use this test on the receive-only G2 bench to separate two CPU costs. The
-daemon resamples decoded fields to a 640×360 canvas. The VIDEO0 worker
-converts that canvas to 1920×1080 NV12 with a 2048-byte stride. Both new
-implementations are opt-in. The repair thresholds, queue bound, panel timing
-and strip path stay unchanged. The test targets NTSC on `e3t_zv900`, build
-19109, with a working volatile receiver at 5658 MHz.
+This test on the receive-only G2 bench separates two CPU costs. The daemon
+resamples decoded fields to a 640×360 canvas. The VIDEO0 worker converts that
+canvas to 1920×1080 NV12 with a 2048-byte stride. The daemon's bit-exact
+vertical filter is on by default (`ODJI_G2_FAST_BLIT=1`; set `0` for the
+scalar baseline) because keeping active-display cadence at 60 fps needs it.
+The VIDEO0 wide scaler stays behind the `g2-video0-wide` flag. The repair
+thresholds, queue bound, panel timing and strip path stay unchanged. The test
+targets NTSC on `e3t_zv900`, build 19109, with a working volatile receiver at
+5658 MHz.
 
 ## Prepare on Linux
 
@@ -20,7 +23,7 @@ make -C mods test-host
 make -C mods CC=aarch64-linux-android28-clang \
   build/libodji_loader.so build/mod_display_hook.so build/mod_g2_video0.so
 sh sdr/test_g2_blit.sh
-ODJI_G2_FAST_BLIT=1 bash sdr/build.sh
+ODJI_G2_FAST_BLIT=1 bash sdr/build.sh   # default; also the production build
 cp sdr/pigeon_sdr_daemon sdr/pigeon_sdr_daemon.fast
 ODJI_G2_FAST_BLIT=0 bash sdr/build.sh
 cp sdr/pigeon_sdr_daemon sdr/pigeon_sdr_daemon.base

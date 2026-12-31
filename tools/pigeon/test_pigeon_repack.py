@@ -151,14 +151,33 @@ class TestPigeonRepack(unittest.TestCase):
         rtos = bytearray(0x380000)
         rtos[pa.RTOS_HOOK_CALL_OFF : pa.RTOS_HOOK_CALL_OFF + 3] = pa.RTOS_HOOK_CALL_ORIG
         struct.pack_into("<I", rtos, pa.RTOS_RXDFE_CACHE_OFF, pa.RTOS_RXDFE_CACHE_NOCACHE)
+        struct.pack_into("<I", rtos, pa.RTOS_DMI10_PRIORITY_OFF, pa.RTOS_DMI10_PRIORITY_STOCK)
+        struct.pack_into("<I", rtos, 0x240260, 0x001B0004)
+        rtos[pa.RTOS_HOOK_BIN_OFF : pa.RTOS_HOOK_BIN_OFF + pa.RTOS_HOOK_MAX_BYTES] = b"\xAA" * pa.RTOS_HOOK_MAX_BYTES
         hook = b"\x01\x02\x03\x04" * 16
         nf = pa.freq_mhz_to_nf(5804)
         out_rtos = pa.patch_cp_rtos(bytes(rtos), hook, nf)
         self.assertEqual(out_rtos[pa.RTOS_HOOK_CALL_OFF : pa.RTOS_HOOK_CALL_OFF + 3], pa.RTOS_HOOK_CALL_PATCH)
         self.assertEqual(out_rtos[pa.RTOS_HOOK_BIN_OFF : pa.RTOS_HOOK_BIN_OFF + len(hook)], hook)
         self.assertEqual(
+            out_rtos[pa.RTOS_HOOK_BIN_OFF + len(hook) : pa.RTOS_HOOK_BIN_OFF + pa.RTOS_HOOK_MAX_BYTES],
+            b"\x00" * (pa.RTOS_HOOK_MAX_BYTES - len(hook)),
+        )
+        with self.assertRaises(ValueError):
+            pa.patch_cp_rtos(bytes(rtos), b"\x00" * (pa.RTOS_HOOK_MAX_BYTES + 1), nf)
+        self.assertEqual(
             struct.unpack_from("<I", out_rtos, pa.RTOS_RXDFE_CACHE_OFF)[0],
             pa.RTOS_RXDFE_CACHE_WB,
+        )
+        self.assertEqual(
+            struct.unpack_from("<I", out_rtos, pa.RTOS_DMI10_PRIORITY_OFF)[0],
+            pa.RTOS_DMI10_PRIORITY_PATCH,
+        )
+        # HLC keeps its stock priority; the earlier 27->23 experiment did not
+        # prevent the CP message-pool crash and must not be reintroduced.
+        self.assertEqual(
+            struct.unpack_from("<I", out_rtos, 0x240260)[0],
+            0x001B0004,
         )
         for off in pa.RTOS_NF_SLOTS:
             self.assertEqual(struct.unpack_from("<H", out_rtos, off)[0], nf)
@@ -177,6 +196,10 @@ class TestPigeonRepack(unittest.TestCase):
         # shipping an uncached image again.
         bad_rtos = bytearray(rtos)
         struct.pack_into("<I", bad_rtos, pa.RTOS_RXDFE_CACHE_OFF, 0x12345678)
+        with self.assertRaises(ValueError):
+            pa.patch_cp_rtos(bytes(bad_rtos), hook, nf)
+        bad_rtos = bytearray(rtos)
+        struct.pack_into("<I", bad_rtos, pa.RTOS_DMI10_PRIORITY_OFF, 0x00190004)
         with self.assertRaises(ValueError):
             pa.patch_cp_rtos(bytes(bad_rtos), hook, nf)
 
@@ -202,10 +225,52 @@ class TestPigeonRepack(unittest.TestCase):
         for off in pa.X164_EXTRA_NF_SLOTS:
             self.assertEqual(struct.unpack_from("<H", out_x164_all, off)[0], nf)
 
+    def test_patch_analog_freeze_agc(self) -> None:
+        x164 = bytearray(0x100000)
+        struct.pack_into(
+            "<HHI", x164, pa.X164_BAND4_DESC_OFF, 0x09EB, 0x0A80, pa.X164_BAND4_ORIG_BASE_KHZ
+        )
+        # Minimal X164 type-1 segment covering logical address 0x35000..0x36000.
+        seg_addr = 0x35000
+        struct.pack_into("<III", x164, 0, 1, 0x1000, seg_addr)
+        logical = bytearray(0x1000)
+        for va, orig, patch in pa.X164_AGC_FREEZE_PATCHES:
+            rel = va - seg_addr
+            logical[rel : rel + len(orig)] = orig
+        swizzled = bytearray(logical)
+        for i in range(0, len(swizzled), 16):
+            cells = struct.unpack_from("<8H", swizzled, i)
+            struct.pack_into("<8H", swizzled, i, *cells[::-1])
+        x164[32 : 32 + 0x1000] = swizzled
+
+        nf = pa.freq_mhz_to_nf(5804)
+        plain = pa.patch_cp_x164(bytes(x164), nf)
+        self.assertEqual(bytes(plain[32 : 32 + 0x1000]), bytes(swizzled))
+        out = pa.patch_cp_x164(bytes(x164), nf, freeze_agc=True)
+        got = pa._x164_unswizzle_cells(bytes(out[32 : 32 + 0x1000]))
+        for va, orig, patch in pa.X164_AGC_FREEZE_PATCHES:
+            rel = va - seg_addr
+            self.assertEqual(orig[0] != patch[0], True)
+            self.assertEqual(got[rel : rel + len(patch)], patch)
+        # Re-applying the already-frozen patch is idempotent.
+        self.assertEqual(pa.patch_cp_x164(out, nf, freeze_agc=True), out)
+
+        bad_logical = bytearray(pa._x164_unswizzle_cells(bytes(x164[32 : 32 + 0x1000])))
+        bad_logical[pa.X164_AGC_FREEZE_PATCHES[0][0] - seg_addr] ^= 0xFF
+        bad_swizzled = bytearray(bad_logical)
+        for i in range(0, len(bad_swizzled), 16):
+            cells = struct.unpack_from("<8H", bad_swizzled, i)
+            struct.pack_into("<8H", bad_swizzled, i, *cells[::-1])
+        bad = bytearray(x164)
+        bad[32 : 32 + 0x1000] = bad_swizzled
+        with self.assertRaises(ValueError):
+            pa.patch_cp_x164(bytes(bad), nf, freeze_agc=True)
+
     def test_patch_analog_lock_5g8_search(self) -> None:
         rtos = bytearray(0x380000)
         rtos[pa.RTOS_HOOK_CALL_OFF : pa.RTOS_HOOK_CALL_OFF + 3] = pa.RTOS_HOOK_CALL_ORIG
         struct.pack_into("<I", rtos, pa.RTOS_RXDFE_CACHE_OFF, pa.RTOS_RXDFE_CACHE_NOCACHE)
+        struct.pack_into("<I", rtos, pa.RTOS_DMI10_PRIORITY_OFF, pa.RTOS_DMI10_PRIORITY_STOCK)
         for off, orig, _ in pa.RTOS_BAND_MODE_PATCH:
             rtos[off : off + len(orig)] = orig
         for off, orig in pa.RTOS_INIT_MOVW_SITES:

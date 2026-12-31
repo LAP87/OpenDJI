@@ -265,6 +265,12 @@ static int stop_file_exists(void) {
 }
 
 static u32 g_wake_err;
+static u32 g_wake_pending;
+static u32 g_wake_credit_target = 4U;
+static u32 g_wake_last_ack_us;
+static u32 g_wake_last_progress_us;
+static u8 g_wake_drain_buf[1024];
+static int g_wake_credit_enabled;
 static i32 g_wake_fd = -1;
 /* Wake the CP DMI_10_TX task after a chunk rearm.  This task is the hook
  * caller (0x10078674), blocked in its message queue when the chunk ends.
@@ -295,6 +301,65 @@ static void cp_wake_stream(void) {
     static const u8 wake_frame[7] = { 0xCE, 0xFA, 0xED, 0xFE, 0x01, 0x40, 0x2E };
     i32 wr = sc3(SYS_write, fd, (i32)wake_frame, 7);
     if (wr != 7) g_wake_err++;
+}
+
+/* Bounded wake-credit pacing for continuous mode.  Each 7-byte wake frame
+ * makes CP's DMI_10_TX run one budgeted hook call and return one 8-byte ACK
+ * frame (CE FA ED FE 02 40 2E 00).  Keeping at most `credits` wake frames
+ * outstanding feeds DMI_10_TX continuously without letting its message queue
+ * grow without bound (which reset Pigeon in earlier wakecont tests). */
+static u32 wake_ack_scan(const u8 *b, i32 r) {
+    u32 n = 0U;
+    for (i32 i = 0; i + 8 <= r; i++) {
+        if (b[i] == 0xCE && b[i + 1] == 0xFA && b[i + 2] == 0xED && b[i + 3] == 0xFE &&
+            b[i + 4] == 0x02 && b[i + 5] == 0x40 && b[i + 6] == 0x2E && b[i + 7] == 0x00) {
+            n++;
+            i += 7;
+        }
+    }
+    return n;
+}
+
+static void cp_wake_send_credit(void) {
+    if (g_wake_fd < 0) {
+        g_wake_fd = sc3(SYS_open, (i32)"/dev/dmi_msg_local_cmd", O_RDWR | O_NONBLOCK, 0);
+        if (g_wake_fd < 0) { g_wake_err++; return; }
+    }
+    static const u8 wake_frame[7] = { 0xCE, 0xFA, 0xED, 0xFE, 0x01, 0x40, 0x2E };
+    i32 wr = sc3(SYS_write, g_wake_fd, (i32)wake_frame, 7);
+    if (wr == 7) g_wake_pending++; else g_wake_err++;
+}
+
+static void cp_wake_drain_credit(void) {
+    if (g_wake_fd < 0) return;
+    for (i32 i = 0; i < 64; i++) {
+        struct { i32 fd; short events; short revents; } pfd;
+        pfd.fd = g_wake_fd; pfd.events = 1; pfd.revents = 0;
+        i32 pr = sc3(168, (i32)&pfd, 1, 0);
+        if (pr <= 0 || !(pfd.revents & 1)) break;
+        i32 r = sc3(SYS_read, g_wake_fd, (i32)g_wake_drain_buf, (i32)sizeof(g_wake_drain_buf));
+        if (r <= 0) break;
+        u32 nn = wake_ack_scan(g_wake_drain_buf, r);
+        if (nn > 0U) {
+            g_wake_pending = (g_wake_pending > nn) ? (g_wake_pending - nn) : 0U;
+            g_wake_last_ack_us = now_us();
+        }
+    }
+}
+
+static void cp_wake_credit_step(unsigned target) {
+    cp_wake_drain_credit();
+    u32 now = now_us();
+    if (g_wake_pending >= target &&
+        (u32)(now - g_wake_last_ack_us) > 200000U) {
+        /* ACK lost or CP stopped acknowledging: resync. */
+        g_wake_pending = 0U;
+        g_wake_last_ack_us = now;
+    }
+    unsigned guard = 0U;
+    while (g_wake_pending < target && guard++ < 16U) {
+        cp_wake_send_credit();
+    }
 }
 
 static void log_str_err(const char *s) {
@@ -514,6 +579,7 @@ static i32 acquire_usb_slot(int threaded, u32 *slot_out, u32 *wait_us) {
         struct timespec ts = {0, 200000};
         while ((wr - rd) >= USB_RING_SLOTS) {
             if (__atomic_load_n(&g_usb_err, __ATOMIC_ACQUIRE)) return -1;
+            if (g_wake_credit_enabled) cp_wake_credit_step(g_wake_credit_target);
             if (g_poll_spin) sc1(SYS_sched_yield, 0);
             else sc2(SYS_nanosleep, (i32)&ts, 0);
             rd = __atomic_load_n(&g_usb_rd, __ATOMIC_ACQUIRE);
@@ -833,6 +899,8 @@ int c_main(int argc, char **argv) {
     int budget_set = 0;
     int wakecont_set = 0;
     int wake_pace = 0;
+    int wake_credit = 0;
+    int idle_nap = 0;
     int kmod_mode = 0;
     int poll_spin = 0;
     int poll_sleep = 0;
@@ -862,6 +930,13 @@ int c_main(int argc, char **argv) {
             wakecont_set = 1;
         } else if (streq(argv[i], "wakepace")) {
             wake_pace = 1;
+        } else if (streq(argv[i], "wakecredit")) {
+            wake_credit = 1;
+        } else if (streq(argv[i], "idlenap")) {
+            idle_nap = 1;
+        } else if (starts_with(argv[i], "credits=")) {
+            u32 v = parse_u32_auto(argv[i] + 8);
+            if (v >= 1U && v <= 64U) g_wake_credit_target = v;
         } else if (streq(argv[i], "kmod")) {
             kmod_mode = 1;
         } else if (streq(argv[i], "cont")) {
@@ -891,8 +966,9 @@ int c_main(int argc, char **argv) {
      * budgeted hook call runs immediately instead of waiting for unrelated
      * messages.  10 ms matches the measured chunk-600/budget-8 session;
      * wakecont=0 keeps the old single-wake-per-chunk behaviour. */
-    if (!wakecont_set && call_budget != 0U && use_wake && !wake_pace) wake_cont_ms = 10U;
-    if (wake_pace) wake_cont_ms = 0U;
+    if (!wakecont_set && call_budget != 0U && use_wake && !wake_pace && !wake_credit) wake_cont_ms = 10U;
+    if (wake_pace || wake_credit) wake_cont_ms = 0U;
+    g_wake_credit_enabled = wake_credit && use_wake;
 
     u32 half_samps   = is_7m ? HALF_SAMPS_7M : HALF_SAMPS_15M;
     u32 half_iq8_b   = is_7m ? HALF_IQ8_7M   : HALF_IQ8_15M;
@@ -977,7 +1053,17 @@ int c_main(int argc, char **argv) {
         mb[2] = stream_cmd;
         __asm__ volatile("dsb sy" ::: "memory");
         u32 hook_tick = mb[0];
-        if (use_wake) cp_wake_stream();
+        if (use_wake) {
+            if (wake_credit) {
+                cp_wake_drain_credit();
+                g_wake_pending = 0U;
+                g_wake_last_ack_us = now_us();
+                g_wake_last_progress_us = g_wake_last_ack_us;
+                cp_wake_credit_step(g_wake_credit_target);
+            } else {
+                cp_wake_stream();
+            }
+        }
 
         u32 rd = 0U;
         if (!slot_held) {
@@ -1036,8 +1122,25 @@ int c_main(int argc, char **argv) {
             u32 idle_spins = 0U;
             u32 chunk_seen_first = 0U;
             u32 log_tick = 0U;
+            u32 credit_ctr = 0U;
+            u32 last_seq_seen = 0U;
             for (;;) {
-                if (wake_pace && use_wake) {
+                if (wake_credit && use_wake) {
+                    int do_credit = (rd < mb[8]) || ((credit_ctr++ & 127U) == 0U);
+                    if (do_credit) {
+                        u32 sq = mb[8];
+                        if (sq != last_seq_seen) {
+                            last_seq_seen = sq;
+                            g_wake_last_progress_us = now_us();
+                        }
+                        cp_wake_credit_step(g_wake_credit_target);
+                        if ((u32)(now_us() - g_wake_last_progress_us) > 100000U) {
+                            /* No stream progress for 100 ms: resync wake credits. */
+                            g_wake_pending = 0U;
+                            g_wake_last_progress_us = now_us();
+                        }
+                    }
+                } else if (wake_pace && use_wake) {
                     u32 tk = mb[0];
                     if (tk != hook_tick) {
                         hook_tick = tk;
@@ -1124,7 +1227,11 @@ int c_main(int argc, char **argv) {
                     mb[2] = 0U;
                     break;
                 }
-                if (poll_spin) {
+                if (idle_nap) {
+                    if (wake_credit && use_wake) cp_wake_credit_step(g_wake_credit_target);
+                    struct timespec naps = {0, 1000000};
+                    sc2(SYS_nanosleep, (i32)&naps, 0);
+                } else if (poll_spin) {
                     sc1(SYS_sched_yield, 0);
                 } else {
                     sc2(SYS_nanosleep, (i32)&poll_ts, 0);

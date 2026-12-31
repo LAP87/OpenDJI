@@ -150,7 +150,11 @@ def pulse_gpio0(serial: str | None = None) -> None:
 
 def cmd_restore(serial: str | None = None) -> int:
     print("[restore] starting dji.sdrs_agent_service=1 and pulsing gpio0...")
-    adb_shell("setprop dji.sdrs_agent_service 1", serial=serial)
+    adb_shell(
+        "setprop dji.sdrs_agent_service_startup 0; "
+        "setprop dji.sdrs_agent_service 1",
+        serial=serial,
+    )
     time.sleep(0.5)
     pulse_gpio0(serial=serial)
     node = wait_for_usb("2ca3", "5002", timeout_s=25.0, serial=serial)
@@ -238,8 +242,15 @@ def cmd_bringup(
     print(f"      Pigeon online at {pigeon_node}!")
 
     if keepalive:
-        print("      re-enabling dji.sdrs_agent_service=1 for host keepalive (iface 6 ADB stays free) ...")
-        adb_shell("setprop dji.sdrs_agent_service 1", serial=serial)
+        print("      re-enabling dji.sdrs_agent_service=1 with startup=1 for host keepalive (iface 6 ADB stays free) ...")
+        # startup=1 tells sa_bootctrl that the radio die was already brought up
+        # by this host, so the agent provides its watchdog keepalive without
+        # re-flashing the stock modem-* images over the volatile ones.
+        adb_shell(
+            "setprop dji.sdrs_agent_service_startup 1; "
+            "setprop dji.sdrs_agent_service 1",
+            serial=serial,
+        )
         time.sleep(2.0)
 
     # Inspect USB interfaces and check host `adb devices`.
@@ -270,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--rf-nvram", type=Path, help="local rf_nvram.bin copy to stage as volatile modem-rf_nvram (e.g. fixed gain); /cali is never modified")
     p.add_argument("--restore", action="store_true", help="restore 100% stock Pigeon via dji_sdrs_agent")
     p.add_argument("--dry-run", action="store_true", help="print plan without touching hardware")
-    p.add_argument("--keepalive", action="store_true", help="re-enable dji.sdrs_agent_service=1 after boot to prevent 45s watchdog reset")
+    p.add_argument("--keepalive", action="store_true", help="re-enable dji.sdrs_agent_service=1 (startup=1, no stock re-flash) after boot to prevent the radio watchdog reset")
     p.add_argument("-s", "--serial", help="ADB serial of host Goggles 2")
     p.add_argument("-t", "--transport", help="ADB transport_id of host Goggles 2 (preferred when serials collide)")
     args = p.parse_args(argv)

@@ -427,13 +427,110 @@ class TestG2Launcher(unittest.TestCase):
             self.assertNotIn("--raw-iq8", daemon_cmds[0])
             senders = [
                 c for c in shell_cmds
-                if "/tmp/pigeon_iq_tx 600" in c and "wake" in c
+                if "/tmp/pigeon_iq_tx cont" in c and "wake" in c
+                and "wakecredit" in c and "credits=4" in c and "idlenap" in c
                 and "budget=8" in c and "base64 -d" in c
             ]
             self.assertEqual(len(senders), 1, shell_cmds)
             self.assertIn("setprop ctl.stop dji_hdvt_gnd", senders[0])
             self.assertTrue(any("mod_g2_video0.so" in c for c in shell_cmds))
             self.assertTrue(any("g2-grap0-transparent" in c for c in shell_cmds))
+
+    def test_launcher_phase_i8_passes_freeze_agc_and_chunk_override(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = _make_mock_adb(tmp, log_file)
+            repo = _prepare_g2_sandbox(tmp)
+            patch_tool = repo / "tools" / "pigeon" / "pigeon_patch_analog.py"
+            patch_tool.parent.mkdir(parents=True, exist_ok=True)
+            argv_file = tmp / "patch_argv.json"
+            patch_tool.write_text(
+                "import json, sys\n"
+                f"with open({str(argv_file)!r}, 'w') as fh:\n"
+                "    json.dump(sys.argv[1:], fh)\n",
+                encoding="utf-8",
+            )
+            bringup_stub = repo / "sdr" / "pigeon_bringup.py"
+            bringup_stub.write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+            vendor = tmp / "vendor"
+            vendor.mkdir()
+            env = {**os.environ, "ADB": str(mock_adb), "ODJI_STAGE_DIR": str(tmp / "stage")}
+            res = subprocess.run(
+                [
+                    str(repo / "sdr" / "g2_analog_start.sh"),
+                    "--transport", "12", "--phase-i8",
+                    "--vendor-dir", str(vendor), "--out-imgs", str(tmp / "imgs"),
+                    "--key-hex", "00" * 16,
+                ],
+                env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            argv = json.loads(argv_file.read_text(encoding="utf-8"))
+            self.assertIn("--freeze-agc", argv)
+            # Explicit numeric chunks keep the legacy wake mode (without credit pacing).
+            argv_file.unlink()
+            res = subprocess.run(
+                [
+                    str(repo / "sdr" / "g2_analog_start.sh"),
+                    "--transport", "12", "--phase-i8", "--halves", "600",
+                    "--vendor-dir", str(vendor), "--out-imgs", str(tmp / "imgs2"),
+                    "--key-hex", "00" * 16,
+                ],
+                env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            shell_cmds = [a[-1] for a in _read_log(log_file) if len(a) >= 3 and a[2] == "shell"]
+            senders = [c for c in shell_cmds if "/tmp/pigeon_iq_tx 600" in c and "wake" in c and "budget=8" in c]
+            self.assertEqual(len(senders), 1, shell_cmds)
+            self.assertNotIn("wakecredit", senders[0])
+
+    def test_bringup_keepalive_sets_startup_without_stock_reflash(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("pigeon_bringup_under_test", _BRINGUP)
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        bringup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bringup)
+        calls: list[str] = []
+        nodes = iter([
+            "/dev/bus/usb/002/003",  # BootROM
+            "/dev/bus/usb/001/003",  # LK
+            "/dev/bus/usb/002/004",  # Pigeon Linux
+        ])
+
+        def fake_adb_shell(cmd: str, serial: str | None = None,
+                           check: bool = True, timeout: float = 30.0) -> str:
+            calls.append(cmd)
+            if cmd.strip() == "getprop ro.product.device":
+                return "e3t_zv900"
+            return ""
+
+        with tempfile.TemporaryDirectory() as td:
+            normal = Path(td) / "normal.img"
+            normal.write_bytes(b"x")
+            orig_shell, orig_push = bringup.adb_shell, bringup.adb_push
+            orig_pulse, orig_wait, orig_sleep = (
+                bringup.pulse_gpio0, bringup.wait_for_usb, bringup.time.sleep
+            )
+            try:
+                bringup.adb_shell = fake_adb_shell
+                bringup.adb_push = lambda *a, **k: None
+                bringup.pulse_gpio0 = lambda serial=None: calls.append("pulse_gpio0")
+                bringup.wait_for_usb = lambda vid, pid, timeout_s=15.0, serial=None: next(nodes)
+                bringup.time.sleep = lambda s: None
+                bringup.cmd_bringup(normal, serial=None, keepalive=True)
+            finally:
+                bringup.adb_shell = orig_shell
+                bringup.adb_push = orig_push
+                bringup.pulse_gpio0 = orig_pulse
+                bringup.wait_for_usb = orig_wait
+                bringup.time.sleep = orig_sleep
+        keepalive = [c for c in calls if "dji.sdrs_agent_service 1" in c]
+        self.assertEqual(len(keepalive), 1, calls)
+        self.assertIn("dji.sdrs_agent_service_startup 1", keepalive[0])
+        self.assertIn("dji.sdrs_agent_service 1", keepalive[0])
 
     def test_bringup_receives_transport_flag(self) -> None:
         with tempfile.TemporaryDirectory() as td:

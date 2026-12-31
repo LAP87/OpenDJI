@@ -154,7 +154,7 @@ int c_main(int argc, char **argv) {
     const volatile u32 *px = (const volatile u32 *)(u64)(m + 64);
 
     u32 frames = 0U, anomalies = 0U;
-    u32 last_seq = 0U, last_fid = 0U;
+    u32 last_seq = 0U, last_fid = 0U, first_fid = 0U;
     u32 epoch = 0U, epoch_changes = 0U, fid_rewinds = 0U;
     u64 t0 = now_us();
     u64 first_t = 0U, last_t = 0U;
@@ -228,6 +228,7 @@ int c_main(int argc, char **argv) {
         if (frames && current_epoch != epoch) epoch_changes++;
         if (frames && fid - last_fid >= 0x80000000U) fid_rewinds++;
         epoch = current_epoch;
+        if (!frames) first_fid = fid;
         last_fid = fid;
         frames++;
 
@@ -308,12 +309,21 @@ int c_main(int argc, char **argv) {
     u32 fps_x100 = 0U;
     if (frames > 1U && span_us > 0U)
         fps_x100 = (u32)(((u64)(frames - 1U) * 100000000ULL) / span_us);
+    /* Field-ID interval rate counts fields published while a shared-memory
+     * seqlock retry skipped their pixels; frames/anomaly/placement checks
+     * still only use cleanly read samples. */
+    u32 fid_span = (frames > 1U) ? (last_fid - first_fid) : 0U;
+    u32 fps_fid_x100 = 0U;
+    if (frames > 1U && span_us > 0U && last_fid >= first_fid)
+        fps_fid_x100 = (u32)(((u64)fid_span * 100000000ULL) / span_us);
     puts_("SUMMARY frames="); putu(frames);
     puts_(" epoch="); putu(epoch);
     puts_(" epoch_changes="); putu(epoch_changes);
     puts_(" fid_rewinds="); putu(fid_rewinds);
     puts_(" span_ms="); putu((u32)(span_us / 1000ULL));
     puts_(" fps_x100="); putu(fps_x100);
+    puts_(" fps_fid_x100="); putu(fps_fid_x100);
+    puts_(" fid_span="); putu(fid_span);
     puts_(" dt_med_us="); putu(dt_med_us);
     puts_(" dt_p95_us="); putu(dt_p95_us);
     puts_(" dt_max_us="); putu((u32)dt_max_us);

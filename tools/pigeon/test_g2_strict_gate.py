@@ -15,7 +15,8 @@ import g2_live_suite as suite
 
 
 def capture():
-    summary = dict(frames=1191, fps_x100=5950, anomalies=0, disp_frames=0, gaps100=0,
+    summary = dict(frames=1191, fps_x100=5950, fps_fid_x100=5950, fid_span=1190,
+                   anomalies=0, disp_frames=0, gaps100=0,
                    epoch=25, epoch_changes=0, fid_rewinds=0,
                    corrupt_frames=0, disp_judged=1159, disp_reprime=0, disp_valid_min=6)
     start = dict(epoch="25", status_mono_ms="1000", published="99", gap_repair="1",
@@ -53,13 +54,12 @@ class StrictGateTests(unittest.TestCase):
         for key, value in (("anomalies", 1), ("disp_frames", 1), ("corrupt_frames", 1), ("gaps100", 1),
                            ("epoch", 29), ("epoch_changes", 1), ("fid_rewinds", 1),
                            ("disp_reprime", 1), ("disp_valid_min", 5), ("disp_valid_min", 99),
-                           ("disp_judged", 0), ("fps_x100", 5949), ("frames", 1189)):
+                           ("disp_judged", 0), ("fps_fid_x100", 5949), ("fid_span", 1189),
+                           ("frames", 1189)):
             with self.subTest(key=key, value=value):
                 run = capture()
                 s = run["canvas"]["summary"]
                 s[key] = value
-                if key == "frames":
-                    s["disp_judged"] = value - 32
                 self.assertFalse(suite.strict_gate_verdict(run)[0])
                 del s[key]
                 self.assertFalse(suite.strict_gate_verdict(run)[0])

@@ -2231,3 +2231,112 @@ only.
      stable, using lightweight noise telemetry / NEON pixel path and A/B
      against `--pq sharp`.
 
+## 2026-12-31 live: DMI_10_TX priority fix, 90 s strict gate and 600 s soak
+
+**Device/build:** Goggles 2 (`e3t_zv900`, build 19109, host ADB transport
+dynamic, `ro.product.device=e3t_zv900`), volatile LK mode-0 bringup from the
+stock `pigeon_wm169` `cp.img` with `pigeon_patch_analog.py --freq 5658
+--lock-5g8-search --freeze-agc --hook-bin sdr/pigeon_rta7_hook.bin`, fixed
+`-60s` RF NVRAM copy (`rf_nvram_-60_-50_-80.bin`), R1 5658 MHz bench VTX,
+`--ntsc --phase-i8 --pq sharp --deemph off --despiker off`, modded
+`dji_glasses` active (`VIDEO0`), audio muted. **Methods:** LIVE status, canvas
+placement monitor, legacy `g2-video0.log`, Pigeon AP logs and
+`pigeon_peek`/`PEEK32`; STATIC CP disassembly; HOST unit tests/build. Strictly
+receive-only; no RF transmit, no permanent firmware/partition/`/system`/
+`/vendor` writes; `/cali` read-only.
+
+- **Final reproducible image (HOST + LIVE):** the clean hook is 3426 B
+  (`d058d17c…`), sender `7c3fb3fb…`, daemon `1b3bb186…`, canvas monitor
+  `2a896083…`. `cp_analog_plain.img` SHA-256 is
+  `f00d02db0fa51455662a44c3a4e50a5b96ade3a083e68fdd3d5a2bc619e6cab7` and
+  matches the live soak image byte for byte. `pigeon_patch_analog.py` now
+  zero-fills the whole 4 KiB hook window before copying the hook binary and
+  refuses payloads over `0x1000` bytes.
+- **CP crash root cause (LIVE + STATIC):** the earlier 600 s soak on the
+  HLC-23 image rebooted Pigeon at 22:17:25 with
+  `arm crash: Assertion Failed: NULL != (p_out_sig) File:../../../../custom/P1/dmi/src/dji_hlc_x1643_intf.c Lineno:667`,
+  then `sdrs_reboot: rta7_died` and `sys reboot now!` (`AP90.log`). The
+  HLC-24 image crashed at 22:31:41 with the same NULL `p_out_sig` assertion in
+  `dji_dmi.c Lineno:6680` (`AP92.log`), and the stock-HLC-27 240 s attempt
+  ended in Pigeon re-enumeration after ~81 s (`AP90.log` ends 22:26:41,
+  Pigeon USB reappears 22:26:45/22:26:55). HLC priority 23/24/27 therefore
+  did not fix the failure. In `cp_RTOS.bin`, `X1643_HLC_RX` calls the pool
+  allocator `0x10254e94(type=1, len+8)` at `0x10083720` and asserts NULL at
+  `0x10083738` (line 667); the `dji_dmi.c:6680` handler at `0x10081214`
+  allocates 1672 B from the same pool and asserts at `0x1008122c`. The stream
+  hook call at `0x100786ac` is inside task `DMI_10_TX` (fn `0x10078674`, task
+  descriptor priority word `0x00180004` = 24 at RTOS VA `0x102602ec`). While
+  the hook busy-polls continuously at priority 24, equal/lower CP channel
+  tasks (priorities 25–29) are starved; their message queues exhaust the
+  shared DMI pool (about 2 MB) after ~70–100 s, and whichever task next
+  allocates a `p_out_sig` asserts NULL.
+- **Pool evidence (LIVE):** with the HLC-24 image, a temporary
+  `pigeon_peek` (built from the existing read-only `pigeon_peek.c`) read the
+  pool 1 descriptor at `0x1087f6d0` before and after a 10 s stream. The bump
+  tail fell by 323,276 B while free-list blocks rose by 4545 class-0 (36 B)
+  and 29 class-5 (1720 B) blocks; total free including free lists stayed
+  2,047,320 B vs 2,047,464 B baseline and was unchanged after another 10 s
+  with the stream stopped. This is allocation churn, not a permanent leak:
+  the pool only runs out while continuous priority-24 hook polling prevents
+  the channel tasks from draining their queues.
+- **Fix (LIVE):** patch the `DMI_10_TX` priority word at RTOS VA `0x102602ec`
+  from `0x00180004` (priority 24) to `0x001E0004` (priority 30); leave the
+  stock HLC priority 27 untouched (`0x240260`). Every normal CP task can then
+  preempt the busy-polling hook. With that image (`cp_dmi30_hlc27.img`,
+  byte-identical to the rebuilt `pigeon_final_imgs/cp_analog_plain.img`):
+  - **90 s strict gate (LIVE):** `GATE: PASS` — canvas `fps_fid` 59.96 fps
+    (5391 sampled frames, `gaps100=0`), published 59.96/s, VIDEO0 59.902/s
+    over 90,147 ms (`wide=0`), `anomalies=0`, `disp_frames=0`,
+    `corrupt_frames=0`, `disp_valid_min=15`, `gap_len_held=0`,
+    `gap_unavailable=0`, `gap_stat` `40,20,2,0,0,0,0,0,0,0` (unverified=0,
+    fuse=0), sender average 15,355 kB/s, `wake_err=0` (one startup-window
+    mailbox overrun artifact, all later windows `ovr=0`). Pool 1 total free
+    was 2,047,664 B after the run.
+  - **600 s strict gate (LIVE):** `GATE: PASS` — 35,893 sampled frames,
+    `fps_x100=5982`, `fps_fid_x100=5992` (`fid_span=35956` over 599,997 ms),
+    med 17 ms / p95 22 ms / max 65.8 ms intervals, `gaps100=0`,
+    `anomalies=0`, `disp_frames=0`, `corrupt_frames=0`, `disp_valid_min=15`,
+    `disp_judged=35861`; status fields/published 59.93/s, vsync 59.91/s,
+    `free_wraps=0`, `rejected_vsync=0`; VIDEO0 59.825/s over 596,742 ms
+    (`wide=0`); `gap_len_held=0`, `gap_unavailable=0`, `gap_suspend=0`,
+    `gap_noroom=0`, `gap_stat` `247,121,13,3,0,0,2,0,0,0` (unverified=0,
+    fuse=0); sender 237 windows, avg 15,353 kB/s, `gap_ms=0`, `dup=0`,
+    `wake_err=0`, `ovr_sum=103` (one window with a 103-half skip, all other
+    windows `ovr=0`), `bk_max=107`. Pigeon uptime was 779 s after the run,
+    AP94 had no crash assertion, and pool 1 total free was 2,047,376 B
+    (baseline 2,047,464 B) with no growth.
+  - **Post-strip full-frame recheck (LIVE):** 60 s strict `GATE: PASS` —
+    canvas 59.89 fps, published 59.952/s, VIDEO0 59.862/s over 55,127 ms,
+    `anomalies=0`, `disp_frames=0`, `gap_len_held=0`, `gap_unavailable=0`,
+    `gap_stat` `14,7,1,0,0,0,0,0,0,0`, sender `ovr_sum=0`, `wake_err=0`.
+- **Cadence defaults and keepalive caveat (LIVE + HOST):** the G2 daemon
+  builds with `ODJI_G2_FAST_BLIT=1` by default (scalar resampling with
+  `fast_blit=0` dropped active-display cadence to ~57.5 fps; default passed
+  ~59.9 fps). `pigeon_bringup.py --keepalive` sets
+  `dji.sdrs_agent_service_startup=1` before re-enabling the agent; this
+  prevents an immediate stock re-flash at bringup, but after a CP/Pigeon
+  reboot the stock agent still re-flashed the stock modem images (observed
+  after the HLC crashes). Only fixing the crash plus keeping the radio alive
+  avoids the reboot.
+- **Rolling strips-8 live test (LIVE NEGATIVE):** after the 600 s soak, the
+  same image was run with daemon `--strips 8` and
+  `/data/local/tmp/odji/g2-video0-pace` = 2500. The mod entered
+  `strip mode enabled (bands=8)` and logged `strip pushed` at ~100 Hz with
+  `dirty_pairs=180` every push and retry counts rising from 66 to 374 in
+  20 s. Under the active canvas observer the G2 USB path starved: sender
+  `ovr_sum=1272` (USB wait 1218 ms / write 2161 ms in the last 2.5 s
+  window), daemon fields 54.5/s and published 53.9/s, `gap_len_held=4`,
+  `gap_stat.unverified=8`, `gap_stat.fuse=0`, and `g2_canvas_mon` saw only
+  103 complete full-frame snapshots in 20 s (the legacy full-frame seqlock
+  is held open for the field in strip mode). This path does not pass the
+  strict gate under observer load and was reverted to full-frame mode.
+- **Latency boundary (LIVE + HOST MODEL):** the active full-frame mod log
+  reports `age_us` averaging ~8.5 ms (max 19–27 ms, `scale_us` ~5–6 ms,
+  `push_us` ~80–180 µs) from canvas field-ready to VIDEO0 push; this
+  excludes panel latch/scanout, RF/camera and optics. `g2_latency_sim.py`
+  at the measured 9.992 ms panel gives full-frame mean 25.21 ms / p95
+  30.62 ms / worst 32.85 ms (360 rows >25 ms) and strips-8 mean 15.09 ms /
+  p95 21.83 ms / worst 24.49 ms (0 rows >25 ms). Optical glass-to-glass
+  below 25 ms remains unmeasured because no synchronized high-speed camera or
+  photodiode capture was available; do not cite the model as optical proof.
+

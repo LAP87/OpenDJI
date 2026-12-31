@@ -10,13 +10,19 @@ Takes the user's own stock `/vendor/modem_firmware/pigeon/` containers
     Pigeon interface 6 (`normal_adb_plain.img`).
   - `cp.img`: installs the read-only RTA7 IQ-ring mailbox hook (`pigeon_rta7_hook.bin`)
     at `0x10230c00`, makes the RXDFE IQ-ring section write-back cacheable
-    (stock non-cacheable is ~6x slower to copy on RTA7), widens 5.8 GHz Band 4
+    (stock non-cacheable is ~6x slower to copy on RTA7), lowers the DMI_10_TX
+    task priority from 24 to 30 so its busy-polling stream hook cannot starve
+    the other CP channel tasks, widens 5.8 GHz Band 4
     to 5470.5-5969.5 MHz (`0x08ec..0x0adf`), and locks the initial search
     tables to the requested 5.8 GHz channel (`cp_analog_plain.img`). With
     `--lock-5g8-search`, also locks the X164 5.8 GHz scan tuples,
     hop/racing/channel lists, the six RTOS frequency-plan descriptor blocks,
     and the tail search lists.
   - `info.img`: repacks plaintext `info_plain.img`.
+
+With `--freeze-agc`, the X164 AGC update calls are NOPed so the frozen AGC
+state stops the 2 ms DFE pauses (recommended for fixed-gain phase-I8 bench
+runs; guarded by exact stock bytes).
 
 Output containers are plaintext (`--plaintext`) for volatile LK mode-0 bringup via
 `sdr/pigeon_bringup.py` (never flashes `modem-pub_key`, never touches OTP/efuse,
@@ -59,6 +65,18 @@ RTOS_RXDFE_CACHE_OFF = 0x23C4EC
 RTOS_RXDFE_CACHE_NOCACHE = 0x00020033
 RTOS_RXDFE_CACHE_WB = 0x00014C32
 
+# DMI_10_TX task descriptor priority word at cp_RTOS VA 0x102602ec.  The task
+# (fn 0x10078674) holds the busy-polling stream hook.  At stock priority 24 it
+# starves equal/lower CP channel tasks (25-29) while streaming; their message
+# queues exhaust the shared DMI pool after ~70-100 s and CP asserts
+# NULL != p_out_sig.  HLC priority experiments (23/24/27) did not prevent the
+# crash, so stock HLC priority 27 is left unchanged.  Setting DMI_10_TX to 30
+# lets every normal CP task preempt the hook; LIVE 90 s strict gate and 600 s
+# soak stayed up with the DMI pool free.
+RTOS_DMI10_PRIORITY_OFF = 0x2402EC
+RTOS_DMI10_PRIORITY_STOCK = 0x00180004
+RTOS_DMI10_PRIORITY_PATCH = 0x001E0004
+
 RTOS_BAND4_LIMIT_OFF = 0x2BF400
 RTOS_BAND4_LIMIT_PAIRS = 6
 
@@ -100,6 +118,15 @@ X164_NF_SLOTS: tuple[int, ...] = (
     *range(0x0E8C46, 0x0E8C4E, 2),
     *range(0x0E8DC4, 0x0E8DDA, 2),
     *range(0x0EB7C8, 0x0EB7D0, 2),
+)
+
+# X164 logical ARM code patches (Xtensa/ARM code segment, 16-bit cell swizzle).
+# Freezing the periodic X164 AGC updates removes the ~150 ms 3-state gain cycle
+# and its 2 ms DFE pauses on the fixed-gain receive path.  Addresses are
+# logical segment VAs; the stock bytes are checked before replacing with NOPs.
+X164_AGC_FREEZE_PATCHES: tuple[tuple[int, bytes, bytes], ...] = (
+    (0x35F5E, bytes.fromhex("00f88322639b9f0f"), bytes.fromhex("a03ca03ca03ca03c")),
+    (0x35F6A, bytes.fromhex("00f88322649b9f17"), bytes.fromhex("a03ca03ca03ca03c")),
 )
 
 # Additional 5.8 GHz channel & 12-entry search slots discovered on cp.img
@@ -273,6 +300,7 @@ def patch_cp_rtos(
         )
 
     buf[RTOS_HOOK_CALL_OFF : RTOS_HOOK_CALL_OFF + 3] = RTOS_HOOK_CALL_PATCH
+    buf[RTOS_HOOK_BIN_OFF : RTOS_HOOK_BIN_OFF + RTOS_HOOK_MAX_BYTES] = b"\x00" * RTOS_HOOK_MAX_BYTES
     buf[RTOS_HOOK_BIN_OFF : RTOS_HOOK_BIN_OFF + len(hook_bin)] = hook_bin
 
     cache_word = struct.unpack_from("<I", buf, RTOS_RXDFE_CACHE_OFF)[0]
@@ -283,6 +311,15 @@ def patch_cp_rtos(
             f"{RTOS_RXDFE_CACHE_WB:#010x})"
         )
     struct.pack_into("<I", buf, RTOS_RXDFE_CACHE_OFF, RTOS_RXDFE_CACHE_WB)
+
+    dmi10_prio = struct.unpack_from("<I", buf, RTOS_DMI10_PRIORITY_OFF)[0]
+    if dmi10_prio not in (RTOS_DMI10_PRIORITY_STOCK, RTOS_DMI10_PRIORITY_PATCH):
+        raise ValueError(
+            f"unexpected cp_RTOS DMI_10_TX priority at {RTOS_DMI10_PRIORITY_OFF:#x}: "
+            f"{dmi10_prio:#010x} (expected {RTOS_DMI10_PRIORITY_STOCK:#010x} or "
+            f"{RTOS_DMI10_PRIORITY_PATCH:#010x})"
+        )
+    struct.pack_into("<I", buf, RTOS_DMI10_PRIORITY_OFF, RTOS_DMI10_PRIORITY_PATCH)
 
     for i in range(RTOS_BAND4_LIMIT_PAIRS):
         struct.pack_into("<HH", buf, RTOS_BAND4_LIMIT_OFF + 4 * i, BAND4_NF_MIN, BAND4_NF_MAX)
@@ -357,12 +394,69 @@ def patch_cp_rtos(
     return bytes(buf)
 
 
+def _x164_unswizzle_cells(data: bytes) -> bytes:
+    """Undo X164 type-1 16-bit cell reversal within each 16-byte line."""
+    out = bytearray(data)
+    for i in range(0, len(out), 16):
+        if i + 16 <= len(out):
+            cells = struct.unpack_from("<8H", out, i)
+            struct.pack_into("<8H", out, i, *cells[::-1])
+    return bytes(out)
+
+
+def patch_x164_logical(x164_blob: bytes, patches: tuple[tuple[int, bytes, bytes], ...]) -> bytes:
+    """Patch logical code bytes inside X164 type-1 ELF-like segments."""
+    buf = bytearray(x164_blob)
+    records: list[tuple[int, int, int, int]] = []
+    off = 0
+    while off + 32 <= len(buf):
+        t, size, addr = struct.unpack_from("<III", buf, off)
+        if t == 0:
+            break
+        if off + 32 + size > len(buf):
+            raise ValueError(f"truncated X164 segment at {off:#x}")
+        records.append((off, t, size, addr))
+        off += 32 + size
+    for va, orig, patch in patches:
+        if len(orig) != len(patch):
+            raise ValueError(f"X164 patch length mismatch at {va:#x}")
+        done = False
+        for roff, t, size, addr in records:
+            if t != 1 or size == 0 or not (addr <= va and va + len(patch) <= addr + size):
+                continue
+            doff = roff + 32
+            logical = bytearray(_x164_unswizzle_cells(bytes(buf[doff : doff + size])))
+            rel = va - addr
+            actual = bytes(logical[rel : rel + len(orig)])
+            if actual == patch:
+                done = True
+                break
+            if actual != orig:
+                raise ValueError(
+                    f"unexpected cp_X164 logical bytes at {va:#x}: "
+                    f"{actual.hex()} (expected {orig.hex()})"
+                )
+            logical[rel : rel + len(patch)] = patch
+            swizzled = bytearray(logical)
+            for i in range(0, len(swizzled), 16):
+                if i + 16 <= len(swizzled):
+                    cells = struct.unpack_from("<8H", swizzled, i)
+                    struct.pack_into("<8H", swizzled, i, *cells[::-1])
+            buf[doff : doff + size] = swizzled
+            done = True
+            break
+        if not done:
+            raise ValueError(f"no X164 type-1 segment contains logical address {va:#x}")
+    return bytes(buf)
+
+
 def patch_cp_x164(
     x164_blob: bytes,
     nf: int,
     lock_all_tables: bool = False,
     lock_5g8_search: bool = False,
     hold_5g8_search: bool = False,
+    freeze_agc: bool = False,
 ) -> bytes:
     if nf < BAND4_NF_MIN or nf > BAND4_NF_MAX:
         raise ValueError(f"nf {nf:#x} out of range [{BAND4_NF_MIN:#x}..{BAND4_NF_MAX:#x}]")
@@ -435,6 +529,8 @@ def patch_cp_x164(
                 struct.pack_into("<H", buf, X164_5G8_TUPLE_BASE + 8 * i, 1)
             for i in range(X164_5G8_TUPLE2_COUNT):
                 struct.pack_into("<H", buf, X164_5G8_TUPLE2_BASE + 8 * i, 1)
+    if freeze_agc:
+        buf = bytearray(patch_x164_logical(bytes(buf), X164_AGC_FREEZE_PATCHES))
 
     return bytes(buf)
 
@@ -448,6 +544,7 @@ def build_analog_images(
     lock_all_tables: bool = False,
     lock_5g8_search: bool = False,
     hold_5g8_search: bool = False,
+    freeze_agc: bool = False,
 ) -> tuple[Path, Path, Path]:
     nf = freq_mhz_to_nf(freq_mhz)
     hook_bin = hook_bin_path.read_bytes()
@@ -477,6 +574,7 @@ def build_analog_images(
         lock_all_tables=lock_all_tables,
         lock_5g8_search=lock_5g8_search,
         hold_5g8_search=hold_5g8_search,
+        freeze_agc=freeze_agc,
     )
     cp_out = out_dir / "cp_analog_plain.img"
     cp_out.write_bytes(
@@ -538,6 +636,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Additionally collapse RTOS/X164 5.8 GHz scan tuple counts to 1 (implies --lock-5g8-search)",
     )
+    p.add_argument(
+        "--freeze-agc",
+        action="store_true",
+        help="NOP the two periodic X164 AGC update calls (stock-byte guarded; removes 2 ms DFE AGC pauses)",
+    )
     args = p.parse_args(argv)
     if args.hold_5g8_search:
         args.lock_5g8_search = True
@@ -552,6 +655,7 @@ def main(argv: list[str] | None = None) -> int:
         lock_all_tables=args.lock_all_tables,
         lock_5g8_search=args.lock_5g8_search,
         hold_5g8_search=args.hold_5g8_search,
+        freeze_agc=args.freeze_agc,
     )
     print(f"Built {n_out} ({n_out.stat().st_size} B)")
     print(f"Built {c_out} ({c_out.stat().st_size} B, freq={args.freq} MHz nf={freq_mhz_to_nf(args.freq):#x})")

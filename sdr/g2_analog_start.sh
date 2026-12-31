@@ -43,6 +43,8 @@ STRIPS=""
 TX_CH_ARG=""
 LOCK_ALL_TABLES=0
 LOCK_5G8_SEARCH=0
+FREEZE_AGC=0
+FREEZE_AGC_SET=0
 RF_GAIN=""
 RF_EDGE=""
 RF_EDGE_LEVEL=""
@@ -86,6 +88,8 @@ while [ $# -gt 0 ]; do
         --transport)    need_arg "$1" "${2:-}"; TRANSPORT="$2"; shift 2 ;;
         --lock-all-tables) LOCK_ALL_TABLES=1; shift ;;
         --lock-5g8-search) LOCK_5G8_SEARCH=1; shift ;;
+        --freeze-agc)   FREEZE_AGC=1; FREEZE_AGC_SET=1; shift ;;
+        --no-freeze-agc) FREEZE_AGC=0; FREEZE_AGC_SET=1; shift ;;
         --rf-gain)      need_arg "$1" "${2:-}"; RF_GAIN="$2"; shift 2 ;;
         --rf-edge)      need_arg "$1" "${2:-}"; RF_EDGE="$2"; shift 2 ;;
         --rf-edge-level) need_arg "$1" "${2:-}"; RF_EDGE_LEVEL="$2"; shift 2 ;;
@@ -105,13 +109,15 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-# Phase-I8 defaults: one 900 ms hook chunk with an 8-half (12 ms) per-call
-# budget keeps the CP message loop alive, and the sender's 10 ms wake
-# continuation prevents budgeted hook calls from waiting for unrelated
-# messages.  Explicit --halves/--tx-budget still override these defaults.
+# Phase-I8 defaults: continuous RTA7 capture with an 8-half (12 ms) per-call
+# budget, wake-credit pacing so the CP queue stays fed without growing, and
+# a 10 ms idle nap to keep the AP0 kernel and USB path responsive.  Explicit
+# --halves/--tx-budget still override these defaults (a numeric chunk keeps
+# the legacy chunk-rearm sender mode).
 if [ "$PHASE_IQ8" -eq 1 ]; then
-    [ "$HALVES_SET" -eq 0 ] && HALVES=600
+    [ "$HALVES_SET" -eq 0 ] && HALVES=cont
     [ "$TX_BUDGET_SET" -eq 0 ] && TX_BUDGET=8
+    [ "$FREEZE_AGC_SET" -eq 0 ] && FREEZE_AGC=1
 fi
 
 # Select the G2 explicitly. N3/G3 can share the same ADB serial string as the
@@ -250,11 +256,14 @@ if [ "$SKIP_BRINGUP" -eq 0 ]; then
         key_args+=(--lock-5g8-search)
     fi
     echo "[1/5] Building volatile plaintext Pigeon images (freq=${FREQ_MHZ} MHz)..."
+    freeze_args=()
+    [ "$FREEZE_AGC" -eq 1 ] && freeze_args+=(--freeze-agc)
     python3 "$REPO_ROOT/tools/pigeon/pigeon_patch_analog.py" \
         --vendor-dir "$VENDOR_DIR" \
         --hook-bin "$SCRIPT_DIR/pigeon_rta7_hook.bin" \
         --freq "$FREQ_MHZ" \
         --out-dir "$OUT_IMGS" \
+        "${freeze_args[@]}" \
         "${key_args[@]}"
 
     echo "[2/5] Booting volatile Pigeon via LK (--keepalive, NO modem-pub_key)..."
@@ -351,7 +360,11 @@ if [ "$PHASE_IQ8" -eq 1 ]; then
     # needs /dev/dmi_msg_local_cmd free, so stop Pigeon's hdvt only at sender
     # launch (the stock UI is not used during an analog session).
     PHASE_DAEMON_ARG="--phase-i8"
-    WAKE_TX_ARG="wake"
+    if [ "$HALVES" = "cont" ]; then
+        WAKE_TX_ARG="wake wakecredit credits=4 idlenap"
+    else
+        WAKE_TX_ARG="wake"
+    fi
     PHASE_STOP_HDVT="setprop ctl.stop dji_hdvt_gnd; sleep 0.15; "
 fi
 DAEMON_PQ_ARGS=""

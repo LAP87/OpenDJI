@@ -261,24 +261,37 @@ static void copy_half_iq8_sh(u32 src_addr, u32 dst_addr, int neg_sh) {
     __asm__ volatile(
         ".fpu neon\n"
         "push {lr}\n"
-        "vpush {d0-d13}\n"
-        "vdup.16 q6, r2\n"
-        "mov  r2, #1440\n"
+        "vpush {d0-d15}\n"
+        "vpush {d16-d23}\n"
+        "vpush {d30}\n"
+        "vdup.16 q15, r2\n"
+        "mov  r2, #720\n"
         "1:\n"
         "vldmia r0!, {d0-d7}\n"
-        "vqshl.s16 q0, q0, q6\n"
-        "vqshl.s16 q1, q1, q6\n"
-        "vqshl.s16 q2, q2, q6\n"
-        "vqshl.s16 q3, q3, q6\n"
-        "vqmovn.s16 d8, q0\n"
-        "vqmovn.s16 d9, q1\n"
-        "vqmovn.s16 d10, q2\n"
-        "vqmovn.s16 d11, q3\n"
-        "vstmia r1!, {d8-d11}\n"
+        "vldmia r0!, {d8-d15}\n"
+        "vqshl.s16 q0, q0, q15\n"
+        "vqshl.s16 q1, q1, q15\n"
+        "vqshl.s16 q2, q2, q15\n"
+        "vqshl.s16 q3, q3, q15\n"
+        "vqshl.s16 q4, q4, q15\n"
+        "vqshl.s16 q5, q5, q15\n"
+        "vqshl.s16 q6, q6, q15\n"
+        "vqshl.s16 q7, q7, q15\n"
+        "vqmovn.s16 d16, q0\n"
+        "vqmovn.s16 d17, q1\n"
+        "vqmovn.s16 d18, q2\n"
+        "vqmovn.s16 d19, q3\n"
+        "vqmovn.s16 d20, q4\n"
+        "vqmovn.s16 d21, q5\n"
+        "vqmovn.s16 d22, q6\n"
+        "vqmovn.s16 d23, q7\n"
+        "vstmia r1!, {d16-d23}\n"
         "subs r2, r2, #1\n"
         "bne  1b\n"
         CLEAN_HALF_ASM
-        "vpop {d0-d13}\n"
+        "vpop {d30}\n"
+        "vpop {d16-d23}\n"
+        "vpop {d0-d15}\n"
         "pop  {pc}\n"
     );
 }
@@ -318,20 +331,45 @@ static void copy_half_iq8_7m_sh(u32 src_addr, u32 dst_addr, int neg_sh) {
     );
 }
 
+/* Fast NEON peak sampler: 32 cache lines (64 B each) spread across a 1.5 ms
+ * half, 1024 IQ16 samples total.  The RXDFE buffer reads are slow per access;
+ * loading whole 64 B lines with VLDM keeps this ~10x faster than 256 scattered
+ * scalar loads while covering four times as many samples. */
+__attribute__((naked))
+static u32 sample_peak_fast(const volatile u32 *s) {
+    (void)s;
+    __asm__ volatile(
+        ".fpu neon\n"
+        "vpush {d16-d17}\n"
+        "veor q8, q8, q8\n"
+        "mov r1, #32\n"
+        "1:\n"
+        "vldmia r0, {d0-d7}\n"
+        "vqabs.s16 q0, q0\n"
+        "vqabs.s16 q1, q1\n"
+        "vqabs.s16 q2, q2\n"
+        "vqabs.s16 q3, q3\n"
+        "vmax.s16 q8, q8, q0\n"
+        "vmax.s16 q8, q8, q1\n"
+        "vmax.s16 q8, q8, q2\n"
+        "vmax.s16 q8, q8, q3\n"
+        "add r0, r0, #2880\n"
+        "subs r1, r1, #1\n"
+        "bne 1b\n"
+        "vmax.s16 d16, d16, d17\n"
+        "vpmax.s16 d16, d16, d16\n"
+        "vpmax.s16 d16, d16, d16\n"
+        "vmov.u16 r0, d16[0]\n"
+        "vpop {d16-d17}\n"
+        "bx lr\n"
+    );
+}
+
 /* Pin state lives in reserved mailbox words (mb[16]/mb[17]) because the hook
  * image has no writable .bss/.data: CP maps the hook code region read-only, and
  * an uninitialised .bss previously aliased unrelated cp_RTOS code bytes. */
 static int pick_iq_shift_tier(const volatile u32 *s, u32 *peak_out) {
-    u32 peak = 0U;
-    for (u32 i = 0U; i < 256U; i++) {
-        u32 w = s[i * 90U];
-        int vi = (short)(w & 0xFFFFU);
-        int vq = (short)(w >> 16);
-        u32 ai = (u32)(vi < 0 ? -vi : vi);
-        u32 aq = (u32)(vq < 0 ? -vq : vq);
-        if (ai > peak) peak = ai;
-        if (aq > peak) peak = aq;
-    }
+    u32 peak = sample_peak_fast(s);
     *peak_out = peak;
     /* Do not amplify noise-floor halves: peaks below 16 are the SEARCH AGC
      * collapse (pk~9), not a weak carrier; left-shifting them raised noise 8-16x. */
@@ -442,7 +480,9 @@ void rta7_hook_body(void) {
                 int d1 = (c1 != h1);
                 if (d1 && !d0) { h1 = c1; half = 0U; advanced = 1U; break; }
                 if (d0 && !d1) { h0 = c0; half = 1U; advanced = 1U; break; }
-                if (d0 && d1) { h0 = c0; h1 = c1; }
+                if (d0 && d1) {
+                    h0 = c0; h1 = c1;
+                }
                 if (++w >= 600000U) break;
             }
             if (!advanced) {
@@ -456,19 +496,31 @@ void rta7_hook_body(void) {
             u32 slot = seq & (RING_SLOTS - 1U);
             u32 dst = RING_BASE + slot * stride;
             u32 half_addr = src + (half ? (HALF_WORDS * 4U) : 0U);
-            inv_dcache_half(half_addr);
             u32 peak = 0U;
             int sh = (force_sh != 0xFFFFFFFFU)
                          ? (int)force_sh
                          : pick_iq_shift_tier((const volatile u32 *)half_addr, &peak);
-            mb[10] = (u32)sh;
-            mb[11] = peak;
             if (is_7m68) {
                 copy_half_iq8_7m_sh(half_addr, dst, -sh);
             } else {
                 copy_half_iq8_sh(half_addr, dst, -sh);
             }
-            dsb_sy(); /* publish ring stores before the AP sees mb[8] */
+            /* RXDFE is coherent on the current CP mapping; verify the head
+             * word did not change during the copy instead of paying a full
+             * 92 KiB cache invalidate before every half (measured fresh:
+             * dup=0 and clean decoded fields). */
+            dcache_inv_line(half_addr);
+            dsb_sy();
+            u32 v = *(const volatile u32 *)half_addr;
+            int copy_ok = (half == 0U) ? (v == h0) : (v == h1);
+            if (!copy_ok) {
+                /* The DMA started overwriting this half during the copy.
+                 * Drop the torn half; the next wait iteration sees the other
+                 * head changed and copies the half that just completed. */
+                continue;
+            }
+            mb[10] = (u32)sh;
+            mb[11] = peak;
             seq++;
             mb[8] = seq;
             mb[5] = seq;
@@ -612,6 +664,7 @@ void rta7_hook_body(void) {
         ((void (*)(u32))0x1019C4C0U)((u32)buf);
         mb[13] = 1U;
         mb[2] = 0U;
+#if 0
     } else if (cmd == CMD_APPLY_CFG) {
         u32 f = 0U;
         u32 ctx = safe_read32_asm(0x101D6A74U, &f);
@@ -643,6 +696,7 @@ void rta7_hook_body(void) {
             }
         }
         mb[2] = 0U;
+#endif
     } else if (cmd == CMD_X164_BATCH) {
         u32 n = mb[3];
         if (n > 32U) n = 32U;

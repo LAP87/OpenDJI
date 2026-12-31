@@ -12,7 +12,8 @@ Subcommands:
   gate     run one sender + canvas capture and report anomalies / rates
   check-gate  apply the strict repair-on gate to saved JSON offline
   matrix   A/B sender configs (chunk 200 baseline, chunk 600/budget 8/wakecont,
-           continuous `cont` with the v38 hook image) with canvas + status + sender metrics
+           continuous `cont` and bounded wake-credit pacing `cont_b8_credit`)
+           with canvas + status + sender metrics
   agc      poll the RTA7 mailbox (pigeon_mb_poll) and classify WEAK/MID/SAT duty
   kmod     optional: push/insmod sdr/pigeon_kmod/pigeon_analog_dma.ko and run
            the /dev/analog_iq + /dev/analog_fm probe
@@ -56,9 +57,10 @@ CONFIGS: dict[str, list[str]] = {
     "cont_b8_wc0": ["cont", "wake", "budget=8", "wakecont=0"],
     "cont_b8_wc10": ["cont", "wake", "budget=8", "wakecont=10"],
     "cont_b8_pace": ["cont", "wake", "budget=8", "wakepace"],
+    "cont_b8_credit": ["cont", "wake", "budget=8", "wakecredit", "credits=4", "idlenap"],
     "kmod": ["kmod"],
 }
-DEFAULT_CONFIGS = ["baseline200", "c600_b8_wc10", "c600_b8_pace", "cont_b8_pace"]
+DEFAULT_CONFIGS = ["baseline200", "c600_b8_wc10", "c600_b8_pace", "cont_b8_pace", "cont_b8_credit"]
 
 
 def die(msg: str, rc: int = 2) -> None:
@@ -429,9 +431,10 @@ def strict_gate_verdict(capture: dict) -> tuple[bool, str]:
         judged = _counter(s["disp_judged"], "disp_judged")
         if not judged or judged != frames - 32:  # G2D_PRIME in g2_canvas_disp.h
             issues.append(f"disp_judged={judged} of {frames}")
-        # g2_canvas_mon counts changed field IDs. Its fps excludes idle time
-        # before the first and after the last sample, so check both intervals.
-        fps = _counter(s["fps_x100"], "fps_x100")
+        # The field-ID interval rate counts fields published even when a
+        # seqlock retry discarded their pixels; it excludes idle time before
+        # the first and after the last clean sample, so check duration too.
+        fps = _counter(s["fps_fid_x100"], "fps_fid_x100")
         if fps < MIN_FPS_X100:
             issues.append(f"canvas={fps / 100:.2f} fps")
         before, after = capture["status_before"], capture["status_after"]
@@ -442,8 +445,9 @@ def strict_gate_verdict(capture: dict) -> tuple[bool, str]:
         duration = _counter(capture["monitor_ms"], "monitor_ms")
         if not 0 < duration <= 0xffffffff // 1000:  # monitor uses u32 microseconds
             raise ValueError("invalid monitor_ms")
-        if frames * 100000 < MIN_FPS_X100 * duration:
-            issues.append(f"{frames} frames in {duration} ms")
+        fid_span = _counter(s["fid_span"], "fid_span")
+        if fid_span * 100000 < MIN_FPS_X100 * duration:
+            issues.append(f"{fid_span} field intervals in {duration} ms")
         dt = _status_ms(before, after)
         if dt < duration:
             issues.append("status interval shorter than monitor run")
@@ -803,7 +807,7 @@ def self_test() -> int:
     assert s["bk_max"] == 37, s
     c = parse_canvas_mon(
         "ANOM fid=971 t_ms=141 mean=107 dark_pct=8 top_black=0 bottom_black=12 black_rows=12\n"
-        "SUMMARY frames=10 span_ms=400 fps_x100=2500 dt_med_us=20000 dt_p95_us=30000 "
+        "SUMMARY frames=10 span_ms=400 fps_x100=2500 fps_fid_x100=2500 fid_span=10 dt_med_us=20000 dt_p95_us=30000 "
         "dt_max_us=141000 gaps100=1 anomalies=1 mean_min=107 dark_max_pct=8 "
         "top_black_max=0 bottom_black_max=12\n"
     )
@@ -815,7 +819,7 @@ def self_test() -> int:
         "shift_canvas_rows=46 valid_blocks=14\n"
         "CORRUPT fid=500 t_ms=4500 disp_blocks=0 corrupt_blocks=2 first_row=0 "
         "shift_canvas_rows=0 valid_blocks=14\n"
-        "SUMMARY frames=600 span_ms=9990 fps_x100=5996 dt_med_us=17000 dt_p95_us=18000 "
+        "SUMMARY frames=600 span_ms=9990 fps_x100=5996 fps_fid_x100=5996 fid_span=599 dt_med_us=17000 dt_p95_us=18000 "
         "dt_max_us=34000 gaps100=0 anomalies=0 mean_min=130 dark_max_pct=2 "
         "top_black_max=0 bottom_black_max=0 noise_x10_max=40 disp_judged=568 "
         "disp_frames=1 disp_rows_max=31 corrupt_frames=1 disp_valid_min=14 disp_reprime=0\n"
