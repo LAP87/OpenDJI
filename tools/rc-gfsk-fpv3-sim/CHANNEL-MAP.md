@@ -116,6 +116,11 @@ Axes are 364..1024..1684 and `S9 = 0x0c`.
 
 `S10` low six bits are 0; `S11` upper six bits are 0 (base `0x0c`).
 
+Mode-3 C1 evidence: `S11 = 0x0c` (idle) and `0x0d` (single-click) are live/capture
+verified from a real RC3 mode-3 capture (2026-12-18). The double-click value `0x0e`
+was added on 2026-12-28 and is host-test/firmware evidence only; it is not confirmed
+by a real-RC capture or an Avata 2 test in the recorded evidence.
+
 ## 5. Bench probes behind this map (2026-12-30)
 
 | observation | evidence |
@@ -138,7 +143,7 @@ channel mapping.
 | `6<ms>` | CRSF-loss failsafe timeout (default 500; `0` disables). `6` alone reports `SIMFS timeout=... active=...` |
 | `7` | toggle mode-4 S11 experiment: CH12..15 → `S11[1:0]`/`[3:2]`/`[5:4]`/`[7:6]` |
 | `8` | toggle mode-4 3-position AUX: CH7 → `S10[5:4]`, CH10 → `[3:2]`, CH9 → `[1:0]` as levels 0/1/2 |
-| `9<8hex>` | spare-bit probe: low byte ORed into `S12`; bits 8..15 = `S8`; bit 16 ORed into `S7` bit 7; bits 24..31 ORed into `S9`. `9` reports `SIME9 ...`; `90` clears |
+| `9<8hex>` | spare-bit probe: bits 0..7 ORed into `S12`; bits 8..15 = `S8`; **bit 23 (byte 2 bit 7)** ORed into `S7` bit 7; bits 24..31 ORed into `S9`. `9` reports `SIME9 ...`; `90` clears |
 
 `SIM2` now includes `fs=` (failsafe active), `fsm=` (timeout ms), `s11e=` (S11 experiment on),
 `a3p=` (`8` level mode on) and `e9=` (probe bits). See the [README](README.md#serial-console-usb-cdc-115200-baud)

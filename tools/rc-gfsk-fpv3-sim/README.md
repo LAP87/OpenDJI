@@ -24,6 +24,7 @@ while a calibration page is open), and is driven over USB CDC. A CRSF input path
 | `diag_main.c`, `fastscan_main.c`, `scan_main.c`, `swd_main.c` | auxiliary variants (diagnostics / scanning) |
 | `CHANNEL-MAP.md` | CRSF input → S13 → O3 SBUS channel map, mode-3 fields and bench probes |
 | `enclosure/` | `nano-sim.3mf` printable enclosure, preview images and print settings |
+| `tests/` | host tests for the firmware logic (C compiler, no hardware) |
 
 ## Enclosure
 
@@ -48,6 +49,20 @@ python build_xiao.py
 With zig 0.17.1 this reproduces the bench-tested 2026-12-30 image bit-for-bit:
 `sniffer_xiao.uf2` is 229,376 bytes, SHA-256
 `f583629dfaccf253bb397131a63884622d7db013664099efa807bed7420732e`.
+
+## Host tests
+
+The firmware state machine can be compiled for a PC with `-DSIM_BUILD` and the small
+nRF52840 mock in `tests/`. From the repository root:
+
+```sh
+make -C tools/rc-gfsk-fpv3-sim/tests test
+```
+
+This uses `cc`; pass `CC="zig cc"` to build with Zig instead. The tests cover the
+wheel scale, CRSF-loss failsafe, `7`/`8`/`9` commands, mode-3 C1 single/double encoding
+and the CRSF stress path. See [`tests/README.md`](tests/README.md) for coverage and
+scope; these are host tests and do not replace the live checks below.
 
 ## Flash
 
@@ -90,11 +105,13 @@ S13 fields to the FC:
 - `8` on: CH7/C1, CH10/start, CH9/pause drive the S10 low-6-bit fields as levels
   (`00`/`01`/`10`), instead of the default rising-edge toggles.
 
-The `9<8hex>` probe sets extra S13 bits: low byte ORed into `S12`; bits 8..15 become `S8`;
-bit 16 ORed into `S7` bit 7; bits 24..31 ORed into `S9`. Examples: `940` sets
-`S12[7:6]` to `01` (FC CH14 = 1500), `980` sets `10` (2000), `9c0` sets `11` (1000);
-`90` clears all probe bits. Probe bits are for bench experiments; only `S12[7:6]` and the
-S11/S10 fields above produced FC channel changes in testing.
+The `9<8hex>` probe takes a 32-bit hex value: bits 0..7 (byte 0) ORed into `S12`;
+bits 8..15 (byte 1) assigned to `S8`; **bit 23 (byte 2 bit 7)** ORed into `S7` bit 7;
+bits 24..31 (byte 3) ORed into `S9`. Examples: `940` sets `S12[7:6]` to `01`
+(FC CH14 = 1500), `980` sets `10` (2000), `9c0` sets `11` (1000), and `900800000`
+(argument `00800000`) sets `S7` bit 7; `90` clears all probe bits. Probe bits are for bench
+experiments; only `S12[7:6]` and the S11/S10 fields above produced FC channel changes
+in testing.
 
 ## Channel mapping (summary)
 
@@ -107,6 +124,11 @@ S11/S10 fields above produced FC channel changes in testing.
   mode/photo/pause bits on `S12`. See [`CHANNEL-MAP.md`](CHANNEL-MAP.md) for the field order.
 - Auto selection uses the poll: `0x33` → mode 3, `0x58` → mode 4, `0xf2` holds; a mode change
   makes the goggles reconnect the RC link on their own. `3`/`4` override this until replug.
+
+**Mode-3 C1 evidence.** `S11 = 0x0c` (idle) and `0x0d` (single-click) come from a real
+RC3 mode-3 capture (2026-12-18). The double-click value `0x0e` was added on 2026-12-28
+and is covered by host test vectors only; it has not been captured from a real RC or
+confirmed on an Avata 2 in the recorded evidence.
 
 ## Failsafe
 
@@ -124,7 +146,8 @@ a live CRSF-loss run against the goggles was not recorded for the 2026-12-30 ben
 - `9` probes: `S12[7:6]` → CH14: `0x40`→1500, `0x80`→2000, `0xC0`→1000; no FC change for
   `S12` bits 4/1/0/5, `S7.7`, `S8=0xFF`, `S9` spare bits, or the wheel at 100%.
 - Goggles log: wheel `channel_4 1684->1024`, `100%->50%` after the mode-4 dial fix.
-- Host tests: `sim_opt_test` (dial, failsafe, `7`, `8`) and `sim_crsf_stress` pass.
+- Host tests: `make -C tools/rc-gfsk-fpv3-sim/tests test` — `sim_opt_test` (dial,
+  failsafe, `7`/`8`/`9`, mode-3 C1 encoding) and `sim_crsf_stress` pass.
 - Firmware rebuild: bit-identical to the image flashed to the bench XIAO (hash above).
 
 ## Notes

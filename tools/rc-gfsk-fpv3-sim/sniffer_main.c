@@ -137,7 +137,7 @@ static uint8_t  g_fs_active;             /* 1 = 当前处于 failsafe (停发) *
 static uint32_t g_crsf_last_ok_us;       /* 最近一次有效 CRSF 帧的 hw_time_us(); 0=还没收到过 */
 static uint8_t  g_s11_exp;               /* '7': mode4 把 CH12..15 (idx11..14) 2-bit 编码进 S11 (实验) */
 static uint8_t  g_aux3pos;               /* '8': mode4 S10 low6 三个 2-bit 字段按 3 档 level 直接编码 (0/1/2) */
-static uint32_t g_extra_bits;            /* '9<8hex>': 未用位探针 — b0→S12 OR, b1→S8, b2→S7.7, b3→S9 OR */
+static uint32_t g_extra_bits;            /* '9<8hex>': byte 0 ORs S12, byte 1 = S8, byte 2 bit 7 (bit 23) ORs S7.7, byte 3 ORs S9 */
 static uint8_t  s_crsf_raw[64];
 static volatile uint32_t s_crsf_rawlen;
 static uint32_t s_crsf_last_report_us;
@@ -1476,7 +1476,7 @@ static void sim_update_s13(void)
 
     ns[0] = 0u;
     for (int i = 0; i < 6; i++) { ns[1 + i] = (uint8_t)((val >> (8 * i)) & 0xFFu); }
-    ns[7] = (uint8_t)(s7 | ((g_extra_bits >> 16) & 0x80u));
+    ns[7] = (uint8_t)(s7 | ((g_extra_bits >> 16) & 0x80u));   /* bit 23 (byte 2 bit 7) -> S7.7 */
     ns[8] = (uint8_t)((g_extra_bits >> 8) & 0xFFu);
     ns[9] = (uint8_t)((g_sim_mode3 ? 0x0cu : 0x12u) | ((g_extra_bits >> 24) & 0xFFu));
     ns[10] = s10; ns[11] = s11;
@@ -3020,7 +3020,7 @@ static void handle_command(char cmd, const char *arg)
         g_sim_s13_valid = 0u; sim_update_s13();
         emit_text(g_aux3pos ? "SIMA3P on (mode4 S10 low6 = 3-pos level)" : "SIMA3P off");
         break;
-    case '9': { /* 9<8hex>: 未用位探针 (b0→S12 OR, b1→S8 赋值, b2→S7.7 OR, b3→S9 OR); 9 单发=报告 */
+    case '9': { /* 9<8hex>: unused-bit probe (byte 0 -> S12 OR, byte 1 -> S8, byte 2 bit 7 (bit 23) -> S7.7 OR, byte 3 -> S9 OR); 9 alone reports */
         if (arg && *arg) {
             uint32_t v = 0; int ok = 1;
             for (const char *p = arg; *p; p++) {
