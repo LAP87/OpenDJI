@@ -43,6 +43,8 @@ jobs:
           gcc -O3 -Wall -Wextra test_dvr_e2e.c fm_cvbs_demod.c -lm -o /tmp/t_dvr_e2e && /tmp/t_dvr_e2e
           bash ../mods/mods/sdr-view/test_host.sh
           gcc -O2 -Wall test_canvas_shm_race.c -o /tmp/t_canvas && /tmp/t_canvas
+      - name: FPV3 GFSK RC simulator host tests
+        run: make -C tools/rc-gfsk-fpv3-sim/tests test
       - name: N3 AP8 publication and SIMD equivalence (offline AArch64)
         run: |
           sudo apt-get update -qq
