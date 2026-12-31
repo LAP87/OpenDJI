@@ -2233,17 +2233,24 @@ only.
 
 ## 2026-12-31 live: DMI_10_TX priority fix, 90 s strict gate and 600 s soak
 
-**Device/build:** Goggles 2 (`e3t_zv900`, build 19109, host ADB transport
-dynamic, `ro.product.device=e3t_zv900`), volatile LK mode-0 bringup from the
-stock `pigeon_wm169` `cp.img` with `pigeon_patch_analog.py --freq 5658
---lock-5g8-search --freeze-agc --hook-bin sdr/pigeon_rta7_hook.bin`, fixed
-`-60s` RF NVRAM copy (`rf_nvram_-60_-50_-80.bin`), R1 5658 MHz bench VTX,
-`--ntsc --phase-i8 --pq sharp --deemph off --despiker off`, modded
-`dji_glasses` active (`VIDEO0`), audio muted. **Methods:** LIVE status, canvas
-placement monitor, legacy `g2-video0.log`, Pigeon AP logs and
-`pigeon_peek`/`PEEK32`; STATIC CP disassembly; HOST unit tests/build. Strictly
-receive-only; no RF transmit, no permanent firmware/partition/`/system`/
-`/vendor` writes; `/cali` read-only.
+**Device/build:** Goggles 2 (`e3t_zv900`, host ADB transport dynamic,
+`ro.product.device=e3t_zv900`; the unit reports
+`ro.dji.build.version=10.00.81.98`, Android incremental `39158`), volatile LK
+mode-0 bringup from the `10.00.81.84` `pigeon_wm169` stock dump (`cp.img`)
+with `pigeon_patch_analog.py --freq 5658 --lock-5g8-search --freeze-agc
+--hook-bin sdr/pigeon_rta7_hook.bin`, fixed `-60s` RF NVRAM copy
+(`rf_nvram_-60_-50_-80.bin`), R1 5658 MHz bench VTX, `--ntsc --phase-i8
+--pq sharp --deemph off --despiker off`, modded `dji_glasses` active
+(`VIDEO0`), audio muted. The current `10.00.81.98`/`39158` stock containers
+still lack a validated patch layout (the patcher's hook call bytes mismatch;
+only 81.98 AGC candidate bytes were located earlier), so the validated
+`10.00.81.84` volatile image was used and stock restore returned the unit's
+`10.00.81.98` stock (`/vendor/modem_firmware/pigeon/cp.img` SHA-256
+`d5aea357e352af87da298e0863c7c4fdcde3c54eec59e448ec42a4fc927de77b`).
+**Methods:** LIVE status, canvas placement monitor, legacy `g2-video0.log`,
+Pigeon AP logs and `pigeon_peek`/`PEEK32`; STATIC CP disassembly; HOST unit
+tests/build. Strictly receive-only; no RF transmit, no permanent
+firmware/partition/`/system`/`/vendor` writes; `/cali` read-only.
 
 - **Final reproducible image (HOST + LIVE):** the clean hook is 3426 B
   (`d058d17c…`), sender `7c3fb3fb…`, daemon `1b3bb186…`, canvas monitor

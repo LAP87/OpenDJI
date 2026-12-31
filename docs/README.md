@@ -21,7 +21,7 @@ The [mod catalog](../mods/README.md#mod-catalog) covers on-device components.
 
 Open the HTML locally in a browser to search the index by menu action,
 model, firmware or status key. Expand a source to inspect its excerpt and line.
-Source fingerprint `dcb7dc725f49` identifies the sorted source paths and SHA-256
+Source fingerprint `328fe4499684` identifies the sorted source paths and SHA-256
 hashes. It is independent of the Git commit ID.
 
 The JSON contains the curated descriptions, relations and source excerpts.

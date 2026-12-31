@@ -772,7 +772,12 @@ Rollback for any step: `gaprepair off`, or the binaries of `f151bb9`.
 ### 2026-12-31 live: DMI_10_TX priority fix and 600 s full-frame soak
 
 Volatile image builder: `pigeon_patch_analog.py --freq 5658
---lock-5g8-search --freeze-agc --hook-bin sdr/pigeon_rta7_hook.bin`.
+--lock-5g8-search --freeze-agc --hook-bin sdr/pigeon_rta7_hook.bin` from the
+`10.00.81.84` stock dump (`pigeon_wm169`). The live bench unit reports
+`ro.dji.build.version=10.00.81.98` (Android incremental 39158), so it ran the
+`10.00.81.84` volatile image and stock restore returned its `10.00.81.98`
+stock; a patcher layout for the `10.00.81.98` stock containers is still
+pending (the 0x586ac hook bytes differ; only AGC candidates were located).
 The builder now lowers the `DMI_10_TX` task priority at RTOS VA `0x102602ec`
 from 24 to 30 (`0x00180004` → `0x001E0004`) and keeps stock HLC priority 27.
 The earlier HLC priority patch (27 → 23) did not stop a CP `p_out_sig`
