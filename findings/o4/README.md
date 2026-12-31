@@ -1,5 +1,7 @@
 # O4 research
 
+[SDR 2 role profiles and USB observations](sdr2-dt501-role-profiles.md) · DT501 build 35728 · LIVE
+
 [All findings](../README.md) · [Goggle compatibility](../firmware/o3-compat-on-goggles.md)
 
 | Question | Evidence | Scope |
