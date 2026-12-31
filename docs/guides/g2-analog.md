@@ -838,7 +838,14 @@ Live results with the fixed-gain (-60s) R1 5658 MHz bench, `--ntsc --phase-i8
   strips-8 still fails live (even without the canvas monitor): 57.3 fields/s,
   sender overruns 1780, `gap_len_held=10`, unverified=9, because the
   3-buffer rotation rescales the full 1080p NV12 frame at ~100 Hz
-  (`dirty_pairs=180`, ~4.6 ms/push). Full-frame remains the passing mode.
+  (`dirty_pairs=180`, ~4.6 ms/push). An opt-in `g2-video0-inplace` pipeline
+  now keeps one persistent VIDEO0 buffer, merges strip bands directly into
+  the shadow canvas and writes only changed bands (live logs show
+  `dirty_pairs` 0/23, `scale_us` ~0.4 ms), but strip mode still lands around
+  58.5–59.2 fields/s with sender overruns and `gap_len_held/unverified`
+  growth; the daemon strip publisher and a strip-aware placement gate remain
+  to be fixed. Full-frame remains the passing mode; the inplace flag is off
+  by default and a rebuilt 60 s strict gate passed with `ovr_sum=0`.
 
 `pigeon_bringup.py --keepalive` sets `dji.sdrs_agent_service_startup=1` to
 prevent an immediate stock re-flash at bringup; it did not survive a CP crash

@@ -64,6 +64,7 @@
 #define G2V_DISABLE_FLAG  G2V_DIR "/g2-video0-off"
 #define G2V_STRIP_OFF_FLAG G2V_DIR "/g2-video0-nostrip"
 #define G2V_WIDE_FLAG     G2V_DIR "/g2-video0-wide"
+#define G2V_INPLACE_FLAG  G2V_DIR "/g2-video0-inplace"
 #define G2V_PACE_FLAG     G2V_DIR "/g2-video0-pace"
 #define G2V_LOG_PATH      G2V_DIR "/g2-video0.log"
 
@@ -723,8 +724,10 @@ static pthread_mutex_t g_buf_mtx = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g2v_mono_us64(void);
 
 static uint32_t g_strip_shadow[ODJI_CANVAS_PIXELS];
-static uint32_t g_strip_stage[ODJI_CANVAS_STRIP_MAX_ROWS * ODJI_CANVAS_W];
 static uint64_t g_strip_master_ver[G2V_PAIR_ROWS];
+static uint64_t g_inplace_ver[G2V_PAIR_ROWS];
+static int g_inplace_idx = -1;
+static int g_inplace_started;
 static uint64_t g_strip_gen;
 static g2v_ledger_t g_buf_ledger[G2V_NBUF];
 static uint32_t g_strip_applied_seq[ODJI_CANVAS_STRIP_MAX_BANDS];
@@ -842,6 +845,8 @@ static void g2v_strip_reset_state(void)
 {
     memset(g_strip_shadow, 0, sizeof g_strip_shadow);
     memset(g_strip_master_ver, 0, sizeof g_strip_master_ver);
+    memset(g_inplace_ver, 0, sizeof g_inplace_ver);
+    g_inplace_started = 0;
     memset(g_buf_ledger, 0, sizeof g_buf_ledger);
     memset(g_strip_applied_seq, 0, sizeof g_strip_applied_seq);
     memset(g_strip_applied_field, 0, sizeof g_strip_applied_field);
@@ -870,6 +875,72 @@ static void g2v_scale_nv12_rows_fast(uint8_t *dy, uint8_t *duv,
 #else
     g2v_scale_3x_nv12_rows(dy, duv, ys, us, src, row0, row1);
 #endif
+}
+
+/* Lightweight strip descriptor read (64 B, no pixel copy). */
+static int g2v_read_strip_desc(const volatile odji_canvas_shm_ext_t *c,
+                               uint32_t idx, odji_canvas_strip_band_t *desc)
+{
+    if (!c || !desc || idx >= ODJI_CANVAS_STRIP_MAX_BANDS) return -1;
+    const volatile odji_canvas_strip_band_t *b = &c->strips.bands[idx];
+    for (int attempt = 0; attempt < 3; attempt++) {
+        odji_u32 s0 = __atomic_load_n(&b->seq, __ATOMIC_ACQUIRE);
+        if (s0 & 1u) return -1;
+        odji_canvas_strip_band_t d;
+        d.seq = s0;
+        d.epoch = b->epoch;
+        d.field_id = b->field_id;
+        d.revision = b->revision;
+        d.row0 = b->row0;
+        d.row1 = b->row1;
+        d.flags = b->flags;
+        d.geometry = b->geometry;
+        d.ready_us = b->ready_us;
+        d.src_rows = b->src_rows;
+        for (int i = 0; i < 4; i++) d.coverage[i] = b->coverage[i];
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        odji_u32 s1 = __atomic_load_n(&b->seq, __ATOMIC_ACQUIRE);
+        if (s1 != s0 || (s1 & 1u)) continue;
+        if (d.row0 >= d.row1 || d.row1 > ODJI_CANVAS_H ||
+            d.row1 - d.row0 > ODJI_CANVAS_STRIP_MAX_ROWS)
+            return -1;
+        *desc = d;
+        return 0;
+    }
+    return -1;
+}
+
+/* Merge one validated band directly from shm into the persistent shadow
+ * canvas without a staging copy.  Returns covered rows, or -1 if torn/changed. */
+static int g2v_merge_strip_band_direct(const volatile odji_canvas_shm_ext_t *c,
+                                       uint32_t idx,
+                                       const odji_canvas_strip_band_t *desc,
+                                       uint32_t *shadow, uint64_t *pair_ver,
+                                       uint64_t *gen)
+{
+    if (!c || !desc || !shadow || !pair_ver || !gen) return -1;
+    if (idx >= ODJI_CANVAS_STRIP_MAX_BANDS) return -1;
+    if (desc->row0 >= desc->row1 || desc->row1 > ODJI_CANVAS_H) return -1;
+    const volatile odji_canvas_strip_band_t *b = &c->strips.bands[idx];
+    if (__atomic_load_n(&b->seq, __ATOMIC_ACQUIRE) != desc->seq) return -1;
+    uint32_t copied = 0;
+    for (uint32_t y = desc->row0; y < desc->row1; y++) {
+        uint32_t bit = y - desc->row0;
+        if (!(desc->coverage[bit >> 5] & (1u << (bit & 31u)))) continue;
+        volatile const odji_u32 *src = &c->base.pixels[y * ODJI_CANVAS_W];
+        odji_u32 *dst = &shadow[y * ODJI_CANVAS_W];
+        for (uint32_t x = 0; x < ODJI_CANVAS_W; x++) dst[x] = src[x];
+        copied++;
+    }
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&b->seq, __ATOMIC_ACQUIRE) != desc->seq) return -1;
+    uint64_t next_gen = ++(*gen);
+    for (uint32_t y = desc->row0; y < desc->row1; y++) {
+        uint32_t bit = y - desc->row0;
+        if (!(desc->coverage[bit >> 5] & (1u << (bit & 31u)))) continue;
+        pair_ver[y >> 1] = next_gen;
+    }
+    return (int)copied;
 }
 
 static uint32_t g2v_scale_dirty_buf(g2v_buf_t *b)
@@ -1167,6 +1238,7 @@ static void *g2v_worker_main(void *arg)
     int last_rc = -1;
     int held_ui = 0;
     int strip_off = 0;
+    int inplace = 0;
     uint32_t pace_lead_us = 0;
     int pace_logged = -1;
     uint64_t last_activity_us = g2v_mono_us64();
@@ -1194,6 +1266,7 @@ static void *g2v_worker_main(void *arg)
         if (now >= next_flag_check_us) {
             next_flag_check_us = now + 200000ULL;
             strip_off = g2v_file_exists(G2V_STRIP_OFF_FLAG);
+            inplace = g2v_file_exists(G2V_INPLACE_FLAG);
 #if defined(__aarch64__)
             int next_wide = g2v_file_exists(G2V_WIDE_FLAG);
             if (next_wide != wide) {
@@ -1279,6 +1352,15 @@ static void *g2v_worker_main(void *arg)
         }
 
         if (g_strip_rt.mode) {
+            if (!inplace && g_inplace_idx >= 0) {
+                pthread_mutex_lock(&g_buf_mtx);
+                if (g_bufs[g_inplace_idx].state == G2V_BUF_OURS)
+                    g_bufs[g_inplace_idx].state = G2V_BUF_FREE;
+                pthread_mutex_unlock(&g_buf_mtx);
+                g_inplace_idx = -1;
+                g_inplace_started = 0;
+                g2v_log("inplace strip pipeline disabled");
+            }
             uint32_t cur_epoch = __atomic_load_n(&shm->hdr.reserved[3],
                                                  __ATOMIC_ACQUIRE);
             if (g_strip_rt.seeded && cur_epoch &&
@@ -1353,8 +1435,7 @@ static void *g2v_worker_main(void *arg)
                         bepoch == g_strip_applied_epoch[i])
                         continue;
                     odji_canvas_strip_band_t desc;
-                    int rc = odji_canvas_strip_read_band(
-                        shm_ext, i, &desc, g_strip_stage);
+                    int rc = g2v_read_strip_desc(shm_ext, i, &desc);
                     if (rc != 0) {
                         g_strip_rt.retry = 1;
                         g_strip_rt.retries++;
@@ -1376,9 +1457,9 @@ static void *g2v_worker_main(void *arg)
                         g_strip_rt.bands_skipped++;
                         continue;
                     }
-                    int copied = g2v_merge_strip_band(
-                        g_strip_shadow, g_strip_master_ver, &g_strip_gen,
-                        &desc, g_strip_stage);
+                    int copied = g2v_merge_strip_band_direct(
+                        shm_ext, i, &desc, g_strip_shadow,
+                        g_strip_master_ver, &g_strip_gen);
                     if (copied < 0) {
                         g_strip_rt.retry = 1;
                         g_strip_rt.retries++;
@@ -1410,6 +1491,152 @@ static void *g2v_worker_main(void *arg)
                     usleep(100);
                     continue;
                 }
+            }
+
+            if (inplace) {
+                /* Experimental in-place pipeline: one VIDEO0 buffer stays
+                 * latched while each changed strip band is scaled once into
+                 * it.  Writes avoid the panel scanline window; each panel
+                 * period submits the same fb again (no full-frame rescale). */
+                if (g_inplace_idx < 0) {
+                    g_inplace_idx = 0;
+                    g_bufs[g_inplace_idx].state = G2V_BUF_OURS;
+                    memset(g_inplace_ver, 0, sizeof g_inplace_ver);
+                    g_inplace_started = 0;
+                    g2v_log("inplace strip pipeline enabled (buffer 0)");
+                }
+                g2v_buf_t *ib = &g_bufs[g_inplace_idx];
+                uint32_t changed = 0;
+                uint32_t t_scale0 = g2v_mono_us32();
+                if (!g_inplace_started) {
+                    g2v_scale_nv12_rows_fast(ib->y, ib->uv, ib->y_stride,
+                                             ib->uv_stride, g_strip_shadow,
+                                             0u, ODJI_CANVAS_H);
+                    for (uint32_t k = 0; k < G2V_PAIR_ROWS; k++)
+                        g_inplace_ver[k] = g_strip_master_ver[k];
+                    g_inplace_started = 1;
+                    changed = G2V_PAIR_ROWS;
+                } else if (g_strip_rt.update_gen != g_strip_rt.last_push_gen) {
+                    uint32_t k = 0;
+                    uint32_t deferred = 0;
+                    uint64_t last_v = __atomic_load_n(&g_vsync_last_us,
+                                                      __ATOMIC_RELAXED);
+                    uint64_t now_u = g2v_mono_us64();
+                    uint32_t period = g2v_period_est_us(
+                        __atomic_load_n(&g_vsync_period_q4,
+                                        __ATOMIC_RELAXED) >> 4);
+                    int have_scan = 0;
+                    uint32_t scan_row = 0;
+                    if (g_have_on_vsync && last_v && period &&
+                        __atomic_load_n(&g_vsync_dt_n, __ATOMIC_RELAXED) > 0 &&
+                        now_u >= last_v && now_u - last_v < 2ULL * period) {
+                        uint64_t since = (now_u - last_v) % period;
+                        const uint64_t blank_ns = 16ULL * 8986ULL;
+                        const uint64_t row_ns = 8986ULL;
+                        const uint64_t active_ns = 1080ULL * row_ns;
+                        if (since >= blank_ns && since - blank_ns < active_ns) {
+                            scan_row = (uint32_t)((since - blank_ns) / row_ns);
+                            have_scan = 1;
+                        }
+                    }
+                    while (k < G2V_PAIR_ROWS) {
+                        while (k < G2V_PAIR_ROWS &&
+                               g_inplace_ver[k] == g_strip_master_ver[k]) k++;
+                        if (k >= G2V_PAIR_ROWS) break;
+                        uint32_t k0 = k;
+                        while (k < G2V_PAIR_ROWS &&
+                               g_inplace_ver[k] != g_strip_master_ver[k]) k++;
+                        uint32_t k1 = k;
+                        uint32_t out0 = 6u * k0;
+                        uint32_t out1 = 6u * k1;
+                        const uint32_t margin = 128u;
+                        if (have_scan &&
+                            !(scan_row + margin < out0 ||
+                              scan_row > out1 + margin)) {
+                            deferred = 1;
+                            continue;
+                        }
+                        g2v_scale_nv12_rows_fast(ib->y, ib->uv,
+                                                 ib->y_stride,
+                                                 ib->uv_stride,
+                                                 g_strip_shadow,
+                                                 2u * k0, 2u * k1);
+                        for (uint32_t p = k0; p < k1; p++)
+                            g_inplace_ver[p] = g_strip_master_ver[p];
+                        changed += k1 - k0;
+                    }
+                    if (deferred) {
+                        usleep(100);
+                        continue;
+                    }
+                }
+                scale_last = g2v_mono_us32() - t_scale0;
+                if (changed || pushed == 0) {
+                    uint32_t now32 = g2v_mono_us32();
+                    uint32_t t_push0 = g2v_mono_us32();
+                    int prc = 0;
+                    if (pushed == 0) {
+                        /* Latch the persistent buffer once; later updates are
+                         * written in place. */
+                        prc = dh_push_direct(plane, &ib->fb);
+                    }
+                    push_last = g2v_mono_us32() - t_push0;
+                    last_rc = prc;
+                    if (prc == 0) {
+                        last_push_us = g2v_mono_us64();
+                        if (!held_ui && dh_set_hold_ui) {
+                            dh_set_hold_ui(1);
+                            held_ui = 1;
+                        }
+                        g_strip_rt.last_push_gen = g_strip_rt.update_gen;
+                        g_strip_rt.strip_pushes++;
+                        pushed++;
+                        uint32_t age_us = g_strip_rt.last_ready32
+                            ? (now32 - g_strip_rt.last_ready32) : 0u;
+                        g_strip_rt.last_ready32 =
+                            (changed != 0) ? now32 : 0u;
+                        lat_last = age_us;
+                        lat_n++;
+                        lat_sum += age_us;
+                        if (age_us > lat_max) lat_max = age_us;
+                        last_activity_us = now;
+                        if (pushed == 1u || pushed == 10u ||
+                            (pushed % 100u) == 0u) {
+                            uint64_t vlast = __atomic_load_n(
+                                &g_vsync_last_us, __ATOMIC_RELAXED);
+                            uint32_t since_vs = vlast
+                                ? (uint32_t)(g2v_mono_us64() - vlast) : 0u;
+                            g2v_log("strip inplace pushed=%u last_rc=%d "
+                                    "field=%u bands=%llu repair=%llu "
+                                    "skip=%llu retry=%llu gen=%u "
+                                    "dirty_pairs=%u age_us=%u avg_us=%u "
+                                    "max_us=%u scale_us=%u push_us=%u "
+                                    "pop=%u vsync=%u since_vs=%u "
+                                    "vper=%u hold=%d",
+                                    pushed, last_rc, g_strip_rt.epoch,
+                                    (unsigned long long)g_strip_rt.bands_applied,
+                                    (unsigned long long)g_strip_rt.bands_repair,
+                                    (unsigned long long)g_strip_rt.bands_skipped,
+                                    (unsigned long long)g_strip_rt.retries,
+                                    g_strip_rt.update_gen, changed,
+                                    lat_last, lat_n ? lat_sum / lat_n : 0u,
+                                    lat_max, scale_last, push_last,
+                                    (unsigned)__atomic_load_n(&g_pop_count,
+                                                              __ATOMIC_RELAXED),
+                                    __atomic_load_n(&g_vsync_count,
+                                                    __ATOMIC_RELAXED),
+                                    since_vs,
+                                    __atomic_load_n(&g_vsync_period_q4,
+                                                    __ATOMIC_RELAXED) >> 4,
+                                    held_ui);
+                            lat_n = lat_sum = lat_max = 0u;
+                        }
+                    } else {
+                        usleep(200);
+                    }
+                }
+                usleep(100);
+                continue;
             }
 
             if (g_strip_rt.update_gen != g_strip_rt.last_push_gen || prep_buf) {

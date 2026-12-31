@@ -2373,6 +2373,24 @@ firmware/partition/`/system`/`/vendor` writes; `/cali` read-only.
   strip publisher. This is still not a passing strict-gate candidate; the
   next optimization must avoid full-frame NV12 rescaling per strip push or
   lower the push/scanout cost. Reverted to full-frame mode.
+- **Strip in-place pipeline prototype (LIVE EXPERIMENTAL / NOT PASSING):**
+  `mod_g2_video0` adds an opt-in `g2-video0-inplace` flag that latches one
+  persistent VIDEO0 buffer and writes each changed band directly into it
+  through a single per-pair ledger (with scanline-window deferral). Strip
+  band merges now read directly into the shadow canvas instead of copying
+  through a staging buffer. Live strips-8 with the flag logged
+  `strip inplace` updates with `dirty_pairs` 0 or 23 (one band) and
+  `scale_us` 2–755 µs (typically ~0.4 ms), with `push_us` ~0–140 µs; the
+  ~100 Hz full-frame NV12 rescale is gone. The overall stream still did not
+  reach the strict gate: fields were ~58.5–59.2/s with sender `ovr_sum`
+  393–493 (USB wait ~1.3 s / write ~2.2 s per 2.5 s window), `gap_len_held`
+  went 1→2 and `gap_stat.unverified` 3→4. With the mod paused the daemon's
+  strip mode alone measured ~59.2–60.2 fields/s, so the remaining limiter is
+  in the daemon strip publisher/USB timing rather than per-push scaling; the
+  canvas monitor is still not strip-aware, so a strict strip placement gate
+  cannot run yet. The flag is off by default; full-frame mode was rebuilt
+  and re-verified with a 60 s strict gate PASS (canvas 59.90 fps, published
+  59.902/s, VIDEO0 59.870/s, unverified/fuse=0, sender `ovr_sum=0`).
 - **Latency boundary (LIVE + HOST MODEL):** the active full-frame mod log
   reports `age_us` averaging ~8.5 ms (max 19–27 ms, `scale_us` ~5–6 ms,
   `push_us` ~80–180 µs) from canvas field-ready to VIDEO0 push; this
