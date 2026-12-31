@@ -354,6 +354,13 @@ static odji_u32 raw_strip_now(void *ctx) {
     return mono_us();
 }
 
+/* Pixel-worker row hook: rolling bands are converted and blitted off the
+ * demod thread, immediately after the worker wrote the source rows. */
+static void raw_row_hook(void *ctx, fm_cvbs_demod_t *d, int y) {
+    (void)ctx;
+    strip_pub_row_at(&g_raw_pub, d, y);
+}
+
 /* Demod publication hook: converts completed rows/fields into rolling bands. */
 static void raw_pub_hook(void *ctx, fm_cvbs_demod_t *d, int event) {
     (void)ctx;
@@ -366,7 +373,8 @@ static void raw_pub_hook(void *ctx, fm_cvbs_demod_t *d, int event) {
         strip_pub_field_start(&g_raw_pub, d);
         break;
     case FM_CVBS_PUB_ROW_DONE:
-        strip_pub_row(&g_raw_pub, d);
+        /* Rows are published from raw_row_hook after the pixel worker wrote
+         * them, so the demod thread stays free for sample processing. */
         break;
     case FM_CVBS_PUB_FIELD_FINAL:
         g_raw_pub.min_rows = g_min_rows;
@@ -802,11 +810,13 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
         strip_pub_init(&g_raw_pub, ext, g_raw_strip_bands, g_min_rows,
                        g_raw_field_epoch, raw_strip_now, 0);
         fm_cvbs_set_pub_hook(&g_demod, raw_pub_hook, 0);
+        fm_cvbs_set_row_hook(&g_demod, raw_row_hook, 0);
         log_str("[pigeon_sdr] strips="); log_u32(g_raw_strip_bands);
         log_str(" bands/field, shm="); log_u32((u32)sizeof(odji_canvas_shm_ext_t));
         log_str("\n");
     } else {
         fm_cvbs_set_pub_hook(&g_demod, 0, 0);
+        fm_cvbs_set_row_hook(&g_demod, 0, 0);
         log_str("[pigeon_sdr] strips=off (full-field mode)\n");
     }
     demod_snap_write();
@@ -941,9 +951,12 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
         }
 
         if (!did_work) {
-            /* Yield instead of nanosleep(100 us): on a HZ=100 kernel that
-             * sleep can round to ~10 ms and starve URB resubmission. */
-            sc1(SYS_sched_yield, 0);
+            /* Sleep briefly instead of spinning: sched_yield on an idle core
+             * still burned ~70 % of a CPU in syscalls.  Measured on this E3T
+             * kernel, nanosleep(100 us) wakes in ~180 us on average, well
+             * inside the 8-URB (24 ms) queue and USB 3 ms URB cadence. */
+            struct timespec idle_ts = {0, 100000};
+            sc2(SYS_nanosleep, (i64)&idle_ts, 0);
         }
 
         if (t_now.tv_sec > t_last.tv_sec) {

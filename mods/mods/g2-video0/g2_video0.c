@@ -703,6 +703,12 @@ typedef struct {
     uint64_t seeds;
     uint64_t epochs;
     uint64_t strip_pushes;
+    uint32_t band_count;
+    uint32_t cur_field_id;
+    uint32_t cur_field_bands;
+    uint64_t fields_done;
+    uint64_t fields_incomplete;
+    uint64_t strip_fail;
 } g2v_strip_rt_t;
 
 static g2v_buf_t g_bufs[G2V_NBUF];
@@ -861,6 +867,12 @@ static void g2v_strip_reset_state(void)
     g_strip_rt.last_push_gen = 0;
     g_strip_rt.last_ready_us = 0;
     g_strip_rt.last_ready32 = 0;
+    g_strip_rt.band_count = 0;
+    g_strip_rt.cur_field_id = 0;
+    g_strip_rt.cur_field_bands = 0;
+    g_strip_rt.fields_done = 0;
+    g_strip_rt.fields_incomplete = 0;
+    g_strip_rt.strip_fail = 0;
 }
 
 /* Bring one FREE ARGB buffer up to the latest shadow canvas using per-even-
@@ -1392,6 +1404,11 @@ static void *g2v_worker_main(void *arg)
                     memset(g_strip_applied_rev, 0, sizeof g_strip_applied_rev);
                     memset(g_strip_applied_epoch, 0, sizeof g_strip_applied_epoch);
                     g_strip_rt.epoch = g_snap.hdr.reserved[3];
+                    g_strip_rt.band_count = strip_bands_hdr;
+                    g_strip_rt.cur_field_id = g_snap.hdr.reserved[1];
+                    g_strip_rt.cur_field_bands =
+                        (strip_bands_hdr && strip_bands_hdr < 32u)
+                            ? ((1u << strip_bands_hdr) - 1u) : 0u;
                     g_strip_rt.last_event_seq = __atomic_load_n(
                         &shm->hdr.reserved[5], __ATOMIC_ACQUIRE);
                     g_strip_rt.seeded = 1;
@@ -1421,7 +1438,15 @@ static void *g2v_worker_main(void *arg)
                 if (bc < 4u) bc = 4u;
                 if (bc > ODJI_CANVAS_STRIP_MAX_BANDS)
                     bc = ODJI_CANVAS_STRIP_MAX_BANDS;
+                if (g_strip_rt.band_count != bc) {
+                    g_strip_rt.band_count = bc;
+                    g_strip_rt.cur_field_bands = 0u;
+                }
                 int epoch_changed = 0;
+                uint32_t pidx[ODJI_CANVAS_STRIP_MAX_BANDS];
+                odji_canvas_strip_band_t pdesc[ODJI_CANVAS_STRIP_MAX_BANDS];
+                int pn = 0;
+                int read_fail = 0;
                 for (uint32_t i = 0; i < bc; i++) {
                     /* Skip unchanged bands before copying their pixels out of
                      * shared memory: read_band copies the full covered band
@@ -1439,6 +1464,7 @@ static void *g2v_worker_main(void *arg)
                     if (rc != 0) {
                         g_strip_rt.retry = 1;
                         g_strip_rt.retries++;
+                        read_fail = 1;
                         continue;
                     }
                     if (desc.epoch == 0u || desc.field_id == 0u) continue;
@@ -1457,6 +1483,46 @@ static void *g2v_worker_main(void *arg)
                         g_strip_rt.bands_skipped++;
                         continue;
                     }
+                    pidx[pn] = i;
+                    pdesc[pn] = desc;
+                    pn++;
+                }
+                /* Apply pending bands in (field_id, revision) order.  A new
+                 * field's first band can become visible while repairs of the
+                 * previous field are still pending; advancing cur_field_id
+                 * out of order used to mark complete fields incomplete and
+                 * overwrite new rows with stale repairs. */
+                for (int a = 1; a < pn; a++) {
+                    uint32_t ki = pidx[a];
+                    odji_canvas_strip_band_t kd = pdesc[a];
+                    int b = a - 1;
+                    while (b >= 0 &&
+                           (pdesc[b].field_id > kd.field_id ||
+                            (pdesc[b].field_id == kd.field_id &&
+                             pdesc[b].revision > kd.revision))) {
+                        pidx[b + 1] = pidx[b];
+                        pdesc[b + 1] = pdesc[b];
+                        b--;
+                    }
+                    pidx[b + 1] = ki;
+                    pdesc[b + 1] = kd;
+                }
+                for (int k = 0; k < pn; k++) {
+                    uint32_t i = pidx[k];
+                    odji_canvas_strip_band_t desc = pdesc[k];
+                    /* Keep a new field pending when another band descriptor
+                     * was torn this pass; retry after the failed band is
+                     * readable so a field is never closed short a band. */
+                    if (read_fail && desc.field_id > g_strip_rt.cur_field_id)
+                        continue;
+                    uint32_t af = g_strip_applied_field[i];
+                    uint32_t ar = g_strip_applied_rev[i];
+                    if (af != 0u &&
+                        (desc.field_id < af ||
+                         (desc.field_id == af && desc.revision <= ar))) {
+                        g_strip_rt.bands_skipped++;
+                        continue;
+                    }
                     int copied = g2v_merge_strip_band_direct(
                         shm_ext, i, &desc, g_strip_shadow,
                         g_strip_master_ver, &g_strip_gen);
@@ -1465,6 +1531,19 @@ static void *g2v_worker_main(void *arg)
                         g_strip_rt.retries++;
                         continue;
                     }
+                    if (desc.field_id > g_strip_rt.cur_field_id) {
+                        if (g_strip_rt.cur_field_id != 0u) {
+                            g_strip_rt.fields_done++;
+                            if (g_strip_rt.band_count &&
+                                g_strip_rt.cur_field_bands !=
+                                    ((1u << g_strip_rt.band_count) - 1u))
+                                g_strip_rt.fields_incomplete++;
+                        }
+                        g_strip_rt.cur_field_id = desc.field_id;
+                        g_strip_rt.cur_field_bands = 0u;
+                    }
+                    if (desc.field_id == g_strip_rt.cur_field_id && i < 32u)
+                        g_strip_rt.cur_field_bands |= (1u << i);
                     g_strip_applied_seq[i] = desc.seq;
                     g_strip_applied_field[i] = desc.field_id;
                     g_strip_applied_rev[i] = desc.revision;
@@ -1607,13 +1686,16 @@ static void *g2v_worker_main(void *arg)
                             uint32_t since_vs = vlast
                                 ? (uint32_t)(g2v_mono_us64() - vlast) : 0u;
                             g2v_log("strip inplace pushed=%u last_rc=%d "
-                                    "field=%u bands=%llu repair=%llu "
+                                    "field=%u epoch=%u bands=%llu repair=%llu "
                                     "skip=%llu retry=%llu gen=%u "
                                     "dirty_pairs=%u age_us=%u avg_us=%u "
                                     "max_us=%u scale_us=%u push_us=%u "
                                     "pop=%u vsync=%u since_vs=%u "
-                                    "vper=%u hold=%d",
-                                    pushed, last_rc, g_strip_rt.epoch,
+                                    "vper=%u hold=%d mono_ms=%u "
+                                    "fields_done=%llu fields_incomplete=%llu "
+                                    "fail=%llu",
+                                    pushed, last_rc, g_strip_rt.cur_field_id,
+                                    g_strip_rt.epoch,
                                     (unsigned long long)g_strip_rt.bands_applied,
                                     (unsigned long long)g_strip_rt.bands_repair,
                                     (unsigned long long)g_strip_rt.bands_skipped,
@@ -1628,10 +1710,15 @@ static void *g2v_worker_main(void *arg)
                                     since_vs,
                                     __atomic_load_n(&g_vsync_period_q4,
                                                     __ATOMIC_RELAXED) >> 4,
-                                    held_ui);
+                                    held_ui,
+                                    (uint32_t)(g2v_mono_us64() / 1000ULL),
+                                    (unsigned long long)g_strip_rt.fields_done,
+                                    (unsigned long long)g_strip_rt.fields_incomplete,
+                                    (unsigned long long)g_strip_rt.strip_fail);
                             lat_n = lat_sum = lat_max = 0u;
                         }
                     } else {
+                        g_strip_rt.strip_fail++;
                         usleep(200);
                     }
                 }
@@ -1729,14 +1816,17 @@ static void *g2v_worker_main(void *arg)
                                                          __ATOMIC_RELAXED);
                         uint32_t since_vs = vlast
                             ? (uint32_t)(g2v_mono_us64() - vlast) : 0u;
-                        g2v_log("strip pushed=%u last_rc=%d field=%u "
+                        g2v_log("strip pushed=%u last_rc=%d field=%u epoch=%u "
                                 "bands=%llu repair=%llu skip=%llu seeds=%llu "
                                 "epochs=%llu retry=%llu "
                                 "gen=%u dirty_pairs=%u age_us=%u avg_us=%u "
                                 "max_us=%u scale_us=%u push_us=%u pop=%u "
                                 "vsync=%u vdt=%u vavg=%llu vmax=%u since_vs=%u "
-                                "vper=%u hold=%d",
-                                pushed, last_rc, g_strip_rt.epoch,
+                                "vper=%u hold=%d mono_ms=%u "
+                                "fields_done=%llu fields_incomplete=%llu "
+                                "fail=%llu",
+                                pushed, last_rc, g_strip_rt.cur_field_id,
+                                g_strip_rt.epoch,
                                 (unsigned long long)g_strip_rt.bands_applied,
                                 (unsigned long long)g_strip_rt.bands_repair,
                                 (unsigned long long)g_strip_rt.bands_skipped,
@@ -1758,10 +1848,15 @@ static void *g2v_worker_main(void *arg)
                                 since_vs,
                                 __atomic_load_n(&g_vsync_period_q4,
                                                 __ATOMIC_RELAXED) >> 4,
-                                held_ui);
+                                held_ui,
+                                (uint32_t)(g2v_mono_us64() / 1000ULL),
+                                (unsigned long long)g_strip_rt.fields_done,
+                                (unsigned long long)g_strip_rt.fields_incomplete,
+                                (unsigned long long)g_strip_rt.strip_fail);
                         lat_n = lat_sum = lat_max = 0u;
                     }
                 } else {
+                    g_strip_rt.strip_fail++;
                     pthread_mutex_lock(&g_buf_mtx);
                     if (b->state == G2V_BUF_QUEUED) b->state = G2V_BUF_FREE;
                     pthread_mutex_unlock(&g_buf_mtx);

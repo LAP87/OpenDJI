@@ -96,6 +96,38 @@ static inline int strip_pub_cov_any(const odji_u32 *a)
     return 0;
 }
 
+/* A row is readable once the worker (or scalar path) finished it.  This lets
+ * rolling bands publish without drain_batches() stalls in the demod thread. */
+static inline int strip_pub_row_pending(const fm_cvbs_demod_t *d, int r)
+{
+    if (r < 0 || r >= CVBS_OUT_H_MAX) return 0;
+    if (!d->row_written[r] || !d->row_queued[r]) return 0;
+    return __atomic_load_n(&d->row_done_id[r], __ATOMIC_ACQUIRE) !=
+           d->frames_completed;
+}
+
+static inline int strip_pub_row_ready(const fm_cvbs_demod_t *d, int r)
+{
+    if (r < 0 || r >= CVBS_OUT_H_MAX) return 0;
+    if (d->row_interp[r]) return 1;
+    if (!d->row_written[r]) return 0;
+    return !strip_pub_row_pending(d, r);
+}
+
+static inline int strip_pub_band_ready(const strip_pub_t *p,
+                                       const fm_cvbs_demod_t *d,
+                                       odji_u32 row0, odji_u32 row1)
+{
+    for (odji_u32 y = row0; y < row1; y++) {
+        int lo = 0, hi = -1;
+        fm_cvbs_blit_src_row_span(p->src_h, p->pq_mode, p->par_vshift,
+                                  (int)y, &lo, &hi);
+        for (int r = lo; r <= hi; r++)
+            if (strip_pub_row_pending(d, r)) return 0;
+    }
+    return 1;
+}
+
 static inline void strip_pub_cov_build(const strip_pub_t *p,
                                        const fm_cvbs_demod_t *d,
                                        odji_u32 row0, odji_u32 row1,
@@ -110,9 +142,7 @@ static inline void strip_pub_cov_build(const strip_pub_t *p,
                                   (int)y, &lo, &hi);
         int fresh = (lo <= hi);
         for (int r = lo; fresh && r <= hi; r++) {
-            if (r < 0 || r >= CVBS_OUT_H_MAX ||
-                (!d->row_written[r] && !d->row_interp[r]))
-                fresh = 0;
+            if (!strip_pub_row_ready(d, r)) fresh = 0;
         }
         if (fresh) cov[bit >> 5] |= (1u << (bit & 31u));
     }
@@ -154,7 +184,6 @@ static inline int strip_pub_band(strip_pub_t *p, fm_cvbs_demod_t *d,
     }
 
     strip_pub_legacy_begin(p, d);
-    fm_cvbs_flush_fb(d);
 
     odji_u32 *pixels = (odji_u32 *)(uintptr_t)&p->shm->base.pixels[0];
     uint32_t *fb = (uint32_t *)(uintptr_t)d->fb;
@@ -325,10 +354,9 @@ static inline void strip_pub_field_start(strip_pub_t *p, fm_cvbs_demod_t *d)
     p->field_published_any = 0u;
 }
 
-static inline void strip_pub_row(strip_pub_t *p, fm_cvbs_demod_t *d)
+static inline void strip_pub_row_at(strip_pub_t *p, fm_cvbs_demod_t *d, int y)
 {
     if (!p->field_active) return;
-    int y = d->cur_line - p->first_active;
     if (y < 0 || y >= p->src_h) return;
     if (y > p->processed_max) p->processed_max = y;
     /* Rows of a field whose placement became ambiguous are not rolled out. */
@@ -339,9 +367,16 @@ static inline void strip_pub_row(strip_pub_t *p, fm_cvbs_demod_t *d)
         int req = fm_cvbs_blit_src_max_row(p->src_h, p->pq_mode, p->par_vshift,
                                            (int)row0, (int)row1);
         if (req < 0 || req > p->processed_max) break;
+        if (!strip_pub_band_ready(p, d, row0, row1)) break;
         strip_pub_band(p, d, p->next_band, 0u, ODJI_STRIP_FLAG_PARTIAL, 0, 0);
         p->next_band++;
     }
+}
+
+/* Demod-thread wrapper used by tests and non-worker paths. */
+static inline void strip_pub_row(strip_pub_t *p, fm_cvbs_demod_t *d)
+{
+    strip_pub_row_at(p, d, d->cur_line - p->first_active);
 }
 
 static inline void strip_pub_field_final(strip_pub_t *p, fm_cvbs_demod_t *d)

@@ -291,6 +291,19 @@ class Bench:
         return [parse_kv_line("", line) for line in out.splitlines()
                 if line.startswith("[g2-video0] pushed=") and "mono_ms=" in line]
 
+    def video0_strip_samples(self, sec: float) -> list[dict]:
+        # Rolling-strip logs every 100 commits (both strip and strip inplace).
+        n = max(128, int(sec * 16) + 64)
+        out = self.sh(f"tail -n {n} {ODJI}/g2-video0.log 2>/dev/null || true")
+        rows = []
+        for line in out.splitlines():
+            if not line.startswith("[g2-video0] strip") or "mono_ms=" not in line:
+                continue
+            row = parse_kv_line("", line)
+            row["_inplace"] = 1 if "strip inplace" in line else 0
+            rows.append(row)
+        return rows
+
     def mb_poll(self, dur_ms: int, iv_us: int = 10000) -> list[tuple[int, ...]]:
         self.push_pigeon(SDR / "pigeon_mb_poll", "/tmp/pigeon_mb_poll")
         out = self.psh(f"/tmp/pigeon_mb_poll {int(dur_ms)} {int(iv_us)}", timeout=dur_ms / 1000.0 + 8.0)
@@ -417,11 +430,74 @@ def _video0_window(capture: dict, duration: int, dt: int) -> tuple[int, int, int
     return count, elapsed, wide
 
 
+def _video0_strip_window(capture: dict, duration: int, dt: int) -> tuple[int, int, int]:
+    """Measure completed display fields between strip logs inside this daemon run.
+
+    Strip producers (rolling bands and the in-place pipeline) log every 100
+    commits with the daemon epoch, mod field counter and wall-clock timestamp.
+    Require continuous field progression, no failed commits and a clean field
+    rate; this is the strip counterpart of _video0_window().
+    """
+    before = capture["status_before"]
+    epoch = _counter(before["epoch"], "epoch")
+    start = int(before["status_mono_ms"])
+    rows = []
+    for row in capture.get("video0_strip", []):
+        if "_inplace" not in row or "fields_done" not in row or "mono_ms" not in row:
+            continue
+        elapsed = (_counter(row["mono_ms"], "mono_ms") - start) & 0xffffffff
+        if _counter(row["epoch"], "epoch") != epoch:
+            if elapsed <= dt:
+                raise ValueError("strip VIDEO0 epoch mismatch")
+            continue
+        if elapsed > dt:
+            continue
+        samples = {k: _counter(row[k], k) for k in
+                   ("fields_done", "fields_incomplete", "pushed", "fail",
+                    "last_rc", "field")}
+        rows.append((elapsed, samples, row["_inplace"]))
+    if not epoch or len(rows) < 2:
+        raise ValueError("insufficient strip VIDEO0 samples in this epoch")
+    elapsed = rows[-1][0] - rows[0][0]
+    if elapsed < duration // 2 or rows[0][0] > 5500 or dt - rows[-1][0] > 5500:
+        raise ValueError("insufficient strip VIDEO0 time coverage")
+    first = rows[0][1]
+    for i, (t, row, inplace) in enumerate(rows):
+        if row["last_rc"] != 0 or row["fail"] != first["fail"]:
+            raise ValueError("strip VIDEO0 push failure")
+        if row["fields_incomplete"] != first["fields_incomplete"]:
+            raise ValueError("strip VIDEO0 incomplete field")
+        if i:
+            prev_t, prev, prev_inplace = rows[i - 1]
+            if inplace != prev_inplace:
+                raise ValueError("strip VIDEO0 mode change")
+            if (t <= prev_t or row["fields_done"] <= prev["fields_done"]
+                    or row["pushed"] <= prev["pushed"]):
+                raise ValueError("strip VIDEO0 stalled, restarted or repeated")
+            # Both strip loggers report every 100 commits (plus 1 and 10 at
+            # startup), so a larger gap means a missing/failed log window.
+            if row["pushed"] - prev["pushed"] > 100:
+                raise ValueError("incomplete strip VIDEO0 log window")
+            if ((row["field"] - prev["field"]) & 0xffffffff) != (
+                    row["fields_done"] - prev["fields_done"]):
+                raise ValueError("strip VIDEO0 field progression mismatch")
+    fields = rows[-1][1]["fields_done"] - first["fields_done"]
+    pushes = rows[-1][1]["pushed"] - first["pushed"]
+    if fields * 100000 < MIN_FPS_X100 * elapsed:
+        raise ValueError(f"strip VIDEO0 fields={fields * 1000 / elapsed:.3f}/s")
+    if pushes < fields:
+        raise ValueError("strip VIDEO0 commits fewer than completed fields")
+    return fields, elapsed, 1 if rows[0][2] else 0
+
+
 def strict_gate_verdict(capture: dict) -> tuple[bool, str]:
-    """Require repair, placement and successful full-frame pushes. Optics are separate."""
+    """Require repair, placement and successful canvas/VIDEO0 field rates."""
     issues = []
     try:
         s = capture["canvas"]["summary"]
+        mode = _counter(s.get("mode", "0"), "mode")
+        if mode not in (0, 1):
+            issues.append(f"mode={mode}")
         for key in ("anomalies", "disp_frames", "corrupt_frames", "disp_reprime", "gaps100"):
             if _counter(s[key], key):
                 issues.append(f"{key}={s[key]}")
@@ -431,6 +507,13 @@ def strict_gate_verdict(capture: dict) -> tuple[bool, str]:
         judged = _counter(s["disp_judged"], "disp_judged")
         if not judged or judged != frames - 32:  # G2D_PRIME in g2_canvas_disp.h
             issues.append(f"disp_judged={judged} of {frames}")
+        if mode == 1:
+            for key in ("strip_missing", "strip_incomplete"):
+                if _counter(s[key], key):
+                    issues.append(f"{key}={s[key]}")
+            fid_span = _counter(s["fid_span"], "fid_span")
+            if frames > 1 and fid_span != frames - 1:
+                issues.append(f"strip field continuity={fid_span + 1} for {frames} fields")
         # The field-ID interval rate counts fields published even when a
         # seqlock retry discarded their pixels; it excludes idle time before
         # the first and after the last clean sample, so check duration too.
@@ -477,9 +560,14 @@ def strict_gate_verdict(capture: dict) -> tuple[bool, str]:
         for key in start:
             if start[key] != end[key]:
                 issues.append(f"{key}={start[key]}->{end[key]}")
-        pushes, push_ms, wide = _video0_window(capture, duration, dt)
-        if pushes * 100000 < MIN_FPS_X100 * push_ms:
-            issues.append(f"VIDEO0={pushes * 1000 / push_ms:.3f}/s")
+        if mode == 1:
+            pushes, push_ms, _ = _video0_strip_window(capture, duration, dt)
+            if pushes * 100000 < MIN_FPS_X100 * push_ms:
+                issues.append(f"VIDEO0strips={pushes * 1000 / push_ms:.3f}/s")
+        else:
+            pushes, push_ms, wide = _video0_window(capture, duration, dt)
+            if pushes * 100000 < MIN_FPS_X100 * push_ms:
+                issues.append(f"VIDEO0={pushes * 1000 / push_ms:.3f}/s")
     except KeyError as exc:
         issues.append(f"missing {exc.args[0]}")
     except TypeError:
@@ -488,9 +576,12 @@ def strict_gate_verdict(capture: dict) -> tuple[bool, str]:
         issues.append(str(exc))
     if issues:
         return False, ", ".join(issues)
+    video_desc = (f"VIDEO0strips={pushes * 1000 / push_ms:.3f} fields/s over {push_ms} ms"
+                  if mode == 1 else
+                  f"VIDEO0={pushes * 1000 / push_ms:.3f}/s over {push_ms} ms (wide={wide})")
     return True, (f"canvas={fps / 100:.2f} fps, published={published * 1000 / dt:.3f}/s, "
-                  f"VIDEO0={pushes * 1000 / push_ms:.3f}/s over {push_ms} ms (wide={wide}), "
-                  f"disp_valid_min={s['disp_valid_min']}, optical latency unmeasured")
+                  f"{video_desc}, disp_valid_min={s['disp_valid_min']}, "
+                  f"optical latency unmeasured")
 
 
 def parse_sender_log(text: str) -> dict:
@@ -599,11 +690,13 @@ def run_one_config(b: Bench, name: str, args: list[str], sec: float, warmup: flo
     rates = status_rates(before, after, elapsed)
     summary = canvas.get("summary", {})
     print("canvas:", {k: summary.get(k) for k in (
-        "frames", "fps_x100", "dt_med_us", "dt_p95_us", "dt_max_us",
+        "mode", "frames", "fps_x100", "dt_med_us", "dt_p95_us", "dt_max_us",
         "gaps100", "anomalies", "mean_min", "dark_max_pct",
         "top_black_max", "bottom_black_max",
         "disp_judged", "disp_frames", "disp_rows_max", "corrupt_frames",
         "disp_valid_min", "disp_reprime",
+        "strip_bands", "strip_events", "strip_reads", "strip_retries",
+        "strip_repairs", "strip_missing", "strip_incomplete",
     ) if k in summary})
     for a in canvas.get("anomalies", [])[:5]:
         print("  anom:", a)
@@ -626,6 +719,7 @@ def run_one_config(b: Bench, name: str, args: list[str], sec: float, warmup: flo
         "status_at_stop_ms": status_at_stop_ms,
         "status_after": after,
         "video0": b.video0_samples(sec) if strict else [],
+        "video0_strip": b.video0_strip_samples(sec) if strict else [],
         "sender": slog,
     }
 
@@ -649,7 +743,8 @@ def cmd_gate(b: Bench, args: argparse.Namespace) -> int:
     elif not b.daemon_running():
         die("daemon not running; pass --restart-daemon or start the session first")
     cfg = args.config
-    res = run_one_config(b, cfg, CONFIGS[cfg], args.sec, strict=args.strict)
+    res = run_one_config(b, cfg, CONFIGS[cfg], args.sec,
+                         warmup=args.warmup, strict=args.strict)
     if args.json:
         Path(args.json).write_text(json.dumps(res, indent=2))
     rc = print_gate(res, args.strict)
@@ -861,6 +956,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="require static placement, 59.5 fps with active VIDEO0 and clean repair counters")
     sp.add_argument("--config", default="c600_b8_wc10", choices=sorted(CONFIGS))
     sp.add_argument("--sec", type=float, default=15.0)
+    sp.add_argument("--warmup", type=float, default=2.0,
+                    help="seconds between starting the sender and the first status sample")
     sp.add_argument("--restart-daemon", action="store_true")
     sp.add_argument("--leave", action="store_true")
     sp.add_argument("--json")

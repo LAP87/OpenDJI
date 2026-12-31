@@ -450,7 +450,9 @@ struct fm_cvbs_demod_t {
     uint8_t  stage_blank[CVBS_STAGE_LINES];
     uint8_t  row_blank[CVBS_OUT_H_MAX];
     uint8_t  row_written[CVBS_OUT_H_MAX];  /* rows written in the current field */
+    uint8_t  row_queued[CVBS_OUT_H_MAX];   /* worker-path rows queued for pixel_batch */
     uint8_t  row_interp[CVBS_OUT_H_MAX];   /* rows rebuilt by interpolate_missing() */
+    uint32_t row_done_id[CVBS_OUT_H_MAX];  /* field_id when pixel worker finished row */
     /* Coverage of the field that just ended, snapshotted before row_written is
      * cleared.  Host harnesses need it to score a field on the rows it actually
      * produced instead of on rows that still hold the previous field. */
@@ -469,6 +471,10 @@ struct fm_cvbs_demod_t {
     /* Rolling-strip publication hook (NULL = disabled). */
     fm_cvbs_pub_hook_t pub_hook;
     void              *pub_ctx;
+    /* Per-row completion hook called after the pixel worker wrote a row.
+     * Rolling-strip rolling publication runs here, off the demod thread. */
+    void (*row_hook)(void *ctx, fm_cvbs_demod_t *d, int y);
+    void  *row_hook_ctx;
     /* Vertical-interval line blanking.  Default on for clean CVBS; G2 phase
      * streams reconstructed from clipped FM sync tips need it off because
      * low-amplitude active pixels can otherwise look like VBI pulses. */
@@ -592,6 +598,9 @@ int  fm_cvbs_blit_src_max_row(int src_h, int pq_mode, int par_vshift,
 
 /* Install/remove the publication hook. */
 void fm_cvbs_set_pub_hook(fm_cvbs_demod_t *d, fm_cvbs_pub_hook_t hook, void *ctx);
+void fm_cvbs_set_row_hook(fm_cvbs_demod_t *d,
+                          void (*hook)(void *ctx, fm_cvbs_demod_t *d, int y),
+                          void *ctx);
 /* Join any queued NEON pixel batches so d->fb holds every decoded row.
  * Scalar builds: no-op.  Safe to call from inside the hook. */
 void fm_cvbs_flush_fb(fm_cvbs_demod_t *d);

@@ -579,7 +579,12 @@ static i32 acquire_usb_slot(int threaded, u32 *slot_out, u32 *wait_us) {
         struct timespec ts = {0, 200000};
         while ((wr - rd) >= USB_RING_SLOTS) {
             if (__atomic_load_n(&g_usb_err, __ATOMIC_ACQUIRE)) return -1;
-            if (g_wake_credit_enabled) cp_wake_credit_step(g_wake_credit_target);
+            /* Do not feed more CP wake credits while the USB writer is
+             * backpressured.  Each credit lets RTA7 produce up to another
+             * budgeted hook chunk; feeding them here grew the RTA7 ring past
+             * 100 halves while the AP0 loop was blocked on USB, and the
+             * resulting catch-up burst overflowed the host phase ring and
+             * dropped halves (ovr / capture gaps). */
             if (g_poll_spin) sc1(SYS_sched_yield, 0);
             else sc2(SYS_nanosleep, (i32)&ts, 0);
             rd = __atomic_load_n(&g_usb_rd, __ATOMIC_ACQUIRE);
@@ -655,7 +660,7 @@ static void maybe_apply_nf(volatile u32 *mb, u32 *cur_nf) {
 
 static void emit_tx_log(u32 sent_halves, u32 out_half_b, u32 overruns,
                         volatile u32 *mb, u32 acc_gap, u32 acc_copy,
-                        u32 acc_lut, u32 acc_usb, int use_wake,
+                        u32 acc_lut, u32 acc_usb, u32 acc_wake, int use_wake,
                         u32 *last_wr_us, int threaded, u32 *win_t0) {
     u32 now = now_us();
     u32 dt_ms = (now - *win_t0) / 1000U;
@@ -666,6 +671,7 @@ static void emit_tx_log(u32 sent_halves, u32 out_half_b, u32 overruns,
     log_str_err(" kBps="); log_u32_err(kbps);
     log_str_err(" ovr="); log_u32_err(overruns);
     log_str_err(" sh="); log_i32_err((i32)mb[10]);
+    log_str_err(" to="); log_u32_err(mb[7]);
     log_str_err(" pk="); log_u32_err(mb[11]);
     log_str_err(" zw="); log_u32_err(mb[12]);
     log_str_err(" dup="); log_u32_err(g_dup_halves);
@@ -674,6 +680,7 @@ static void emit_tx_log(u32 sent_halves, u32 out_half_b, u32 overruns,
     log_str_err(" gap_ms="); log_u32_err(acc_gap / 1000U);
     log_str_err(" copy_ms="); log_u32_err(acc_copy / 1000U);
     log_str_err(" lut_ms="); log_u32_err(acc_lut / 1000U);
+    log_str_err(" wake_ms="); log_u32_err(acc_wake / 1000U);
     if (threaded) {
         u32 wr_us = __atomic_load_n(&g_usb_writer_us, __ATOMIC_RELAXED);
         log_str_err(" usb_wait_ms="); log_u32_err(acc_usb / 1000U);
@@ -1019,7 +1026,7 @@ int c_main(int argc, char **argv) {
 
     struct timespec poll_ts = {0, 200000};
     u32 cur_nf = 0U, chunks = 0U, sent_halves = 0U, overruns = 0U;
-    u32 acc_copy = 0U, acc_lut = 0U, acc_usb = 0U, last_wr_us = 0U;
+    u32 acc_copy = 0U, acc_lut = 0U, acc_usb = 0U, acc_wake = 0U, last_wr_us = 0U;
     u32 prev_ph = 0U; /* persist the FM phase reference across stream chunks */
     /* Keep a partially filled USB batch across hook chunks: duplicate-half
      * skipping can leave an odd half at a chunk boundary, and bulk writes
@@ -1126,14 +1133,22 @@ int c_main(int argc, char **argv) {
             u32 last_seq_seen = 0U;
             for (;;) {
                 if (wake_credit && use_wake) {
-                    int do_credit = (rd < mb[8]) || ((credit_ctr++ & 127U) == 0U);
+                    /* Drain ACK/top up credits every 4 processed halves while
+                     * streaming (4 pending wake credits cover 48 ms), or every
+                     * 128 idle spins.  Calling this per half issued hundreds of
+                     * poll/read syscalls per second on the single-core AP0. */
+                    int do_credit = (rd < mb[8])
+                        ? ((credit_ctr++ & 3U) == 0U)
+                        : ((credit_ctr++ & 127U) == 0U);
                     if (do_credit) {
                         u32 sq = mb[8];
                         if (sq != last_seq_seen) {
                             last_seq_seen = sq;
                             g_wake_last_progress_us = now_us();
                         }
+                        u32 wt0 = now_us();
                         cp_wake_credit_step(g_wake_credit_target);
+                        acc_wake += now_us() - wt0;
                         if ((u32)(now_us() - g_wake_last_progress_us) > 100000U) {
                             /* No stream progress for 100 ms: resync wake credits. */
                             g_wake_pending = 0U;
@@ -1150,10 +1165,10 @@ int c_main(int argc, char **argv) {
                 if ((log_tick++ & 63U) == 0U &&
                     (u32)(now_us() - win_t0) >= 2500000U) {
                     emit_tx_log(sent_halves, out_half_b, overruns, mb,
-                                acc_gap, acc_copy, acc_lut, acc_usb, use_wake,
-                                &last_wr_us, threaded, &win_t0);
+                                acc_gap, acc_copy, acc_lut, acc_usb, acc_wake,
+                                use_wake, &last_wr_us, threaded, &win_t0);
                     sent_halves = overruns = 0U;
-                    acc_copy = acc_lut = acc_usb = 0U;
+                    acc_copy = acc_lut = acc_usb = acc_wake = 0U;
                     acc_gap = gap_n = 0U;
                 }
                 if (wake_cont_ms != 0U && use_wake) {
@@ -1242,9 +1257,10 @@ int c_main(int argc, char **argv) {
         chunks++;
         if (chunks >= 8U) {
             emit_tx_log(sent_halves, out_half_b, overruns, mb,
-                        acc_gap, acc_copy, acc_lut, acc_usb, use_wake,
+                        acc_gap, acc_copy, acc_lut, acc_usb, acc_wake, use_wake,
                         &last_wr_us, threaded, &win_t0);
             chunks = sent_halves = overruns = acc_copy = acc_lut = acc_usb = 0U;
+            acc_wake = 0U;
             acc_gap = gap_n = 0U;
         }
     }

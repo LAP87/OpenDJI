@@ -853,6 +853,51 @@ prevent an immediate stock re-flash at bringup; it did not survive a CP crash
 avoid reboot. Details and raw log references are in the
 [G2 Pigeon analog RX and display bench](../../findings/sdr/g2-pigeon-analog-rx-and-display.md#2026-12-31-live-dmi_10_tx-priority-fix-90-s-strict-gate-and-600-s-soak).
 
+### 2027-01-01 live: strips-8 strict gate PASS
+
+The strip publisher and live gate now support the rolling-strip path as well
+as legacy full-frame:
+
+- **Daemon (`--strips 8`):** rolling bands are converted by the pixel-worker
+  row hook rather than the real-time demod thread; the worker has a four-slot
+  futex-backed batch queue and the idle USB reaper sleeps 100 µs instead of
+  spinning. Band readiness requires the worker's row-completion IDs, and the
+  demod publication hook no longer calls `fm_cvbs_flush_fb`. The old strip
+  path could starve the phase ring and drive sender overruns; the worker
+  offload keeps the demod thread below saturation.
+- **Sender (`pigeon_iq_tx`):** wake credits are no longer fed while the USB
+  writer ring is full (that grew the RTA7 ring past 100 halves and dropped
+  samples); ACK draining runs every four halves and logs `wake_ms`/`to`.
+- **Mod (`mod_g2_video0`):** strip descriptors are applied in
+  `(field_id, revision)` order and a new field is deferred if a band read was
+  torn; strip logs include `mono_ms`, `epoch`, `fields_done`,
+  `fields_incomplete` and failure counts. `g2-video0-inplace` stays opt-in,
+  full-frame remains the default.
+- **Monitor/gate:** `g2_canvas_mon` now maps the extended shm and assembles
+  per-band seqlocks into a shadow canvas, emitting `mode=1` and `strip_*`
+  counters. `g2_live_suite.py gate --strict` validates strip VIDEO0 logs
+  (`fields_done`, field progression, 100-commit log window integrity) and has
+  `--warmup` (use 8 s after starting the sender).
+- **Live 60 s strict gate: PASS** on the 81.98 unit with the `pigeon_wm169`
+  DMI-30 volatile image, `--phase-i8 --strips 8 --freq 5658 --pq sharp
+  --deemph off --despiker off`, route `video0` and `g2-video0-inplace`:
+  canvas 59.99 fps (3600 complete fields), published 59.886/s, VIDEO0 strips
+  59.877 fields/s over 60,775 ms, `anomalies=0`, `disp_frames=0`,
+  `corrupt_frames=0`, `disp_valid_min=15`, `strip_missing=0`,
+  `strip_incomplete=0`, `strip_repairs=36`; status `gap_len_held=3→3`,
+  `gap_stat.unverified=0→0`, `fuse=0→0`, `gap_unavailable=0`, sender
+  `ovr_sum=0`. The initial `3`s were startup/sender-restart remnants present
+  after warmup and did not grow during the measured window. Evidence:
+  `/tmp/opencode/strip_strict60_b.json`.
+- **Remaining limitation:** a 30 s sample kept 59.97 fields/s with no
+  overruns, but `ring_ms_max` still spikes to ~68 ms in some seconds
+  (typically 9–13 ms) while sender `bk` alternates ~8/70–84 halves; the CP
+  hook/RTA7 backlog cause is under Ghidra/static analysis. Optical
+  glass-to-glass sub-25 ms is still unmeasured (no synchronized high-speed
+  camera/photodiode). The strips-8 offline model remains mean 15.09 / p95
+  21.83 / worst 24.49 ms and is not optical proof. Active `za530` CP container
+  layout remains unsupported pending offset analysis.
+
 ## Earlier host preview and 12 December observations
 
 The 13–14 December device results above supersede the earlier input limitation.

@@ -312,21 +312,39 @@ static __attribute__((noinline)) void pixel_batch(const cvbs_batch *job)
         temporal_row_apply(d, job->dst[k], job->row_y[k], job->parity[k]);
 }
 
-static cvbs_batch batches[2];
-static unsigned current;
+#define CVBS_BATCH_SLOTS 4u
+static cvbs_batch batches[CVBS_BATCH_SLOTS];
+static unsigned prod_idx;
 static int batching;
 
+static inline void mark_batch_rows_done(const cvbs_batch *job)
+{
+    for (unsigned k = 0; k < job->count; ++k) {
+        int y = job->row_y[k];
+        if (y >= 0 && y < CVBS_OUT_H_MAX)
+            __atomic_store_n(&job->grid->row_done_id[y], job->field_id[k],
+                             __ATOMIC_RELEASE);
+    }
+    void (*rh)(void *, fm_cvbs_demod_t *, int) = job->grid->row_hook;
+    if (rh) {
+        for (unsigned k = 0; k < job->count; ++k)
+            rh(job->grid->row_hook_ctx, job->grid, job->row_y[k]);
+    }
+}
+
 #ifdef ODJI_CVBS_WORKER
-/* One producer (the daemon), one pixel worker. State 0 = free, 1/2 = slot
- * owned by the worker, 3 = sleeping worker. The producer owns the other
- * slot. No worker survives the freestanding daemon's exit_group(). */
-static unsigned state __attribute__((aligned(64)));
+/* One producer (the daemon), one pixel worker and a small FIFO of batches.
+ * The worker can lag behind during a rolling-strip blit without blocking the
+ * real-time demod thread on every four-row handoff. No worker survives the
+ * freestanding daemon's exit_group(). */
+static unsigned cons_idx;
+static unsigned batch_pending __attribute__((aligned(64)));
 static unsigned char pixel_stack[65536] __attribute__((aligned(16)));
 static int worker_enabled;
 
-static void worker_futex(unsigned op, unsigned val)
+static void batch_futex(unsigned *addr, unsigned op, unsigned val)
 {
-    register unsigned long x0 __asm__("x0") = (unsigned long)&state;
+    register unsigned long x0 __asm__("x0") = (unsigned long)addr;
     register unsigned long x1 __asm__("x1") = op;
     register unsigned long x2 __asm__("x2") = val;
     register unsigned long x3 __asm__("x3") = 0;
@@ -337,18 +355,20 @@ static void worker_futex(unsigned op, unsigned val)
 static __attribute__((used, noreturn)) void pixel_worker(void)
 {
     for (;;) {
-        unsigned val = 0;
-        for (int i = 0; i < 65000 && !val; ++i)
-            val = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
-        if (!val && __atomic_compare_exchange_n(&state, &val, 3, 0,
-                                               __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-            val = 3;
-        if (val == 3) {
-            worker_futex(128, 3); /* FUTEX_WAIT_PRIVATE */
+        unsigned p = 0;
+        /* Brief spin only; a long spin burns CPU between batches. */
+        for (int i = 0; i < 256 && !p; ++i)
+            p = __atomic_load_n(&batch_pending, __ATOMIC_ACQUIRE);
+        if (!p) {
+            batch_futex(&batch_pending, 128, 0); /* FUTEX_WAIT_PRIVATE */
             continue;
         }
-        pixel_batch(&batches[val - 1]);
-        __atomic_store_n(&state, 0, __ATOMIC_RELEASE);
+        cvbs_batch *job = &batches[cons_idx];
+        pixel_batch(job);
+        mark_batch_rows_done(job);
+        cons_idx = (cons_idx + 1u) % CVBS_BATCH_SLOTS;
+        __atomic_fetch_sub(&batch_pending, 1u, __ATOMIC_ACQ_REL);
+        batch_futex(&batch_pending, 129, 1); /* FUTEX_WAKE_PRIVATE */
     }
 }
 
@@ -375,6 +395,9 @@ static int bind_cpu(unsigned long mask)
 int cvbs_start_worker(void)
 {
     if (worker_enabled) return 1;
+    prod_idx = 0U;
+    cons_idx = 0U;
+    batch_pending = 0U;
 #ifdef ODJI_CVBS_PIN
     if (bind_cpu(2)) return 0;
 #endif
@@ -384,39 +407,48 @@ int cvbs_start_worker(void)
 #endif
     return worker_enabled;
 }
-
-static void wait_worker(void)
-{
-    unsigned val;
-    do {
-        val = __atomic_load_n(&state, __ATOMIC_ACQUIRE);
-    } while (val == 1 || val == 2);
-}
 #endif
 
 static void submit_batch(void)
 {
-    cvbs_batch *job = &batches[current];
+    cvbs_batch *job = &batches[prod_idx];
     if (!job->count) return;
 #ifdef ODJI_CVBS_WORKER
     if (worker_enabled) {
-        wait_worker();
-        unsigned old = __atomic_exchange_n(&state, current + 1, __ATOMIC_ACQ_REL);
-        if (old == 3) worker_futex(129, 1); /* FUTEX_WAKE_PRIVATE */
-        current ^= 1u;
-        batches[current].count = 0;
+        __atomic_fetch_add(&batch_pending, 1u, __ATOMIC_RELEASE);
+        batch_futex(&batch_pending, 129, 1); /* FUTEX_WAKE_PRIVATE */
+        unsigned next = (prod_idx + 1u) % CVBS_BATCH_SLOTS;
+        /* Wait for room before touching the next slot; with four slots the
+         * demod thread can run through a rolling-band blit without waiting
+         * on every four-row handoff. */
+        for (;;) {
+            unsigned p = __atomic_load_n(&batch_pending, __ATOMIC_ACQUIRE);
+            if (p < CVBS_BATCH_SLOTS) break;
+            batch_futex(&batch_pending, 128, p); /* FUTEX_WAIT_PRIVATE */
+        }
+        prod_idx = next;
+        batches[prod_idx].count = 0;
         return;
     }
 #endif
     pixel_batch(job);
+    mark_batch_rows_done(job);
     job->count = 0;
+    prod_idx = (prod_idx + 1u) % CVBS_BATCH_SLOTS;
+    batches[prod_idx].count = 0;
 }
 
 static void drain_batches(void)
 {
     submit_batch();
 #ifdef ODJI_CVBS_WORKER
-    if (worker_enabled) wait_worker();
+    if (worker_enabled) {
+        for (;;) {
+            unsigned p = __atomic_load_n(&batch_pending, __ATOMIC_ACQUIRE);
+            if (!p) break;
+            batch_futex(&batch_pending, 128, p); /* FUTEX_WAIT_PRIVATE */
+        }
+    }
 #endif
 }
 
@@ -424,10 +456,10 @@ static void queue_row(fm_cvbs_demod_t *d, uint32_t *dst, float blank,
                       float scale, float bc, float bs, float gain, int flip,
                       int use_chroma, int row_y, uint32_t field_id)
 {
-    cvbs_batch *job = &batches[current];
+    cvbs_batch *job = &batches[prod_idx];
     if (job->count > 0 && (job->pq_mode != (int)d->pq_mode || job->pq_level != d->pq_level)) {
         submit_batch();
-        job = &batches[current];
+        job = &batches[prod_idx];
     }
     unsigned k = job->count++;
     job->grid = d;

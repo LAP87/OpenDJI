@@ -311,7 +311,7 @@ fi
 # E3T's on-device adb server automatically claims Pigeon interface 6 when the
 # Pigeon ADB gadget appears; pigeon_adb needs the raw usbfs claim.  Stop the
 # on-device server (the host PC connection uses E3T's adbd, not this server).
-adb_sh "/system/bin/adb kill-server 2>/dev/null || true"
+adb_sh "/system/bin/adb kill-server 2>/dev/null || true; pkill -9 -f '[a]db -L tcp:5038 fork-server' 2>/dev/null || true"
 
 for f in pigeon_adb pigeon_sdr_daemon pigeon_iq_tx; do
     if [ ! -f "$SCRIPT_DIR/$f" ]; then

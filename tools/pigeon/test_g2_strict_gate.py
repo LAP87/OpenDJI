@@ -30,6 +30,24 @@ def capture():
                 status_at_stop_ms="20000", status_after=end)
 
 
+def strip_capture(inplace=1):
+    summary = dict(mode=1, frames=1191, fps_x100=5950, fps_fid_x100=5950, fid_span=1190,
+                   anomalies=0, disp_frames=0, gaps100=0,
+                   epoch=25, epoch_changes=0, fid_rewinds=0,
+                   corrupt_frames=0, disp_judged=1159, disp_reprime=0, disp_valid_min=6,
+                   strip_bands=8, strip_events=9520, strip_reads=9528, strip_retries=0,
+                   strip_repairs=0, strip_missing=0, strip_incomplete=0)
+    start = dict(epoch="25", status_mono_ms="1000", published="99", gap_repair="1",
+                 gap_suspend="0", gap_noroom="0", gap_len_held="2", gap_unavailable="3",
+                 gap_stat="2,1,0,0,0,0,0,0,1,0")
+    end = dict(start, status_mono_ms="21000", published="1289", gap_stat="6,5,0,0,0,0,0,0,1,0")
+    strip = [dict(epoch=25, fields_done=12 * i, fields_incomplete=0,
+                  pushed=100 * i, fail=0, last_rc=0, field=12 * i,
+                  mono_ms=200 * i, _inplace=inplace) for i in range(1, 106)]
+    return dict(monitor_ms=20000, canvas=dict(summary=summary), status_before=start,
+                video0=[], video0_strip=strip, status_at_stop_ms="20000", status_after=end)
+
+
 class StrictGateTests(unittest.TestCase):
     def test_exact_threshold_and_clock_wrap(self):
         run = capture()
@@ -111,10 +129,48 @@ class StrictGateTests(unittest.TestCase):
     def test_video0_log_parser(self):
         bench = suite.Bench("test", 5658, "ntsc")
         log = ("[g2-video0] pushed=1 epoch=1\n[g2-video0] strip pushed=2 mono_ms=3\n"
-               "[g2-video0] pushed=300 push_ok=299 mono_ms=5000 epoch=25 wide=0 snap_us=1/2\n")
+               "[g2-video0] pushed=300 push_ok=299 mono_ms=5000 epoch=25 wide=0 snap_us=1/2\n"
+               "[g2-video0] strip inplace pushed=100 last_rc=0 field=12 epoch=25 "
+               "mono_ms=4000 fields_done=11 fields_incomplete=0 fail=0\n")
         with patch.object(bench, "sh", return_value=log):
             self.assertEqual(bench.video0_samples(20), [
                 dict(pushed=300, push_ok=299, mono_ms=5000, epoch=25, wide=0)])
+            self.assertEqual(bench.video0_strip_samples(20), [
+                dict(pushed=2, mono_ms=3, _inplace=0),
+                dict(pushed=100, last_rc=0, field=12, epoch=25, mono_ms=4000,
+                     fields_done=11, fields_incomplete=0, fail=0, _inplace=1)])
+
+    def test_strip_gate_accepts_clean_strip_traffic(self):
+        for inplace in (0, 1):
+            with self.subTest(inplace=inplace):
+                run = strip_capture(inplace)
+                ok, why = suite.strict_gate_verdict(run)
+                self.assertTrue(ok, why)
+                self.assertIn("VIDEO0strips=60.000 fields/s", why)
+        for key, value in (("mode", 2), ("strip_missing", 1), ("strip_incomplete", 1),
+                           ("fid_span", 1189), ("frames", 1190), ("mode", "x")):
+            with self.subTest(key=key, value=value):
+                run = strip_capture()
+                run["canvas"]["summary"][key] = value
+                self.assertFalse(suite.strict_gate_verdict(run)[0])
+
+    def test_strip_video0_requires_clean_field_progression(self):
+        for key, value in (("fields_incomplete", 1), ("fail", 1), ("last_rc", -1),
+                           ("fields_done", 1259), ("pushed", 100), ("field", 301),
+                           ("epoch", 26), ("_inplace", 0)):
+            with self.subTest(key=key):
+                run = strip_capture()
+                run["video0_strip"][-1][key] = value
+                self.assertFalse(suite.strict_gate_verdict(run)[0])
+        run = strip_capture()
+        run["video0_strip"] = []
+        self.assertFalse(suite.strict_gate_verdict(run)[0])
+        run = strip_capture()
+        del run["video0_strip"][10]
+        self.assertFalse(suite.strict_gate_verdict(run)[0])
+        run = strip_capture()
+        run["video0_strip"] = [r for r in run["video0_strip"] if r["mono_ms"] < 10000]
+        self.assertFalse(suite.strict_gate_verdict(run)[0])
 
     def test_legacy_and_offline(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(suite, "find_g2_transport") as adb:
@@ -136,6 +192,7 @@ class StrictGateTests(unittest.TestCase):
                                     run["status_after"]]
         bench.canvas_mon.return_value = run["canvas"]
         bench.video0_samples.return_value = run["video0"]
+        bench.video0_strip_samples.return_value = []
         bench.sender_log.return_value = ""
         with patch.object(suite.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
             result = suite.run_one_config(bench, "test", [], 20, strict=True)

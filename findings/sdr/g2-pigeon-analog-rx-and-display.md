@@ -2401,3 +2401,78 @@ firmware/partition/`/system`/`/vendor` writes; `/cali` read-only.
   below 25 ms remains unmeasured because no synchronized high-speed camera or
   photodiode capture was available; do not cite the model as optical proof.
 
+## 2027-01-01 live: strips-8 strict gate PASS
+
+**Device/build:** Goggles 2 (`e3t_zv900`, Android incremental `39158`,
+`10.00.81.98`), volatile `pigeon_wm169` DMI-30 hook image (`cp_analog_plain.img`
+SHA-256 `f00d02db…`), daemon hash `87fd0162…`, sender hash `25a1b18a…`,
+strip-aware canvas monitor hash `8eea3e60…`, mod hash `7378dd98…`,
+`--ntsc --phase-i8 --strips 8 --freq 5658 --pq sharp --deemph off --despiker
+off`, routed to `VIDEO0` with `/data/local/tmp/odji/g2-video0-inplace` active,
+audio muted. **Methods:** LIVE canvas monitor/status/sender/mod logs, HOST
+unit tests, QEMU AArch64 tests. Receive-only; no RF transmit, no permanent
+firmware/partition/`/system`/`/vendor` writes.
+
+- **First 60 s attempt (LIVE NEGATIVE):** the strip-aware monitor collected
+  3597 complete fields at 59.94 fps with `strip_missing=0`,
+  `strip_incomplete=0`, `strip_retries=0`, `strip_repairs=45`,
+  `anomalies=0`, `disp_frames=0`, `disp_valid_min=15`, `published=59.95/s`,
+  `gap_stat="42,21,1,0,0,0,0,0,0,0"` (`unverified=0`, `fuse=0`),
+  `gap_len_held=0`, `gap_unavailable=0`, sender `ovr_sum=0`, but failed the
+  strict gate on `corrupt_frames=1` (`fid=3782`, one corrupt block at row 0;
+  no displacement) and mod `fields_incomplete` growing `0→13` over the
+  window. The mod counter was a bookkeeping/order bug: a new field's first
+  band could be applied while a previous-field repair band was still pending,
+  advancing `cur_field_id` out of order and discarding old rows.
+- **Fixes (HOST + QEMU + LIVE):**
+  - `mod_g2_video0` now collects changed strip descriptors, sorts them by
+    `(field_id, revision)`, applies old-field repairs before the new field,
+    and defers a new field for the next pass if any band descriptor read was
+    torn. Strip logs add `mono_ms`, `epoch`, `fields_done`,
+    `fields_incomplete` and failure counts.
+  - `g2_canvas_mon` maps the full extended shm, detects
+    `ODJI_CANVAS_STRIP_FEATURE`, reads per-band seqlocks into a shadow canvas,
+    judges one complete field on field transition, and emits `mode=1` plus
+    `strip_bands/events/reads/retries/repairs/missing/incomplete`.
+  - The daemon moves rolling-band publication to a pixel-worker row hook,
+    uses a four-slot futex-backed pixel batch queue instead of busy-waiting,
+    sleeps 100 µs (~180 µs measured on E3T) in the idle USB main loop instead
+    of `sched_yield`, and gates band readiness on worker row completion.
+  - `pigeon_iq_tx` no longer feeds CP wake credits while its USB writer ring
+    is full (that feedback grew RTA7 backlog past 100 halves and caused
+    capture overruns), drains wake ACKs every four processed halves, and logs
+    `wake_ms`/`to` telemetry. Pigeon AP0 load stayed ~55% sender + ~28%
+    system; E3T main-thread idle `sched_yield` spin dropped to ~7%.
+  - `g2_live_suite.py` adds strip-log validation (`fields_done`, field
+    progression, 100-commit log window integrity, failure/incomplete delta)
+    and `--warmup`; strict gate checks strip monitor mode, continuity and
+    per-field placement/anomalies. The launcher also kills a lingering
+    on-device ADB server (`pkill -9 -f '[a]db -L tcp:5038 fork-server'`).
+- **Second 60 s strict gate (LIVE PASS, `/tmp/opencode/strip_strict60_b.json`):**
+  `GATE: PASS` — canvas `59.99 fps` (`fps_fid_x100=5999`), 3600 complete
+  fields, `dt_med=17 ms`, `dt_p95=20 ms`, `gaps100=0`, `anomalies=0`,
+  `disp_frames=0`, `corrupt_frames=0`, `disp_valid_min=15`,
+  `disp_judged=3568`, `strip_missing=0`, `strip_incomplete=0`,
+  `strip_retries=2`, `strip_repairs=36`; status fields `59.89/s`, published
+  `59.886/s`, VIDEO0 strips `59.877 fields/s` over 60,775 ms (mod
+  `fields_incomplete` unchanged in the window), `good_dropped=0`,
+  `free_wraps=0`, `rejected_vsync=0`, `gap_detected=45→62` (single repaired
+  deletions), `gap_stat.unverified=0→0`, `fuse=0→0`, `gap_unavailable=0`,
+  `gap_len_held=3→3`, `ambiguous=3→3` (the `3`s were startup/sender-restart
+  remnants already present in `status_before` after the 8 s warmup and did not
+  grow during the 60 s window), `lines_hist` clean for new fields, sender
+  `ovr_sum=0`, `bk_max=80`, `gap_ms=0`, `dup=0`, `wake_err=0`. The mod's
+  absolute `fields_incomplete` baseline was 2 from the mod restart before
+  this session; it stayed 2 through the measured window.
+- **Remaining latency limitation (LIVE + MODEL):** a 30 s sample of the passing
+  setup kept fields at `59.97/s` with `ovr_sum=0` and
+  `gap_stat.unverified=0`, but `ring_ms_max` still spiked to ~68 ms in 9 of
+  30 seconds (peak 68.0 ms; typical 9–13 ms). Sender `bk` alternates between
+  ~8 and ~70–84 halves in successive 2.5 s windows while `usb_wait_ms≈0`,
+  `usb_wr_ms≈0.4 s` and `wake_ms≈10 ms`, so the periodic backlog is in the
+  RTA7/CP capture/wake path rather than E3T strip publishing. Ghidra/static
+  analysis of the wm169 CP hook/DMI scheduling and the active `za530` layout
+  is delegated to separate worktrees; optical sub-25 ms latency remains
+  unmeasured (no synchronized camera/photodiode). The in-place strip pipeline
+  is still opt-in; full-frame remains the default.
+

@@ -371,6 +371,7 @@ void fm_cvbs_init(fm_cvbs_demod_t *d, uint32_t sample_rate_hz, int enable_color)
 {
     uint8_t *p = (uint8_t *)d;
     for (uint32_t i = 0; i < sizeof(*d); i++) p[i] = 0;
+    for (int i = 0; i < CVBS_OUT_H_MAX; ++i) d->row_done_id[i] = 0xffffffffu;
     d->vbi_blank_on = 1;
     d->gap_repair_on = ODJI_GAP_REPAIR_DEFAULT;
 
@@ -747,11 +748,22 @@ void fm_cvbs_set_pub_hook(fm_cvbs_demod_t *d, fm_cvbs_pub_hook_t hook, void *ctx
     d->pub_ctx = ctx;
 }
 
+void fm_cvbs_set_row_hook(fm_cvbs_demod_t *d,
+                          void (*hook)(void *ctx, fm_cvbs_demod_t *d, int y),
+                          void *ctx)
+{
+    d->row_hook = hook;
+    d->row_hook_ctx = ctx;
+}
+
 /* Keep old pixels for holdover, but never count an earlier field as fresh. */
 static void discard_coverage(fm_cvbs_demod_t *d)
 {
-    for (int i = 0; i < CVBS_OUT_H_MAX; ++i)
+    for (int i = 0; i < CVBS_OUT_H_MAX; ++i) {
         d->row_written[i] = d->row_blank[i] = d->row_interp[i] = 0;
+        d->row_queued[i] = 0;
+        d->row_done_id[i] = 0xffffffffu;
+    }
 }
 
 /* A capture-window restart invalidates every pending deletion decision.  The
@@ -1856,6 +1868,7 @@ static __attribute__((noinline)) void decode_scanline(fm_cvbs_demod_t *d)
         d->chroma_hist = 0;
         d->chroma_stage = chroma_stage_for(d->est_snr_db, d->chroma_stage);
         d->row_written[y] = 1;
+        d->row_queued[y] = 1;
         return;
     }
 #endif
