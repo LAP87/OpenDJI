@@ -2,8 +2,10 @@
 
 How to run the official DJI Assistant 2 updater on Linux under Wine, and why it works.
 Observed on a DJI Goggles N3 across firmware builds `01.00.0900`, `1000`, `1100`, `1300`
-and `1500`; the USB-stack analysis generalises to other DJI Assistant 2 targets, but the
-flash path below was confirmed only on that unit.
+and `1500` (`1500` is a live observation, newer than the repository's
+[firmware matrix](../../findings/firmware/zv300-firmware-matrix.md)); the USB-stack analysis
+generalises to other DJI Assistant 2 targets, but the flash path below was confirmed only on
+that unit.
 
 This is interoperability documentation, not affiliated with or endorsed by DJI. It
 includes no DJI software, firmware or data: the findings come from inspecting a
@@ -82,14 +84,17 @@ set up for completeness and for paths that do use it, such as log export on some
 
 On the N3, upgraded through every step `01.00.0900` → `1000` → `1100` → `1300` → `1500`:
 
-- The package is **not** pushed over FTP/RNDIS, despite strings that suggest it. It is
-  uploaded as a long stream of **DUML bulk writes, command set `0x00`, command id
-  `0x2a`** (the first frame names a `...zv300.cfg.sig` file) — i.e. through the bridge,
-  roughly 120k–230k 2 KiB frames per image. Progress is polled with `0x00/0x82` (the
-  goggles return a state field) and status with `0x00/0x42`.
-- Because the flow never uses the upgrade control commands (set 0, `0x07`–`0x0b`), a
-  bridge that optionally blocks those commands does not affect the N3 flash; no such gate
-  is needed for this unit. Other products may differ.
+- The package is **not** pushed over FTP/RNDIS, despite strings that suggest it. Its three
+  files go through the bridge as **DUML FileTrans, command set `0x00`, command id `0x2a`**, in
+  chunks of 980 bytes: about 227,000 for `0900` and 247,000 for `1500`. The update service is
+  entered with `0x83` and `0x84` and started with `0x85`; the goggles then report their
+  progress with `0x42`. Sizes, counts and timing are in the
+  [measurement note](../../findings/protocol/n3-assistant-update-flow.md).
+- The flow does not use the upgrade control commands (set 0, `0x07`–`0x0b`), so no gate for
+  them is needed on this unit. A bridge that has one must not search the firmware data for
+  them: random bytes can look like such a command, which dropped one write in a measured
+  update. The goggles asked for the missing chunks again and the update succeeded. Other
+  products may differ.
 - **A/B slots** make the operation safe on this unit: the update writes the inactive slot,
   reboots into it near the mid-point, verifies, and reports complete (jumping to 100 %
   after the reboot). An interrupted or failed upload leaves the running slot intact; the
