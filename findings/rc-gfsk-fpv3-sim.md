@@ -4,6 +4,8 @@
 (`wa520`, stick mode 3) and + O3 air unit (stick mode 4) with a custom nRF52840 2.4 GHz GFSK
 transmitter (Seeed XIAO nRF52840) that replaces the stock RC. Updated 2026-12-30 with the O3
 16-channel SBUS map, S11/S12 fields, mode-4 wheel alignment, CRSF-loss failsafe and enclosure.
+A 2026-12-31 review follow-up adds reproducible host tests under `tools/rc-gfsk-fpv3-sim/tests/`
+and clarifies the S7 probe bit and the mode-3 C1 evidence.
 
 **Scope & method.** Owned hardware, bench setup (props removed or restrained for anything that can spin
 the motors). Every value below was observed either in the goggles' own logcat/OSD fields while the
@@ -74,6 +76,11 @@ S10 = `0x55`, S11 = 0, S12 = `0x04`).
 With the Avata 2 mode-3 input order the mid switch position produces `0x08` -> N (`fc_mode 6`);
 with mode 4 the mid switch position produces `0x04` -> M (`fc_mode 0`). The physical labels on
 the switch are not part of S13; the table maps the wire value to the goggles' mode.
+
+**Mode-3 C1 evidence.** `S11 = 0x0c` (idle) and `0x0d` (single-click) are from a 2026-12-18
+real RC3 mode-3 capture (the decoded S13 shows `S11 = 0x0d` at the single-click event). The
+double-click value `0x0e` was added on 2026-12-28 and is covered only by firmware/host test
+vectors; it is not confirmed by a real-RC capture or an Avata 2 test in the recorded evidence.
 
 ## 2. Auto stick mode from the poll
 
@@ -179,8 +186,10 @@ probes driven through the serial console (`V`, `7`, `8`, `9`).
   failed fffffc16`, no live video); after power-cycling the O3, the RC returned automatically and
   re-applying the probe kept the link. That run is not evidence of a channel mapping.
 
-The per-command details, bit layout and the earlier `7`/`8` host test values (`S11 = 0x64`,
-`S10 = 0x55`/`0x46`) are in the [channel map](../tools/rc-gfsk-fpv3-sim/CHANNEL-MAP.md).
+The per-command details and bit layout are in the
+[channel map](../tools/rc-gfsk-fpv3-sim/CHANNEL-MAP.md); the host test sources and vectors
+(`S11 = 0x64`, `S10 = 0x55`/`0x46`, `9` bit mappings, mode-3 C1) are in
+[`tools/rc-gfsk-fpv3-sim/tests/`](../tools/rc-gfsk-fpv3-sim/tests/README.md).
 
 ## 7. CRSF-loss failsafe
 
@@ -193,10 +202,10 @@ replies when the input goes quiet:
 - `6<ms>` sets the timeout (`0` disables), `6` reports `SIMFS timeout=... active=...`;
 - `V` test injection clears the timestamp so manual bench tests are not blocked by the timer.
 
-**Evidence: host test only.** The `sim_opt_test` host build drives a synthetic CRSF frame and
-confirms: inactive before any CRSF, inactive at 400 ms, active at 600 ms, cleared by a fresh
-frame, disabled by timeout 0, and `V` resets the anchor. A live CRSF-loss test against the
-goggles was not recorded for 2026-12-30.
+**Evidence: host test only.** `make -C tools/rc-gfsk-fpv3-sim/tests test` runs `sim_opt_test`,
+which drives a synthetic CRSF frame and confirms: inactive before any CRSF, inactive at 400 ms,
+active at 600 ms, cleared by a fresh frame, disabled by timeout 0, and `V` resets the anchor.
+A live CRSF-loss test against the goggles was not recorded for 2026-12-30.
 
 ## 8. Simulator notes and enclosure
 
@@ -209,6 +218,11 @@ goggles was not recorded for 2026-12-30.
 - The 2026-12-30 firmware added the mode-4 wheel fix, the CRSF-loss failsafe, the `7` S11
   experiment, the `8` 3-position AUX mode and the `9` spare-bit probe. Firmware sources:
   [`tools/rc-gfsk-fpv3-sim/`](../tools/rc-gfsk-fpv3-sim/README.md).
+- **Host tests (review follow-up, 2026-12-31):** the two host tests (`sim_opt_test.c` and
+  `sim_crsf_stress.c`), the small nRF52840 mock and a `Makefile` are in
+  [`tools/rc-gfsk-fpv3-sim/tests/`](../tools/rc-gfsk-fpv3-sim/tests/README.md). Run them with
+  `make -C tools/rc-gfsk-fpv3-sim/tests test`; the same step is wired into
+  `.github/workflows/test.yml`.
 - Serial commands added or updated on 2026-12-30:
 
   | command | function |
@@ -216,8 +230,9 @@ goggles was not recorded for 2026-12-30.
   | `6<ms>` | CRSF-loss timeout (default 500; `0` off); `6` reports |
   | `7` | toggle mode-4 S11 experiment (CH12..15 → S11 2-bit fields) |
   | `8` | toggle mode-4 S10 low-6-bit 3-position level mode |
-  | `9<8hex>` | spare-bit probe: low byte OR into S12, bits 8..15 = S8, bit 16 OR into S7 bit 7, bits 24..31 OR into S9; `9` reports; `90` clears |
+  | `9<8hex>` | spare-bit probe: bits 0..7 OR into S12, bits 8..15 = S8, **bit 23 (byte 2 bit 7)** OR into S7 bit 7, bits 24..31 OR into S9; `9` reports; `90` clears |
 
+  The host test pins the byte-2-bit-7 path: `900800000` (argument `00800000`) sets S7 bit 7 (bit 23).
   `SIM2` reports `fs=`, `fsm=`, `s11e=`, `a3p=` and `e9=` for these features.
 - **Enclosure (added 2026-12-30):** [`tools/rc-gfsk-fpv3-sim/enclosure/nano-sim.3mf`](../tools/rc-gfsk-fpv3-sim/enclosure/nano-sim.3mf)
   is a one-plate, two-part model (`nano45` and `nano42`, ≈ 30 × 40 mm each, 3.0 mm and 7.96 mm
@@ -234,8 +249,12 @@ Validation covered:
 - calibration values, and goggles reboot reconnect;
 - O3 mode 4: S11→CH10..13, S10 low-6-bit 3-position decode→CH7..9, `S12[7:6]`→CH14,
   CH15/16 constant, wheel alignment (2026-12-30);
-- host tests of the mode-4 wheel, CRSF failsafe, `7` S11 and `8` 3-position AUX modes
-  (`sim_opt_test`, `sim_crsf_stress`);
+- mode-3 C1 idle/single (`S11 = 0x0c`/`0x0d`) from a 2026-12-18 real RC3 capture; the
+  double-click `0x0e` value is host/firmware-verified only;
+- host tests in `tools/rc-gfsk-fpv3-sim/tests/`: mode-4 wheel, CRSF failsafe, `7` S11,
+  `8` 3-position AUX, `9` extra-bit probe (including bit 23 -> S7.7), mode-3 C1
+  single/double encoding and the CRSF stress path; run with
+  `make -C tools/rc-gfsk-fpv3-sim/tests test` (wired into CI);
 - build reproducibility: with zig 0.17.1 the current sources build the bench-tested UF2
   bit-for-bit (229,376 bytes, SHA-256 `f583629d...`).
 
@@ -244,6 +263,8 @@ Known limitations:
 - not a general-purpose RC (no telemetry uplink beyond the observed replies);
 - a USB `reset` command does not survive a SYSRESET without a cable replug;
 - the CRSF failsafe is host-tested, not yet live-verified against a CRSF source;
+- mode-3 C1 double-click (`S11 = 0x0e`) is host/firmware-verified only; no real-RC
+  capture or Avata 2 confirmation is recorded;
 - O3 CH15/CH16 could not be driven from the tested S13 fields; O4 head tracking was not
   tested here;
 - the O3 16-channel map is live-verified on mode 4 only; mode 3's native fields are not an
