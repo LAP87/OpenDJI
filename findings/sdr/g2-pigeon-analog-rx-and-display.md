@@ -2700,3 +2700,74 @@ and writes nothing to firmware/partitions/`/system`/`/vendor`/`/cali`.
   21.83 / worst 24.49 ms at the measured 9.992 ms panel; optical glass-to-glass
   still requires synchronized high-speed camera/photodiode measurement (no
   camera attached).
+
+## 2027-01-01 freeze root cause: G2 IdleManager sleep timeout resets P1
+
+**Device/build:** Goggles 2 (`e3t_zv900`, `10.00.81.98`, firmware `01.15.0000`)
+with the clean za530 volatile CP image (`3d814057…`) and Tinkerglass `analog_g2`
+display path, 5658 MHz NTSC, ESP32-C5 bench source. **Methods:** LIVE E3T/Pigeon
+logs and status, STATIC host/Tinkerglass code inspection. No flash, partition,
+`/system` or `/vendor` write was made; the volatile Pigeon bringup was reloaded
+after the reset and the workaround below is runtime-only.
+
+- **Symptom:** the panel froze on the last complete canvas every ~391 s; the
+  analog daemon then reported `fps=0`/`locked=0` and waited for Pigeon, while
+  `analog_g2` stayed alive and the E3T Android system did not reboot.
+- **Reset chain (LIVE):** E3T `/blackbox/system/system.log` shows at
+  `13:46:47.597` `MxPowerManagement::IdleManager.onSleepTimeOut 1`,
+  `DuPowerManagement::IdleManager.applyPowerStrategy sysmode: 8` and
+  `gs_ForceSuspend(7) done`; at `13:46:48.602` `SysMode: dji_sys reset P1, ret: 0`
+  resets the Pigeon die (power level 3). E3T `/blackbox/system/kmsg.log` then
+  shows `usb 2-1: USB disconnect`, the Pigeon BootROM `2ca3:0040`/`1-1`,
+  `sa_bootctrl Capture USB device uevent, pid: 0040`, and fastboot reflashing
+  stock `bootarea/info/rta7_nvram/rf_nvram/amt/cp/normal` before a fresh stock
+  `2ca3:5002` enumeration. The Pigeon serial boot log records
+  `reset source: a7(0x4) sw(0x0)` and `boot reason: (SW Reset)`. The suspend
+  attempt returns to S1 because USB OTG is in peripheral mode, but P1 has already
+  been reset and its volatile images replaced.
+- **Periodicity:** idle `sa_bootctrl` `0040` captures are spaced 391.16 s apart
+  (e.g. uptime 52749.139, 53140.299, 53531.470, 53922.628, 54313.812, 54704.974,
+  55096.978, …; manual bringups reset the phase). Each Pigeon reset also restores
+  stock images, so the stream dies until the host reloads the volatile bringup.
+- **Not the dji_sdrs_agent heartbeat path (LIVE + STATIC):** the agent logs
+  `heartbeat monitor parse configuration fail: -1015` at startup (its JSON
+  `heartbeat` node is absent), and `/proc/<agent>/task` has no heartbeat task;
+  `sa_bootctrl` only reacts to the BootROM uevent after `dji_sys` resets P1. The
+  previously observed transient stock re-flash during idle is therefore the same
+  IdleManager/SysMode P1 reset, not an agent heartbeat timeout or a CP crash.
+- **Why the Tinkerglass witness was affected (HOST + LIVE):** Tinkerglass launches
+  stock `dji_glasses`; `analog_g2` takes core.display's `gui_hide` lease so the UI
+  plane is hidden, but nothing keeps `IdleManager` busy. The mod's `stock_ui.c`
+  `stay_awake` path is only entered on G3/N3; on G2 `aircraft_switch.c` returns
+  early under `TG_LAYOUT_DATA`, so `stock_ui_start` is never called. The older
+  OpenDJI full G2 launcher/modded-glasses path did not use this stock UI idle
+  state, which is why the 60 s/1200 s receive-path gates did not expose this
+  runtime freeze.
+- **Keepalive workaround (LIVE):** while GUI hidden, core.display's G2 key filter
+  drops all `cyttsp5_mt` touchpad (`event7`) reads and the `event0` Back code
+  `202`; `analog_g2` itself exits only on `event0` code `202`. Other keys on
+  `event4` (`wheel_keys`) pass the filter. Injecting Linux `KEY_UNKNOWN` (240) on
+  `event4` with SYN reports resets `IdleManager.OnSetState` from
+  `SCREENSAVER` (enum 1) to `ACTIVE` (enum 0) without touching `analog_g2`. A
+  device-side loop must use `setsid` so adb shell exit does not kill it:
+
+```sh
+adb -t <g2> shell 'setsid sh -c "while true; do sendevent /dev/input/event4 1 240 1; sendevent /dev/input/event4 0 0 0; sendevent /dev/input/event4 1 240 0; sendevent /dev/input/event4 0 0 0; sleep 60; done" </dev/null >/dev/null 2>&1 &'
+```
+
+  Logs showed `IdleManager.OnSetState` cycling ACTIVE/SCREENSAVER every ~60 s, no
+  `onSleepTimeOut`/P1 reset, and after reloading the volatile bringup the stream
+  returned to `fps=60`, `locked=1`, with `fields`/`published` advancing past the
+  former 391 s reset deadline (22,059 fields at uptime 58,546 s versus the last
+  P1 reset at 58,131.8 s). This is volatile runtime state; reboot or stock
+  restore removes the loop.
+- **Permanent fix (not yet implemented):** hold `IdleManager` busy while the
+  G2 `gui_hide` lease/analog session is active, e.g. in Tinkerglass
+  core.display or the G2 mod preload. The device's
+  `/system/lib64/libew_gls.so` exposes the same symbols `stock_ui.c` uses on
+  G3/N3 (`DuPowerManagementgIdleManager`, `__vmt_DuPowerManagementIdleManager`,
+  `MxPowerManagementIdleManager_onBecomeBusy`/`onLeaveBusy`, `Busy`,
+  `OnGetState`), so the existing stay-awake approach can be adapted and
+  live-tested on G2.
+- **Limits:** the keepalive loop is a bench workaround; optical glass-to-glass
+  latency/tearing remain unmeasured and the G2 panel still free-runs at ~100 Hz.

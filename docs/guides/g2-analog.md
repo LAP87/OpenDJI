@@ -453,7 +453,9 @@ comparison, because active-display cadence falls below 60 fps without it.
 `pigeon_bringup.py --keepalive` sets `dji.sdrs_agent_service_startup=1`
 before re-enabling `dji.sdrs_agent_service=1`, so the stock agent provides its
 watchdog keepalive without re-flashing stock modem images over the volatile
-ones.
+ones at bringup. It does not prevent the later G2 UI `IdleManager` sleep-timeout
+reset of P1 (stock re-flash after ~391 s without input); see the keep-awake
+section below.
 
 - `sdr/g2_canvas_mon.c` → `g2_canvas_mon` (E3T): reads `sdr-canvas.shm`,
   reports unique canvas fps, gap median/p95/max, mean/dark anomalies and
@@ -1111,6 +1113,41 @@ CPU3 SCHED_FIFO 45 (nice -20 fallback).
   `zfw=0`, `zfs=0`, `to=0`; parallel status sampler (1239 samples, 1197 in
   window) ring `min/max/avg` `3.0/23.1/3.27 ms` with no field loss, no CP
   reset. Pigeon stayed up and the clean 60 s + 1200 s gates passed.
+
+### 2027-01-01: Tinkerglass G2 UI idle sleep resets P1 and keepalive
+
+On the Tinkerglass runtime witness path the G2 picture froze every ~391 s without a
+CP crash. Stock `dji_glasses` runs `MxPowerManagement::IdleManager`; after the idle
+timeout it logs `onSleepTimeOut`, sets `gs_ForceSuspend(7)` / sysmode power level 3,
+and `dji_sys` runs `SysMode: dji_sys reset P1, ret: 0`. The Pigeon die re-enters
+BootROM `2ca3:0040` (`reset source: a7(0x4) sw(0x0)`, `boot reason: (SW Reset)`),
+`sa_bootctrl` reflashes stock modem images, and the analog stream stops while
+`analog_g2` keeps displaying the last canvas. The `dji_sdrs_agent` heartbeat
+monitor is not the reset cause (`heartbeat monitor parse configuration fail:
+-1015`; no heartbeat thread exists). `analog_g2` holds the core.display
+`gui_hide` lease but does not hold `IdleManager` busy; the mod's `stock_ui.c`
+`stay_awake` applies only to G3/N3 and the G2 `aircraft_switch.c` returns early
+under `TG_LAYOUT_DATA`.
+
+A bench-only volatile keepalive keeps the stream alive: while the GUI is hidden,
+core.display drops G2 touchpad (`event7`) and Back (`event0` code 202) events, but
+passes other keys on `event4` (`wheel_keys`). Sending `KEY_UNKNOWN` (240) on
+`event4` wakes `IdleManager` (`OnSetState` 1 -> 0) without reaching `analog_g2`
+(which only listens for Back). Use `setsid` so the loop survives the adb shell
+exiting:
+
+```sh
+adb -t <g2> shell 'setsid sh -c "while true; do sendevent /dev/input/event4 1 240 1; sendevent /dev/input/event4 0 0 0; sendevent /dev/input/event4 1 240 0; sendevent /dev/input/event4 0 0 0; sleep 60; done" </dev/null >/dev/null 2>&1 &'
+```
+
+Live logs showed `IdleManager.OnSetState` cycling ACTIVE/SCREENSAVER every 60 s
+with no P1 reset and the restarted stream at 60 fps. This is a runtime workaround,
+not the permanent fix: while the `gui_hide` lease (or an analog session) is active,
+the G2 runtime/preload should hold `IdleManager` busy using the same
+`libew_gls.so` symbols (`DuPowerManagementgIdleManager`,
+`__vmt_DuPowerManagementIdleManager`, `MxPowerManagementIdleManager_onBecomeBusy`,
+`onLeaveBusy`, `Busy`, `OnGetState`) that `stock_ui.c` uses for G3/N3. Full
+evidence is in [G2 Pigeon analog RX and display bench](../../findings/sdr/g2-pigeon-analog-rx-and-display.md#2027-01-01-freeze-root-cause-g2-idlemanager-sleep-timeout-resets-p1).
 
 ## Earlier host preview and 12 December observations
 
