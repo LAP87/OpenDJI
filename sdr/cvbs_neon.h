@@ -354,6 +354,32 @@ static void batch_futex(unsigned *addr, unsigned op, unsigned val)
 
 static __attribute__((used, noreturn)) void pixel_worker(void)
 {
+#if defined(__aarch64__)
+    {
+        unsigned long mask = 2UL;
+        register unsigned long x0 __asm__("x0") = 0;
+        register unsigned long x1 __asm__("x1") = 8;
+        register unsigned long x2 __asm__("x2") = (unsigned long)&mask;
+        register unsigned long x8 __asm__("x8") = 122;
+        __asm__ volatile("svc 0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x8) : "memory");
+    }
+    {
+        register long x0 __asm__("x0") = 0;
+        register long x1 __asm__("x1") = 0;
+        register long x2 __asm__("x2") = -15;
+        register long x8 __asm__("x8") = 140;
+        __asm__ volatile("svc 0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x8) : "memory");
+    }
+    {
+        struct { int prio; } sp;
+        sp.prio = 55;
+        register long x0 __asm__("x0") = 0;
+        register long x1 __asm__("x1") = 1; /* SCHED_FIFO */
+        register long x2 __asm__("x2") = (long)&sp;
+        register long x8 __asm__("x8") = 119;
+        __asm__ volatile("svc #0" : "+r"(x0) : "r"(x1), "r"(x2), "r"(x8) : "memory");
+    }
+#endif
     for (;;) {
         unsigned p = 0;
         /* Brief spin only; a long spin burns CPU between batches. */

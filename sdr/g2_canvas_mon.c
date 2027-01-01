@@ -509,6 +509,20 @@ static int run_strip_mon(const volatile u32 *hdr, const volatile u32 *px,
 }
 
 int c_main(int argc, char **argv) {
+    /* Keep the observer on CPU3 below the display worker's FIFO 50:
+     * CPU0 carries the FIFO 40 USB reaper and USB IRQs (a normal/nice
+     * poller there was once starved past a 16.7 ms strip field and marked
+     * a complete field incomplete), CPU1/CPU2 carry the daemon pixel
+     * worker/demod.  FIFO 45 on CPU3 is preempted by the display worker but
+     * above background tasks, so it observes every strip event. */
+    {
+        u64 mask = 8ULL;
+        struct { int prio; } sp;
+        sp.prio = 45;
+        sc3(122, 0, 8, (i64)&mask); /* sched_setaffinity(0, 8, &mask): CPU3 */
+        sc3(119, 0, 1, (i64)&sp);   /* sched_setscheduler(0, SCHED_FIFO, 45) */
+        sc3(140, 0, 0, -20);        /* nice -20 fallback if FIFO is denied */
+    }
     u32 dur_ms = argc > 1 ? parse_u32(argv[1]) : 30000U;
     u32 max_frames = argc > 2 ? parse_u32(argv[2]) : 0U;
     if (dur_ms == 0U) dur_ms = 30000U;

@@ -23,16 +23,25 @@
  *   mb[11]: last sampled peak |IQ16|
  *   mb[12]: halves where wait==0 (ring overrun/missed DMA half indicator) /
  *           CPACR for MMU_INFO
- *   mb[13..15]: MMU_INFO / PIN_GAIN results
+ *   mb[13]: STREAM zero-wait on the first half of a call / bench result low
+ *   mb[14]: STREAM zero-wait on an inner half / bench result high
+ *   mb[15]: MMU_INFO / PIN_GAIN result
  *   mb[16..17]: PIN_GAIN state magic (PINO/PIN1) + gain value; kept in the
  *               mailbox because the hook image has no writable .data/.bss
  *   mb[20..22]: persistent STREAM state: magic 0x53545231 ("STR1"), saved
  *               half0/half1 head words (AP writes mb[20]=0 before arming)
+ *   mb[23]:     STREAM torn halves dropped after copy verification
+ *   mb[24]:     STREAM resync edges (both DMA heads changed at once)
  *   mb[25]:     STREAM halves-per-loop budget (0 = whole mb[4] in one call)
+ *   mb[28]:     hook calls identified as AP wake frames (credit return count)
+ *   mb[29]:     other hook calls
+ *   mb[30]:     wake-frame calls whose first half had wait==0
+ *   mb[31]:     other calls whose first half had wait==0
  *   0x0F801000..0x0F804FFF: PEEK32 output buffer
  */
 
 typedef unsigned int u32;
+typedef unsigned short u16;
 typedef unsigned char u8;
 
 #define MB_BASE      0x0F800000U
@@ -385,7 +394,7 @@ static int pick_iq_shift_tier(const volatile u32 *s, u32 *peak_out) {
     return 6;
 }
 
-void rta7_hook_body(void) {
+void rta7_hook_body(u32 msg_arg) {
     volatile u32 *mb = (volatile u32 *)MB_BASE;
     dcache_inv_line(MB_BASE);
     dcache_inv_line(MB_BASE + 64U);
@@ -393,6 +402,15 @@ void rta7_hook_body(void) {
 
     mb[0] = mb[0] + 1U;
     mb[1] = MB_MAGIC;
+    int is_wake = 0;
+    if (msg_arg >= 0x10000000U) {
+        const volatile u8 *m8 = (const volatile u8 *)msg_arg;
+        const volatile u16 *m16 = (const volatile u16 *)msg_arg;
+        if (m16[14] == 2U && m16[18] == 1U && m8[72] == 0x2E)
+            is_wake = 1;
+    }
+    if (is_wake) mb[28] = mb[28] + 1U;
+    else mb[29] = mb[29] + 1U;
 
     u32 cmd = mb[2];
     if (cmd == CMD_PEEK32) {
@@ -445,6 +463,7 @@ void rta7_hook_body(void) {
          * replaying a stale half. */
         u32 h0, h1;
         u32 seq, total_wait, timeouts, zero_wait;
+        u32 zero_first, zero_inner, torn_halves, resync_edges;
         if (is_stream && mb[20] == 0x53545231U) {
             /* Resume a long stream across RTA7 message-loop iterations. */
             h0 = mb[21]; h1 = mb[22];
@@ -452,12 +471,17 @@ void rta7_hook_body(void) {
             total_wait = mb[6];
             timeouts = mb[7];
             zero_wait = mb[12];
+            zero_first = mb[13];
+            zero_inner = mb[14];
+            torn_halves = mb[23];
+            resync_edges = mb[24];
         } else {
             dcache_inv_line((u32)s);
             dcache_inv_line((u32)(s + HALF_WORDS));
             dsb_sy();
             h0 = s[0]; h1 = s[HALF_WORDS];
             seq = 0U; total_wait = 0U; timeouts = 0U; zero_wait = 0U;
+            zero_first = 0U; zero_inner = 0U; torn_halves = 0U; resync_edges = 0U;
             if (is_stream) { mb[20] = 0x53545231U; }
         }
         /* mb[25] caps the halves copied per RTA7 loop iteration, so short
@@ -481,6 +505,7 @@ void rta7_hook_body(void) {
                 if (d1 && !d0) { h1 = c1; half = 0U; advanced = 1U; break; }
                 if (d0 && !d1) { h0 = c0; half = 1U; advanced = 1U; break; }
                 if (d0 && d1) {
+                    resync_edges++;
                     h0 = c0; h1 = c1;
                 }
                 if (++w >= 600000U) break;
@@ -491,7 +516,16 @@ void rta7_hook_body(void) {
                 if (timeouts >= 4U) break;
                 continue;
             }
-            if (w == 0U) zero_wait++;
+            if (w == 0U) {
+                zero_wait++;
+                if (n == 0U) {
+                    zero_first++;
+                    if (is_wake) mb[30] = mb[30] + 1U;
+                    else mb[31] = mb[31] + 1U;
+                } else {
+                    zero_inner++;
+                }
+            }
             total_wait += w;
             u32 slot = seq & (RING_SLOTS - 1U);
             u32 dst = RING_BASE + slot * stride;
@@ -517,6 +551,7 @@ void rta7_hook_body(void) {
                 /* The DMA started overwriting this half during the copy.
                  * Drop the torn half; the next wait iteration sees the other
                  * head changed and copies the half that just completed. */
+                torn_halves++;
                 continue;
             }
             mb[10] = (u32)sh;
@@ -527,6 +562,10 @@ void rta7_hook_body(void) {
             mb[6] = total_wait;
             mb[7] = timeouts;
             mb[12] = zero_wait;
+            mb[13] = zero_first;
+            mb[14] = zero_inner;
+            mb[23] = torn_halves;
+            mb[24] = resync_edges;
             dcache_clean_inv_line(MB_BASE);
             dcache_clean_inv_line(MB_BASE + 64U);
             dsb_sy();
@@ -542,6 +581,10 @@ void rta7_hook_body(void) {
         mb[6] = total_wait;
         mb[7] = timeouts;
         mb[12] = zero_wait;
+        mb[13] = zero_first;
+        mb[14] = zero_inner;
+        mb[23] = torn_halves;
+        mb[24] = resync_edges;
         if (is_stream) {
             if (seq >= limit || timeouts >= 4U || mb[2] != cmd) {
                 mb[2] = 0U;
@@ -733,6 +776,7 @@ __attribute__((naked, section(".text.entry")))
 void rta7_hook_entry(void) {
     __asm__ volatile(
         "push {r0-r7, r12, lr}\n"
+        "mov r0, r0\n"
         "bl rta7_hook_body\n"
         "pop  {r0-r7, r12, lr}\n"
         "ldr  pc, 1f\n"

@@ -2530,3 +2530,173 @@ firmware/partition/`/system`/`/vendor` writes.
   unmeasured (no synchronized camera/photodiode). The in-place strip pipeline
   is still opt-in; full-frame remains the default.
 
+
+## 2027-01-01 live: continuous spin sender, Pigeon service stops, E3T isolation and 600 s soak
+
+The chunk-600 sender's ~900 ms chunk-rearm gaps could land near V-sync,
+shorten a field interval below the 225/250-line early-V-sync guard, reject the
+real V-sync and publish a ~478-line field with VBI/black rows. The passing live
+path uses the continuous sender and removes the remaining single-core Pigeon
+preemption sources:
+
+- **Sender (`STATIC + HOST + LIVE`):** `cont wake budget=8 wakecredit
+  credits=4` with `nice=-10 wnice=-15`; `idlenap` is removed because Pigeon
+  `nanosleep`/`clock_nanosleep` has ~10 ms resolution (tested 50 us-2 ms) and
+  produced bursty USB. Wake credits stay bounded when the USB writer ring is
+  full. At start the sender clears any stale CP hook stream/counters and
+  quiesces ~50 ms before resetting `mb[5..8/12/20]`, removing the first-window
+  `ovr=117350`/`bk=117354` stale-seq artifact. The live run had `ovr_sum=0`,
+  `bk_max=12`, `zw_sum=36`, `gap_ms=0`, `wake_err=0`.
+- **Pigeon services (`LIVE`):** on the single-core Pigeon, stock `console_hb`
+  and DJI background services (`dji_sys`, `dji_monitor`, `dji_wlm_slave`,
+  `dji_sec`, `dji_amt`, `sdrs_log`) preempted the spin sender after ~100 s
+  uptime. A live 600 s attempt without stopping them showed `zw` climbing
+  from 20 to 1701 (+60/window), `halves` dropping to 1602-1665/2500 ms and
+  `gap_stat` confirmed jumping 0->223 with unverified 103; stopping the
+  services returned sender to 1667 halves/window with `zw` frozen
+  (`/tmp/opencode/iq_tx_b_prestop.log`, `iq_tx_b_poststop.log`). The launcher
+  and live suite now stop them at sender start (volatile `setprop ctl.stop`
+  plus bracket `pkill` for `console_hb`; stock restore/rebringup resets them).
+- **E3T scheduling (`HOST + LIVE`):** OpenDJI daemon now pins main USB reaper
+  CPU0 SCHED_FIFO 40, demod CPU2 nice -20 SCHED_FIFO 60, pixel worker CPU1
+  nice -15 SCHED_FIFO 55, plus separate status thread, 32-deep phase URB ring
+  and 2 MiB phase ring. Tinkerglass G2 app runs CPU3 nice -10; monitors stay
+  CPU0 nice -5/-10. E3T cpufreq 1.2 GHz and `sched_rt_runtime_us=950000`
+  unchanged.
+- **CP SysMonitor preemption root cause and patch (`STATIC + LIVE`):** at
+  hook task priority 30, any normal CP task can preempt `DMI_10_TX`.
+  Instrumentation of `Sys_monitor` message types in spare mailbox words
+  (`mb[32..38]`, live temporary `mc` sender deltas) showed a steady `0x100` (~39 per
+  2.5 s) and `0x103` (~242 per 2.5 s) message flow; the `0x103`/`0x100`
+  handlers preempt the hook in episodic bursts (20-150 s), raising `zw` by
+  ~60 per 2.5 s window, dropping `wt` from ~1.42M to ~1.33M wait iterations
+  and losing ~10 halves per 2.5 s window (sender `halves` 1650-1660 vs 1667),
+  causing `gap_stat` confirmed/ambiguous/unverified rises and displaced strip
+  fields. Raising `DMI_10_TX` to priority 28 removed `zw` for ~320 s (all
+  `ht=208`, `wt` stable ~1.61M) but starved `Sys_monitor` (priority 29) and
+  CP stopped responding without a Pigeon Linux reset; priority-28 hook plus
+  raising `Sys_monitor` to priority 27 brought the bursts back. The patcher
+  now redirects the `0x100`/`0x103` Sys_monitor branches to its existing
+  cleanup/free path (stock words `0x0a00000a`/`0x0a00007c` guarded at
+  wm169 `0x50698`/`0x5068c` and za530 `0x50b1c`/`0x50b10`, patched to
+  `0x0a000080`/`0x0a000083`); messages are still dequeued and freed, and all
+  other Sys_monitor message types keep their handlers. The wm169 offsets/words
+  were guard-validated offline against the stock `pigeon_wm169` container
+  (patched image built); the 600 s run was live on the active za530 unit.
+- **Strict gate (LIVE PASS, 60 s, `/tmp/opencode/tg_final_strict60_c.json`):**
+  canvas 59.94 fps (3597 complete fields, `fid_span=3596`, `gaps100=0`),
+  published 59.955/s, VIDEO0 strips 59.941 fields/s over 61,794 ms,
+  `anomalies=0`, `disp_frames=0`, `corrupt_frames=0`, `disp_valid_min=15`,
+  `strip_missing=0`, `strip_incomplete=0`, `strip_retries=0`,
+  `strip_repairs=4`, `fields_incomplete` unchanged, `gap_len_held=0`,
+  `gap_unavailable=0`, `gap_stat.unverified=0->0`, `fuse=0->0` (4 confirmed
+  deletions repaired), sender `ovr_sum=0`, `bk_max=12`, `gap_ms=0`. In-place
+  mod logs: `age_us` avg 571 us, max 1423 us, scale ~319 us, push ~1 us.
+- **600 s strict gate/soak (LIVE PASS, `/tmp/opencode/tg_soak600_skip100_103.json`):**
+  canvas `59.94 fps` (`35968` frames, `fid_span=35967`, `gaps100=0`),
+  published `59.95/s`, VIDEO0 strips `59.947 fields/s` over `601,753 ms`,
+  `anomalies=0`, `disp_frames=0`, `disp_rows_max=0`, `corrupt_frames=0`,
+  `disp_valid_min=15`, `strip_missing=0`, `strip_incomplete=0`,
+  `strip_retries=0`, `strip_repairs=0`; status fields/published `59.95/s`,
+  `good_dropped=0`, `free_wraps=0`, `rejected_vsync=0`, `gap_len_held=1->1`,
+  `gap_unavailable=0`, `gap_suspend=0`, `gap_noroom=0`, `gap_stat`
+  `1,0,0,0,0,0,1,0,0,0` (unverified `0->0`, fuse `0->0`); sender 244
+  windows, avg `15,362 kB/s`, `ovr_sum=0`, `bk_max=16`, `zw_sum=0`,
+  `gap_ms=0`, `wake_err=0`, `ht=208`, `wt=1,603,259`; in-place strip logs
+  `fields_incomplete=0`, `fail=0`, `age_us` avg ~547-628 us, max 1355 us.
+  The parallel status sampler (pinned CPU0 nice 10) recorded ring
+  `min/max/avg` `3.0/16.8/3.20 ms` over 600 samples (`>12 ms` in 4 samples),
+  with no field loss; Pigeon stayed up with no CP reset. The patched
+  `cp_analog_plain.img` (za530, `--freq 5658 --lock-5g8-search --freeze-agc`)
+  has SHA-256 `f9798bd43a2fe20c031c142c98fa68d83308afb0559d3d56623a4ad85465cfea`
+  (6,318,496 B). Without the Sys_monitor patch the same 600 s gate failed
+  (`/tmp/opencode/tg_soak600_a.json`: `disp_frames=9`, `strip_incomplete=27`,
+  `gap_stat.unverified=1->3`); with priority 28 it stopped after ~320 s.
+- **Tinkerglass integration (`LIVE + HOST`):** G2 display is in the analog
+  mod as `analog_g2` + `analog_g2_daemon` on `zv900` (strips-8 in-place, CPU
+  isolation, daemon auto-start/retry on Pigeon appearance). Host companion
+  `tools/g2_host.py` drives OpenDJI `sdr/g2_analog_start.sh --pigeon-only`
+  (new mode that prepares volatile Pigeon images + sender but leaves the
+  Tinkerglass display runtime untouched), pulls stock images read-only by
+  default, writes `freq_mhz`/`standard` to
+  `/data/tinkerglass/data/analog/analog.conf`, and restores stock Pigeon on
+  `stop`. Runtime support for `10.00.81.98`/`01.15.0000` (same 0x12c85b4
+  SELinux word, same data-only layout) is in the Tinkerglass companion branch.
+- **Limits:** optical glass-to-glass latency/tearing remains unmeasured (no
+  synchronized camera/photodiode); in-place scanline deferral relies on the
+  V-sync callback and a 128-row margin; frequency changes require a host
+  bringup/reload; Pigeon services stopped at runtime are volatile and restored
+  by a stock reboot. The strips-8 offline model (mean 15.09 / p95 21.83 / worst
+  24.49 ms) is not optical proof.
+
+## 2027-01-01 final clean: recovery, display logging, monitor fix and strict soak
+
+This supersedes the earlier 600 s status above for the final published
+configuration. The receive path remains receive-only and volatile: the host
+companion builds plaintext images from the unit's own stock containers, loads
+them via LK mode 0 without `modem-pub_key`, restores stock Pigeon on `stop`,
+and writes nothing to firmware/partitions/`/system`/`/vendor`/`/cali`.
+
+### Final configuration (`HOST + STATIC + LIVE`)
+
+- **CP image (`3d814057fcd80287c7cda1f4219593a335c691527d1b75fa331691432dc6a3d2`,
+  6,318,496 B):** clean hook built from `sdr/pigeon_rta7_hook.c`
+  (`pigeon_rta7_hook.bin` 3746 B, SHA-256
+  `fa67f44c1900bdf3e12232883822d74a3cf5b370153aead15972570db24eaec4`), no
+  diagnostic probe/nonce code; RXDFE ring write-back cacheable; X164 AGC
+  freeze; `DMI_10_TX` priority 24->30; guarded `DMI_10_RX` and `HLC`
+  wake-path priority 21; guarded `Sys_monitor` 0x100/0x103 fast-free
+  branches. `pigeon_patch_analog.py` still enforces stock-word guards on both
+  wm169 and za530 layouts.
+- **Pigeon sender:** `cont wake budget=8 wakecredit credits=8 nice=-10
+  wnice=-15` with all stock DJI background services and `console_hb` stopped
+  at sender start. Credit return uses the hook wake-entry count `mb[28]` plus
+  parsed ACK bytes across read boundaries (stateful parser), with at most one
+  reclaimed credit per second when non-wake hook calls advance. The startup
+  quiesce is 250 ms. A dropped ACK can no longer strand a credit slot; the
+  earlier post-soak collapse to 720 halves/window is fixed.
+- **Tinkerglass `analog_g2`:** CPU3 SCHED_FIFO 50 (nice -10 fallback);
+  lock-free 512-slot log ring drained by `g2v_log_thread` (nice 19);
+  `analog_g2_daemon` main CPU0 SCHED_FIFO 40, demod CPU2 nice -20 SCHED_FIFO
+  60, pixel worker CPU1 nice -15 SCHED_FIFO 55; 32 deep phase URBs and 2 MiB
+  phase ring; strips-8 in-place writer with V-sync scanline deferral.
+- **Observers:** `g2_canvas_mon` CPU3 SCHED_FIFO 45 with nice -20 fallback
+  (below display FIFO 50), fixing the CPU0 starvation that once produced a
+  false `strip_incomplete`; status sampler remains low priority on CPU0.
+- **Companion:** `tools/g2_host.py stop` live-validated to stop the sender and
+  restore stock Pigeon while leaving Tinkerglass untouched; `start
+  --pigeon-only` reloads the volatile images and starts the sender with the
+  display app open.
+
+### Verification
+
+- **Clean 60 s strict smoke** (`/tmp/opencode/tg_final_clean_smoke60.json`,
+  LIVE PASS): canvas 59.94 fps (3597 frames, `fid_span=3596`, `gaps100=0`),
+  published 59.945/s, VIDEO0 strips 59.946 fields/s over 61722 ms,
+  `anomalies=0`, `disp_frames=0`, `disp_rows_max=0`, `corrupt_frames=0`,
+  `disp_valid_min=15`, `strip_missing=0`, `strip_incomplete=0`,
+  `strip_retries=0`, `gap_len_held=0`, `gap_unavailable=0`, `gap_stat` all
+  zeros, sender `halves=1667`/window, `ovr_sum=0`, `zw_sum=0`, `wp=8`,
+  `wrs=0`, `gap_ms=0`, `wake_err=0`.
+- **Final clean 1200 s strict soak** (`/tmp/opencode/tg_final_clean_soak1200.json`,
+  LIVE PASS): canvas `59.94 fps` (`71935` frames, `fid_span=71934`,
+  `span_ms=1199980`, `gaps100=0`, `anomalies=0`, `disp_frames=0`,
+  `disp_rows_max=0`, `corrupt_frames=0`, `disp_judged=71903`,
+  `disp_valid_min=15`, `disp_reprime=0`, `strip_events=569814`,
+  `strip_reads=575488`, `strip_missing=0`, `strip_incomplete=0`,
+  `strip_retries=0`, `strip_repairs=0`), published `59.946/s`, VIDEO0 strips
+  `59.947 fields/s` over 1,200,664 ms (5996 strip log rows); status
+  `fields_per_s=59.95`, `published_per_s=59.95`, `good_dropped=0`,
+  `free_wraps=0`, `rejected_vsync=0`, `gap_len_held=0`, `gap_unavailable=0`,
+  `gap_suspend=0`, `gap_noroom=0`, `gap_stat` `0,0,0,0,0,0,1,0,0,0` unchanged
+  (early=1; unverified/fuse `0->0`), `gap_repair=1`, `gap_deficit`
+  `0,0,0,1` unchanged; sender 484 windows, avg `15,362 kB/s`, `ovr_sum=0`,
+  `dup_last=0`, `bk_max=20`, `zw_sum=0`, `gap_ms_sum=0`, `wake_err_last=0`,
+  final window `halves=1667`, `wp=8`, `wrs=0`, `wc=57097`, `sc=43759`,
+  `zfw=0`, `zfs=0`, `to=0`; parallel status sampler (1239 samples, 1197 in
+  window) ring `min/max/avg` `3.0/23.1/3.27 ms` with no field loss and no CP
+  reset. Pigeon stayed up.
+- **Latency boundary:** the offline strips-8 model remains mean 15.09 / p95
+  21.83 / worst 24.49 ms at the measured 9.992 ms panel; optical glass-to-glass
+  still requires synchronized high-speed camera/photodiode measurement (no
+  camera attached).

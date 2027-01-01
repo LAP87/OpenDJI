@@ -9,8 +9,10 @@
 #   ./sdr/g2_analog_start.sh --skip-bringup --freq 5804 --std ntsc
 #   ./sdr/g2_analog_start.sh --skip-bringup --phase-i8 --strips 8 --route video0
 #   ./sdr/g2_analog_start.sh --freq 5658 --rf-gain -50 --rf-edge -40 --rf-edge-level -70
+#   ./sdr/g2_analog_start.sh --pigeon-only --freq 5658   # Pigeon images + sender for a G2 display app (Tinkerglass)
 #   ./sdr/g2_analog_start.sh --status
 #   ./sdr/g2_analog_start.sh --stop    # Graceful stop + 100% stock restore
+#   ./sdr/g2_analog_start.sh --pigeon-only --stop        # stop sender + restore stock Pigeon only
 
 set -euo pipefail
 
@@ -50,6 +52,7 @@ RF_EDGE=""
 RF_EDGE_LEVEL=""
 RF_NVRAM_FILE=""
 CP_IMG=""
+PIGEON_ONLY=0
 STAGE_DIR="${ODJI_STAGE_DIR:-/data/local/tmp}"
 ODJI_DIR="${ODJI_DIR:-$STAGE_DIR/odji}"
 VENDOR_DIR="${PIGEON_VENDOR_DIR:-}"
@@ -70,6 +73,7 @@ while [ $# -gt 0 ]; do
         --stop|--restore) MODE="stop"; shift ;;
         --status)       MODE="status"; shift ;;
         --skip-bringup) SKIP_BRINGUP=1; shift ;;
+        --pigeon-only)  PIGEON_ONLY=1; shift ;;
         --freq)         need_arg "$1" "${2:-}"; FREQ_MHZ="$2"; shift 2 ;;
         --std)          need_arg "$1" "${2:-}"; STD="$2"; shift 2 ;;
         --halves)       need_arg "$1" "${2:-}"; HALVES="$2"; HALVES_SET=1; shift 2 ;;
@@ -101,7 +105,7 @@ while [ $# -gt 0 ]; do
         --key-hex)      need_arg "$1" "${2:-}"; KEY_HEX="$2"; shift 2 ;;
         --out-imgs)     need_arg "$1" "${2:-}"; OUT_IMGS="$2"; shift 2 ;;
         -h|--help)
-            sed -n '2,16p' "$0"
+            sed -n '2,18p' "$0"
             exit 0
             ;;
         *)
@@ -112,10 +116,17 @@ while [ $# -gt 0 ]; do
 done
 
 # Phase-I8 defaults: continuous RTA7 capture with an 8-half (12 ms) per-call
-# budget, wake-credit pacing so the CP queue stays fed without growing, and
-# a 10 ms idle nap to keep the AP0 kernel and USB path responsive.  Explicit
+# budget and wake-credit pacing so the CP queue stays fed without growing.
+# The sender spins on Pigeon AP0 (nanosleep granularity there is ~10 ms, so an
+# idle nap creates 10 ms USB bursts); its main/writer threads run at nice
+# -10/-15 so stock Pigeon services cannot preempt it.  Explicit
 # --halves/--tx-budget still override these defaults (a numeric chunk keeps
 # the legacy chunk-rearm sender mode).
+if [ "$PIGEON_ONLY" -eq 1 ]; then
+    # The Tinkerglass G2 display daemon consumes phase-I8; host bringup only
+    # manages images and the Pigeon sender.
+    PHASE_IQ8=1
+fi
 if [ "$PHASE_IQ8" -eq 1 ]; then
     [ "$HALVES_SET" -eq 0 ] && HALVES=cont
     [ "$TX_BUDGET_SET" -eq 0 ] && TX_BUDGET=8
@@ -192,13 +203,18 @@ fi
 if [ "$MODE" = "stop" ]; then
     DEV="$(find_pigeon_dev || true)"
     if [ -n "$DEV" ]; then
-        echo "[1/3] Stopping Pigeon pigeon_iq_tx gracefully while daemon drains..."
+        echo "[1/3] Stopping Pigeon pigeon_iq_tx gracefully..."
         adb_sh "$STAGE_DIR/pigeon_adb $DEV 'touch /tmp/pigeon_stop; i=0; while [ \$i -lt 30 ]; do ps | grep -q \"[p]igeon_iq_tx\" || break; sleep 0.1; i=\$((i+1)); done; for p in /proc/[0-9]*; do c=\$(cat \$p/comm 2>/dev/null); case \"\$c\" in pigeon_iq_tx*) kill -9 \${p#/proc/} 2>/dev/null || true;; esac; done' 2>/dev/null || true"
     fi
-    echo "[2/3] Stopping pigeon_sdr_daemon..."
-    adb_sh "echo stop > $ODJI_DIR/analog.cmd 2>/dev/null || true; sleep 0.4; for p in \$(pidof pigeon_sdr_daemon 2>/dev/null); do kill -9 \$p 2>/dev/null || true; done"
-    echo "[3/3] Restoring 100% stock Pigeon & stock dji_glasses..."
-    adb_sh "p=\$(cat $ODJI_DIR/cpu_prev_freq 2>/dev/null || echo 800000); echo \"\$p\" > /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true; rm -f $ODJI_DIR/cpu_prev_freq"
+    if [ "$PIGEON_ONLY" -eq 0 ]; then
+        echo "[2/3] Stopping pigeon_sdr_daemon..."
+        adb_sh "echo stop > $ODJI_DIR/analog.cmd 2>/dev/null || true; sleep 0.4; for p in \$(pidof pigeon_sdr_daemon 2>/dev/null); do kill -9 \$p 2>/dev/null || true; done"
+        echo "[3/3] Restoring 100% stock Pigeon & stock dji_glasses..."
+        adb_sh "p=\$(cat $ODJI_DIR/cpu_prev_freq 2>/dev/null || echo 800000); echo \"\$p\" > /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true; rm -f $ODJI_DIR/cpu_prev_freq"
+    else
+        echo "[2/3] Leaving the E3T display runtime untouched (--pigeon-only)..."
+        echo "[3/3] Restoring 100% stock Pigeon..."
+    fi
     bringup_serial_args=()
     if [ -n "$RESOLVED_TRANSPORT" ]; then
         bringup_serial_args=(-t "$RESOLVED_TRANSPORT")
@@ -208,8 +224,12 @@ if [ "$MODE" = "stop" ]; then
         bringup_serial_args=(-s "$SERIAL")
     fi
     python3 "$SCRIPT_DIR/pigeon_bringup.py" --restore "${bringup_serial_args[@]}"
-    adb_sh "stop dji_glasses 2>/dev/null || true; pkill -x dji_glasses 2>/dev/null || true; setprop dji.glasses_service 0; sleep 0.5; setprop dji.glasses_service 1; start dji_glasses 2>/dev/null || true"
-    echo "Stock restore complete."
+    if [ "$PIGEON_ONLY" -eq 0 ]; then
+        adb_sh "stop dji_glasses 2>/dev/null || true; pkill -x dji_glasses 2>/dev/null || true; setprop dji.glasses_service 0; sleep 0.5; setprop dji.glasses_service 1; start dji_glasses 2>/dev/null || true"
+        echo "Stock restore complete."
+    else
+        echo "Stock Pigeon restored (Tinkerglass runtime left untouched)."
+    fi
     exit 0
 fi
 
@@ -329,19 +349,21 @@ fi
 echo "[3/5] Deploying E3T helpers and UI mods to $STAGE_DIR & $ODJI_DIR..."
 adb_sh "mkdir -p $ODJI_DIR/mods"
 $ADB push "$SCRIPT_DIR/pigeon_adb" "$STAGE_DIR/pigeon_adb" >/dev/null
-$ADB push "$SCRIPT_DIR/pigeon_sdr_daemon" "$STAGE_DIR/pigeon_sdr_daemon" >/dev/null
-adb_sh "chmod 755 $STAGE_DIR/pigeon_adb $STAGE_DIR/pigeon_sdr_daemon"
-
-for so in libodji_loader.so; do
-    [ -f "$REPO_ROOT/mods/build/$so" ] && $ADB push "$REPO_ROOT/mods/build/$so" "$ODJI_DIR/$so" >/dev/null
-done
-$ADB push "$REPO_ROOT/mods/build/mod_display_hook.so" "$ODJI_DIR/mods/mod_display_hook.so" >/dev/null
-if [ "$ROUTE" = "video0" ]; then
-    $ADB push "$REPO_ROOT/mods/build/mod_g2_video0.so" "$ODJI_DIR/mods/mod_g2_video0.so" >/dev/null
-    adb_sh "rm -f $ODJI_DIR/mods/mod_sdr_view.so $ODJI_DIR/g2-fullscreen && touch $ODJI_DIR/g2-grap0-transparent && chmod 755 $ODJI_DIR/mods/mod_display_hook.so $ODJI_DIR/mods/mod_g2_video0.so"
-else
-    $ADB push "$REPO_ROOT/mods/build/mod_sdr_view.so" "$ODJI_DIR/mods/mod_sdr_view.so" >/dev/null
-    adb_sh "rm -f $ODJI_DIR/mods/mod_g2_video0.so $ODJI_DIR/g2-grap0-transparent && touch $ODJI_DIR/g2-fullscreen && chmod 755 $ODJI_DIR/mods/mod_display_hook.so $ODJI_DIR/mods/mod_sdr_view.so"
+adb_sh "chmod 755 $STAGE_DIR/pigeon_adb"
+if [ "$PIGEON_ONLY" -eq 0 ]; then
+    $ADB push "$SCRIPT_DIR/pigeon_sdr_daemon" "$STAGE_DIR/pigeon_sdr_daemon" >/dev/null
+    adb_sh "chmod 755 $STAGE_DIR/pigeon_sdr_daemon"
+    for so in libodji_loader.so; do
+        [ -f "$REPO_ROOT/mods/build/$so" ] && $ADB push "$REPO_ROOT/mods/build/$so" "$ODJI_DIR/$so" >/dev/null
+    done
+    $ADB push "$REPO_ROOT/mods/build/mod_display_hook.so" "$ODJI_DIR/mods/mod_display_hook.so" >/dev/null
+    if [ "$ROUTE" = "video0" ]; then
+        $ADB push "$REPO_ROOT/mods/build/mod_g2_video0.so" "$ODJI_DIR/mods/mod_g2_video0.so" >/dev/null
+        adb_sh "rm -f $ODJI_DIR/mods/mod_sdr_view.so $ODJI_DIR/g2-fullscreen && touch $ODJI_DIR/g2-grap0-transparent && chmod 755 $ODJI_DIR/mods/mod_display_hook.so $ODJI_DIR/mods/mod_g2_video0.so"
+    else
+        $ADB push "$REPO_ROOT/mods/build/mod_sdr_view.so" "$ODJI_DIR/mods/mod_sdr_view.so" >/dev/null
+        adb_sh "rm -f $ODJI_DIR/mods/mod_g2_video0.so $ODJI_DIR/g2-grap0-transparent && touch $ODJI_DIR/g2-fullscreen && chmod 755 $ODJI_DIR/mods/mod_display_hook.so $ODJI_DIR/mods/mod_sdr_view.so"
+    fi
 fi
 
 DAEMON_RATE_FLAG=""
@@ -366,7 +388,13 @@ PHASE_STOP_HDVT=""
 # (105-126 ms) of backlog and later flushing the host phase ring (ring_ms_max
 # ~68 ms).  Stop the init service and any live script process at session start;
 # this is volatile runtime state (nothing on /system or flash changes).
-PIGEON_QUIET="setprop ctl.stop console_hb 2>/dev/null || true; busybox pkill -f '[c]onsole_hb.sh' 2>/dev/null || true; "
+# Pigeon is single-core; the stock console_hb 5 s fork/exec heartbeat and the
+# DJI background services (dji_sys, dji_monitor, dji_wlm_slave, dji_sec,
+# dji_amt, sdrs_log) preempt the spin sender and caused sustained zero-wait /
+# lost-half bursts after ~100 s uptime.  Stop them at sender start (volatile
+# runtime state only; bringup --restore resets them via init).
+PIGEON_QUIET="for s in console_hb dji_sys dji_wlm_slave dji_monitor dji_sec dji_amt sdrs_log; do setprop ctl.stop \$s 2>/dev/null || true; done; busybox pkill -f '[c]onsole_hb.sh' 2>/dev/null || true; sleep 0.3; "
+TX_NICE_ARG="nice=-10 wnice=-15"
 if [ "$PHASE_IQ8" -eq 1 ]; then
     # Direct FM phase-I8 stream from Pigeon AP0: half the USB bytes of raw
     # IQ8, no host LUT converter, and one persistent local_cmd wake fd.  Wake
@@ -374,7 +402,7 @@ if [ "$PHASE_IQ8" -eq 1 ]; then
     # launch (the stock UI is not used during an analog session).
     PHASE_DAEMON_ARG="--phase-i8"
     if [ "$HALVES" = "cont" ]; then
-        WAKE_TX_ARG="wake wakecredit credits=4 idlenap"
+        WAKE_TX_ARG="wake wakecredit credits=8"
     else
         WAKE_TX_ARG="wake"
     fi
@@ -395,15 +423,22 @@ TX_BUDGET_ARG=""
 # The stock userspace governor is pinned at 800 MHz, which caps the
 # single-thread phase demodulator near ~10 MB/s.  E3T supports 1.2 GHz at the
 # fixed 1.0 V ACPUs rail; save the boot value so --stop can restore it.
-echo "[CPU] Onlining secondary E3T cores and raising cpufreq target to 1.2 GHz for real-time demod..."
-adb_sh "for c in 1 2 3; do echo 1 > /sys/devices/system/cpu/cpu\$c/online 2>/dev/null || true; done; p=\$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true); if [ -n \"\$p\" ] && [ \"\$p\" != 1200000 ] && [ ! -f $ODJI_DIR/cpu_prev_freq ]; then echo \"\$p\" > $ODJI_DIR/cpu_prev_freq; fi; echo 1200000 > /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true"
+if [ "$PIGEON_ONLY" -eq 0 ]; then
+    echo "[CPU] Onlining secondary E3T cores and raising cpufreq target to 1.2 GHz for real-time demod..."
+    adb_sh "for c in 1 2 3; do echo 1 > /sys/devices/system/cpu/cpu\$c/online 2>/dev/null || true; done; p=\$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true); if [ -n \"\$p\" ] && [ \"\$p\" != 1200000 ] && [ ! -f $ODJI_DIR/cpu_prev_freq ]; then echo \"\$p\" > $ODJI_DIR/cpu_prev_freq; fi; echo 1200000 > /sys/devices/system/cpu/cpufreq/policy0/scaling_setspeed 2>/dev/null || true"
+fi
 
 STREAM_DAEMON_ARG="${RAW_DAEMON_ARG}${PHASE_DAEMON_ARG}"
-echo "[4/5] Starting pigeon_sdr_daemon (-d --${STD} ${DAEMON_RATE_FLAG} ${STREAM_DAEMON_ARG} ${DAEMON_STRIP_ARG} --freq ${FREQ_MHZ} ${DAEMON_PQ_ARGS}) and Pigeon pigeon_iq_tx ${HALVES} ${RAW_TX_ARG} ${WAKE_TX_ARG} ${TX_RATE_ARG} ${TX_CH_ARG} ${TX_BUDGET_ARG}..."
-adb_sh "for p in \$(pidof pigeon_sdr_daemon 2>/dev/null); do kill -9 \$p 2>/dev/null || true; done"
-adb_sh "$STAGE_DIR/pigeon_sdr_daemon -d --${STD} ${DAEMON_RATE_FLAG} ${STREAM_DAEMON_ARG} ${DAEMON_STRIP_ARG} --freq ${FREQ_MHZ} ${DAEMON_PQ_ARGS} $DEV"
-if [ -n "$ROWS_GATE" ]; then
-    adb_sh "printf 'rows %s\n' '$ROWS_GATE' > $ODJI_DIR/analog.cmd"
+PIGEON_ONLY_TAG=""
+[ "$PIGEON_ONLY" -eq 1 ] && PIGEON_ONLY_TAG=" (pigeon-only)"
+echo "[4/5] Starting Pigeon pigeon_iq_tx ${HALVES} ${RAW_TX_ARG} ${WAKE_TX_ARG} ${TX_NICE_ARG} ${TX_RATE_ARG} ${TX_CH_ARG} ${TX_BUDGET_ARG}${PIGEON_ONLY_TAG}..."
+if [ "$PIGEON_ONLY" -eq 0 ]; then
+    echo "      and pigeon_sdr_daemon (-d --${STD} ${DAEMON_RATE_FLAG} ${STREAM_DAEMON_ARG} ${DAEMON_STRIP_ARG} --freq ${FREQ_MHZ} ${DAEMON_PQ_ARGS})..."
+    adb_sh "for p in \$(pidof pigeon_sdr_daemon 2>/dev/null); do kill -9 \$p 2>/dev/null || true; done"
+    adb_sh "$STAGE_DIR/pigeon_sdr_daemon -d --${STD} ${DAEMON_RATE_FLAG} ${STREAM_DAEMON_ARG} ${DAEMON_STRIP_ARG} --freq ${FREQ_MHZ} ${DAEMON_PQ_ARGS} $DEV"
+    if [ -n "$ROWS_GATE" ]; then
+        adb_sh "printf 'rows %s\n' '$ROWS_GATE' > $ODJI_DIR/analog.cmd"
+    fi
 fi
 
 B64="$(base64 -w0 "$SCRIPT_DIR/pigeon_iq_tx")"
@@ -416,7 +451,13 @@ while [ "$pos" -lt "$len" ]; do
     adb_sh "$STAGE_DIR/pigeon_adb $DEV 'printf %s $chunk >> /tmp/tx.b64'" >/dev/null
     pos=$((pos + 1600))
 done
-adb_sh "$STAGE_DIR/pigeon_adb $DEV '${PIGEON_QUIET}${PHASE_STOP_HDVT}busybox base64 -d /tmp/tx.b64 > /tmp/pigeon_iq_tx && chmod +x /tmp/pigeon_iq_tx && busybox nohup /tmp/pigeon_iq_tx $HALVES $RAW_TX_ARG $WAKE_TX_ARG $TX_RATE_ARG $TX_CH_ARG $TX_BUDGET_ARG >/tmp/iq_tx.log 2>&1 </dev/null &'"
+adb_sh "$STAGE_DIR/pigeon_adb $DEV '${PIGEON_QUIET}${PHASE_STOP_HDVT}busybox base64 -d /tmp/tx.b64 > /tmp/pigeon_iq_tx && chmod +x /tmp/pigeon_iq_tx && busybox nohup /tmp/pigeon_iq_tx $HALVES $RAW_TX_ARG $WAKE_TX_ARG $TX_NICE_ARG $TX_RATE_ARG $TX_CH_ARG $TX_BUDGET_ARG >/tmp/iq_tx.log 2>&1 </dev/null &'"
+
+if [ "$PIGEON_ONLY" -eq 1 ]; then
+    echo "[5/5] Pigeon phase-I8 stream ready; leaving the Tinkerglass analog display untouched."
+    echo "      Stop/restore later with: $0 --pigeon-only --stop"
+    exit 0
+fi
 
 start_modded_glasses() {
     # init's stock dji_glasses service can win the race if we launch before

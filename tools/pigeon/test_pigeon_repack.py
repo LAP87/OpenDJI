@@ -85,6 +85,19 @@ def _make_synthetic_container(path: Path, tbie_key: bytes, chunks: list[tuple[st
     return path
 
 
+def _seed_sysmon_branches(rtos: bytearray, za530: bool = False) -> None:
+    if za530:
+        struct.pack_into("<I", rtos, pa.ZA530_RTOS_SYSMON_SKIP103_OFF, pa.ZA530_RTOS_SYSMON_SKIP103_STOCK)
+        struct.pack_into("<I", rtos, pa.ZA530_RTOS_SYSMON_SKIP100_OFF, pa.ZA530_RTOS_SYSMON_SKIP100_STOCK)
+        struct.pack_into("<I", rtos, pa.ZA530_RTOS_DMI10_RX_PRIORITY_OFF, pa.ZA530_RTOS_DMI10_RX_PRIORITY_STOCK)
+        struct.pack_into("<I", rtos, pa.ZA530_RTOS_HLC_PRIORITY_OFF, pa.ZA530_RTOS_HLC_PRIORITY_STOCK)
+    else:
+        struct.pack_into("<I", rtos, pa.RTOS_SYSMON_SKIP103_OFF, pa.RTOS_SYSMON_SKIP103_STOCK)
+        struct.pack_into("<I", rtos, pa.RTOS_SYSMON_SKIP100_OFF, pa.RTOS_SYSMON_SKIP100_STOCK)
+        struct.pack_into("<I", rtos, pa.RTOS_DMI10_RX_PRIORITY_OFF, pa.RTOS_DMI10_RX_PRIORITY_STOCK)
+        struct.pack_into("<I", rtos, pa.RTOS_HLC_PRIORITY_OFF, pa.RTOS_HLC_PRIORITY_STOCK)
+
+
 class TestPigeonRepack(unittest.TestCase):
     def test_cpio_patch_preserves_untouched_entries(self) -> None:
         orig_usb = (
@@ -152,6 +165,7 @@ class TestPigeonRepack(unittest.TestCase):
         rtos[pa.RTOS_HOOK_CALL_OFF : pa.RTOS_HOOK_CALL_OFF + 3] = pa.RTOS_HOOK_CALL_ORIG
         struct.pack_into("<I", rtos, pa.RTOS_RXDFE_CACHE_OFF, pa.RTOS_RXDFE_CACHE_NOCACHE)
         struct.pack_into("<I", rtos, pa.RTOS_DMI10_PRIORITY_OFF, pa.RTOS_DMI10_PRIORITY_STOCK)
+        _seed_sysmon_branches(rtos)
         struct.pack_into("<I", rtos, 0x240260, 0x001B0004)
         rtos[pa.RTOS_HOOK_BIN_OFF : pa.RTOS_HOOK_BIN_OFF + pa.RTOS_HOOK_MAX_BYTES] = b"\xAA" * pa.RTOS_HOOK_MAX_BYTES
         hook = b"\x01\x02\x03\x04" * 16
@@ -173,11 +187,21 @@ class TestPigeonRepack(unittest.TestCase):
             struct.unpack_from("<I", out_rtos, pa.RTOS_DMI10_PRIORITY_OFF)[0],
             pa.RTOS_DMI10_PRIORITY_PATCH,
         )
-        # HLC keeps its stock priority; the earlier 27->23 experiment did not
-        # prevent the CP message-pool crash and must not be reintroduced.
         self.assertEqual(
-            struct.unpack_from("<I", out_rtos, 0x240260)[0],
-            0x001B0004,
+            struct.unpack_from("<I", out_rtos, pa.RTOS_SYSMON_SKIP103_OFF)[0],
+            pa.RTOS_SYSMON_SKIP103_PATCH,
+        )
+        self.assertEqual(
+            struct.unpack_from("<I", out_rtos, pa.RTOS_SYSMON_SKIP100_OFF)[0],
+            pa.RTOS_SYSMON_SKIP100_PATCH,
+        )
+        self.assertEqual(
+            struct.unpack_from("<I", out_rtos, pa.RTOS_HLC_PRIORITY_OFF)[0],
+            pa.RTOS_HLC_PRIORITY_PATCH,
+        )
+        self.assertEqual(
+            struct.unpack_from("<I", out_rtos, pa.RTOS_DMI10_RX_PRIORITY_OFF)[0],
+            pa.RTOS_DMI10_RX_PRIORITY_PATCH,
         )
         for off in pa.RTOS_NF_SLOTS:
             self.assertEqual(struct.unpack_from("<H", out_rtos, off)[0], nf)
@@ -200,6 +224,10 @@ class TestPigeonRepack(unittest.TestCase):
             pa.patch_cp_rtos(bytes(bad_rtos), hook, nf)
         bad_rtos = bytearray(rtos)
         struct.pack_into("<I", bad_rtos, pa.RTOS_DMI10_PRIORITY_OFF, 0x00190004)
+        with self.assertRaises(ValueError):
+            pa.patch_cp_rtos(bytes(bad_rtos), hook, nf)
+        bad_rtos = bytearray(rtos)
+        struct.pack_into("<I", bad_rtos, pa.RTOS_SYSMON_SKIP100_OFF, 0x12345678)
         with self.assertRaises(ValueError):
             pa.patch_cp_rtos(bytes(bad_rtos), hook, nf)
 
@@ -244,6 +272,7 @@ class TestPigeonRepack(unittest.TestCase):
         rtos[pa.RTOS_HOOK_CALL_OFF : pa.RTOS_HOOK_CALL_OFF + 3] = pa.RTOS_HOOK_CALL_ORIG
         struct.pack_into("<I", rtos, pa.RTOS_RXDFE_CACHE_OFF, pa.RTOS_RXDFE_CACHE_NOCACHE)
         struct.pack_into("<I", rtos, pa.RTOS_DMI10_PRIORITY_OFF, pa.RTOS_DMI10_PRIORITY_STOCK)
+        _seed_sysmon_branches(rtos)
         x164 = bytearray(0x100000)
         struct.pack_into(
             "<HHI", x164, pa.X164_BAND4_DESC_OFF,
@@ -458,6 +487,7 @@ class TestPigeonRepack(unittest.TestCase):
         rtos[pa.RTOS_HOOK_CALL_OFF : pa.RTOS_HOOK_CALL_OFF + 3] = pa.RTOS_HOOK_CALL_ORIG
         struct.pack_into("<I", rtos, pa.RTOS_RXDFE_CACHE_OFF, pa.RTOS_RXDFE_CACHE_NOCACHE)
         struct.pack_into("<I", rtos, pa.RTOS_DMI10_PRIORITY_OFF, pa.RTOS_DMI10_PRIORITY_STOCK)
+        _seed_sysmon_branches(rtos)
         for off, orig, _ in pa.RTOS_BAND_MODE_PATCH:
             rtos[off : off + len(orig)] = orig
         for off, orig in pa.RTOS_INIT_MOVW_SITES:
@@ -607,6 +637,7 @@ class TestPigeonRepack(unittest.TestCase):
             "<I", rtos, pa.ZA530_RTOS_DMI10_PRIORITY_OFF,
             pa.ZA530_RTOS_DMI10_PRIORITY_STOCK,
         )
+        _seed_sysmon_branches(rtos, za530=True)
         for o, orig, _ in pa.ZA530_RTOS_BAND_MODE_PATCH:
             rtos[o : o + len(orig)] = orig
         self.assertTrue(pa._is_za530_rtos(bytes(rtos)))
@@ -650,6 +681,22 @@ class TestPigeonRepack(unittest.TestCase):
         self.assertEqual(
             struct.unpack_from("<I", out, pa.ZA530_RTOS_DMI10_PRIORITY_OFF)[0],
             pa.ZA530_RTOS_DMI10_PRIORITY_PATCH,
+        )
+        self.assertEqual(
+            struct.unpack_from("<I", out, pa.ZA530_RTOS_SYSMON_SKIP103_OFF)[0],
+            pa.ZA530_RTOS_SYSMON_SKIP103_PATCH,
+        )
+        self.assertEqual(
+            struct.unpack_from("<I", out, pa.ZA530_RTOS_SYSMON_SKIP100_OFF)[0],
+            pa.ZA530_RTOS_SYSMON_SKIP100_PATCH,
+        )
+        self.assertEqual(
+            struct.unpack_from("<I", out, pa.ZA530_RTOS_HLC_PRIORITY_OFF)[0],
+            pa.ZA530_RTOS_HLC_PRIORITY_PATCH,
+        )
+        self.assertEqual(
+            struct.unpack_from("<I", out, pa.ZA530_RTOS_DMI10_RX_PRIORITY_OFF)[0],
+            pa.ZA530_RTOS_DMI10_RX_PRIORITY_PATCH,
         )
         for i in range(pa.ZA530_RTOS_BAND4_LIMIT_PAIRS):
             self.assertEqual(
@@ -767,6 +814,7 @@ class TestPigeonRepack(unittest.TestCase):
             "<I", rtos, pa.ZA530_RTOS_DMI10_PRIORITY_OFF,
             pa.ZA530_RTOS_DMI10_PRIORITY_STOCK,
         )
+        _seed_sysmon_branches(rtos, za530=True)
         x164 = bytearray(0x100000)
         x164[
             pa.X164_ZA530_BAND4_DESC_OFF : pa.X164_ZA530_BAND4_DESC_OFF + 8

@@ -29,7 +29,7 @@
 #define RAW_URB_SZ         RAW_HALF_BYTES /* one Pigeon raw half per URB */
 #define RAW_RING_SIZE      (1U << 20U)
 #define RAW_RING_MASK      (RAW_RING_SIZE - 1U)
-#define PHASE_RING_SIZE    (1U << 20U) /* 1 MiB = 68 ms @ 15.36 MB/s */
+#define PHASE_RING_SIZE    (2U << 20U) /* 2 MiB = 136 ms @ 15.36 MB/s */
 #define PHASE_RING_MASK    (PHASE_RING_SIZE - 1U)
 
 #define RAW_SYNC_AMP_NUM   3U
@@ -238,6 +238,42 @@ static u8 g_conv_stack[65536] __attribute__((aligned(16)));
 static u8 g_demod_stack[98304] __attribute__((aligned(16)));
 static u32 g_raw_cmd_freq;
 static u32 g_raw_cmd_tick;
+static u32 g_raw_bench_sec;
+static volatile u32 g_win_bytes;
+static u8 g_status_stack[32768] __attribute__((aligned(16)));
+static void write_status_file_raw(const char *dir, u32 freq_mhz, const demod_snap_t *snap,
+                                  u32 fps, u32 kbps, u32 status_mono_ms, u32 epoch,
+                                  u32 lock_duty_pct);
+
+/* Keep the USB reaper, demod and pixel worker on separate E3T cores with
+ * real-time priorities; the display app and observers stay elsewhere so a
+ * single-core Pigeon spin sender cannot starve the demodulator. */
+static void raw_set_rt(i32 prio) {
+#if defined(__aarch64__)
+    struct { i32 sched_priority; } sp;
+    sp.sched_priority = prio;
+    sc3(119, 0, 1, (i64)&sp); /* sched_setscheduler(0, SCHED_FIFO, &sp) */
+#else
+    (void)prio;
+#endif
+}
+
+static void raw_pin_cpu(int cpu) {
+#if defined(__aarch64__)
+    u64 mask = 1ULL << (u32)cpu;
+    sc3(122, 0, 8, (i64)&mask); /* sched_setaffinity(0, 8, &mask) */
+#else
+    (void)cpu;
+#endif
+}
+
+static void raw_set_nice(i32 prio) {
+#if defined(__aarch64__)
+    sc3(140, 0, 0, prio); /* setpriority(PRIO_PROCESS, 0, prio) */
+#else
+    (void)prio;
+#endif
+}
 
 static void demod_snap_write(void) {
     u32 s = __atomic_load_n(&g_demod_snap_seq, __ATOMIC_RELAXED);
@@ -450,6 +486,9 @@ static __attribute__((used, noreturn)) void raw_conv_entry(void) {
 
 static __attribute__((used, noreturn)) void raw_demod_entry(void) {
     raw_set_thread_name("raw_demod");
+    raw_pin_cpu(2);
+    raw_set_nice(-20);
+    raw_set_rt(60);
     u32 tail = 0U;
     u32 seq = 1U;
     u32 last_fields = 0U;
@@ -555,6 +594,76 @@ static __attribute__((naked)) i64 raw_spawn_demod(i64 flags, void *top) {
     __asm__ volatile("mov x8, #220\n"
                      "svc 0\n"
                      "cbz x0, raw_demod_entry\n"
+                     "ret\n");
+}
+
+static __attribute__((used, noreturn)) void raw_status_entry(void) {
+    raw_set_thread_name("raw_status");
+    struct timespec t_last = {0, 0}, t_start = {0, 0};
+    sc2(SYS_clock_gettime, CLOCK_MONOTONIC, (i64)&t_start);
+    t_last = t_start;
+    u32 last_pub_sec = 0U, last_fields = 0U, last_lock_fields = 0U;
+    u32 total_bytes = 0U;
+    /* Poll the stop flag a few times a second; only touch files on a second
+     * boundary, off the USB reaper thread. */
+    struct timespec ts = {0, 200000000};
+    while (!g_raw_stop_flag) {
+        sc2(SYS_nanosleep, (i64)&ts, 0);
+        if (g_raw_stop_flag) break;
+        struct timespec now_ts = {0, 0};
+        sc2(SYS_clock_gettime, CLOCK_MONOTONIC, (i64)&now_ts);
+        if (now_ts.tv_sec <= t_last.tv_sec) continue;
+        i64 dt_ns = (now_ts.tv_sec - t_last.tv_sec) * 1000000000LL +
+                    (now_ts.tv_nsec - t_last.tv_nsec);
+        u64 dt_ms = (dt_ns > 1000000LL) ? (u64)(dt_ns / 1000000LL) : 1000ULL;
+        u32 win = __atomic_exchange_n(&g_win_bytes, 0U, __ATOMIC_RELAXED);
+        total_bytes += win;
+        u32 raw_kbps = (u32)(((u64)win * 1000ULL) / dt_ms);
+        u32 eq_kbps = g_stream_phase_input ? raw_kbps : (raw_kbps / 2U);
+        demod_snap_t snap;
+        demod_snap_read(&snap);
+        u32 status_mono_ms = (u32)((u64)now_ts.tv_sec * 1000ULL +
+                                   (u64)now_ts.tv_nsec / 1000000ULL);
+        u32 fps = snap.published - last_pub_sec;
+        last_pub_sec = snap.published;
+        u32 dfields = snap.fields - last_fields;
+        u32 dlock = snap.lock_fields - last_lock_fields;
+        last_fields = snap.fields;
+        last_lock_fields = snap.lock_fields;
+        u32 lock_duty_pct = dfields ? (dlock * 100U) / dfields : 0U;
+        t_last = now_ts;
+
+        write_status_file_raw(g_raw_odji_dir, g_freq_mhz_shared, &snap, fps, eq_kbps,
+                              status_mono_ms, g_raw_field_epoch, lock_duty_pct);
+        log_str("[pigeon_sdr] raw fps="); log_u32(fps);
+        log_str(" total="); log_u32(snap.published);
+        log_str(" fields="); log_u32(snap.fields);
+        log_str(" lock_duty="); log_u32(lock_duty_pct);
+        log_str(" kBps="); log_u32(eq_kbps);
+        log_str(" raw_kBps="); log_u32(raw_kbps);
+        log_str(" lock="); log_u32(snap.locked);
+        log_str(" color="); log_u32(snap.color);
+        log_str(" vsync="); log_u32(snap.vsync_count);
+        log_str(" fw="); log_u32(snap.free_wraps);
+        log_str(" gap="); log_u32(snap.vsync_gap);
+        log_str(" rows="); log_u32(snap.rows);
+        log_str(" strips="); log_u32(g_raw_pub.bands_published);
+        log_str(" srepair="); log_u32(g_raw_pub.bands_repair);
+        log_str(" MB="); log_u32(total_bytes >> 20);
+        log_str("\n");
+
+        if (g_raw_bench_sec > 0U &&
+            (u32)(now_ts.tv_sec - t_start.tv_sec) >= g_raw_bench_sec)
+            g_raw_stop_flag = 1U;
+    }
+    sc1(SYS_exit_thread, 0);
+    __builtin_unreachable();
+}
+
+static __attribute__((naked)) i64 raw_spawn_status(i64 flags, void *top) {
+    __asm__ volatile("mov x8, #220\n"
+                     "svc 0\n"
+                     "cbz x0, raw_status_entry\n"
                      "ret\n");
 }
 
@@ -739,16 +848,22 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
                           cvbs_deemph_t deemph_mode, cvbs_despiker_t despiker_mode,
                           int ntsc_setup, u32 strip_bands,
                           int phase_input, u32 sample_rate, int enable_color) {
+    raw_pin_cpu(0);
     g_stream_phase_input = (u32)(phase_input ? 1 : 0);
     /* Phase-mode URB size must be a multiple of the 1024-byte SuperSpeed
      * max packet: 46,080 B = 45 packets = 2 phase halves at 15.36 MSPS.  A
      * 23,040-byte buffer ends mid-packet and makes the host controller
      * complete the URB with -EOVERFLOW (babble). */
     g_stream_urb_sz = g_stream_phase_input ? 46080U : RAW_URB_SZ;
-    g_stream_urb_count = g_stream_phase_input ? 8U : RAW_USB_NBUFS;
+    /* 32 deep in both paths: 96 ms of 15.36 MB/s phase stream fits in the
+     * host URB ring and the 2 MiB phase ring, absorbing E3T scheduler/IO
+     * hiccups without backpressuring Pigeon's USB writer. */
+    g_stream_urb_count = g_stream_phase_input ? 32U : RAW_USB_NBUFS;
     g_raw_odji_dir = odji_dir;
     g_raw_cmd_freq = freq_mhz;
     g_freq_mhz_shared = freq_mhz;
+    g_raw_bench_sec = bench_sec;
+    g_win_bytes = 0U;
     g_raw_stop_flag = 0U;
     g_raw_head = g_raw_tail = g_phase_head = g_phase_tail = 0U;
     g_raw_pub_frames = 0U;
@@ -849,6 +964,11 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
         log_str("spawn demod failed\n");
         goto raw_out;
     }
+    if (raw_spawn_status(0x50f00, g_status_stack + sizeof(g_status_stack)) <= 0) {
+        log_str("spawn status failed\n");
+        goto raw_out;
+    }
+    raw_set_rt(40);
 
     log_str(g_stream_phase_input ? "[pigeon_sdr] phase-I8 stream ("
                                  : "[pigeon_sdr] raw IQ8 path (");
@@ -856,16 +976,7 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
     log_str("x"); log_u32(g_stream_urb_sz);
     log_str(" B, ep 0x8b) live -> sdr-canvas.shm\n");
 
-    struct timespec t_start = {0, 0}, t_last = {0, 0};
-    sc2(SYS_clock_gettime, CLOCK_MONOTONIC, (i64)&t_start);
-    t_last = t_start;
-    u64 win_bytes = 0U, total_bytes = 0U;
-    u32 last_pub_sec = 0U;
-    u32 last_fields = 0U, last_lock_fields = 0U;
-
     while (!g_raw_stop_flag) {
-        struct timespec t_now = {0, 0};
-        sc2(SYS_clock_gettime, CLOCK_MONOTONIC, (i64)&t_now);
         int did_work = 0;
 
         /* 1. Reap completed URBs; keep payload in its slot until FIFO order. */
@@ -938,8 +1049,7 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
                     __atomic_store_n(&g_raw_head, head + n, __ATOMIC_RELEASE);
                     raw_futex_wake(&g_raw_head, 1U);
                 }
-                win_bytes += n;
-                total_bytes += n;
+                __atomic_fetch_add(&g_win_bytes, n, __ATOMIC_RELAXED);
             }
             g_urb_state[hslot] = 0U;
             if (raw_submit_urb(ufd, hslot, submit_seq++) < 0) {
@@ -954,57 +1064,9 @@ static int run_raw_daemon(const char *usb_path, const char *odji_dir,
             /* Sleep briefly instead of spinning: sched_yield on an idle core
              * still burned ~70 % of a CPU in syscalls.  Measured on this E3T
              * kernel, nanosleep(100 us) wakes in ~180 us on average, well
-             * inside the 8-URB (24 ms) queue and USB 3 ms URB cadence. */
+             * inside the 32-URB (96 ms) queue and USB 3 ms URB cadence. */
             struct timespec idle_ts = {0, 100000};
             sc2(SYS_nanosleep, (i64)&idle_ts, 0);
-        }
-
-        if (t_now.tv_sec > t_last.tv_sec) {
-            i64 dt_ns = (t_now.tv_sec - t_last.tv_sec) * 1000000000LL +
-                        (t_now.tv_nsec - t_last.tv_nsec);
-            u64 dt_ms = (dt_ns > 1000000LL) ? (u64)(dt_ns / 1000000LL) : 1000ULL;
-            u32 raw_kbps = (u32)(win_bytes / dt_ms);
-            u32 eq_kbps = g_stream_phase_input ? raw_kbps : (raw_kbps / 2U);
-            demod_snap_t snap;
-            demod_snap_read(&snap);
-            /* The USB loop can block on ring space. Timestamp the status
-             * sample here, not at loop entry or at the host's ADB read. */
-            struct timespec sampled = {0, 0};
-            sc2(SYS_clock_gettime, CLOCK_MONOTONIC, (i64)&sampled);
-            u32 status_mono_ms = (u32)((u64)sampled.tv_sec * 1000ULL +
-                                       (u64)sampled.tv_nsec / 1000000ULL);
-            u32 fps = snap.published - last_pub_sec;
-            last_pub_sec = snap.published;
-            u32 dfields = snap.fields - last_fields;
-            u32 dlock = snap.lock_fields - last_lock_fields;
-            last_fields = snap.fields;
-            last_lock_fields = snap.lock_fields;
-            u32 lock_duty_pct = dfields ? (dlock * 100U) / dfields : 0U;
-            t_last = t_now;
-            win_bytes = 0U;
-
-            write_status_file_raw(odji_dir, g_freq_mhz_shared, &snap, fps, eq_kbps,
-                                  status_mono_ms, g_raw_field_epoch, lock_duty_pct);
-            log_str("[pigeon_sdr] raw fps="); log_u32(fps);
-            log_str(" total="); log_u32(snap.published);
-            log_str(" fields="); log_u32(snap.fields);
-            log_str(" lock_duty="); log_u32(lock_duty_pct);
-            log_str(" kBps="); log_u32(eq_kbps);
-            log_str(" raw_kBps="); log_u32(raw_kbps);
-            log_str(" lock="); log_u32(snap.locked);
-            log_str(" color="); log_u32(snap.color);
-            log_str(" vsync="); log_u32(snap.vsync_count);
-            log_str(" fw="); log_u32(snap.free_wraps);
-            log_str(" gap="); log_u32(snap.vsync_gap);
-            log_str(" rows="); log_u32(snap.rows);
-            log_str(" strips="); log_u32(g_raw_pub.bands_published);
-            log_str(" srepair="); log_u32(g_raw_pub.bands_repair);
-            log_str(" MB="); log_u32((u32)(total_bytes >> 20));
-            log_str("\n");
-
-            if (bench_sec > 0U && (u32)(t_now.tv_sec - t_start.tv_sec) >= bench_sec) {
-                break;
-            }
         }
     }
 

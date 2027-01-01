@@ -12,8 +12,15 @@ Subcommands:
   gate     run one sender + canvas capture and report anomalies / rates
   check-gate  apply the strict repair-on gate to saved JSON offline
   matrix   A/B sender configs (chunk 200 baseline, chunk 600/budget 8/wakecont,
-           continuous `cont` and bounded wake-credit pacing `cont_b8_credit`)
-           with canvas + status + sender metrics
+           continuous `cont`, wake-credit pacing `cont_b8_credit` with the
+           bad ~10 ms `idlenap` nap, and the tested spin default
+           `cont_b8_credit_spin` = `cont wake budget=8 wakecredit credits=8
+           nice=-10 wnice=-15`) with canvas + status + sender metrics.
+
+The sender start path stops Pigeon's console_hb and DJI background services
+(dji_sys, dji_monitor, dji_wlm_slave, dji_sec, dji_amt, sdrs_log) so they
+cannot preempt the single-core spin sender; `pigeon_bringup.py --restore`
+resets them.
   agc      poll the RTA7 mailbox (pigeon_mb_poll) and classify WEAK/MID/SAT duty
   kmod     optional: push/insmod sdr/pigeon_kmod/pigeon_analog_dma.ko and run
            the /dev/analog_iq + /dev/analog_fm probe
@@ -58,6 +65,8 @@ CONFIGS: dict[str, list[str]] = {
     "cont_b8_wc10": ["cont", "wake", "budget=8", "wakecont=10"],
     "cont_b8_pace": ["cont", "wake", "budget=8", "wakepace"],
     "cont_b8_credit": ["cont", "wake", "budget=8", "wakecredit", "credits=4", "idlenap"],
+    "cont_b8_credit_spin": ["cont", "wake", "budget=8", "wakecredit", "credits=8", "nice=-10", "wnice=-15"],
+    "cont_b16_credit_spin": ["cont", "wake", "budget=16", "wakecredit", "credits=8", "nice=-10", "wnice=-15"],
     "kmod": ["kmod"],
 }
 DEFAULT_CONFIGS = ["baseline200", "c600_b8_wc10", "c600_b8_pace", "cont_b8_pace", "cont_b8_credit"]
@@ -227,9 +236,16 @@ class Bench:
             "setprop ctl.stop dji_hdvt_gnd; sleep 0.15; "
             # Pigeon Linux is single-core; stock console_hb wakes every 5 s and
             # forks ~13 toybox/busybox processes, stalling pigeon_iq_tx long
-            # enough to build a ~70-84-half RTA7 backlog.  Stop it for the run.
-            "setprop ctl.stop console_hb 2>/dev/null || true; "
+            # enough to build a ~70-84-half RTA7 backlog.  The DJI background
+            # services (dji_sys, dji_monitor, dji_wlm_slave, dji_sec, dji_amt,
+            # sdrs_log) also preempt the spin sender after ~100 s uptime and
+            # caused sustained zero-wait/half-loss bursts in 2027-01-01 soak
+            # runs; stop them for the run.  Stock restore/rebringup resets
+            # them via init.
+            "for s in dji_hdvt_gnd console_hb dji_sys dji_wlm_slave dji_monitor "
+            "dji_sec dji_amt sdrs_log; do setprop ctl.stop $s 2>/dev/null || true; done; "
             "busybox pkill -f '[c]onsole_hb.sh' 2>/dev/null || true; "
+            "sleep 0.3; "
             "rm -f /tmp/pigeon_stop /tmp/iq_tx.log; "
             f"setsid /tmp/pigeon_iq_tx {args_s} >/tmp/iq_tx.log 2>&1 < /dev/null & "
             "sleep 0.4; ps | grep pigeon_iq_tx"
@@ -270,7 +286,10 @@ class Bench:
         )
 
     def daemon_running(self) -> bool:
-        return bool(self.sh("pidof pigeon_sdr_daemon 2>/dev/null || true", 4.0).strip())
+        return bool(self.sh(
+            "pidof pigeon_sdr_daemon 2>/dev/null || pidof analog_g2_daemon 2>/dev/null || true",
+            4.0,
+        ).strip())
 
     def status(self) -> dict[str, str]:
         out = self.sh("cat /data/local/tmp/odji/analog.status 2>/dev/null || true", 5.0)

@@ -17,10 +17,14 @@
  *
  * Usage on Pigeon:
  *   /tmp/pigeon_iq_tx [halves_per_chunk|cont] [7m] [ch0|ch1|0xADDR] [wake]
- *                    [budget=N] [wakecont=MS] [--sync-usb]
+ *                    [budget=N] [wakecont=MS] [wakecredit credits=N]
+ *                    [nice=N] [wnice=N] [idlenap] [--sync-usb]
  *
  * `cont` programs a 0x7fffffff-half limit (requires the raised hook limit);
  * with `budget=N` and `wake`, a 10 ms wake continuation is enabled by default.
+ * `wakecredit credits=N` bounds the local_cmd wake frames in flight and
+ * returns credits from the hook's wake-entry counter (mb[28]); ACK bytes are
+ * parsed across read boundaries for wake-latency telemetry only.
  */
 
 #include "fm_s8_ap.h"
@@ -44,6 +48,7 @@ typedef int i32;
 #define SYS_sched_yield   158
 #define SYS_exit_group    248
 #define SYS_clock_gettime 263
+#define SYS_setpriority   97
 
 #define O_RDONLY   0
 #define O_WRONLY   1
@@ -155,6 +160,15 @@ static u32 parse_u32_auto(const char *s) {
     return v;
 }
 
+static i32 parse_i32_auto(const char *s) {
+    while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') s++;
+    int neg = 0;
+    if (*s == '-') { neg = 1; s++; }
+    else if (*s == '+') s++;
+    u32 v = parse_u32_auto(s);
+    return neg ? -(i32)v : (i32)v;
+}
+
 static u8  g_phase_lut[65536];
 static u32 g_iq_cached[HALF_IQ8_15M / 4U];
 static i8  g_usb_ring[USB_RING_SLOTS][USB_BATCH_BYTES] __attribute__((aligned(64)));
@@ -172,6 +186,8 @@ static u32 g_dup_halves;
  * The sender only skips ahead above 100 (150 ms), so a backlog below that
  * is carried as latency with ovr=0; this is the one place it shows. */
 static u32 g_backlog_max;
+static u32 g_last_hook_tick;
+static u32 g_last_total_wait;
 
 static u32 g_usb_wr __attribute__((aligned(64)));
 static u32 g_usb_rd __attribute__((aligned(64)));
@@ -181,6 +197,8 @@ static u32 g_usb_done;
 static u32 g_usb_sleeping;
 static u32 g_usb_writer_us;
 static int g_poll_spin;
+static int g_writer_nice;
+static int g_writer_nice_set;
 static i32 g_usb_fd = -1;
 static u8  g_usb_stack[16384] __attribute__((aligned(16)));
 
@@ -269,6 +287,20 @@ static u32 g_wake_pending;
 static u32 g_wake_credit_target = 4U;
 static u32 g_wake_last_ack_us;
 static u32 g_wake_last_progress_us;
+static u32 g_wake_last_credit_us;
+static u32 g_wake_resyncs;
+static u32 g_wake_send_us[64];
+static u32 g_wake_sent_n;
+static u32 g_wake_acked_n;
+static u32 g_wake_wc_base;
+static u32 g_wake_last_wc;
+static u32 g_wake_last_sc;
+static u32 g_wake_reclaim;
+static u32 g_wake_ack_state;
+static u32 g_wlat_max_us;
+static u32 g_wlat_sum_us;
+static u32 g_wlat_n;
+static u32 g_wake_write_us;
 static u8 g_wake_drain_buf[1024];
 static int g_wake_credit_enabled;
 static i32 g_wake_fd = -1;
@@ -307,16 +339,27 @@ static void cp_wake_stream(void) {
  * makes CP's DMI_10_TX run one budgeted hook call and return one 8-byte ACK
  * frame (CE FA ED FE 02 40 2E 00).  Keeping at most `credits` wake frames
  * outstanding feeds DMI_10_TX continuously without letting its message queue
- * grow without bound (which reset Pigeon in earlier wakecont tests). */
+ * grow without bound (which reset Pigeon in earlier wakecont tests).  Credit
+ * return is derived from the hook's wake-entry counter (mb[28]), not from
+ * ACK packets: a split or dropped local_cmd reply must not strand a credit
+ * slot and collapse streaming to stock-only wake traffic. */
+static const u8 wake_ack_pat[8] = {
+    0xCE, 0xFA, 0xED, 0xFE, 0x02, 0x40, 0x2E, 0x00
+};
+
 static u32 wake_ack_scan(const u8 *b, i32 r) {
     u32 n = 0U;
-    for (i32 i = 0; i + 8 <= r; i++) {
-        if (b[i] == 0xCE && b[i + 1] == 0xFA && b[i + 2] == 0xED && b[i + 3] == 0xFE &&
-            b[i + 4] == 0x02 && b[i + 5] == 0x40 && b[i + 6] == 0x2E && b[i + 7] == 0x00) {
-            n++;
-            i += 7;
+    u32 k = g_wake_ack_state;
+    for (i32 i = 0; i < r; i++) {
+        u8 c = b[i];
+        if (c == wake_ack_pat[k]) {
+            k++;
+            if (k == 8U) { n++; k = 0U; }
+        } else {
+            k = (c == wake_ack_pat[0]) ? 1U : 0U;
         }
     }
+    g_wake_ack_state = k;
     return n;
 }
 
@@ -326,8 +369,14 @@ static void cp_wake_send_credit(void) {
         if (g_wake_fd < 0) { g_wake_err++; return; }
     }
     static const u8 wake_frame[7] = { 0xCE, 0xFA, 0xED, 0xFE, 0x01, 0x40, 0x2E };
+    u32 t0 = now_us();
     i32 wr = sc3(SYS_write, g_wake_fd, (i32)wake_frame, 7);
-    if (wr == 7) g_wake_pending++; else g_wake_err++;
+    g_wake_write_us += now_us() - t0;
+    if (wr == 7) {
+        g_wake_send_us[g_wake_sent_n & 63U] = t0;
+        g_wake_sent_n++;
+        g_wake_pending++;
+    } else g_wake_err++;
 }
 
 static void cp_wake_drain_credit(void) {
@@ -341,21 +390,62 @@ static void cp_wake_drain_credit(void) {
         if (r <= 0) break;
         u32 nn = wake_ack_scan(g_wake_drain_buf, r);
         if (nn > 0U) {
-            g_wake_pending = (g_wake_pending > nn) ? (g_wake_pending - nn) : 0U;
-            g_wake_last_ack_us = now_us();
+            u32 ak = now_us();
+            for (u32 i = 0U; i < nn; i++) {
+                if (g_wake_acked_n < g_wake_sent_n) {
+                    u32 ts = g_wake_send_us[g_wake_acked_n & 63U];
+                    u32 lat = ak - ts;
+                    if (lat > g_wlat_max_us) g_wlat_max_us = lat;
+                    g_wlat_sum_us += lat;
+                    g_wlat_n++;
+                    g_wake_acked_n++;
+                }
+            }
+            g_wake_last_ack_us = ak;
         }
     }
 }
 
-static void cp_wake_credit_step(unsigned target) {
+static void cp_wake_credit_step(volatile u32 *mb, unsigned target) {
     cp_wake_drain_credit();
     u32 now = now_us();
-    if (g_wake_pending >= target &&
-        (u32)(now - g_wake_last_ack_us) > 200000U) {
-        /* ACK lost or CP stopped acknowledging: resync. */
-        g_wake_pending = 0U;
-        g_wake_last_ack_us = now;
+    u32 wc = mb[28] - g_wake_wc_base;
+    if (wc > g_wake_sent_n) {
+        /* Wake entries from before the quiesce reset or an unexpected 0x2E
+         * message: rebase so the hook can never return more credits than were
+         * sent. */
+        g_wake_wc_base += wc - g_wake_sent_n;
+        wc = g_wake_sent_n;
     }
+    u32 sc = mb[29];
+    /* Either signal can advance a credit: the hook wake-entry counter
+     * survives lost ACKs, and parsed ACKs cover a missed is_wake detect. */
+    u32 done = (g_wake_acked_n > wc) ? g_wake_acked_n : wc;
+    if (done > g_wake_sent_n) done = g_wake_sent_n;
+    if (done != g_wake_last_wc) {
+        g_wake_last_wc = done;
+        g_wake_last_credit_us = now;
+        g_wake_last_sc = sc;
+    }
+    u32 returned = done + g_wake_reclaim;
+    if (returned > g_wake_sent_n) returned = g_wake_sent_n;
+    u32 pending = g_wake_sent_n - returned;
+    /* Safety net for a wake message lost inside CP (mb[28] never counts it).
+     * Reclaim at most one credit per second, and only while non-wake
+     * DMI_10_TX hook calls advanced over that whole second: a transient CP
+     * stall or a stalled hook must not inflate the message queue depth. */
+    if (pending >= target &&
+        (u32)(now - g_wake_last_credit_us) > 1000000U &&
+        sc != g_wake_last_sc && g_wake_reclaim < target) {
+        g_wake_reclaim++;
+        g_wake_resyncs++;
+        g_wake_last_credit_us = now;
+        g_wake_last_sc = sc;
+        returned = done + g_wake_reclaim;
+        if (returned > g_wake_sent_n) returned = g_wake_sent_n;
+        pending = g_wake_sent_n - returned;
+    }
+    g_wake_pending = pending;
     unsigned guard = 0U;
     while (g_wake_pending < target && guard++ < 16U) {
         cp_wake_send_credit();
@@ -526,6 +616,8 @@ static i32 write_all_usb(i32 ufd, const i8 *buf, u32 total, u32 *usb_us) {
 }
 
 static __attribute__((used, noreturn)) void usb_writer_entry(void) {
+    if (g_writer_nice_set)
+        sc3(SYS_setpriority, 0, 0, g_writer_nice);
     for (;;) {
         u32 rd = __atomic_load_n(&g_usb_rd, __ATOMIC_RELAXED);
         u32 wr = __atomic_load_n(&g_usb_wr, __ATOMIC_ACQUIRE);
@@ -674,9 +766,31 @@ static void emit_tx_log(u32 sent_halves, u32 out_half_b, u32 overruns,
     log_str_err(" to="); log_u32_err(mb[7]);
     log_str_err(" pk="); log_u32_err(mb[11]);
     log_str_err(" zw="); log_u32_err(mb[12]);
+    log_str_err(" zf="); log_u32_err(mb[13]);
+    log_str_err(" zi="); log_u32_err(mb[14]);
+    log_str_err(" tor="); log_u32_err(mb[23]);
+    log_str_err(" rs="); log_u32_err(mb[24]);
+    log_str_err(" wc="); log_u32_err(mb[28]);
+    log_str_err(" sc="); log_u32_err(mb[29]);
+    log_str_err(" zfw="); log_u32_err(mb[30]);
+    log_str_err(" zfs="); log_u32_err(mb[31]);
+    log_str_err(" wp="); log_u32_err(g_wake_pending);
+    log_str_err(" wrs="); log_u32_err(g_wake_resyncs);
+    log_str_err(" wlm="); log_u32_err(g_wlat_max_us);
+    log_str_err(" wla="); log_u32_err(g_wlat_n ? (g_wlat_sum_us / g_wlat_n) : 0U);
+    log_str_err(" ww="); log_u32_err(g_wake_write_us);
+    g_wlat_max_us = 0U; g_wlat_sum_us = 0U; g_wlat_n = 0U; g_wake_write_us = 0U;
     log_str_err(" dup="); log_u32_err(g_dup_halves);
     log_str_err(" bk="); log_u32_err(g_backlog_max);
     g_backlog_max = 0U;
+    {
+        u32 ht = mb[0] - g_last_hook_tick;
+        u32 wt = mb[6] - g_last_total_wait;
+        g_last_hook_tick = mb[0];
+        g_last_total_wait = mb[6];
+        log_str_err(" ht="); log_u32_err(ht);
+        log_str_err(" wt="); log_u32_err(wt);
+    }
     log_str_err(" gap_ms="); log_u32_err(acc_gap / 1000U);
     log_str_err(" copy_ms="); log_u32_err(acc_copy / 1000U);
     log_str_err(" lut_ms="); log_u32_err(acc_lut / 1000U);
@@ -911,6 +1025,8 @@ int c_main(int argc, char **argv) {
     int kmod_mode = 0;
     int poll_spin = 0;
     int poll_sleep = 0;
+    int main_nice = 0;
+    int main_nice_set = 0;
     for (int i = 1; i < argc; i++) {
         if (streq(argv[i], "7m") || streq(argv[i], "--7m")) {
             is_7m = 1;
@@ -944,6 +1060,16 @@ int c_main(int argc, char **argv) {
         } else if (starts_with(argv[i], "credits=")) {
             u32 v = parse_u32_auto(argv[i] + 8);
             if (v >= 1U && v <= 64U) g_wake_credit_target = v;
+        } else if (starts_with(argv[i], "nice=")) {
+            main_nice = parse_i32_auto(argv[i] + 5);
+            if (main_nice < -20) main_nice = -20;
+            if (main_nice > 19) main_nice = 19;
+            main_nice_set = 1;
+        } else if (starts_with(argv[i], "wnice=")) {
+            g_writer_nice = parse_i32_auto(argv[i] + 6);
+            if (g_writer_nice < -20) g_writer_nice = -20;
+            if (g_writer_nice > 19) g_writer_nice = 19;
+            g_writer_nice_set = 1;
         } else if (streq(argv[i], "kmod")) {
             kmod_mode = 1;
         } else if (streq(argv[i], "cont")) {
@@ -957,6 +1083,8 @@ int c_main(int argc, char **argv) {
         }
     }
     if (kmod_mode) return run_kmod_mode(sync_usb);
+    if (main_nice_set)
+        sc3(SYS_setpriority, 0, 0, main_nice);
     if (raw_mode) {
         if (!chunk_set) chunk_halves = 200U;
         if (!budget_set) call_budget = 0U;
@@ -1027,6 +1155,46 @@ int c_main(int argc, char **argv) {
     struct timespec poll_ts = {0, 200000};
     u32 cur_nf = 0U, chunks = 0U, sent_halves = 0U, overruns = 0U;
     u32 acc_copy = 0U, acc_lut = 0U, acc_usb = 0U, acc_wake = 0U, last_wr_us = 0U;
+    /* Quiesce any hook stream left over from a previous sender run (the
+     * CP message block persists across restarts) before resetting counters,
+     * otherwise a mid-chunk hook can overwrite mb[8] with its old seq and the
+     * first log window reports a bogus ovr/backlog spike. */
+    mb[2] = 0U;
+    mb[20] = 0U;
+    __asm__ volatile("dsb sy" ::: "memory");
+    {
+        struct timespec qts = {0, 250000000};
+        sc2(SYS_nanosleep, (i32)&qts, 0);
+    }
+    if (g_wake_credit_enabled && g_wake_fd < 0) {
+        g_wake_fd = sc3(SYS_open, (i32)"/dev/dmi_msg_local_cmd", O_RDWR | O_NONBLOCK, 0);
+    }
+    g_wake_sent_n = 0U;
+    g_wake_acked_n = 0U;
+    g_wake_pending = 0U;
+    g_wake_wc_base = 0U;
+    g_wake_last_wc = 0U;
+    g_wake_last_sc = 0U;
+    g_wake_reclaim = 0U;
+    g_wake_ack_state = 0U;
+    g_wake_resyncs = 0U;
+    g_wake_last_credit_us = now_us();
+    mb[5] = 0U;
+    mb[6] = 0U;
+    mb[7] = 0U;
+    mb[8] = 0U;
+    mb[12] = 0U;
+    mb[13] = 0U;
+    mb[14] = 0U;
+    mb[20] = 0U;
+    mb[23] = 0U;
+    mb[24] = 0U;
+    mb[28] = 0U;
+    mb[29] = 0U;
+    mb[30] = 0U;
+    mb[31] = 0U;
+    __asm__ volatile("dsb sy" ::: "memory");
+    if (g_wake_credit_enabled) cp_wake_drain_credit();
     u32 prev_ph = 0U; /* persist the FM phase reference across stream chunks */
     /* Keep a partially filled USB batch across hook chunks: duplicate-half
      * skipping can leave an odd half at a chunk boundary, and bulk writes
@@ -1052,8 +1220,14 @@ int c_main(int argc, char **argv) {
         mb[6] = 0U;
         mb[7] = 0U;
         mb[12] = 0U;
+        mb[13] = 0U;
+        mb[14] = 0U;
         mb[20] = 0U;
+        mb[23] = 0U;
+        mb[24] = 0U;
         mb[25] = call_budget;
+        mb[30] = 0U;
+        mb[31] = 0U;
         mb[3] = src_addr;
         mb[4] = chunk_halves;
         __asm__ volatile("dsb sy" ::: "memory");
@@ -1063,10 +1237,10 @@ int c_main(int argc, char **argv) {
         if (use_wake) {
             if (wake_credit) {
                 cp_wake_drain_credit();
-                g_wake_pending = 0U;
                 g_wake_last_ack_us = now_us();
                 g_wake_last_progress_us = g_wake_last_ack_us;
-                cp_wake_credit_step(g_wake_credit_target);
+                g_wake_last_credit_us = g_wake_last_ack_us;
+                cp_wake_credit_step(mb, g_wake_credit_target);
             } else {
                 cp_wake_stream();
             }
@@ -1133,13 +1307,13 @@ int c_main(int argc, char **argv) {
             u32 last_seq_seen = 0U;
             for (;;) {
                 if (wake_credit && use_wake) {
-                    /* Drain ACK/top up credits every 4 processed halves while
-                     * streaming (4 pending wake credits cover 48 ms), or every
-                     * 128 idle spins.  Calling this per half issued hundreds of
-                     * poll/read syscalls per second on the single-core AP0. */
+                    /* Drain ACKs and top up wake credits immediately after
+                     * processed halves and every few idle spins: delaying the
+                     * replacement wake frame let the CP DMI_10_TX queue empty
+                     * and started a late/w=0 hook-call phase episode. */
                     int do_credit = (rd < mb[8])
-                        ? ((credit_ctr++ & 3U) == 0U)
-                        : ((credit_ctr++ & 127U) == 0U);
+                        ? ((credit_ctr++ & 1U) == 0U)
+                        : ((credit_ctr++ & 15U) == 0U);
                     if (do_credit) {
                         u32 sq = mb[8];
                         if (sq != last_seq_seen) {
@@ -1147,11 +1321,10 @@ int c_main(int argc, char **argv) {
                             g_wake_last_progress_us = now_us();
                         }
                         u32 wt0 = now_us();
-                        cp_wake_credit_step(g_wake_credit_target);
+                        cp_wake_credit_step(mb, g_wake_credit_target);
                         acc_wake += now_us() - wt0;
-                        if ((u32)(now_us() - g_wake_last_progress_us) > 100000U) {
-                            /* No stream progress for 100 ms: resync wake credits. */
-                            g_wake_pending = 0U;
+                        if ((u32)(now_us() - g_wake_last_progress_us) > 500000U) {
+                            /* Count the outage; never duplicate credits. */
                             g_wake_last_progress_us = now_us();
                         }
                     }
@@ -1243,7 +1416,7 @@ int c_main(int argc, char **argv) {
                     break;
                 }
                 if (idle_nap) {
-                    if (wake_credit && use_wake) cp_wake_credit_step(g_wake_credit_target);
+                    if (wake_credit && use_wake) cp_wake_credit_step(mb, g_wake_credit_target);
                     struct timespec naps = {0, 1000000};
                     sc2(SYS_nanosleep, (i32)&naps, 0);
                 } else if (poll_spin) {

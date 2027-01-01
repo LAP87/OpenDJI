@@ -12,7 +12,11 @@ Takes the user's own stock `/vendor/modem_firmware/pigeon/` containers
     at `0x10230c00`, makes the RXDFE IQ-ring section write-back cacheable
     (stock non-cacheable is ~6x slower to copy on RTA7), lowers the DMI_10_TX
     task priority from 24 to 30 so its busy-polling stream hook cannot starve
-    the other CP channel tasks, widens 5.8 GHz Band 4
+    the other CP channel tasks, raises the wake-frame delivery tasks
+    `DMI_10_RX` and `HLC` to priority 21 (guarded; reduces wake-path delay in
+    front of the priority-30 hook), makes CP `Sys_monitor` free its frequent
+    0x100/0x103 monitor messages without running the costly handlers (which
+    otherwise preempt the hook and drop capture halves), widens 5.8 GHz Band 4
     to 5470.5-5969.5 MHz (`0x08ec..0x0adf`), and locks the initial search
     tables to the requested 5.8 GHz channel (`cp_analog_plain.img`). With
     `--lock-5g8-search`, also locks the X164 5.8 GHz scan tuples,
@@ -80,6 +84,28 @@ RTOS_RXDFE_CACHE_WB = 0x00014C32
 RTOS_DMI10_PRIORITY_OFF = 0x2402EC
 RTOS_DMI10_PRIORITY_STOCK = 0x00180004
 RTOS_DMI10_PRIORITY_PATCH = 0x001E0004
+# CP Sys_monitor receives high-rate 0x100/0x103 monitor messages (about
+# 15/97 per second during streaming).  Its handlers preempt DMI_10_TX (prio
+# 30), occasionally starving the hook long enough to tear/drop 1.5 ms halves.
+# Redirect both conditional branches after dequeue to the existing cleanup
+# path (which frees the message and loops); all other message types keep their
+# handlers.  Stock instruction words are guarded.
+RTOS_SYSMON_SKIP103_OFF = 0x5068C
+RTOS_SYSMON_SKIP103_STOCK = 0x0A00007C
+RTOS_SYSMON_SKIP103_PATCH = 0x0A000083
+RTOS_SYSMON_SKIP100_OFF = 0x50698
+RTOS_SYSMON_SKIP100_STOCK = 0x0A00000A
+RTOS_SYSMON_SKIP100_PATCH = 0x0A000080
+# Wake-frame delivery path: DMI_10_RX (prio 24) -> HLC (prio 27) ->
+# DMI_10_TX hook (prio 30).  Raise both wake-path tasks above the normal CP
+# tasks (priority 21) so short wake-frame processing is not delayed past a
+# 1.5 ms RXDFE half; guarded stock words.
+RTOS_DMI10_RX_PRIORITY_OFF = 0x2402D0
+RTOS_DMI10_RX_PRIORITY_STOCK = 0x00180004
+RTOS_DMI10_RX_PRIORITY_PATCH = 0x00150004
+RTOS_HLC_PRIORITY_OFF = 0x240260
+RTOS_HLC_PRIORITY_STOCK = 0x001B0004
+RTOS_HLC_PRIORITY_PATCH = 0x00150004
 
 RTOS_BAND4_LIMIT_OFF = 0x2BF400
 RTOS_BAND4_LIMIT_PAIRS = 6
@@ -301,6 +327,18 @@ ZA530_RTOS_RXDFE_CACHE_WB = 0x00014C32
 ZA530_RTOS_DMI10_PRIORITY_OFF = 0x2544AC
 ZA530_RTOS_DMI10_PRIORITY_STOCK = 0x00180004
 ZA530_RTOS_DMI10_PRIORITY_PATCH = 0x001E0004
+ZA530_RTOS_SYSMON_SKIP103_OFF = 0x50B10
+ZA530_RTOS_SYSMON_SKIP103_STOCK = 0x0A00007C
+ZA530_RTOS_SYSMON_SKIP103_PATCH = 0x0A000083
+ZA530_RTOS_SYSMON_SKIP100_OFF = 0x50B1C
+ZA530_RTOS_SYSMON_SKIP100_STOCK = 0x0A00000A
+ZA530_RTOS_SYSMON_SKIP100_PATCH = 0x0A000080
+ZA530_RTOS_DMI10_RX_PRIORITY_OFF = 0x254490
+ZA530_RTOS_DMI10_RX_PRIORITY_STOCK = 0x00180004
+ZA530_RTOS_DMI10_RX_PRIORITY_PATCH = 0x00150004
+ZA530_RTOS_HLC_PRIORITY_OFF = 0x254420
+ZA530_RTOS_HLC_PRIORITY_STOCK = 0x001B0004
+ZA530_RTOS_HLC_PRIORITY_PATCH = 0x00150004
 ZA530_RTOS_BAND4_LIMIT_OFF = 0x2D7834
 ZA530_RTOS_BAND4_LIMIT_PAIRS = 6
 ZA530_RTOS_BAND_MODE_PATCH: tuple[tuple[int, bytes, bytes], ...] = (
@@ -639,7 +677,21 @@ def _patch_cp_rtos_za(
             f"{ZA530_RTOS_DMI10_PRIORITY_PATCH:#010x})"
         )
     struct.pack_into("<I", buf, ZA530_RTOS_DMI10_PRIORITY_OFF, ZA530_RTOS_DMI10_PRIORITY_PATCH)
-
+    _patch_wake_prio(buf, ZA530_RTOS_DMI10_RX_PRIORITY_OFF,
+                     ZA530_RTOS_DMI10_RX_PRIORITY_STOCK,
+                     ZA530_RTOS_DMI10_RX_PRIORITY_PATCH, "DMI_10_RX")
+    _patch_wake_prio(buf, ZA530_RTOS_HLC_PRIORITY_OFF,
+                     ZA530_RTOS_HLC_PRIORITY_STOCK,
+                     ZA530_RTOS_HLC_PRIORITY_PATCH, "HLC")
+    _patch_sysmon_skip(
+        buf,
+        ZA530_RTOS_SYSMON_SKIP103_OFF,
+        ZA530_RTOS_SYSMON_SKIP100_OFF,
+        ZA530_RTOS_SYSMON_SKIP103_STOCK,
+        ZA530_RTOS_SYSMON_SKIP103_PATCH,
+        ZA530_RTOS_SYSMON_SKIP100_STOCK,
+        ZA530_RTOS_SYSMON_SKIP100_PATCH,
+    )
     for i in range(ZA530_RTOS_BAND4_LIMIT_PAIRS):
         struct.pack_into(
             "<HH", buf, ZA530_RTOS_BAND4_LIMIT_OFF + 4 * i, BAND4_NF_MIN, BAND4_NF_MAX
@@ -713,6 +765,33 @@ def _patch_cp_rtos_za(
 
 
 
+def _patch_wake_prio(buf: bytearray, off: int, stock: int, patch: int,
+                     name: str) -> None:
+    actual = struct.unpack_from("<I", buf, off)[0]
+    if actual not in (stock, patch):
+        raise ValueError(
+            f"unexpected cp_RTOS {name} priority at {off:#x}: "
+            f"{actual:#010x} (expected {stock:#010x} or {patch:#010x})"
+        )
+    struct.pack_into("<I", buf, off, patch)
+
+
+def _patch_sysmon_skip(buf: bytearray, off103: int, off100: int,
+                       stock103: int, patch103: int,
+                       stock100: int, patch100: int) -> None:
+    for off, stock, patch, name in (
+        (off103, stock103, patch103, "0x103"),
+        (off100, stock100, patch100, "0x100"),
+    ):
+        actual = struct.unpack_from("<I", buf, off)[0]
+        if actual not in (stock, patch):
+            raise ValueError(
+                f"unexpected cp_RTOS Sys_monitor {name} branch at {off:#x}: "
+                f"{actual:#010x} (expected {stock:#010x} or {patch:#010x})"
+            )
+        struct.pack_into("<I", buf, off, patch)
+
+
 def patch_cp_rtos(
     rtos_blob: bytes,
     hook_bin: bytes,
@@ -763,6 +842,20 @@ def patch_cp_rtos(
             f"{RTOS_DMI10_PRIORITY_PATCH:#010x})"
         )
     struct.pack_into("<I", buf, RTOS_DMI10_PRIORITY_OFF, RTOS_DMI10_PRIORITY_PATCH)
+    _patch_wake_prio(buf, RTOS_DMI10_RX_PRIORITY_OFF,
+                     RTOS_DMI10_RX_PRIORITY_STOCK,
+                     RTOS_DMI10_RX_PRIORITY_PATCH, "DMI_10_RX")
+    _patch_wake_prio(buf, RTOS_HLC_PRIORITY_OFF, RTOS_HLC_PRIORITY_STOCK,
+                     RTOS_HLC_PRIORITY_PATCH, "HLC")
+    _patch_sysmon_skip(
+        buf,
+        RTOS_SYSMON_SKIP103_OFF,
+        RTOS_SYSMON_SKIP100_OFF,
+        RTOS_SYSMON_SKIP103_STOCK,
+        RTOS_SYSMON_SKIP103_PATCH,
+        RTOS_SYSMON_SKIP100_STOCK,
+        RTOS_SYSMON_SKIP100_PATCH,
+    )
 
     for i in range(RTOS_BAND4_LIMIT_PAIRS):
         struct.pack_into("<HH", buf, RTOS_BAND4_LIMIT_OFF + 4 * i, BAND4_NF_MIN, BAND4_NF_MAX)

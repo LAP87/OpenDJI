@@ -321,3 +321,173 @@ itself.  `ps` on Pigeon then showed no `console_hb` process.
   period minus the 5 s sleep.
 - Optical glass-to-glass latency remains unmeasured; this work addresses the
   periodic RTA7/host-phase backlog, not the panel/optical budget.
+
+## 2027-01-01 follow-up: CP Sys_monitor handlers preempt the hook; 0x100/0x103 fast-free patch
+
+Live instrumentation of the validated `za530` CP image added temporary
+counters for `Sys_monitor` (task id `0x3`, priority 29) message types in spare
+mailbox words (`mb[32..38]`, read as `mc0..mc6` deltas in a diagnostic
+`pigeon_iq_tx`; removed after diagnosis). During continuous
+phase-I8 streaming the task received a steady flow of type `0x100` (~39 per
+2.5 s) and `0x103` (~242 per 2.5 s) messages; `0x102`/`0xd0d`/`0x2200` were
+zero in the steady stream. The `0x103` handler is the large
+`0x1006eb10` (za530) routine; `0x100` is the other monitor handler. With the
+hook at `DMI_10_TX` priority 30 (below `Sys_monitor` 29), those handlers
+preempt the hook in 20-150 s episodes: sender `zw` rises ~60 per 2.5 s window,
+`wt` (hook wait iterations) falls from ~1.42M to ~1.33M, and `halves` falls
+from 1667 to ~1650-1664/2.5 s as 1.5 ms halves are torn/dropped. A 600 s
+priority-30 soak without the fix failed the strict gate with `disp_frames=9`,
+`strip_incomplete=27`, `gap_stat.unverified=1->3` (`/tmp/opencode/tg_soak600_a.json`).
+
+Two priority experiments isolated the task and its necessity:
+- hook priority 28 (above `Sys_monitor` 29) removed `zw` for ~320 s
+  (`ht=208`, `wt` stable ~1.61M) but `Sys_monitor` starved; CP then stopped
+  responding while Pigeon Linux stayed up (`/tmp/opencode/tg_soak600_prio28.json`).
+- hook priority 28 + `Sys_monitor` priority 27 let `Sys_monitor` run again but
+  the 20-150 s hook-preemption bursts returned (`tg_soak600_h28s27.json`);
+  skipping all Sys_monitor handlers made Pigeon reset within seconds;
+  skipping only `0x103` reduced deleted halves but bursts remained
+  (`tg_soak600_skip103.json`).
+
+The fix keeps `Sys_monitor` at stock priority 29 and `DMI_10_TX` at 30, and
+redirects only the `0x100` and `0x103` conditional branches after dequeue to
+Sys_monitor's existing cleanup/free path, so messages are still dequeued and
+freed while the costly handlers are skipped; all other message types keep
+their handlers. Stock words are guarded in `pigeon_patch_analog.py`:
+- wm169 RTOS file offsets `0x5068C` (`0x0A00007C -> 0x0A000083`, type `0x103`)
+  and `0x50698` (`0x0A00000A -> 0x0A000080`, type `0x100`), guard-validated
+  offline against the stock `pigeon_wm169` container;
+- za530 RTOS file offsets `0x50B10` and `0x50B1C` with the same words.
+
+**LIVE PASS:** the 600 s strips-8/in-place strict gate on active za530
+(`/tmp/opencode/tg_soak600_skip100_103.json`) gave canvas 59.94 fps (35,968
+frames, `fid_span=35967`, `gaps100=0`), published 59.95/s, VIDEO0 strips
+59.947 fields/s over 601,753 ms, `anomalies=0`, `disp_frames=0`,
+`corrupt_frames=0`, `disp_valid_min=15`, `strip_missing=0`,
+`strip_incomplete=0`, `strip_repairs=0`, `gap_len_held=1->1`,
+`gap_unavailable=0`, `gap_stat` `1,0,0,0,0,0,1,0,0,0` (unverified/fuse
+`0->0`), sender 244 windows avg 15,362 kB/s, `ovr_sum=0`, `bk_max=16`,
+`zw_sum=0`, `gap_ms=0`, `wake_err=0`; status sampler ring 3.0/16.8/3.20 ms
+min/max/avg, no CP reset. The rebuilt za530 `cp_analog_plain.img` SHA-256 is
+`f9798bd43a2fe20c031c142c98fa68d83308afb0559d3d56623a4ad85465cfea`.
+
+## 2027-01-01 final: wake-credit recovery, CP scheduler probes, monitor placement and clean 1200 s soak
+
+### Wake-credit return without ACK dependency (`HOST + STATIC + LIVE`)
+
+The earlier sender tracked wake credits only by scanning 8-byte ACK replies
+from `/dev/dmi_msg_local_cmd`. Two failure modes remained:
+
+- an 8-byte ACK split across two `read(2)` calls was missed because
+  `wake_ack_scan()` required a contiguous pattern in one buffer, permanently
+  losing one credit slot per split;
+- after an ACK loss the old timeout code resynced by zeroing
+  `g_wake_pending` and immediately sending a full target while the original
+  wake frames were still queued (doubling queue depth), or, after that was
+  disabled, left a phantom slot stuck. A post-soak episode in an earlier
+  budget-8 run collapsed to stock-only wake traffic (720 halves per 2.5 s
+  window instead of 1667), confirming that a lost ACK could strand the whole
+  credit pipeline.
+
+The final `pigeon_iq_tx.c` removes ACK delivery from the control path:
+
+- the RTA7 hook counts AP wake messages it processes in `mb[28]` (and other
+  `DMI_10_TX` hook calls in `mb[29]`); the sender reads `mb[28]` as the
+  authoritative wake-entry counter and also keeps the parsed ACK count, using
+  `max(wake_entries, parsed_acks)` as returned credits;
+- ACK parsing is stateful across read buffers (`wake_ack_pat` byte-state
+  machine), and ACKs remain telemetry for `wla`/`wlm`;
+- a bounded safety net reclaims at most one credit per second, up to the
+  credit target, only while non-wake hook calls (`mb[29]`) advanced over that
+  whole second with no credit return; this can recover a wake message lost
+  inside CP without inflating message-queue depth during a transient CP stall;
+- startup quiesces the stale hook stream for 250 ms before resetting counters
+  and draining stale local_cmd replies.
+
+A clean 60 s strict gate with the rebuilt source and clean CP image passed
+(`/tmp/opencode/tg_final_clean_smoke60.json`): canvas 59.94 fps (3597 frames,
+`gaps100=0`), published 59.945/s, VIDEO0 strips 59.946 fields/s over 61722 ms,
+zero anomalies/displacement, sender `halves=1667`/window, `ovr_sum=0`,
+`zw_sum=0`, `wp=8`, `wrs=0`, `gap_ms=0`, `wake_err=0`.
+
+### CP scheduler probes and zero-wait episodes (`LIVE + HYPOTHESIS`)
+
+Temporary scheduler probes (hook7/hook8; removed from the final hook and
+patcher) instrumented the RTA7 scheduler switch sites and attributed CPU time
+by task id. In the 1200 s budget-8 diagnostic run (final33, image SHA-256
+`d415175e...`), the stream had `zf=901` zero-wait first halves in the last
+window, beginning around t~1170 s, while `zi=0`, `tor=0`, `rs=0`, `halves=1667`
+every window, `ovr=0`, and the strict gate passed clean. The probe mailbox
+after that run (1240 s) attributed:
+
+| CP task | Tick sum (ms) | Share |
+|---|---:|---:|
+| `DMI_10_TX` (`0x87`) | 1,191,891 | 96.1% |
+| `X1643_HLC_RX` (`0x9d`) | 28,790 | 2.3% |
+| `HLC` (`0x6f`) | 10,910 | 0.88% |
+| `MAC` (`0x9f`) | 4,918 | 0.4% |
+| `Idle` (`0x00`) | 2,773 | 0.2% |
+| `DMI_10_RX` (`0x86`) | 718 | 0.06% |
+
+The zero-wait entries' last preemptor counts were HLC 902,
+`dji_shell_timer` 59, MAC 16, `DMI_0_LOG_RX` 16, `X1643_HLC_RX` 6, matching
+the `zf` burst. A healthy 30 s baseline (`probe_baseline32.txt`) had the same
+task proportions (`DMI_10_TX` ~92%, `X1643_HLC_RX` ~2.3%, HLC ~0.9%). Thus no
+other CP task consumed large CPU during the episode: it is a phase shift of
+the wake-triggered hook calls (first half already waiting at call entry) with
+no torn/resync loss, not CPU starvation. A second clean 1200 s strict gate at
+`budget=16` with hook8 probes (`/tmp/opencode/tg_final34_soak1200.json`)
+recorded `zw_sum=0`, `zf=0`, `ovr_sum=0`, `halves=1667` every window,
+`bk_max=19`, `gap_ms=0`; the probe's HLC maximum run was 1 tick. Budget 16
+reduces wake-message rate about eightfold but increases wake ACK queue
+latency (`wla` ~1.45 s vs ~0.18 s at budget 8), so the final image keeps the
+tested `budget=8` continuous configuration.
+
+### Monitor starvation fix (`HOST + LIVE`)
+
+The earlier monitor ran on CPU0 nice -5 and was once starved >16.7 ms by the
+E3T FIFO-40 USB reaper and USB IRQs, falsely marking one complete field
+incomplete (`strip_incomplete=1`) while the app's VIDEO0 log stayed clean
+(`fields_incomplete=0`). `sdr/g2_canvas_mon.c` now runs on CPU3 in
+`SCHED_FIFO 45` (below the display worker's FIFO 50, above background tasks)
+with nice -20 fallback; the 1200 s budget-8 final33 and budget-16 final34
+strict gates both had `strip_incomplete=0`, `strip_missing=0`, `strip_retries=0`.
+
+### Tinkerglass display worker logging and scheduling (`HOST + LIVE`)
+
+The Tinkerglass `analog_g2` worker (`view/g2/g2_display.c`) now runs on CPU3
+`SCHED_FIFO 50` (nice -10 fallback) and logs through a lock-free 512-slot ring
+drained by a low-priority logger thread (`g2v_log_thread`, nice 19), removing
+filesystem-write stalls that previously coalesced strip bands or closed a
+field short. The companion's stop path was also live-validated: it restores
+stock Pigeon while leaving the Tinkerglass runtime untouched, and the
+`start --pigeon-only` path reloads the volatile images with the app open.
+
+### Final clean image and soak
+
+The final CP image is built without diagnostic probes or nonce code from the
+clean hook (`pigeon_rta7_hook.bin` 3746 B, SHA-256
+`fa67f44c1900bdf3e12232883822d74a3cf5b370153aead15972570db24eaec4`) and the
+stock za530 container: `cp_analog_plain.img` 6,318,496 B, SHA-256
+`3d814057fcd80287c7cda1f4219593a335c691527d1b75fa331691432dc6a3d2`.
+`pigeon_patch_analog.py` applies the guarded `Sys_monitor` 0x100/0x103
+fast-free branches and `DMI_10_RX`/`HLC` priority-21 wake-path patch on both
+layouts; temporary scheduler-probe hooks were removed.
+
+**Final clean 1200 s strict gate/soak (LIVE PASS,
+`/tmp/opencode/tg_final_clean_soak1200.json`):** canvas 59.94 fps (71,935
+frames, `fid_span=71,934`, `span_ms=1,199,980`, `gaps100=0`), published
+59.946/s, VIDEO0 strips 59.947 fields/s over 1,200,664 ms, `anomalies=0`,
+`disp_frames=0`, `disp_rows_max=0`, `corrupt_frames=0`, `disp_valid_min=15`,
+`disp_reprime=0`, `strip_missing=0`, `strip_incomplete=0`, `strip_retries=0`,
+`strip_repairs=0`; status `fields_per_s=59.95`, `published_per_s=59.95`,
+`good_dropped=0`, `free_wraps=0`, `rejected_vsync=0`, `gap_len_held=0`,
+`gap_unavailable=0`, `gap_suspend=0`, `gap_noroom=0`, `gap_stat`
+`0,0,0,0,0,0,1,0,0,0` unchanged (early=1; unverified/fuse `0->0`),
+`gap_repair=1`, `gap_deficit` `0,0,0,1` unchanged; sender 484 windows avg
+15,362 kB/s, `ovr_sum=0`, `dup_last=0`, `bk_max=20`, `zw_sum=0`,
+`gap_ms_sum=0`, `wake_err_last=0`, final window `halves=1667`, `wp=8`,
+`wrs=0`, `wc=57097`, `sc=43759`, `zfw=0`, `zfs=0`, `to=0`; status sampler
+ring min/max/avg 3.0/23.1/3.27 ms (1197 in-window samples) with no field
+loss; Pigeon stayed up with no CP reset. The same clean image/hook/sender
+also passed the 60 s strict smoke gate (`tg_final_clean_smoke60.json`).

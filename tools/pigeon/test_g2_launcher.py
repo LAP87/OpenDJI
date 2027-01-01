@@ -347,8 +347,42 @@ class TestG2Launcher(unittest.TestCase):
                 if "/tmp/pigeon_iq_tx 90" in c and "budget=6" in c and "base64 -d" in c
             ]
             self.assertEqual(len(senders), 1, shell_cmds)
-            self.assertIn("setprop ctl.stop console_hb", senders[0])
+            self.assertIn("console_hb", senders[0])
+            self.assertIn("setprop ctl.stop $s", senders[0])
             self.assertIn("pkill -f '[c]onsole_hb.sh'", senders[0])
+
+    def test_launcher_pigeon_only_skips_display_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "adb.jsonl"
+            mock_adb = _make_mock_adb(tmp, log_file)
+            repo = _prepare_g2_sandbox(tmp)
+            env = {**os.environ, "ADB": str(mock_adb)}
+            res = subprocess.run(
+                [
+                    str(repo / "sdr" / "g2_analog_start.sh"),
+                    "--pigeon-only",
+                    "--skip-bringup",
+                    "--transport", "12",
+                    "--freq", "5658",
+                ],
+                env=env, text=True, capture_output=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            shell_cmds = [a[-1] for a in _read_log(log_file) if len(a) >= 3 and a[2] == "shell"]
+            self.assertFalse(any("pigeon_sdr_daemon -d" in c for c in shell_cmds), shell_cmds)
+            self.assertFalse(any("mod_g2_video0.so" in c for c in shell_cmds), shell_cmds)
+            self.assertFalse(any("dji_glasses" in c for c in shell_cmds), shell_cmds)
+            senders = [
+                c for c in shell_cmds
+                if "/tmp/pigeon_iq_tx cont" in c and "wakecredit" in c
+                and "credits=8" in c and "nice=-10" in c and "wnice=-15" in c
+                and "budget=8" in c and "base64 -d" in c
+            ]
+            self.assertEqual(len(senders), 1, shell_cmds)
+            self.assertIn("dji_sys", senders[0])
+            self.assertIn("Pigeon phase-I8 stream ready", res.stdout)
+            self.assertNotIn("Stock restore complete", res.stdout)
 
     def test_launcher_impulse_despiker_flag_reaches_daemon(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -430,13 +464,16 @@ class TestG2Launcher(unittest.TestCase):
             senders = [
                 c for c in shell_cmds
                 if "/tmp/pigeon_iq_tx cont" in c and "wake" in c
-                and "wakecredit" in c and "credits=4" in c and "idlenap" in c
+                and "wakecredit" in c and "credits=8" in c and "idlenap" not in c
+                and "nice=-10" in c and "wnice=-15" in c
                 and "budget=8" in c and "base64 -d" in c
             ]
             self.assertEqual(len(senders), 1, shell_cmds)
             self.assertIn("setprop ctl.stop dji_hdvt_gnd", senders[0])
-            self.assertIn("setprop ctl.stop console_hb", senders[0])
             self.assertIn("pkill -f '[c]onsole_hb.sh'", senders[0])
+            for svc in ("console_hb", "dji_sys", "dji_wlm_slave", "dji_monitor", "dji_sec", "dji_amt", "sdrs_log"):
+                self.assertIn(svc, senders[0])
+            self.assertIn("setprop ctl.stop", senders[0])
             self.assertTrue(any("mod_g2_video0.so" in c for c in shell_cmds))
             self.assertTrue(any("g2-grap0-transparent" in c for c in shell_cmds))
 
