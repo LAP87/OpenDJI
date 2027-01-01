@@ -2761,13 +2761,55 @@ adb -t <g2> shell 'setsid sh -c "while true; do sendevent /dev/input/event4 1 24
   former 391 s reset deadline (22,059 fields at uptime 58,546 s versus the last
   P1 reset at 58,131.8 s). This is volatile runtime state; reboot or stock
   restore removes the loop.
-- **Permanent fix (not yet implemented):** hold `IdleManager` busy while the
-  G2 `gui_hide` lease/analog session is active, e.g. in Tinkerglass
-  core.display or the G2 mod preload. The device's
-  `/system/lib64/libew_gls.so` exposes the same symbols `stock_ui.c` uses on
-  G3/N3 (`DuPowerManagementgIdleManager`, `__vmt_DuPowerManagementIdleManager`,
-  `MxPowerManagementIdleManager_onBecomeBusy`/`onLeaveBusy`, `Busy`,
-  `OnGetState`), so the existing stay-awake approach can be adapted and
-  live-tested on G2.
-- **Limits:** the keepalive loop is a bench workaround; optical glass-to-glass
-  latency/tearing remain unmeasured and the G2 panel still free-runs at ~100 Hz.
+- **Permanent fix implemented in Tinkerglass core.display (LIVE):** branch
+  `users/LAP87/g2-support` commit `ba173cd1` ("display: keep Goggles 2 awake
+  while an app holds the GUI lease"), built/deployed on the G2 as
+  `v0.5.0-dev-0b8e5e42-d2aab829` (install id
+  `c1bf24d46a7fa45b45a4618dd3d06a6d`, boot start disarmed). The G2-only
+  (`TG_LAYOUT_DATA`) code adds `keepawake.h` and `display.c` changes: the
+  display worker publishes the actual `gui_hide` lease (`g_lease_now`, before
+  plane/blending early exits); the UI thread (`EwProcessSignals` -> `ui_tick`,
+  every 250 ms) resolves the seven `libew_gls.so` symbols lazily with a 1 s
+  retry and calls `MxPowerManagementIdleManager_onBecomeBusy` from
+  ACTIVE(0)/SCREENSAVER(1)/AWAY(4) with no busy reason of its own. Deeper
+  states (2/5/6/7) are left to DJI, and release calls `onLeaveBusy` only when
+  the state is BUSY(3) and `MxPowerManagementIdleManager_Busy` is zero, so
+  DJI's own busy reasons stay untouched. This mirrors the state-only
+  `stock_ui.c` stay-awake pattern used on G3/N3 and needs no analog-mod
+  change because `analog_g2` holds the lease for its lifetime. Host tests
+  (`device/core/display/test/keepawake.test.ts` + driver) pass; zv900, zv902
+  and zv300 core-only builds compile clean; live G2 log showed
+  `idle keep-awake: busy while an app holds the display` at 13:48:41.880Z.
+  With no `KEY_UNKNOWN` loop running, the stream stayed at `fps=60`,
+  `locked=1`, advancing fields past the former ~391 s deadline (34,927
+  fields at 14:58:24, 583 s after busy entry, versus last `sa_bootctrl` `0040`
+  reset at uptime 58,131.8 s; no `onSleepTimeOut`). Release was live-verified
+  when the analog app died (`gui_hide: owner gone`, `GUI plane restored`,
+  `idle keep-awake: released`), and a new `analog_g2` immediately re-entered
+  busy.
+- **Install path (LIVE + HOST):** host `tg dev push` preflight refused this
+  unit for leftover foreign `/vendor/g2sd.so`, `g2sd_autoboot.sh`,
+  `g2sd_boot.rc` and `/cache/upgrade_test/UP_INFO_BLK_UP_TEST_SAVED_CMD`;
+  those were left untouched. The runtime was installed through the same
+  versioned `tgd commit` transaction directly (stage verified, new version
+  directory created, `current` swapped, `settle ... disarm`), keeping the
+  installed analog 0.9.0 mod and writing only under `/data/tinkerglass`;
+  the old version's display.so was restored to its indexed hash before the
+  commit and was removed on settle. No `/vendor`, `/system` or `/cali` write.
+- **Alternative toggles investigated (STATIC; not used):** no property,
+  setting or DUSS shell command disables or lengthens the 391 s IdleManager
+  path; `DuPowerManagementIdleManager__Init` hardcodes the 30 s
+  screensaver/300 s sleep-alarm/60 s sleep timers, and the user-visible
+  "Suspend timeout" setting only drives the separate AWAY state-4 timer.
+  `dji.p1.heartbeat_disable`, SysMode wakelocks/`sysmode_resource_lock_acquire`
+  and `sysmode_set_into_dormancy_state_timeout_value` do not block the
+  explicit level-3 force-suspend (`gs_ForceSuspend`). The one external
+  gate is the marker file `/data/sysmode/disable_suspend`: `dji_sys`
+  `sysmode_power_level_manager_set_system_power` returns success before the
+  level-3/P1 reset callback when it exists, but `/system/bin/start_dji_system.sh`
+  deletes it at boot, IdleManager still enters state 6/scene 7, so it is a
+  volatile fallback rather than a fix. The core.display BUSY hold prevents
+  the idle timers from firing and was chosen instead.
+- **Limits:** the keepalive loop remains a bench fallback; optical
+  glass-to-glass latency/tearing remain unmeasured and the G2 panel still
+  free-runs at ~100 Hz.

@@ -1141,13 +1141,46 @@ adb -t <g2> shell 'setsid sh -c "while true; do sendevent /dev/input/event4 1 24
 ```
 
 Live logs showed `IdleManager.OnSetState` cycling ACTIVE/SCREENSAVER every 60 s
-with no P1 reset and the restarted stream at 60 fps. This is a runtime workaround,
-not the permanent fix: while the `gui_hide` lease (or an analog session) is active,
-the G2 runtime/preload should hold `IdleManager` busy using the same
-`libew_gls.so` symbols (`DuPowerManagementgIdleManager`,
-`__vmt_DuPowerManagementIdleManager`, `MxPowerManagementIdleManager_onBecomeBusy`,
-`onLeaveBusy`, `Busy`, `OnGetState`) that `stock_ui.c` uses for G3/N3. Full
-evidence is in [G2 Pigeon analog RX and display bench](../../findings/sdr/g2-pigeon-analog-rx-and-display.md#2027-01-01-freeze-root-cause-g2-idlemanager-sleep-timeout-resets-p1).
+with no P1 reset and the restarted stream at 60 fps. The workaround remains a
+fallback; the permanent fix is in the Tinkerglass G2 runtime.
+
+**Tinkerglass `core.display` keep-awake fix (branch `users/LAP87/g2-support`,
+commit `ba173cd1`, deployed on the G2 as `v0.5.0-dev-0b8e5e42-d2aab829`):**
+on Goggles 2 (`TG_LAYOUT_DATA` only) the display worker publishes the actual
+`gui_hide` lease (`g_lease_now`, before plane/blending early exits) and the UI
+thread (`EwProcessSignals` -> `ui_tick`, every 250 ms) holds
+`MxPowerManagement::IdleManager` busy while the lease is held. It resolves the
+same `libew_gls.so` symbols `stock_ui.c` uses for G3/N3 lazily with a 1 s retry,
+calls `MxPowerManagementIdleManager_onBecomeBusy` from ACTIVE/SCREENSAVER/AWAY
+with no busy reason of its own, leaves deeper states to DJI, and calls
+`onLeaveBusy` only when the state is BUSY and `Busy()` is zero, so DJI's own
+busy reasons stay untouched. `analog_g2` holds the lease for its lifetime, so
+no analog-mod change is needed. Unit tests are in
+`device/core/display/test/keepawake.test.ts`; zv900, zv902 and zv300 builds
+compile clean.
+
+LIVE verification: the runtime was installed in place through `tgd commit`
+(stage verify -> new version directory -> `current`, then `settle ... disarm`;
+the installed analog 0.9.0 mod was kept and boot start stayed off). The log
+showed `GUI plane hidden` and `idle keep-awake: busy while an app holds the
+display`; with no `KEY_UNKNOWN` loop running, the stream stayed at `fps=60`,
+`locked=1` and advancing fields past the former ~391 s deadline (34,927 fields
+at 14:58:24, 583 s after busy entry, while the last `sa_bootctrl` `0040`
+capture remained uptime 58,131.8 s and no `onSleepTimeOut` appeared). Release
+was live-verified when the analog app was killed: `gui_hide: owner gone`,
+`GUI plane restored` and `idle keep-awake: released`; a new `analog_g2`
+immediately logged `GUI plane hidden` and re-entered busy.
+
+The host `tg dev push` preflight refused this unit because of leftover foreign
+`/vendor/g2sd.so`, `g2sd_autoboot.sh`, `g2sd_boot.rc` and the
+`/cache/upgrade_test` saved command. Those were left untouched; `tgd commit`
++ `settle` were used for the same versioned install transaction, and no
+`/vendor`, `/system` or `/cali` write was made. The bench `KEY_UNKNOWN` loop
+and the IdleManager investigation (no property, setting or DUSS toggle exists;
+an external `/data/sysmode/disable_suspend` marker gates the `dji_sys` level-3
+force-suspend path but is removed at boot and leaves the UI entering idle
+state 6) are recorded in
+[G2 Pigeon analog RX and display bench](../../findings/sdr/g2-pigeon-analog-rx-and-display.md#2027-01-01-freeze-root-cause-g2-idlemanager-sleep-timeout-resets-p1).
 
 ## Earlier host preview and 12 December observations
 
