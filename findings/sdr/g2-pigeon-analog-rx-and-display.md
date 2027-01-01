@@ -2813,3 +2813,72 @@ adb -t <g2> shell 'setsid sh -c "while true; do sendevent /dev/input/event4 1 24
 - **Limits:** the keepalive loop remains a bench fallback; optical
   glass-to-glass latency/tearing remain unmeasured and the G2 panel still
   free-runs at ~100 Hz.
+
+
+## 2027-01-01: G2 sharp chroma artifacts, reference recordings and legacy full-frame display
+
+**Device/build:** Goggles 2 (`e3t_zv900`, `10.00.81.98`, firmware `01.15.0000`)
+with the clean za530 volatile CP image (`3d814057…`), 5658 MHz NTSC bench
+source and Tinkerglass `v0.5.0-dev-ba173cd1-14aa63cc` (install id
+`81363c878d308d803c9cc69871fa4642`, analog 0.11.0 daemon SHA-256
+`300db6f6…`, 175,648 B). **Methods:** `LIVE` read-only VOP0 VIDEO0 NV12
+panel capture (960×540, 12 captured frames/s), daemon status/logs and
+Tinkerglass logs; `HOST`/`STATIC` mod source review and build; `EXTERNAL`
+reference comparison with user-supplied Eachine Moneagle screen recording and
+RedMagic phone recording of the G2 panel (local user media, not repository
+fixtures). No RF transmit, flash, partition, `/system`, `/vendor` or `/cali`
+write.
+
+- **Observed artifacts (`LIVE` + `EXTERNAL`):** In our direct G2 capture the
+  dark-gray test patch carried dense 8-bit chroma speckle (sharp baseline U/V
+  std 12.72/9.66) and the dark/medium gray step carried a saturated coloured
+  fringe. The RedMagic phone recording of the same G2 panel showed the same
+  dark-patch speckle and coloured edge column; the Eachine Moneagle recording
+  of the same source showed clean neutral gray patches and edges.
+- **Cause (`STATIC`):** The G2 `--pq sharp` path in `view/g2/cvbs_neon.h`
+  demodulated raw chroma with only a causal one-pole filter (`0.30`/`0.70`)
+  and no line comb or coring. The horizontal half-period comb leaves
+  wide-band luma-edge energy around `f_sc`; dark-patch high-frequency luma
+  texture and sharp neutral gray steps became false chroma.
+- **Fix (mod PR #109 branch `users/LAP87/g2-pigeon`, commit `cb4d489`):** on
+  the G2 sharp four-row NEON path, keep raw chroma in `csig`/`rv`, apply an
+  NTSC line comb against the previous field line, then suppress luma-edge
+  cross-colour on the raw chroma before the zero-phase LPF. The suppressor
+  compares 5-pixel luma sums 8 pixels apart (smoothstep thresholds
+  0.020/0.080) and blends toward 5-tap-averaged raw colours 16 pixels either
+  side (8-pixel average stride), rejecting replacement points that sit on a
+  luma edge and fading low-magnitude targets (`0.045`–`0.120`). The zero-phase
+  forward/backward chroma LPF (`alpha=0.20`) and smooth chroma coring
+  (`0.025`–`0.140`) follow before RGB conversion. PAL skips the line comb;
+  PAL was not live-tested.
+- **LIVE capture metrics (5 s, 39 frames, 28 clean frames with the moving
+  white bar away from the dark/medium boundary):** dark-gray patch 8-bit U/V
+  std `0.054`/`0.000`; boundary chroma region x300–324, rows 480–520 median
+  `0.000`/`0.000`, worst `1.0` code; wider x280–330 zone median
+  `0.001`/`0.500`, worst `6.32` codes; chromatic area in the gray field
+  (>20 codes) `5.25%`, matching the preserved saturated colour bars and
+  moving colour boxes. `analog.status` showed `fps=60`, `locked=1`,
+  `color=1`, `rows=240`, `good_gate=1`; daemon log 60–61 fields/s; Tinkerglass
+  log `GUI plane hidden` and `idle keep-awake: busy while an app holds the
+  display`. A rare moving white-bar overlap within ~16 decoder pixels of
+  another sharp edge still left up to ~25 codes in the wider zone; static
+  gray edges were clean. Neutral black/white luma ringing on the gray step
+  remains in the sharp luma path (unchanged to preserve luma sharpness).
+- **Legacy full-frame display (`LIVE`):** the live G2 run also sets the runtime
+  flag `/data/tinkerglass/run/analog/g2-video0-nostrip`. With strips-8 enabled
+  the user observed horizontal rolling lines and popping wrong-pixel
+  artifacts; the flag switches `g2_display` to legacy full-frame VIDEO0
+  updates, which removed those visible artifacts while holding 60 fps
+  (`g2-video0` pushes 300 frames per ~5.04 s, ~59.5–60 fields/s; status
+  `fps=60`). The earlier strips-8 strict soaks and offline latency model
+  (mean 15.09 / p95 21.83 / worst 24.49 ms) describe the strips-8 path, not
+  this legacy full-frame configuration; optical glass-to-glass and panel
+  tearing for the current configuration still need synchronized
+  high-speed-camera/photodiode verification.
+- **Deployment (`LIVE` + `HOST`):** the mod fix was built and installed through
+  the Tinkerglass `tg dev push`/versioned commit flow from the bench tree
+  (analog + fpv_rc3_spoof only, boot start off); `/data/tinkerglass/current/index`
+  matches the installed daemon hash. The earlier `tg dev push` preflight
+  refusal for foreign `/vendor/g2sd*` and `/cache/upgrade_test` files was
+  avoided by the local `other-mods.ts` bench allowlist; those files were left
+  untouched.

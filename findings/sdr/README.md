@@ -46,6 +46,7 @@ For clipped samples, see [antenna diversity](clip-diversity.md).
 |---|---|---|
 | [`sdr/analog-receive-cycle.md`](analog-receive-cycle.md) | `~507 ms` radio receive cycle (period reproduced on G3 fw `1400`: `511/519 ms`, all 4 chains in lockstep), `0x5002005c` DMA-pointer capture stall, gain table at `0x71216180`, dead-phase antenna behaviour | ✅ period / ⚠️ rest external |
 | [`sdr/antenna-paths-and-combos.md`](antenna-paths-and-combos.md) | Complete antenna map: 4 single chains, all 6 two-chain pairs x MIMO/DIV/COMBINE, raw mask specs, route interaction, lane mapping, `ant-survey`, live N3 `30/30` + `23/23` and G3 `115/115` matrix cells | ✅ / ✅ |
+| [`sdr/g2-antenna-paths.md`](g2-antenna-paths.md) | G2 Pigeon receive antenna/RXDFE map: no external switch/LNA GPIO; X164 four-slot RX table -> three distinct SRAM rings (`0xFAD40000/0xFAD9A000/0xFADF4000`, slot 1 alias); CP `set=3,id=0x12` parser (`p[11]` mask, `p[9]` ignored in RX modes) and X164 type-`0x1d` context; live one-shot mode-3 `p[11]=0x0F` populated RX context and all three rings active; fourth independent chain/antenna and exact mask mapping unproven | ⚠️ static + ✅ live |
 
 ## Analog video
 

@@ -1182,6 +1182,127 @@ force-suspend path but is removed at boot and leaves the UI entering idle
 state 6) are recorded in
 [G2 Pigeon analog RX and display bench](../../findings/sdr/g2-pigeon-analog-rx-and-display.md#2027-01-01-freeze-root-cause-g2-idlemanager-sleep-timeout-resets-p1).
 
+### 2027-01-01: G2 sharp chroma fix, reference comparison and legacy full-frame display
+
+**Artifacts and reference comparison (`LIVE` + `HOST`).** A read-only direct
+`VOP0 VIDEO0` NV12 panel capture (`g2_panel_raw`, 960×540, 12 captured
+frames/s) was compared with two user-supplied recordings of the same bench
+test pattern: an Eachine Moneagle screen recording and a RedMagic phone
+recording of the G2 panel. The G2 capture showed heavy 8-bit chroma speckle in
+the dark-gray patch (sharp baseline U/V std `12.72`/`9.66`) and a saturated
+colour fringe on the dark/medium-gray step, matching the RedMagic phone clip;
+the Eachine reference showed clean gray patches and edges. The G2 sharp pixel
+path in `tinkerglass-mod-analog` (`view/g2/cvbs_neon.h`) previously had no line
+comb, no chroma coring, and only a causal one-pole chroma filter, so luma-edge
+ringing and high-frequency luma texture demodulated into false colour.
+
+**Fix (mod branch `fix/g2-chroma` commit `cb4d489`, PR #109 branch
+`users/LAP87/g2-pigeon`).** The `--pq sharp` four-row NEON path now:
+
+- keeps raw demodulated chroma in `csig`/`rv` and applies an NTSC line comb
+  against the previous line of the field;
+- suppresses luma-edge cross-colour on the raw chroma **before** the chroma
+  low-pass: 5-pixel luma sums 8 pixels apart (smoothstep thresholds
+  `0.020`/`0.080`) drive a blend toward 5-tap-averaged raw colours 16 pixels
+  either side (8-pixel average stride). Replacement samples are rejected when
+  their own local luma gradient is high (two nearby sharp edges cannot sample
+  each other's fringe) and low-magnitude replacement colours are faded
+  (`0.045`–`0.120`);
+- applies the zero-phase forward/backward chroma low-pass (`alpha=0.20`) and
+  smooth chroma coring (`0.025`–`0.140`) before RGB conversion.
+
+The implementation keeps 4-row 640-pixel latency/throughput within the 60 fps
+field budget; the PAL line-comb branch remains skipped (PAL was not
+live-tested on this unit).
+
+**Live verification (2027-01-01, bench G2, 5658 MHz NTSC, `--pq sharp`).**
+Installed index-consistently as Tinkerglass `v0.5.0-dev-ba173cd1-14aa63cc`
+(install id `81363c878d308d803c9cc69871fa4642`, boot start off); the installed
+analog 0.11.0 daemon is 175,648 B, SHA-256
+`300db6f6d2f4f936170600a4bb564aa436070fa640ff18dd17fe5c2ec700f9b3`, matching
+`/data/tinkerglass/current/index`. A 5 s live framebuffer capture (39 frames,
+28 clean frames with the moving white bar away from the dark/medium boundary)
+measured:
+
+| Region / metric | Result |
+|---|---|
+| Dark-gray patch (8-bit U/V std) | `0.054` / `0.000` (sharp baseline `12.72` / `9.66`) |
+| Dark/medium gray boundary chroma (x300–324, rows 480–520) | median `0.000`/`0.000`, worst `1.0` code |
+| Wider boundary zone (x280–330) | median `0.001`/`0.500`, worst `6.32` codes |
+| Chromatic area in gray field (>20 codes) | `5.25%` (colour bars and moving boxes preserved) |
+| Daemon / display | `analog.status` `fps=60`, `locked=1`, `color=1`; raw log 60–61 fields/s; `g2-video0` ~59.5–60 VIDEO0 frames/s |
+| Keep-awake | `core.display` log `GUI plane hidden` and `idle keep-awake: busy while an app holds the display` at 17:40:30–31 UTC |
+
+Colour bars and moving colour boxes stayed saturated; the neutral gray step
+lost its colour fringe. A rare moving white-bar edge that sweeps within ~16
+decoder pixels of another sharp edge still showed a brief residual of up to
+~25 codes in the 50-pixel boundary zone; static gray edges and the dark patch
+stayed clean. The sharp luma path's neutral black/white edge ringing at the
+gray step (visible in the direct capture) was left unchanged to preserve sharp
+luma/OSD detail; the Eachine reference blurs it further.
+
+**Legacy full-frame display (`LIVE`).** The live visible configuration also
+sets `/data/tinkerglass/run/analog/g2-video0-nostrip`, which makes `g2_display`
+use the legacy full-frame VIDEO0 update instead of strips-8 rolling bands.
+With strips enabled the user saw horizontal rolling lines and popping
+wrong-pixel artifacts; the full-frame flag removed them on the panel while
+holding 60 fps (`g2-video0` pushes 300 frames per ~5.04 s, ~59.5–60 fields/s;
+`analog.status` `fps=60`). This is a runtime flag, not a new default: the
+validated 60 s/1200 s strips-8 strict gates and their offline latency model
+(mean 15.09 / p95 21.83 / worst 24.49 ms) describe the strips-8 path, not this
+legacy full-frame configuration. Optical glass-to-glass latency and panel
+tearing for the current full-frame setup still require synchronized
+high-speed camera/photodiode measurement.
+
+### 2027-01-01: G2 antenna path map and one-shot receive-only 0x0F test
+
+**Static and read-only map (`STATIC` + `LIVE` read-only).** G2 Pigeon has no
+proven external antenna-switch/LNA GPIO; `dji_hdvt_gnd` `antenna_switch.sh`
+strings are legacy. Its X164 four-slot RX buffer table
+(`0xBFE8..0xBFF4` in `za530`, also in `wm169`/X450/X451) maps to **three
+distinct SRAM rings** of `0x5A000` bytes: `0xFAD40000`, `0xFAD9A000` and
+`0xFADF4000`; slot 1 aliases ring 0. Read-only Pigeon DTCM alias
+`0xF800BFE8` returned `[0xFAD40000, 0xFAD40000, 0xFAD9A000, 0xFADF4000]`, and
+all three rings changed during SEARCH. The four-column RFIC SPI register LUT
+at `za530` `0x11609834` is a four-column hint, not proof of four active rings
+or four physical antennas. G3/N3 Sparrow2 four-chain masks do not apply to
+Pigeon.
+
+The CP `set=3,id=0x12` parser (`0x101977F0`, handler `0x10198024`, context
+`0x110F3F8C`) accepts `p[1]&0xf` mode `2`/`3` receive-only payloads, stores
+`p[11]` (4-bit mask) at `RXctx+0x14`, forces the TX bitmap `RXctx+0x06=0x7FFF`,
+ignores `p[9]` in RX modes, and sends a 48-byte context copy to X164 type
+`0x1d`. `p[11]=0x0F` is the natural all-logical-slots candidate, but X164
+`u16_rxdfe_bmp`/`u16_rx_ant_num` semantics and bit-to-ring mapping are
+**unproven**: no CEVA-X1643 SLEIGH decoder was available to finish the
+handler/scheduler body.
+
+**Live one-shot test (`LIVE`, 2027-01-01).** With the clean-hook volatile CP
+image in SEARCH, the Pigeon sender stopped and `dji_hdvt_gnd` stopped, one
+mode-3 frame with gain `-30`, NF `0x09A8`, `bw=4`, `p[11]=0x0F`, `p[9]=0`,
+`p[12]=0` was sent from Pigeon:
+`CE FA ED FE 0E C0 12 00 03 00 00 00 E2 FF A8 09 00 04 0F 00`. CP stayed
+alive (no reset); state at `0xFFFC111C` moved from `…0707` to `…0607` (byte
+`+1` `0x07` -> `0x06`), and RX context `0x110F3F8C` read back `+0x00=1`,
+`+0x06=0x7FFF`, gain `-30` (`FFE2`), NF `0x09A8`, bandwidth `4`,
+`+0x14=0x000F`. The DTCM table stayed unchanged. PEEK32 samples showed ring
+0 and ring 1 changing at their base words and ring 2 changing at
+`0xFADFC000`/`0xFAE01000`/`0xFAE08000`; all three distinct rings were active.
+The fourth bit remains the slot-1 alias in the stock table; no fourth
+independent physical antenna/ring is proven, and the AMT mode-3 path was not
+streamed as video (receive-only configuration/ring activity only; no TX mode
+used).
+
+After the test the clean volatile images (`cp_analog_plain.img` SHA-256
+`3d814057…`), fixed-gain `-60_-50_-80` `rf_nvram` copy and phase-I8 sender
+were restored through `pigeon_bringup.py --keepalive` and
+`g2_analog_start.sh --pigeon-only --skip-bringup`; the analog path returned
+to `fps=60`, `locked=1`, `color=1`, `rows=240`, `good_gate=1`, with
+`GUI plane hidden`/`idle keep-awake: busy` and index-matching daemon SHA-256
+`300db6f6…`. Single-bit/pair mask sweeps and `p[12]`/`p[0]>>4` tests remain
+for fresh-boot validation. Full details and address map:
+[G2 Pigeon receive antenna paths](../../findings/sdr/g2-antenna-paths.md).
+
 ## Earlier host preview and 12 December observations
 
 The 13–14 December device results above supersede the earlier input limitation.
