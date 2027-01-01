@@ -93,8 +93,10 @@ On the N3, upgraded through every step `01.00.0900` → `1000` → `1100` → `1
 - The flow does not use the upgrade control commands (set 0, `0x07`–`0x0b`), so no gate for
   them is needed on this unit. A bridge that has one must not search the firmware data for
   them: random bytes can look like such a command, which dropped one write in a measured
-  update. The goggles asked for the missing chunks again and the update succeeded. Other
-  products may differ.
+  update. The goggles asked for the missing chunks again and the update succeeded. The
+  reference bridge had this fault until 2027-01-01; its
+  [changelog](https://github.com/zoladkow/dji-linux-assistant/blob/main/CHANGELOG.md) says how
+  to update an older copy. Other products may differ.
 - **A/B slots** make the operation safe on this unit: the update writes the inactive slot,
   reboots into it near the mid-point, verifies, and reports complete (jumping to 100 %
   after the reboot). An interrupted or failed upload leaves the running slot intact; the
