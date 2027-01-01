@@ -1,6 +1,6 @@
 # Goggles 2 Pigeon `za530` CP Container Layout (`10.00.81.98`)
 
-**Status:** ⚠️ static + host-verified (no live `za530` boot run in this pass; device was not accessed)
+**Status:** ✅ live-validated 2027-01-01 (see section 5; combined patched `za530` image booted and passed the 60 s strips-8 strict gate) + static + host-verified
 **Scope:** offline reverse engineering of the active `10.00.81.98` / Android incremental `39158` Pigeon CP image (`za530` layout) and guarded patcher support alongside the validated `10.00.81.84` `wm169` layout.
 **Inputs (in `/tmp/opencode`, not committed):**
 
@@ -202,6 +202,40 @@ New tests in `tools/pigeon/test_pigeon_repack.py` build synthetic `za530` RTOS/X
 - Both `za530` containers in `/tmp/opencode` are treated as equivalent; the second header's date/key/signature differences indicate re-packaging, not a payload difference.
 
 ---
+
+## 5. Live validation (LIVE, 2027-01-01)
+
+The patched `za530` container (`/tmp/opencode/live_za530_out/cp_analog_plain.img`,
+6,318,496 B, SHA-256 `1caa2b3ca3cc684a88314cfc13ea6261e96db0940cb7da552165624883a364f4`)
+was built with `--freq 5658 --lock-5g8-search --freeze-agc` from the active
+unit dump `/tmp/opencode/g2_vendor_39158/` and booted on the G2 via
+`pigeon_bringup.py --keepalive` with the unit's 81.98 `normal_adb_plain.img`
+and `info_plain.img`.  The bringup was run twice for control: a first volatile
+boot with either image can race `dji.sdrs_agent`/USB re-enumeration and end in
+the stock agent re-flashing stock images; the unpatched stock `za530`
+container showed the same transient, and a retry with the patched image stayed
+online.  The patched Pigeon locked on 5658 MHz (`lock=1`) and streamed at
+60 fields/s.
+
+**Strict gate (LIVE PASS, `/tmp/opencode/strip_strict60_za530_3.json`):**
+`GATE: PASS` — canvas **59.94 fps** (`fps_fid_x100=5994`, 3597 complete
+fields), `dt_med=17 ms`, `dt_p95=21 ms`, `gaps100=0`, `anomalies=0`,
+`disp_frames=0`, `corrupt_frames=0`, `disp_valid_min=15`, `disp_judged=3565`;
+`strip_missing=0`, `strip_incomplete=0`, `strip_retries=0`,
+`strip_repairs=31`; status fields/published **59.93/s**, `good_dropped=0`,
+`free_wraps=0`, `rejected_vsync=0`, `gap_unavailable=0`, `gap_len_held`
+and `gap_stat.unverified/fuse` unchanged during the window; sender
+`ovr_sum=0`, `bk_max=38`, `to=0`, `wake_err=0`, `ring_ms_max=12.6 ms`;
+VIDEO0 strips **59.939 fields/s** over 60,745 ms.  The in-place strip mod
+re-ordered torn band reads before field transitions during this test
+(commit `4343311` plus the follow-up retry fix); the strip-aware monitor was
+likewise made to retry torn old-field bands before closing a field.
+
+This validates the RTOS hook call/cave relocation, DMI_10_TX priority patch,
+RXDFE cache word, 5.8 GHz lock tables and X164 AGC-freeze/table offsets
+together on hardware.  Optional hook commands (`CMD_WATCH`/`CMD_DBG_WRITE`/
+`CMD_X164_BATCH`) and alternative `--lock-all-tables`/`--hold-5g8-search`
+combinations were not separately live-tested.
 
 ## References
 

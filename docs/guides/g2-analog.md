@@ -909,13 +909,33 @@ as legacy full-frame:
 
 ### 2027-01-01: za530 CP container support and Pigeon `console_hb`
 
-`pigeon_patch_analog.py` now auto-detects the `wm169` (10.00.81.84) and
-`za530` (10.00.81.98/39158) layouts for both `cp_RTOS.bin` and `cp_X164.bin`,
+`pigeon_patch_analog.py` auto-detects the `wm169` (10.00.81.84) and `za530`
+(10.00.81.98/39158) layouts for both `cp_RTOS.bin` and `cp_X164.bin`,
 rejects mixed layouts, guards stock bytes, and relocates the default wm169
 hook binary to the za530 `0x10244a7c` cave. Static Ghidra/objdump offsets and
 synthetic tests are in `findings/sdr/g2-za530-cp-layout.md` and
-`findings/sdr/g2-za530-x164.md`; no live RF validation of the active za530
-container has been run yet.
+`findings/sdr/g2-za530-x164.md`.
+
+**Live validation of the active za530 container (2027-01-01):** the unit's own
+`/tmp/opencode/g2_vendor_39158/cp.img` (SHA-256 `d5aea357…`) was patched with
+`--freq 5658 --lock-5g8-search --freeze-agc` (`cp_analog_plain.img` SHA-256
+`1caa2b3c…`, 6,318,496 B), loaded via volatile LK and locked on 5658 MHz.
+The 60 s strips-8 strict gate passed (`/tmp/opencode/strip_strict60_za530_3.json`):
+canvas 59.94 fps (3597 complete fields), VIDEO0 strips 59.939 fields/s over
+60,745 ms, `anomalies=0`, `disp_frames=0`, `corrupt_frames=0`,
+`disp_valid_min=15`, `strip_missing=0`, `strip_incomplete=0`,
+`strip_retries=0`, `strip_repairs=31`, status fields/published 59.93/s,
+`free_wraps=0`, `rejected_vsync=0`, `gap_unavailable=0`, unverified/fuse
+unchanged, sender `ovr_sum=0`, `bk_max=38`, `to=0`, `ring_ms_max=12.6 ms`.
+Two rare strip-boundary races were fixed during the run: `mod_g2_video0`
+now retries a torn band read before scaling/pushing, and `g2_canvas_mon`
+defers closing a field while an old-field band read is torn. A first volatile
+bringup attempt hit a transient USB/agent stock re-flash (also reproduced
+with unpatched stock `za530`); the retry stayed online. A 30 s follow-up
+sample still saw one sender window with `ovr=101`, `bk=105`,
+`usb_wait_ms=185` despite `console_hb` being absent, indicating a rare
+host/E3T USB backpressure stall remains; optical G2G latency remains
+unmeasured.
 
 Pigeon Linux is single-core (the live 39158 `normal.img` DTB has only
 `cpu@0`). Stock `init.rc` starts `console_hb`, whose script wakes every 5 s,

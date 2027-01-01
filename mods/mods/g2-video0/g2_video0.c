@@ -1570,6 +1570,13 @@ static void *g2v_worker_main(void *arg)
                     usleep(100);
                     continue;
                 }
+                if (g_strip_rt.retry) {
+                    /* A torn band or pre-empted read must be retried before
+                     * scaling/pushing or sleeping; otherwise the next field's
+                     * first band can overwrite the descriptor and leave the
+                     * previous field one band short. */
+                    continue;
+                }
             }
 
             if (inplace) {

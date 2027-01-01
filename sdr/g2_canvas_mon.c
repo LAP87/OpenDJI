@@ -408,29 +408,35 @@ static int run_strip_mon(const volatile u32 *hdr, const volatile u32 *px,
     u32 cur_fid = 0U, cur_epoch = 0U, cur_mask = 0U;
     u32 last_ev = load_seq(&hdr[14]);
     u32 first_scan = 1U;
-    u64 last_time_check = now_us();
+    u32 retry = 0U;
 
     while (now_us() - t0 < dur_us) {
         if (max_frames && st.frames >= max_frames) break;
         u32 ev = load_seq(&hdr[14]);
-        if (first_scan || ev != last_ev) {
-            first_scan = 0U;
-            if (ev != last_ev) st.strip_events++;
+        if (first_scan || ev != last_ev || retry) {
+            if (first_scan) first_scan = 0U;
+            else if (ev != last_ev) st.strip_events++;
             last_ev = ev;
+            retry = 0U;
             int progress = 1;
             while (progress) {
                 progress = 0;
                 int saw_new = 0;
+                int read_fail = 0;
                 u32 new_fid = 0xffffffffu, new_epoch = 0U;
                 for (u32 i = 0; i < band_count; i++) {
                     const volatile u32 *b = ext + 16u + i * 16u;
                     u32 s0 = load_seq(&b[0]);
-                    if (s0 & 1u) continue;
+                    if (s0 & 1u) { read_fail = 1; continue; }
                     u32 ep = load_seq(&b[1]);
                     if (saved_valid[i] && saved_seq[i] == s0 && saved_epoch[i] == ep)
                         continue;
                     band_desc_t d;
-                    if (strip_peek(ext, i, &d) != 0) { st.strip_retries++; continue; }
+                    if (strip_peek(ext, i, &d) != 0) {
+                        st.strip_retries++;
+                        read_fail = 1;
+                        continue;
+                    }
                     if (d.epoch == 0U || d.field_id == 0U) continue;
                     if (cur_epoch == 0U) {
                         cur_epoch = d.epoch;
@@ -461,6 +467,7 @@ static int run_strip_mon(const volatile u32 *hdr, const volatile u32 *px,
                     band_desc_t d2;
                     if (strip_read_commit(ext, px, i, &d2) != 0) {
                         st.strip_retries++;
+                        read_fail = 1;
                         continue;
                     }
                     saved_valid[i] = 1U; saved_seq[i] = d2.seq; saved_epoch[i] = d2.epoch;
@@ -469,6 +476,13 @@ static int run_strip_mon(const volatile u32 *hdr, const volatile u32 *px,
                     if (d2.revision > 0U || (d2.flags & STRIP_FLAG_REPAIR))
                         st.strip_repairs++;
                     progress = 1;
+                }
+                if (read_fail) {
+                    /* Retry before closing the field: a torn band of the
+                     * current field must be read before a new field's band
+                     * can advance cur_fid. */
+                    retry = 1U;
+                    break;
                 }
                 if (saw_new) {
                     if (cur_fid && cur_mask == full_mask) {
@@ -485,13 +499,12 @@ static int run_strip_mon(const volatile u32 *hdr, const volatile u32 *px,
                 }
             }
         }
-        if (!first_scan && now_us() - t0 >= dur_us) break;
-        if (ev == last_ev) {
+        if (now_us() - t0 >= dur_us) break;
+        if (!retry && ev == last_ev) {
             struct timespec ts = {0, 100000};
             sc2(SYS_nanosleep, (i64)&ts, 0);
         }
     }
-    (void)last_time_check;
     return 0;
 }
 

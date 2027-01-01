@@ -267,6 +267,14 @@ itself.  `ps` on Pigeon then showed no `console_hb` process.
   61.9 ms) versus 9/30 (max 68.0 ms) in the earlier no-fix sample.  The
   periodic ~5 s 70–84-half alternation is gone; an occasional host ring or
   live-field outlier remains and is not explained by console_hb alone.
+  On the live `za530` validation session a 30 s sample had 1/30 seconds
+  >25 ms (max 36 ms), and a sender window showed `ovr=101`, `bk=105`,
+  `usb_wait_ms=185`, `usb_wr_ms=622` with `to=0`/`wake_err=0` while
+  `console_hb` was confirmed absent — i.e. the residual outlier is host/E3T
+  USB backpressure long enough for the Pigeon USB writer ring to stall
+  ~185 ms and drop a backlog of halves, not a Pigeon CPU pause.  Its host-side
+  cause is still open (candidate: an occasional raw-demod/pixel-worker or
+  xhci stall); no claim of sub-25 ms all-window latency until it is closed.
 - **First consolehb-stopped gate attempt:** failed only on one live
   ambiguous field (`gap_stat.ambiguous` +1, `lines_hist` +3-line field +1,
   monitor `strip_incomplete=1`, mod `fields_incomplete +1`) with no sender

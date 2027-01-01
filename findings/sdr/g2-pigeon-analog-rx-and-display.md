@@ -2494,6 +2494,30 @@ firmware/partition/`/system`/`/vendor` writes.
   outliers remain. A first gate attempt failed only on one live ambiguous
   field (`strip_incomplete=1`, `gap_stat.ambiguous +1`) with no sender
   overrun or CPU backlog.
+- **za530 live validation and strip retry fixes (LIVE PASS):** the active
+  unit `za530` container (`/tmp/opencode/g2_vendor_39158/cp.img`, SHA-256
+  `d5aea357…`) was patched with the merged builder (`--freq 5658
+  --lock-5g8-search --freeze-agc`; `cp_analog_plain.img` SHA-256
+  `1caa2b3c…`, 6,318,496 B), loaded via volatile `pigeon_bringup --keepalive`
+  and streamed at 5658 MHz (`lock=1`). A first bringup attempt ended in a
+  transient USB/agent stock re-flash; the unpatched `za530` image showed the
+  same transient and a retry stayed online. The 60 s strips-8 strict gate
+  passed (`/tmp/opencode/strip_strict60_za530_3.json`): canvas `59.94 fps`
+  (3597 complete fields), `anomalies=0`, `disp_frames=0`, `corrupt_frames=0`,
+  `disp_valid_min=15`, `strip_missing=0`, `strip_incomplete=0`,
+  `strip_retries=0`, `strip_repairs=31`, status fields/published `59.93/s`,
+  `free_wraps=0`, `rejected_vsync=0`, `gap_unavailable=0`,
+  unverified/fuse unchanged, sender `ovr_sum=0`, `bk_max=38`, `to=0`,
+  `ring_ms_max=12.6 ms`, VIDEO0 strips `59.939 fields/s` over 60,745 ms. Two
+  strip-boundary race fixes were added during this validation:
+  `mod_g2_video0` immediately retries a torn band read before scaling/pushing
+  (`fields_incomplete` had grown once per ~6000 fields), and
+  `g2_canvas_mon` defers closing a field while any old-field band read is
+  torn. A 30 s follow-up sample on this session had 1/30 seconds >25 ms
+  (max 36 ms); one sender window still showed `ovr=101`, `bk=105`,
+  `usb_wait_ms=185` with `to=0` and `console_hb` absent, pointing to a rare
+  host/E3T USB backpressure stall rather than console_hb. Optical G2G remains
+  unmeasured.
 - **Remaining latency limitation (LIVE + MODEL):** a 30 s sample of the passing
   setup kept fields at `59.97/s` with `ovr_sum=0` and
   `gap_stat.unverified=0`, but `ring_ms_max` still spiked to ~68 ms in 9 of
