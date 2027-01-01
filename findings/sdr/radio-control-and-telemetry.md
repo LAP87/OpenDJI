@@ -59,6 +59,13 @@ Live probes on N3 (`fw 0900`) and G3 (`fw 1400`) via USB MI4 (`0x2a → 0x0e`) a
 
 ## 5. GFSK Module `1403` (`ZV300_GFSK v48.00.07.47`)
 
+> **Superseded in part:** the later firmware-internal RE in
+> [`gfsk-1403-nrf52810-re.md`](gfsk-1403-nrf52810-re.md) shows that `1403` is
+> the goggles' controller/RC GFSK link modem (polls, encrypted S13, pairing)
+> and that the `KEY:` log string is referenced (it logs only the first 3 key
+> and 3 IV bytes). The "not the RC path" and "dead data" statements below are
+> historical and should not be used.
+
 Static RE of `zv300_1403_v48.00.07.47_20260113.pro.fw.sig` (`88,128 B`, IM\*H `PRAK` plaintext, XIP flat at `0x260`, SP `0x20006000`):
 - **Capabilities:** SPI command counters (`ping`, `activate`, `upgrade`, `up41`, `up42`, `up4F`, `up81..85`), Direct Test Mode (`Enter DTM mode.`, `DTM Fix Freq:%d`), `AES-128/192/256-CCM` + `ECB` (S-box `@0x12a08`, T-tables `@0x12b08..0x13b08` mathematically verified), and `v1` framing (`APP_PAIR_STATE`, `APP_SLEEP_STATE`).
 - **Refuted claims (adversarial review):**

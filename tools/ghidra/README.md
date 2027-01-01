@@ -53,6 +53,24 @@ GHIDRA_OUT=/tmp/ghidra_out \
 The `-loader-baseAddr` value is the load address of the image; Ghidra reports
 the function addresses rebased to it.
 
+### Raw Cortex-M helper scripts
+
+For small raw Cortex-M firmwares (for example the N3 `1403` GFSK radio app at
+flash base `0x1000`) that have a vector table but no symbol table:
+
+- `CortexMVectors.java [base]` — seed the vector table handlers and entry
+  point (default base `0x1000`).
+- `SeedFuncs.java <addr>...` — disassemble and create additional function
+  entries (e.g. handler-table targets).
+- `Xrefs.java <addr>...` — print references to chosen addresses.
+
+```sh
+analyzeHeadless /tmp/proj raw \
+  -import app.bin -loader BinaryLoader -loader-baseAddr 0x1000 \
+  -processor ARM:LE:32:v7 -noanalysis \
+  -scriptPath tools/ghidra -postScript CortexMVectors.java 0x1000
+```
+
 ## Output
 
 ```text
