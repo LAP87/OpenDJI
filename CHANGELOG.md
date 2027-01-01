@@ -2,6 +2,9 @@
 
 ## Unreleased (Live Analog VTX Decode, Goggles 2/3 SDR Parity & Public Cleanup)
 
+- **`n3_dump.sh` reads the active A/B slot from the goggles.** `--list` and
+  `partition_index.txt` mark each slot partition active or inactive instead of
+  always naming slot 2 as active on fw `0900`. Checked on N3 `1500`.
 - **N3 runtime permissive through an init policy load.** `tools/root/n3_selinux_policy.py`
   switches a fw `0900` N3 between enforcing and permissive from the root ADB shell.
   init loads the unit's own policy, extended with `setenforce` for `su`. No kernel

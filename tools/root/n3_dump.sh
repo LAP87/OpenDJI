@@ -149,6 +149,41 @@ part_kind() {
   esac
 }
 
+ACTIVE_SLOT=""   # 1, 2, or empty when unknown
+DEVICE_FW=""
+
+# The running slot is the one /vendor is mounted from (/system is behind dm-0).
+detect_slot() {
+  local active
+  active=$("${ADB[@]}" shell 'd=$(grep " /vendor " /proc/mounts | head -n 1); d=${d%% *}; for n in vendor vendor_2; do [ -n "$d" ] && [ "$(readlink -f /dev/block/by-name/$n)" = "$(readlink -f "$d")" ] && echo $n; done' 2>/dev/null </dev/null | tr -d '\r') || true
+  case "$active" in
+    vendor) ACTIVE_SLOT=1;;
+    vendor_2) ACTIVE_SLOT=2;;
+    *) ACTIVE_SLOT="";;
+  esac
+  DEVICE_FW=$("${ADB[@]}" shell 'getprop dji.prop.external_version' 2>/dev/null </dev/null | tr -d '\r\n') || true
+}
+
+slot_line() {
+  if [ -n "$ACTIVE_SLOT" ]; then
+    echo "Active A/B slot: $ACTIVE_SLOT (the one /vendor is mounted from), firmware ${DEVICE_FW:-unknown}"
+  else
+    echo "Active A/B slot: unknown (could not be read from the goggles)"
+  fi
+}
+
+# What a partition's row says about its slot; nothing when the active slot is unknown.
+slot_note() {
+  local slot
+  [ -n "$ACTIVE_SLOT" ] || return 0
+  case "$1" in
+    scp|tos|normal|system|vendor) slot=1;;
+    scp_2|tos_2|normal_2|system_2|vendor_2) slot=2;;
+    *) return 0;;
+  esac
+  if [ "$slot" = "$ACTIVE_SLOT" ]; then echo " (active, fw ${DEVICE_FW:-unknown})"; else echo " (inactive)"; fi
+}
+
 part_desc() {
   case "$1" in
     gpt) echo "GPT table / partition metadata backup area";;
@@ -164,9 +199,9 @@ part_desc() {
     normal) echo "A/B slot 1: boot/kernel image, encrypted DJI IM*H/TBIE container";;
     normal_2) echo "A/B slot 2: boot/kernel image, encrypted DJI IM*H/TBIE container";;
     system) echo "A/B slot 1: Android /system ext4 image";;
-    system_2) echo "A/B slot 2: Android /system ext4 image (active /system on fw 0900)";;
+    system_2) echo "A/B slot 2: Android /system ext4 image";;
     vendor) echo "A/B slot 1: /vendor ext4 image";;
-    vendor_2) echo "A/B slot 2: /vendor ext4 image (active /vendor on fw 0900)";;
+    vendor_2) echo "A/B slot 2: /vendor ext4 image";;
     factory_raw) echo "Raw/UNR0 factory calibration or provisioning data";;
     cali_raw1) echo "Raw calibration mirror (UNR0); rewritten at runtime";;
     cali_raw2) echo "Raw calibration mirror / backup copy";;
@@ -220,6 +255,7 @@ list_partitions() {
     have_dev=1
     TABLE_FILE=$(mktemp "${TMPDIR:-/tmp}/n3_dump.XXXXXX")
     collect_device_table > "$TABLE_FILE" || true
+    detect_slot
   fi
   printf '%-5s %-14s %-12s %-24s %s\n' "#" "NAME" "SIZE" "RAW/FILESYSTEM" "DESCRIPTION"
   printf '%-5s %-14s %-12s %-24s %s\n' "---" "------------" "----------" "----------------------" "----------------------------------------"
@@ -228,15 +264,17 @@ list_partitions() {
       [ -n "$n" ] || continue
       if [ -n "$sectors" ]; then bytes=$((sectors * 512)); sz=$(human_size "$bytes"); else sz="?"; fi
       if pnum=$(gpt_index "$n"); then :; else pnum="-"; fi
-      printf '%-5s %-14s %-12s %-24s %s\n' "$pnum" "$n" "$sz" "$(part_kind "$n")" "$(part_desc "$n")"
+      printf '%-5s %-14s %-12s %-24s %s\n' "$pnum" "$n" "$sz" "$(part_kind "$n")" "$(part_desc "$n")$(slot_note "$n")"
     done < "$TABLE_FILE"
+    echo
+    slot_line
   else
     for n in "${GPT_NAMES[@]}"; do
       if pnum=$(gpt_index "$n"); then :; else pnum="-"; fi
-      printf '%-5s %-14s %-12s %-24s %s\n' "$pnum" "$n" "?" "$(part_kind "$n")" "$(part_desc "$n")"
+      printf '%-5s %-14s %-12s %-24s %s\n' "$pnum" "$n" "?" "$(part_kind "$n")" "$(part_desc "$n")$(slot_note "$n")"
     done
     for n in "${BOOT_NAMES[@]}"; do
-      printf '%-5s %-14s %-12s %-24s %s\n' "-" "$n" "?" "$(part_kind "$n")" "$(part_desc "$n")"
+      printf '%-5s %-14s %-12s %-24s %s\n' "-" "$n" "?" "$(part_kind "$n")" "$(part_desc "$n")$(slot_note "$n")"
     done
     echo
     echo "note: adb device not connected; sizes unavailable (known names/descriptions are static)"
@@ -288,6 +326,10 @@ if [ "$selinux_mode" != "Permissive" ]; then
   echo "warning: getenforce returned '${selinux_mode:-unknown}' (not Permissive)." >&2
   echo "         On N3 fw 0900 raw block reads by su need Permissive; otherwise chunk reads will fail." >&2
 fi
+
+detect_slot
+slot_line
+[ -n "$ACTIVE_SLOT" ] || echo "warning: the index will not say which slot is active" >&2
 
 mkdir -p "$OUT"
 
@@ -437,18 +479,18 @@ index_row() {
   [ -f "$outfile" ] || return 0
   bytes=$(file_size "$outfile"); sz=$(human_size "$bytes")
   if pnum=$(gpt_index "$n"); then :; else pnum="-"; fi
-  printf '%-5s %-14s %-12s %-24s %s\n' "$pnum" "$n" "$sz" "$(part_kind "$n")" "$(part_desc "$n")"
+  printf '%-5s %-14s %-12s %-24s %s\n' "$pnum" "$n" "$sz" "$(part_kind "$n")" "$(part_desc "$n")$(slot_note "$n")"
 }
 
 write_index() {
-  local idx="$OUT/partition_index.txt" devname ver n f tmp
+  local idx="$OUT/partition_index.txt" devname n f tmp
   devname=$("${ADB[@]}" shell 'getprop ro.product.device' 2>/dev/null | tr -d '\r\n')
-  ver=$("${ADB[@]}" shell 'getprop dji.prop.external_version' 2>/dev/null | tr -d '\r\n')
   tmp="$idx.tmp"
   {
     echo "DJI Goggles N3 partition dump index"
-    echo "device=${devname:-unknown} firmware=${ver:-unknown} captured=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "device=${devname:-unknown} firmware=${DEVICE_FW:-unknown} captured=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo "Each row corresponds to <name>.img in this directory; SHA256SUMS lists checksums."
+    slot_line
     echo
     printf '%-5s %-14s %-12s %-24s %s\n' "#" "NAME" "SIZE" "RAW/FILESYSTEM" "DESCRIPTION"
     printf '%-5s %-14s %-12s %-24s %s\n' "---" "------------" "----------" "----------------------" "----------------------------------------"
