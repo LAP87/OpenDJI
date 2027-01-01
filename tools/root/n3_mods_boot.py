@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare/verify the N3 1300 standalone-mod boot carrier.
+"""Prepare/verify the N3 1300/1500 standalone-mod boot carrier.
 
 Uses the stock /cache/upgrade_test saved-command trigger (upgrade_test
 load_cmd) to load /vendor/odji_boot.rc through ctl.loadrc. Its oneshot service
@@ -18,8 +18,8 @@ Commands:
 
 Safety: --yes is required for every mutating command. install requires a
 fresh verified safe-restore backup directory containing vendor_2. N3 is
-identified by product:e3t_zv300 and build 38448 on slot 2; never pass the
-shared serial to adb -s.
+identified by product:e3t_zv300 and build 38448 (1300) or 41539 (1500) on
+slot 2; never pass the shared serial to adb -s.
 """
 from __future__ import annotations
 
@@ -54,6 +54,7 @@ TAG_KEY = "client_saved_cmd_size"
 PROP = "odji.mods.boot"
 PAYLOAD = (f"/system/bin/setprop ctl.loadrc /vendor/odji_boot.rc; "
            f"/system/bin/setprop {PROP} 1; : upgrade_test")
+SUPPORTED_BUILDS = ("38448", "41539")
 
 
 def sha256_file(path: Path) -> str:
@@ -141,6 +142,18 @@ def find_n3_transport() -> str:
     raise SystemExit("N3 product:e3t_zv300 not found in adb devices -l")
 
 
+def validate_identity(vals: dict[str, str]) -> None:
+    """Fail closed unless vals identify an owned N3 1300/1500 slot-2 root ADB."""
+    if (vals.get("dev") != "e3t_zv300"
+            or vals.get("build") not in SUPPORTED_BUILDS
+            or vals.get("slot") != "2"):
+        raise SystemExit(
+            "refusing: expected N3 e3t_zv300 build "
+            f"{'/'.join(SUPPORTED_BUILDS)} slot 2, got {vals}")
+    if "uid=0" not in vals.get("id", ""):
+        raise SystemExit(f"refusing: root adb required, got {vals.get('id')}")
+
+
 class Device:
     def __init__(self, transport_id: str | None = None):
         self.tid = transport_id or find_n3_transport()
@@ -161,14 +174,12 @@ class Device:
             "echo dev=$(getprop ro.product.device); "
             "echo build=$(getprop ro.build.version.incremental); "
             "echo fw=$(getprop ro.dji.build.version); "
+            "echo ext=$(getprop dji.prop.external_version); "
             "echo slot=$(cat /proc/cmdline | tr ' ' '\\n' | sed -n 's/^androidboot.slot_suffix=//p'); "
             "echo ctx=$(cat /proc/self/attr/current); echo id=$(id)"
         )
         vals = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
-        if vals.get("dev") != "e3t_zv300" or vals.get("build") != "38448" or vals.get("slot") != "2":
-            raise SystemExit(f"refusing: expected N3 e3t_zv300 build 38448 slot 2, got {vals}")
-        if "uid=0" not in vals.get("id", ""):
-            raise SystemExit(f"refusing: root adb required, got {vals.get('id')}")
+        validate_identity(vals)
         return vals
 
     def _services_env(self):
@@ -229,7 +240,7 @@ def print_status(dev: Device) -> int:
 
 def cmd_install(args) -> int:
     if not args.yes:
-        print("DRY RUN: install requires --yes (fresh backup with vendor_2, N3 1300 slot 2 only)")
+        print("DRY RUN: install requires --yes (fresh backup with vendor_2, N3 1300/1500 slot 2 only)")
         return 1
     validate_rc(VENDOR_FILES["odji_boot.rc"].read_text())
     hook = Path(args.hook) if args.hook else VENDOR_FILES["odji_boot_hook.so"]

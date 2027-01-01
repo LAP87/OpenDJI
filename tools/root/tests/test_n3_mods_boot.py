@@ -1,4 +1,4 @@
-"""Host-only tests for the N3 1300 standalone-mod boot carrier assets."""
+"""Host-only tests for the N3 1300/1500 standalone-mod boot carrier assets."""
 from __future__ import annotations
 
 import hashlib
@@ -19,6 +19,19 @@ ASSETS = ROOT / "assets"
 
 
 class BootAssets(unittest.TestCase):
+    def test_identity_accepts_1300_and_1500_slot2_only(self):
+        for build in ("38448", "41539"):
+            nb.validate_identity({"dev": "e3t_zv300", "build": build,
+                                  "slot": "2", "id": "uid=0(root)"})
+        for vals in (
+            {"dev": "e3t_zv300", "build": "38448", "slot": "1", "id": "uid=0(root)"},
+            {"dev": "e3t_zv300", "build": "35808", "slot": "2", "id": "uid=0(root)"},
+            {"dev": "e3t_zv902", "build": "41539", "slot": "2", "id": "uid=0(root)"},
+            {"dev": "e3t_zv300", "build": "41539", "slot": "2", "id": "uid=2000(shell)"},
+        ):
+            with self.assertRaises(SystemExit):
+                nb.validate_identity(vals)
+
     def test_payload_and_tag(self):
         self.assertEqual(len(nb.PAYLOAD), 105)
         self.assertEqual(nb.tag_bytes(),

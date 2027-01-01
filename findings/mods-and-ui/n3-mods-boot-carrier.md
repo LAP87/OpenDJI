@@ -1,13 +1,13 @@
-# N3 1300 permanent mod boot carrier (live-verified)
+# N3 1300/1500 permanent mod boot carrier (live-verified)
 
 [Display and UI research](README.md) · [N3 root and persistence](../root-and-security/n3-root-and-persistence.md) · [Mod framework](../../mods/README.md)
 
 | Field | Value |
 |---|---|
-| Date | 2026-12-26 (prepared); 2026-12-29 (live-verified) |
-| Device / firmware | N3 `e3t_zv300`, firmware `01.00.1300` (`ro.dji.build.version` `10.00.67.15`), build `38448`, slot 2 (flat `/vendor` layout) |
-| Status | **LIVE-VERIFIED** — installed and cold-boot verified 2026-12-29 on N3 `1300` Enforcing; trigger re-armed for the next boot. Tinkerglass boot start was already paused; simultaneous Tinkerglass + standalone auto-start remains unimplemented. |
-| Method | Static review of the `1300` `upgrade_test` saved-command reader and init runtime rc loader, Tinkerglass flat-layout source/contract and existing live logs, host-side implementation/tests, then live install + single cold boot on owned N3 slot 2 with DCS root recovery (2026-12-29). |
+| Date | 2026-12-26 (prepared); 2026-12-29 (live 1300); 2027-01-01 (live 1500/41539) |
+| Device / firmware | N3 `e3t_zv300`, slot 2: firmware `01.00.1300` (`ro.dji.build.version` `10.00.67.15`, build `38448`) and firmware `01.00.1500` (`ro.dji.build.version` `10.00.69.07`, build `41539`, `dji.prop.external_version` `01.00.15.00`); flat `/vendor` layout |
+| Status | **LIVE-VERIFIED** — installed and cold-boot verified on N3 `1300`/38448 (2026-12-29) and `1500`/41539 (2027-01-01) under Enforcing; trigger re-armed for the next boot. Tinkerglass, n3sd SD-OS autoboot and this carrier all share the single `/cache/upgrade_test` saved-command slot; simultaneous auto-start remains unimplemented. |
+| Method | Static review of the `upgrade_test` saved-command reader and init runtime rc loader, Tinkerglass flat-layout source/contract and existing live logs, host-side implementation/tests, then live install + single cold boot on owned N3 slot 2 with DCS root recovery on `1300`/38448 (2026-12-29) and `1500`/41539 (2027-01-01). |
 
 ## 1. Why the `sys_perf` perma-root path does not solve mods on 1300
 
@@ -64,7 +64,7 @@ Original OpenDJI implementation in this tree:
 | Init rc | `tools/root/assets/odji_boot.rc` | `on property:odji.mods.boot=1` starts oneshot `odji_mods_boot /system/bin/dji_glasses` with `LD_PRELOAD=/vendor/odji_boot_hook.so` and `ODJI_BOOT=1`; no `seclabel` override |
 | Launcher | `tools/root/assets/odji_boot.sh` | runs as `dji_services`: re-arms the `/cache` saved-command trigger, starts the PWM mute loop, waits for the stock UI, stops it, and execs `dji_glasses -g -f` with `LD_PRELOAD=/vendor/libodji_loader.so`, `ODJI_STATE_DIR=/data/local/odji`, `ODJI_MODS_DIR=/vendor` |
 | Build helper | `tools/root/build_odji_boot_hook.sh` | builds the `.so` with the NDK; default checks the known local NDK path or `ANDROID_NDK`/`ANDROID_NDK_ROOT` |
-| Host installer | `tools/root/n3_mods_boot.py` | `status`, `install`, `arm`, `disarm`, `uninstall`; requires `--yes` for mutations, a fresh `safe_restore` backup containing `vendor_2`, and target identity N3 `e3t_zv300` build `38448` slot 2; auto-detects N3 by `product:e3t_zv300` and never uses the shared serial with `adb -s` |
+| Host installer | `tools/root/n3_mods_boot.py` | `status`, `install`, `arm`, `disarm`, `uninstall`; requires `--yes` for mutations, a fresh `safe_restore` backup containing `vendor_2`, and target identity N3 `e3t_zv300` build `38448` (1300) or `41539` (1500) slot 2; auto-detects N3 by `product:e3t_zv300` and never uses the shared serial with `adb -s` |
 | Host tests | `tools/root/tests/test_n3_mods_boot.py` | payload/tag layout, rc/script asset checks, trigger plant/readback, foreign-trigger preservation, other tag-line preservation, kill-switch/arm/disarm, non-normal bootmode gate, backup validation |
 
 Installed flat vendor files (`/vendor` stays `ro`):
@@ -114,7 +114,7 @@ available by restoring its own trigger and not arming this carrier.
 
 Host-side verification at preparation time:
 
-- `python3 -m unittest tools.root.tests.test_n3_mods_boot` — 8 tests OK;
+- `python3 -m unittest tools.root.tests.test_n3_mods_boot` — 9 tests OK (1300/1500 identity gate added 2027-01-01);
   `tools/root/tests` full discovery — 197 tests OK (1 skipped).
 - `sh -n tools/root/assets/odji_boot.sh` — syntax OK.
 - NDK r27c build of `odji_boot_hook.c` — AArch64 ELF64 ET_DYN with
@@ -225,3 +225,86 @@ armed for the next boot; `/vendor` writes and mute state remain as installed.
 **Limitations:** one normal cold boot was exercised; kill-switch cold boot
 (`boot_off`/`DISABLED`), charger bootmode, multi-boot/OTA survival and
 simultaneous Tinkerglass + standalone auto-start were not live-tested here.
+
+## 7. Live verification on N3 1500/41539 (2027-01-01)
+
+After N3 was flashed to firmware `01.00.1500` (build `41539`, external version
+`01.00.15.00`, slot 2), the carrier was re-validated and the installer target
+gate adapted from `38448` only to `SUPPORTED_BUILDS = ("38448", "41539")`
+(fail-closed `validate_identity` still requires `e3t_zv300` slot 2 root ADB).
+Stock `/system/bin/upgrade_test` (`8a8ba687…`) and `/system/bin/dji_glasses`
+(`061596…`) hashes match the prior build, and `/cache/upgrade_test` remains the
+same saved-command slot. Evidence directory:
+`/home/lenny/.opendji-safe/n3-1500-mods-boot-20270101/` (`01`–`12-*`).
+
+- **Pre-state:** Enforcing; `/vendor` `ro` 18 entries = stock 14 + Tinkerglass
+  `tinkerglass/` tree (87 files) + n3sd flat files (`n3sd.so`,
+  `n3sd_autoboot.sh`, `n3sd_boot.rc`) from another track. The n3sd SD-OS
+  autoboot had entered a ~30 s kexec/reboot loop (its log: repeated
+  `kexec payload loaded`/`executing kexec -e`); a DCS traversal marker
+  `/data/dji/n3sd_autoboot.dryrun` plus the existing
+  `/data/dji/n3sd_autoboot.off` stopped the loop and left stock Android (the
+  n3sd trigger was later removed/backed up, its vendor files kept). Battery
+  `real_soc=96%`, `cur_vol≈7.9 V`, `current=0 mA`, `bat_on_charge=2`.
+- **Backup:** fresh `safe_restore.py backup --partitions vendor_2` (144 MiB,
+  SHA-256 `6a42416924ce17d31247f16abcaba5020732ef66d0048feb9e9bb61934719964`,
+  baseline boot_id `f2a2eb81-811c-48b8-8739-7db1e87184f9`) verified against its
+  manifest before writes.
+- **Install:** adapted `n3_mods_boot.py install` (fresh `vendor_2` backup gate)
+  pushed `/vendor/odji_boot_hook.so` (`67fcbb8e…`), `/vendor/odji_boot.rc`
+  (`6802cb5c…`), `/vendor/odji_boot.sh` (`3e3d507a…`); because the flash had
+  wiped the loader/mod fixtures, the previously verified
+  `/vendor/libodji_loader.so` (`076e355b…`) and `/vendor/mod_sounds.so`
+  (`c2167ee6…`) were also restored. Existing `/data/local/odji/enabled/`
+  markers (`mod_neo2_rc_spoof.so`, `mod_sounds.so`) were preserved;
+  Tinkerglass (87 files) and n3sd vendor files hashes unchanged; `/vendor` `ro`
+  23 entries.
+- **Trigger:** an n3sd saved-command block (104 B, tag `0x68`) had overwritten
+  the trigger during a concurrent track's test; it was recorded in
+  `07-arm-ours-1500.txt`, the two cache files were removed and
+  `/vendor/odji_boot.sh arm` re-planted our 105 B payload/tag `0x69`
+  (`trigger=ours`). `tgtest_c3`/`tgtest_c4` remained intact.
+- **Boot-sound suppression before reboot:** no `system_boot_music` config in
+  `/system/etc`, `/vendor`, `/data`, `/cache`; `/tmp/boot_music_play_done`
+  absent; `/data/volume.json` headphone/usb_out/beeper all `0/0`;
+  `/data/local/odji/sounds.mode=all`; mute loop running, `pwm1` unexported.
+  After boot the boot-music marker remained absent and `pwm1` absent (no
+  acoustic observation possible).
+- **Cold boot:** `sync; /system/xbin/busybox reboot -f` via `dji_services`;
+  N3 USB returned ~10 s later, DCS `odji-1500-r40.tar` recovered root ADB after
+  ~70 s; new boot_id `1a89ea0a-1b32-4deb-931c-e24a78aa82d0`.
+  `/data/local/odji/boot.log` recorded:
+
+```
+2027-01-01T19:53:24Z odji_boot start boot_id=1a89ea0a-1b32-4deb-931c-e24a78aa82d0 ctx=u:r:dji_services:s0
+2027-01-01T19:53:24Z trigger re-armed payload=105B
+2027-01-01T19:53:25Z mute loop started pid=1887
+2027-01-01T19:53:25Z stock UI wait: pid=905 waited=0s
+2027-01-01T19:53:26Z exec modded UI LD_PRELOAD=/vendor/libodji_loader.so state=/data/local/odji mods=/vendor
+```
+
+- Fresh `loader.log` (PID 1843): `mod loaded: sounds v0.1.0 (mod_sounds.so)`,
+  `mods loaded: 1`; `n3sd.so` and `odji_boot_hook.so` skipped (`no enabled
+  marker`); `crash-guard: boot marked clean after 30s (frames=0)`.
+  `dji_glasses -g -f` PID 1843 maps `/vendor/libodji_loader.so` and
+  `/vendor/mod_sounds.so`.
+- **Post-boot verification:** `getenforce` `Enforcing` (`enforce=1`); trigger
+  `ours` 105 B/tag `0x69`; `tgtest_c3`/`c4` intact; `/vendor` `ro` 23 entries
+  with all odji/Tinkerglass/n3sd hashes unchanged; mute loop pid 1887 alive;
+  `pwm1` absent; battery ~96% while on USB.
+- **Cleanup:** removed our DCS hooks (`sys_perf` `ktop.log.*` names), our
+  `/data/dji` r39/r40 scripts/markers (including `b.sh`, `m39.sh`, `m40.sh`,
+  `l_1300r39`, `l_1500r40`, `odji_adb_done_*`) and our DCS tar export entries
+  (`odji-1500-r40.tar`, `odji-root-01.tar`, `odji-stoploop-01.tar`,
+  `odji_1300r39.tar`); removed the dryrun marker we added; left the other
+  track's `odji-off-*`/r35..r45 exports, Tinkerglass tree and n3sd vendor
+  files untouched. Final state: 0 `sys_perf` hook files, no TCP 4444 LISTEN,
+  no host adb forwards, mute loop 1887 alive, `pwm1` absent, `/vendor` `ro`.
+- **Limitations:** n3sd SD-OS autoboot (other track) and this carrier still
+  compete for the single saved-command slot; its SD-OS debug boot loop was
+  stopped via markers during this test and its boot was not validated here.
+  One normal cold boot on 1500 was exercised; kill-switch/charger/multi-boot/
+  OTA and simultaneous Tinkerglass+n3sd+standalone auto-start remain
+  untested. The `upgrade_info.tmp.13929` leftover from an interrupted arm was
+  removed via a final `dji_services` cleanup; final hook/listener cleanup was
+  verified after the other track's transient sys_perf runs.
