@@ -1,12 +1,16 @@
-# `tools/pigeon/` — Pigeon (`ZV900` Goggles 2) `IM*H` Reader, Repacker & Analog Patcher
+# `tools/pigeon/` — Pigeon (`ZV900` Goggles 2) `IM*H` Reader, Repacker & Patchers
 
 Offline parser/decryptor (`pigeon_unpack.py`), container repacker (`pigeon_repack.py`),
-and reproducible analog SDR patcher (`pigeon_patch_analog.py`) for the
-Goggles 2 **Pigeon** radio die firmware set (`/vendor/modem_firmware/pigeon/`).
-None of these tools talk to a device, write flash, or embed a vendor key.
+reproducible analog SDR patcher (`pigeon_patch_analog.py`), `WA020` (Neo 2) corpus
+inventory (`wa020_inventory.py`), and offline `WA020` prototype patcher
+(`pigeon_patch_wa020.py`) for the Goggles 2 **Pigeon** radio die firmware set
+(`/vendor/modem_firmware/pigeon/`). None of these tools talk to a device, write
+flash, or embed a vendor key.
 
 The full hardware/OS map is in
-[`findings/sdr/pigeon-zv900-architecture.md`](../../findings/sdr/pigeon-zv900-architecture.md).
+[`findings/sdr/pigeon-zv900-architecture.md`](../../findings/sdr/pigeon-zv900-architecture.md),
+and the offline `WA020` port study is in
+[`findings/sdr/pigeon-wa020.md`](../../findings/sdr/pigeon-wa020.md).
 
 ---
 
@@ -86,6 +90,19 @@ python3 tools/pigeon/pigeon_patch_analog.py \
   --ogs-path /path/to/dji-firmware-tools \
   --hook-bin sdr/pigeon_rta7_hook.bin \
   --freq 5804 --out-dir /tmp/pigeon_analog_imgs
+
+# Inventory G2 Pigeon + G3/N3 Sparrow2 WA020 variants offline
+python3 tools/pigeon/wa020_inventory.py \
+  --g2-root /path/to/zv900/01.15.0000/slot2 \
+  --g3-root /path/to/zv902/01.00.1600/full \
+  --out-json /tmp/wa020_inventory.json --out-md /tmp/wa020_inventory.md
+
+# Build an offline WA020 prototype candidate (plaintext mode 0 + optional TBIE)
+python3 tools/pigeon/pigeon_patch_wa020.py \
+  --za530-dir /path/to/pigeon_za530 --mode a2 --emit-tbie \
+  --dji-json /path/to/g2/system/etc/dji.json \
+  --ogs-path /path/to/dji-firmware-tools \
+  --out-dir /tmp/pigeon_wa020_candidate_a2
 ```
 
 Output files are named `<image>_<chunk>.bin`, e.g. `normal_KERN.bin`,

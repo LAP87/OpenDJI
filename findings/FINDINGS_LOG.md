@@ -4,6 +4,14 @@ Newest first. Status: ✅ live-verified on hardware · ⚠️ static / host-veri
 
 ---
 
+## 2027-01-02
+
+See [2 January 2027](log/2027-01-02.md).
+
+| Finding | Status | Source |
+|---|---|---|
+| **Goggles 2 (`ZV900` `01.15.0000` / Pigeon) offline `WA020` (DJI Neo 2) port study and verified prototype candidates (W0–W3 / Gates G0–G2).** Sparrow2 `wa020` (Nov 27 2025) shares the same O4 DSP/L1C generation as `za530_lite` (86.2% DSP 8B-shingle Jaccard, identical loader, identical 9-entry L1C band table, no `l1c_L1C3.bin`, `0x009e` mapped to internal type `140`), so no Pigeon CEVA DSP rewrite is needed; however, `wa020/cp_CP2.bin` (`0x1ab6..0x1ae7`) excludes `0x1cc0` (G2) from its air-side allowlist (`[0x8cc1, 0xa8c1, 0x8281, 0x8481, 0x01c5]`). Six minimal patch sites in `pigeon_za530` (`cp_RTOS` + `cp_PHYS`, extending `g_sdr_id_tbl` to 52 entries in the unused 244 KiB DDR gap at `0x103c4730`, plus optional local `0xa8c1` N3 spoof) and verified `rta7_nvram_r2.bin` CRC-16 (`poly=0x1021, init=0x496c, reflected`) are automated in `tools/pigeon/pigeon_patch_wa020.py` + `tools/pigeon/wa020_inventory.py` (11/11 tests pass). G2 `dji_sdrs_agent` dynamically loads up to 16 `dji.json` entries (2 free slots) while `libapp_util.so`/`glass.json`/`libew_gls.so` hardcode `61..114` and stock `bootctrl` flashes `modem-pub_key` (requiring volatile LK mode-0 `cp_plain.img`). Gate G1 is **CONDITIONAL GO** (`blk1..blk3` capability negotiation and `enh_pair` fallback under `0xa8c1` remain `HYPOTHESIS`); Gate G2 passed offline. W4/W5 hardware testing remains owner-gated. | **STATIC** + **REPLAY** + **HYPOTHESIS** | [Pigeon WA020 port study](sdr/pigeon-wa020.md), [2 January 2027](log/2027-01-02.md) |
+
 ## 2027-01-01
 
 See [1 January 2027](log/2027-01-01.md).
