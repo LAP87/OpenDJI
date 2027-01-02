@@ -4,7 +4,7 @@ import json, os, subprocess, sys
 from pathlib import Path
 REFS = Path(os.environ.get("OPENDJI_REFS", str(Path(__file__).resolve().parents[3] / "references/repos")))
 E420Z = Path(os.environ.get("CEVA_SDK", str(REFS / "E420Z/Dji-N3-ceva-x-dsp-sdk-asm-dsm")))
-ART = Path(__file__).resolve().parent / "artifacts"
+ART = Path(__file__).resolve().parent / "fixtures"
 OUT = Path(os.environ.get("CEVA_OUT", "ceva-out"))
 OUT.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(E420Z))

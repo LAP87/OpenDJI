@@ -28,7 +28,7 @@ No reference code is copied into OpenDJI.
   packet-header handling and 16-bit oracle lookup.
 - `sim_sched.py` — HaloOS-rules scheduler/simulator PoC (text-level, not a
   bit-accurate ISA simulator), 9 self-tests.
-- `artifacts/` — clean-room `sign_of_life` (80 B) and `mrc4_scalar_combine`
+- `fixtures/` — clean-room `sign_of_life` (80 B) and `mrc4_scalar_combine`
   (704 B scalar correctness fixture) sources and binaries.
 - `test_kernel_artifacts.py` — assembles/simulates those artifacts with the
   local E420Z reference SDK and verifies them against a Python reference.
