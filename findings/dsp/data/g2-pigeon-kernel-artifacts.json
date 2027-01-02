@@ -1,0 +1,22 @@
+{
+  "sign_of_life": {
+    "source": "/tmp/opencode/ceva_work/artifacts/sign_of_life.s",
+    "bin": "/tmp/opencode/ceva_work/artifacts/sign_of_life.bin",
+    "bin_bytes": 80,
+    "packets": 24,
+    "mem_64000": "0x5a17c0de",
+    "mem_64004": "0x00000001",
+    "mem_64008": "0x00000002",
+    "pass": true
+  },
+  "mrc4_scalar_combine": {
+    "source": "/tmp/opencode/ceva_work/artifacts/mrc4_scalar_combine.s",
+    "bin": "/tmp/opencode/ceva_work/artifacts/mrc4_scalar_combine.bin",
+    "bin_bytes": 704,
+    "packets": 6783,
+    "samples": 32,
+    "mismatches": 0,
+    "first_bad": [],
+    "pass": true
+  }
+}

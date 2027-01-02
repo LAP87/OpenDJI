@@ -141,6 +141,15 @@ python3 tools/pigeon/g2_latency_sim.py --pipeline-us 2500 --full-scale-us 4000
 python3 tools/pigeon/g2_latency_sim.py --panel-period-us 16685 --pipeline-us 2500 --full-scale-us 4000
 ```
 
+
+## CEVA-X DSP tooling (`ceva/`)
+
+`ceva/` contains host-only, clean-room G2 record-container helpers, decoder
+coverage comparison, a HaloOS-rules scheduler/simulator PoC and two tiny
+reference-simulated kernel artifacts. They never touch a device, flash or RF.
+See [`ceva/README.md`](ceva/README.md) and
+[`findings/dsp/g2-pigeon-tracks.md`](../../findings/dsp/g2-pigeon-tracks.md).
+
 ## Tests
 
 ```sh

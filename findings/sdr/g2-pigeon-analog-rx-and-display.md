@@ -2976,7 +2976,10 @@ write.
   and MRC/FM/520-px kernel budgets. Stock X450 is digital RX-PHY and X451
   TX-PHY/RX-demod; no stock analog MRC code was found, and no verified
   loader/start path exists for X450/X451. Full record:
-  [G2 Pigeon DSP tracks](../dsp/g2-pigeon-tracks.md).
+  [G2 Pigeon DSP tracks](../dsp/g2-pigeon-tracks.md); the 2027-01-02
+  follow-up adds decoder coverage comparison, a HaloOS-rules scheduler PoC,
+  loader control-flow mapping (no LK/CP/Linux record unpacker found) and
+  clean-room kernel fixtures preserved in `tools/pigeon/ceva/`.
 - **Live G3 A/B (`LIVE` + `HOST`, 2027-01-02):** G3 fw `01.00.1600` build
   `38460` was brought up on the same 5658 MHz NTSC source with Tinkerglass
   `0.5.0-dev-5eb96739-4c1918ef` + analog `0.11.1` (R1 5658, NTSC, `video=1`,
@@ -3001,3 +3004,47 @@ write.
   24.74–24.99 ms (0 rows >25 ms); PAL, live N3/G3 A/B, weak-signal path and
   bench-specific front-end compensation remain open (G3 live A/B is recorded
   above; N3 live A/B is still blocked in charger mode, display off).
+
+## 2027-01-02: clamped cubic display sharpness and direct panel capture
+
+**Device/build (`LIVE` + `HOST` + `REPLAY`):** Goggles 2 (`e3t_zv900`,
+`10.00.81.98`, firmware `01.15.0000`) with clean volatile `za530` CP image
+(`3d814057…`), 5658 MHz NTSC bench source and Tinkerglass
+`v0.5.0-dev-ba173cd1-14aa63cc`.  `view/g2/g2_display.c` changes the
+horizontal display luma filter from 5/8–3/8 triangle weights to a clamped
+4-tap Catmull-Rom `/32` cubic (`(25*centre + 11*near - 3*opposite - far +
+16) >> 5`, clamped to the adjacent source pair so it cannot overshoot or
+ring); vertical 3/4–1/4 blending and UV 2×2 nearest expansion are unchanged.
+Built `analog_g2` 44,624 B SHA-256
+`28494c979cbe54869fea9804a430f7242d7cf328e8a323dc14a097d81a2c7830` with the
+unchanged `analog_g2_daemon` 209,456 B SHA-256 `11349e17…`; previous triangle
+display was `analog_g2` 44,752 B SHA-256 `fe55ab79…`.
+- **Host checks (`HOST`):** scalar/NEON output is byte-exact, full-frame equals
+  rolling 45-row strips with halo, flat fields satisfy `(32c+16)>>5 == c` for
+  all 0..255, synthetic OSD output range is preserved with no overshoot, and
+  the full-frame scaler instruction count rises 27.3 % (about +0.2 ms/field
+  projected).  Mod host suite: 54 pass / 0 fail / 3 skipped (aarch64-gcc
+  absent).
+- **Live behavior (`LIVE`):** display thread 3.56→3.81 ms/field (+0.25 ms,
+  ~+0.6 percentage points of one core), still far below the 16.7 ms field
+  period.  Cubic-only live soak/steady state held 60 fps, `good_dropped=0`,
+  `free_wraps=0`, `rejected_vsync=0`, `fields_incomplete=0`, `fail=0` across
+  38k+ fields.
+- **Direct panel capture (`LIVE`):** read-only `g2_panel_raw` VOP0 VIDEO0 NV12
+  capture (960×540, 12 fps, 8 triangle vs 9 cubic frames with the same
+  baseline daemon) measured multiburst relative fundamental amplitude gains
+  +0.8/+2.6/+5.2/+9.3/+7.8/+14.1 % and RMS gains +1.3/+3.2/+6.0/+8.0/
+  +8.5/+14.2 % at 0.6/1.2/1.8/2.4/3.0/4.2 MHz.  Staircase 10–90 widths were
+  3.25/5.36/4.69/4.46 → 3.09/5.33/4.61/4.39 px with step levels unchanged
+  (~1 code); no overshoot/ringing was visible.  This is a direct panel-buffer
+  capture, not an optical camera measurement, and does not establish optical
+  glass-to-glass latency or tearing.
+- **Rejected decoder tweak:** relaxing bright-neutral luma coring from
+  4..12 to 3..9 codes left replay bars unchanged and raised multiburst RMS
+  only ~0.5–1 % while slightly increasing flat temporal noise; not shipped.
+- **Latency boundary:** the prior offline strips-8 model (mean 15.34–15.44 /
+  p95 22.08–22.17 / worst 24.74–24.99 ms at the 9.992 ms panel) used the
+  triangle scaler.  The cubic scaler adds the measured +0.25 ms/field display
+  cost, so a fresh per-band model run is needed before quoting a new sub-25 ms
+  figure; optical glass-to-glass/tearing remains unmeasured without the
+  synchronized high-speed camera/photodiode rig.

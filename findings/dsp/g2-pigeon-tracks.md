@@ -114,3 +114,59 @@ remains CP SEARCH AGC/gain cycling and host USB/display throughput.
    checks. No TX, flash or partition writes.
 3. Do not assume P1 IF7 CP-RAM writes reach DSP program/data memory; no
    documented X450/X451 injection surface exists yet.
+
+## 2027-01-02 follow-up: custom decoder coverage, scheduler PoC and loader control flow
+
+**Scope:** host/offline only (`HOST`, `STATIC`, `EXTERNAL`, `HYPOTHESIS`); no
+device, ADB, RF, flash or partition writes. Clean-room tools and tiny kernel
+artifacts are preserved under [`tools/pigeon/ceva/`](../../tools/pigeon/ceva/README.md);
+machine-readable outputs are in
+[`data/g2-pigeon-decoder-coverage.json`](data/g2-pigeon-decoder-coverage.json),
+[`data/g2-pigeon-sim-sched-selftest.json`](data/g2-pigeon-sim-sched-selftest.json)
+and [`data/g2-pigeon-kernel-artifacts.json`](data/g2-pigeon-kernel-artifacts.json).
+HaloOS-Core was cloned at `19090aad` and matches the local mirror: only
+`docs/DSP_CODING.md`, `dsp_lab.py` and placeholders exist; no loader, images,
+compiler or analog script was omitted from the release.
+
+- **Decoder coverage (`STATIC` + `HOST` + `EXTERNAL`):** on reassembled
+  line-reversed type-1 segments, E420Z SDK covers X164 26.2 % cells / 20.3 %
+  entries, X450 41.2 % / 30.7 %, X451 43.7 % / 31.0 %; OpenOFDM (`.hword`
+  counted unknown) covers 27.2 % / 20.8 %, 45.9 % / 34.1 %, 46.8 % / 33.0 %.
+  The public FreeFPV X1622 oracle reaches 92.7 % / 89.3 %, 76.1 % / 76.1 %,
+  81.7 % / 81.6 % — an upper bound from public tables, not proof of G2
+  XC4500 semantics. Common unknown forms remain (`CDEC`, `8793`, `9790`,
+  `3BFE/3BFF`, `C72A/C72E/C728`, etc.); MangoLambda atlas pair hits explain
+  only a small fraction. A G2-specific decoder/assembler and test corpus are
+  still needed.
+- **Scheduler/simulator PoC (`HOST`):** `sim_sched.py` implements the
+  HaloOS-documented 1/2/3/4-packet latencies, 40-bit `a` registers, 7-bit
+  signed short compare, 6-bit load step, `S.mov{u}` negative quirk,
+  `SQ.mov aN,lci0` 6-packet rule, two `M0.add/sub` forms, call `retreg`,
+  loop-tail packets, DMA-wait limit check and two-vector-load cost; all 9
+  self-tests pass. It is text-level, not bit-accurate.
+- **Kernel artifacts (`HOST`):** `sign_of_life.bin` (80 B, 24 packets) writes
+  `0x5A17C0DE`, `1`, `2` and passes the reference simulator;
+  `mrc4_scalar_combine.bin` (704 B, line layout) combines 32 samples × 4
+  complex int16 antennas with 0/32 mismatches vs Python reference (6,783
+  packets; deliberately slow correctness fixture, not a production budget).
+- **Load/start control flow (`STATIC`):** LK `flash:modem-package` only
+  copies packed `IM*H` chunks to fixed staging windows; it does not parse the
+  32-byte records. `modem-normal` releases CP at `0x10020000` and boots Linux;
+  no DSP unpack/start call was found. CP RTOS polls X1643 boot status
+  (`0xFFFC100C` bit 1 at `0x10021ECC`, timeout count at `0xFFFC1030`) and has
+  no literal reference to staging bases/typed DSP targets or a record parser.
+  Linux/rootfs has no Pigeon DSP DT node or loader; `eagle_dsp.ko` is a
+  generic Unisoc/audio loader not used for Pigeon. **Conclusion:** no verified
+  host-side loader or X450/X451 start path. Best-supported `HYPOTHESIS`: the
+  on-chip CEVA BootROM/SoC boot sequencer consumes each packed container at
+  `<window base>+0x4000`, expands typed records and enters the window-base
+  stub; BootROM is unavailable, so a register-triggered CP loader is not
+  fully excluded.
+- **Next safe experiments (owner-approved hardware only, receive-only):**
+  1. read `0xFFFC100C/1010/1014/1030` from Pigeon AP after existing volatile
+     LK mode-0 bring-up (no image change) to test the hardware boot-status
+     hypothesis; 2. if approved, volatile plaintext `cp.img` with an
+     X450/X451 sign-of-life record payload writing a harmless scratch constant,
+     then read it back; 3. only after that, a bounded X1643 cave/counter test
+     preserving `g0/r4/a9` and tail-branching to `0x11420932`; never flash
+     `modem-dsp_*`/`modem-pub_key` or write partitions.

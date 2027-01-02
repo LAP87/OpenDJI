@@ -1,0 +1,1018 @@
+{
+  "X164": {
+    "path": "/home/lenny/Projekt/raven-work/pigeon-cp/cp_X164.bin",
+    "size": 995808,
+    "sha256": "b08e0adb0824a6b7a2529d589b741013ebe41305cbb26d6b61d368e2659dd628",
+    "records": 247,
+    "type1_segments": [
+      [
+        "0x0",
+        260960
+      ],
+      [
+        "0x11400000",
+        353344
+      ],
+      [
+        "0x12800000",
+        704
+      ]
+    ],
+    "e420z_sdk": {
+      "entries": 285025,
+      "recognized_entries": 57925,
+      "unknown_entries": 227100,
+      "cells": 307504,
+      "recognized_cells": 80404,
+      "cell_coverage": 0.2615,
+      "entry_coverage": 0.2032,
+      "top_unknown_words": [
+        [
+          "CDEC",
+          2704
+        ],
+        [
+          "8793",
+          2667
+        ],
+        [
+          "9790",
+          2453
+        ],
+        [
+          "3BFE",
+          2429
+        ],
+        [
+          "3BFF",
+          2402
+        ],
+        [
+          "89D6",
+          2318
+        ],
+        [
+          "D790",
+          2083
+        ],
+        [
+          "3807",
+          1968
+        ],
+        [
+          "F801",
+          1875
+        ],
+        [
+          "97E8",
+          1590
+        ],
+        [
+          "3803",
+          1542
+        ],
+        [
+          "DB7E",
+          1462
+        ],
+        [
+          "5B00",
+          1437
+        ],
+        [
+          "5880",
+          1435
+        ],
+        [
+          "3801",
+          1431
+        ],
+        [
+          "5A20",
+          1424
+        ],
+        [
+          "5820",
+          1422
+        ],
+        [
+          "03E8",
+          1419
+        ],
+        [
+          "C9D6",
+          1362
+        ],
+        [
+          "CFEA",
+          1354
+        ]
+      ]
+    },
+    "openofdm_decoder": {
+      "instructions": 282734,
+      "recognized": 58846,
+      "unknown": 223888,
+      "cells": 307504,
+      "recognized_cells": 83616,
+      "cell_coverage": 0.2719,
+      "entry_coverage": 0.2081,
+      "top_hword": [
+        [
+          "CDEC",
+          2704
+        ],
+        [
+          "8793",
+          2666
+        ],
+        [
+          "9790",
+          2453
+        ],
+        [
+          "3BFE",
+          2429
+        ],
+        [
+          "3BFF",
+          2401
+        ],
+        [
+          "89D6",
+          2318
+        ],
+        [
+          "D790",
+          2083
+        ],
+        [
+          "3807",
+          1954
+        ],
+        [
+          "F801",
+          1870
+        ],
+        [
+          "97E8",
+          1590
+        ],
+        [
+          "3803",
+          1541
+        ],
+        [
+          "DB7E",
+          1461
+        ],
+        [
+          "5B00",
+          1437
+        ],
+        [
+          "5880",
+          1435
+        ],
+        [
+          "5A20",
+          1424
+        ],
+        [
+          "5820",
+          1422
+        ],
+        [
+          "03E8",
+          1419
+        ],
+        [
+          "3801",
+          1415
+        ],
+        [
+          "CFEA",
+          1354
+        ],
+        [
+          "CDED",
+          1324
+        ]
+      ]
+    },
+    "freefpv_x1622_oracle": {
+      "lines": 201828,
+      "undef_16": 4752,
+      "undef_32": 12144,
+      "prefix": 265,
+      "recognized_16": 106368,
+      "recognized_32": 0,
+      "low8": 107125,
+      "boundary_unknown": 803,
+      "cell_coverage": 0.9308,
+      "recognized_instructions": 106633,
+      "unknown_instructions": 16896
+    },
+    "extended_hybrid_walker": {
+      "entries_including_prefix": 193764,
+      "instructions": 193593,
+      "recognized_instructions": 79846,
+      "unknown_instructions": 113747,
+      "packet_prefix_cells": 171,
+      "cells_total": 307504,
+      "cells_known": 83976,
+      "cells_unknown": 223528,
+      "cell_coverage": 0.2731,
+      "entry_coverage": 0.4124,
+      "kinds": {
+        "formula32": 10685,
+        "x1622_16": 50326,
+        "formula": 18835,
+        "unknown32": 94425,
+        "packet": 171,
+        "unknown16": 19322
+      }
+    },
+    "x1622_oracle_reversed": {
+      "lines": 195035,
+      "prefix": 124,
+      "undef16": 19289,
+      "undef32": 1579,
+      "rec16": 63153,
+      "rec32": 110890,
+      "low8": 107584,
+      "cells": 307504,
+      "cells_rec": 285057,
+      "instrs": 194911,
+      "recognized_instrs": 174043,
+      "coverage_instrs": 0.8929,
+      "coverage_cells": 0.927
+    },
+    "atlas_pairs": {
+      "pairs": 307501,
+      "atlas_pair_hits": 2493,
+      "top_families": [
+        [
+          "S scalar operation candidate (Candidate)",
+          720
+        ],
+        [
+          "S immediate move payload (Candidate)",
+          629
+        ],
+        [
+          "M0 scalar arithmetic candidate (Candidate)",
+          467
+        ],
+        [
+          "F8 unassigned prefix (Orphan prefix)",
+          157
+        ],
+        [
+          "SQ control candidate (Candidate)",
+          130
+        ],
+        [
+          "Scalar arithmetic or bit operation (Candidate)",
+          92
+        ],
+        [
+          "Scalar two-field transform (Candidate)",
+          81
+        ],
+        [
+          "SQ short repeat candidate (Candidate)",
+          77
+        ],
+        [
+          "Scalar bundle qualifier candidate (Candidate)",
+          45
+        ],
+        [
+          "M1 scalar arithmetic candidate (Candidate)",
+          33
+        ],
+        [
+          "Scalar parameter setup candidate (Candidate)",
+          32
+        ],
+        [
+          "S.mov immediate lead (Candidate)",
+          16
+        ]
+      ]
+    },
+    "freefpv_public_x1622_oracle_reversed": {
+      "instructions_including_prefix": 195035,
+      "prefix": 124,
+      "instructions": 194911,
+      "recognized_instructions": 174043,
+      "undef16": 19289,
+      "undef32": 1579,
+      "cells": 307504,
+      "cells_recognized": 285057,
+      "cell_coverage": 0.927,
+      "instruction_coverage": 0.8929,
+      "low8_annotated": 107584
+    },
+    "freefpv_oracle_reversed_summary": {
+      "kinds": {
+        "x1622-32": 112469,
+        "x1622-16": 63153,
+        "undef-16": 19289,
+        "prefix": 124
+      },
+      "label_counts": {},
+      "instructions": 195035,
+      "undef16": 19289,
+      "undef32": 0,
+      "recognized": 175622,
+      "low8": 107584,
+      "prefix": 124,
+      "cells": 307504,
+      "cells_known": 288215,
+      "cell_coverage": 0.9373,
+      "instruction_coverage": 0.901
+    }
+  },
+  "X450": {
+    "path": "/home/lenny/Projekt/raven-work/pigeon-cp/cp_X450.bin",
+    "size": 827584,
+    "sha256": "d032e6cceba3b8125fd18a1e25ffc396bf759b6cd0f8cb4ab520bec722e90d6b",
+    "records": 208,
+    "type1_segments": [
+      [
+        "0x0",
+        195776
+      ],
+      [
+        "0x11900000",
+        64128
+      ],
+      [
+        "0x12a00000",
+        960
+      ],
+      [
+        "0xfac6c000",
+        5952
+      ]
+    ],
+    "e420z_sdk": {
+      "entries": 113321,
+      "recognized_entries": 34827,
+      "unknown_entries": 78494,
+      "cells": 133408,
+      "recognized_cells": 54914,
+      "cell_coverage": 0.4116,
+      "entry_coverage": 0.3073,
+      "top_unknown_words": [
+        [
+          "C72A",
+          1668
+        ],
+        [
+          "3BFF",
+          1265
+        ],
+        [
+          "B3C8",
+          1196
+        ],
+        [
+          "3BFE",
+          1062
+        ],
+        [
+          "C72E",
+          1022
+        ],
+        [
+          "872A",
+          1008
+        ],
+        [
+          "B390",
+          842
+        ],
+        [
+          "C728",
+          837
+        ],
+        [
+          "3E08",
+          783
+        ],
+        [
+          "8DEC",
+          778
+        ],
+        [
+          "3801",
+          723
+        ],
+        [
+          "F800",
+          649
+        ],
+        [
+          "F780",
+          628
+        ],
+        [
+          "B3C0",
+          582
+        ],
+        [
+          "CFEA",
+          577
+        ],
+        [
+          "CDEC",
+          544
+        ],
+        [
+          "CDED",
+          516
+        ],
+        [
+          "F6CF",
+          499
+        ],
+        [
+          "3800",
+          470
+        ],
+        [
+          "89E6",
+          450
+        ]
+      ]
+    },
+    "openofdm_decoder": {
+      "instructions": 109381,
+      "recognized": 37266,
+      "unknown": 72115,
+      "cells": 133408,
+      "recognized_cells": 61293,
+      "cell_coverage": 0.4594,
+      "entry_coverage": 0.3407,
+      "top_hword": [
+        [
+          "C72A",
+          1668
+        ],
+        [
+          "3BFF",
+          1263
+        ],
+        [
+          "B3C8",
+          1196
+        ],
+        [
+          "3BFE",
+          1060
+        ],
+        [
+          "C72E",
+          1022
+        ],
+        [
+          "872A",
+          1008
+        ],
+        [
+          "C728",
+          837
+        ],
+        [
+          "3E08",
+          783
+        ],
+        [
+          "8DEC",
+          775
+        ],
+        [
+          "0000",
+          674
+        ],
+        [
+          "F800",
+          639
+        ],
+        [
+          "F780",
+          628
+        ],
+        [
+          "3801",
+          619
+        ],
+        [
+          "B3C0",
+          582
+        ],
+        [
+          "CFEA",
+          576
+        ],
+        [
+          "CDEC",
+          537
+        ],
+        [
+          "CDED",
+          516
+        ],
+        [
+          "F6CF",
+          499
+        ],
+        [
+          "3800",
+          461
+        ],
+        [
+          "8720",
+          422
+        ]
+      ]
+    },
+    "freefpv_x1622_oracle": {
+      "lines": 87460,
+      "undef_16": 10424,
+      "undef_32": 5885,
+      "prefix": 624,
+      "recognized_16": 36986,
+      "recognized_32": 0,
+      "low8": 42814,
+      "boundary_unknown": 2943,
+      "cell_coverage": 0.8018,
+      "recognized_instructions": 37610,
+      "unknown_instructions": 16309
+    },
+    "extended_hybrid_walker": {
+      "entries_including_prefix": 82856,
+      "instructions": 81097,
+      "recognized_instructions": 37520,
+      "unknown_instructions": 43577,
+      "packet_prefix_cells": 1759,
+      "cells_total": 133408,
+      "cells_known": 43035,
+      "cells_unknown": 90373,
+      "cell_coverage": 0.3226,
+      "entry_coverage": 0.4627,
+      "kinds": {
+        "formula32": 7188,
+        "x1622_16": 15779,
+        "unknown32": 35872,
+        "formula": 14553,
+        "unknown16": 7705,
+        "packet": 1759
+      }
+    },
+    "x1622_oracle_reversed": {
+      "lines": 85323,
+      "prefix": 1768,
+      "undef16": 8030,
+      "undef32": 11918,
+      "rec16": 27440,
+      "rec32": 36167,
+      "low8": 42518,
+      "cells": 133408,
+      "cells_rec": 101542,
+      "instrs": 83555,
+      "recognized_instrs": 63607,
+      "coverage_instrs": 0.7613,
+      "coverage_cells": 0.7611
+    },
+    "atlas_pairs": {
+      "pairs": 133404,
+      "atlas_pair_hits": 9673,
+      "top_families": [
+        [
+          "F8 unassigned prefix (Orphan prefix)",
+          3687
+        ],
+        [
+          "S scalar operation candidate (Candidate)",
+          571
+        ],
+        [
+          "LS0 scalar transfer candidate (Candidate)",
+          507
+        ],
+        [
+          "SC indexed address formation (Candidate)",
+          471
+        ],
+        [
+          "S immediate move payload (Candidate)",
+          447
+        ],
+        [
+          "LS0 transfer variant (Candidate)",
+          435
+        ],
+        [
+          "LS0 memory operation (Candidate)",
+          407
+        ],
+        [
+          "Scalar two-field transform (Candidate)",
+          399
+        ],
+        [
+          "M0 scalar arithmetic candidate (Candidate)",
+          387
+        ],
+        [
+          "LS0 frame restoration (Candidate)",
+          346
+        ],
+        [
+          "SC displacement candidate (Candidate)",
+          208
+        ],
+        [
+          "SC operation candidate (Candidate)",
+          196
+        ]
+      ]
+    },
+    "freefpv_public_x1622_oracle_reversed": {
+      "instructions_including_prefix": 85323,
+      "prefix": 1768,
+      "instructions": 83555,
+      "recognized_instructions": 63607,
+      "undef16": 8030,
+      "undef32": 11918,
+      "cells": 133408,
+      "cells_recognized": 101542,
+      "cell_coverage": 0.7611,
+      "instruction_coverage": 0.7613,
+      "low8_annotated": 42518
+    },
+    "freefpv_oracle_reversed_summary": {
+      "kinds": {
+        "x1622-32": 48085,
+        "x1622-16": 27440,
+        "undef-16": 8030,
+        "prefix": 1768
+      },
+      "label_counts": {},
+      "instructions": 85323,
+      "undef16": 8030,
+      "undef32": 0,
+      "recognized": 75525,
+      "low8": 42518,
+      "prefix": 1768,
+      "cells": 133408,
+      "cells_known": 125378,
+      "cell_coverage": 0.9398,
+      "instruction_coverage": 0.9039
+    }
+  },
+  "X451": {
+    "path": "/home/lenny/Projekt/raven-work/pigeon-cp/cp_X451.bin",
+    "size": 477344,
+    "sha256": "2af384be41e990920f8e61de86232766f09ea146b90de45592d984de2dee51f7",
+    "records": 123,
+    "type1_segments": [
+      [
+        "0x0",
+        117664
+      ],
+      [
+        "0x11e00000",
+        18400
+      ],
+      [
+        "0x12c00000",
+        960
+      ],
+      [
+        "0xfac6e000",
+        1120
+      ]
+    ],
+    "e420z_sdk": {
+      "entries": 56397,
+      "recognized_entries": 17496,
+      "unknown_entries": 38901,
+      "cells": 69072,
+      "recognized_cells": 30171,
+      "cell_coverage": 0.4368,
+      "entry_coverage": 0.3102,
+      "top_unknown_words": [
+        [
+          "8720",
+          498
+        ],
+        [
+          "CDEC",
+          485
+        ],
+        [
+          "F800",
+          473
+        ],
+        [
+          "C72A",
+          406
+        ],
+        [
+          "F6CF",
+          395
+        ],
+        [
+          "B3C8",
+          394
+        ],
+        [
+          "89D6",
+          367
+        ],
+        [
+          "C72E",
+          346
+        ],
+        [
+          "CFEA",
+          332
+        ],
+        [
+          "8DEC",
+          325
+        ],
+        [
+          "8737",
+          309
+        ],
+        [
+          "E01E",
+          305
+        ],
+        [
+          "8738",
+          288
+        ],
+        [
+          "E72A",
+          275
+        ],
+        [
+          "CDED",
+          264
+        ],
+        [
+          "B390",
+          263
+        ],
+        [
+          "873A",
+          234
+        ],
+        [
+          "89E6",
+          234
+        ],
+        [
+          "49E6",
+          229
+        ],
+        [
+          "F390",
+          229
+        ]
+      ]
+    },
+    "openofdm_decoder": {
+      "instructions": 54927,
+      "recognized": 18145,
+      "unknown": 36782,
+      "cells": 69072,
+      "recognized_cells": 32290,
+      "cell_coverage": 0.4675,
+      "entry_coverage": 0.3303,
+      "top_hword": [
+        [
+          "0000",
+          688
+        ],
+        [
+          "8720",
+          498
+        ],
+        [
+          "CDEC",
+          485
+        ],
+        [
+          "F800",
+          473
+        ],
+        [
+          "C72A",
+          406
+        ],
+        [
+          "F6CF",
+          395
+        ],
+        [
+          "B3C8",
+          394
+        ],
+        [
+          "89D6",
+          367
+        ],
+        [
+          "C72E",
+          346
+        ],
+        [
+          "CFEA",
+          332
+        ],
+        [
+          "8DEC",
+          325
+        ],
+        [
+          "8737",
+          309
+        ],
+        [
+          "E01E",
+          305
+        ],
+        [
+          "8738",
+          274
+        ],
+        [
+          "E72A",
+          274
+        ],
+        [
+          "CDED",
+          264
+        ],
+        [
+          "873A",
+          234
+        ],
+        [
+          "49E6",
+          229
+        ],
+        [
+          "C7DC",
+          226
+        ],
+        [
+          "3801",
+          208
+        ]
+      ]
+    },
+    "freefpv_x1622_oracle": {
+      "lines": 44100,
+      "undef_16": 4825,
+      "undef_32": 1936,
+      "prefix": 342,
+      "recognized_16": 21273,
+      "recognized_32": 0,
+      "low8": 23004,
+      "boundary_unknown": 1289,
+      "cell_coverage": 0.8349,
+      "recognized_instructions": 21615,
+      "unknown_instructions": 6761
+    },
+    "extended_hybrid_walker": {
+      "entries_including_prefix": 40671,
+      "instructions": 39696,
+      "recognized_instructions": 18018,
+      "unknown_instructions": 21678,
+      "packet_prefix_cells": 975,
+      "cells_total": 69072,
+      "cells_known": 21480,
+      "cells_unknown": 47592,
+      "cell_coverage": 0.311,
+      "entry_coverage": 0.4539,
+      "kinds": {
+        "formula32": 3975,
+        "x1622_16": 9634,
+        "unknown32": 19008,
+        "formula": 4409,
+        "unknown16": 2670,
+        "packet": 975
+      }
+    },
+    "x1622_oracle_reversed": {
+      "lines": 42559,
+      "prefix": 994,
+      "undef16": 2696,
+      "undef32": 4960,
+      "rec16": 12356,
+      "rec32": 21553,
+      "low8": 23026,
+      "cells": 69072,
+      "cells_rec": 56456,
+      "instrs": 41565,
+      "recognized_instrs": 33909,
+      "coverage_instrs": 0.8158,
+      "coverage_cells": 0.8174
+    },
+    "atlas_pairs": {
+      "pairs": 69068,
+      "atlas_pair_hits": 5930,
+      "top_families": [
+        [
+          "F8 unassigned prefix (Orphan prefix)",
+          2539
+        ],
+        [
+          "LS0 transfer variant (Candidate)",
+          565
+        ],
+        [
+          "S scalar operation candidate (Candidate)",
+          316
+        ],
+        [
+          "LS0 scalar transfer candidate (Candidate)",
+          289
+        ],
+        [
+          "LS0 frame restoration (Candidate)",
+          285
+        ],
+        [
+          "M0 scalar arithmetic candidate (Candidate)",
+          201
+        ],
+        [
+          "S immediate move payload (Candidate)",
+          196
+        ],
+        [
+          "SC indexed address formation (Candidate)",
+          194
+        ],
+        [
+          "LS0 frame setup (Candidate)",
+          192
+        ],
+        [
+          "Scalar two-field transform (Candidate)",
+          168
+        ],
+        [
+          "SC operation candidate (Candidate)",
+          142
+        ],
+        [
+          "Scalar parameter setup candidate (Candidate)",
+          120
+        ]
+      ]
+    },
+    "freefpv_public_x1622_oracle_reversed": {
+      "instructions_including_prefix": 42559,
+      "prefix": 994,
+      "instructions": 41565,
+      "recognized_instructions": 33909,
+      "undef16": 2696,
+      "undef32": 4960,
+      "cells": 69072,
+      "cells_recognized": 56456,
+      "cell_coverage": 0.8174,
+      "instruction_coverage": 0.8158,
+      "low8_annotated": 23026
+    },
+    "freefpv_oracle_reversed_summary": {
+      "kinds": {
+        "x1622-32": 26513,
+        "x1622-16": 12356,
+        "undef-16": 2696,
+        "prefix": 994
+      },
+      "label_counts": {},
+      "instructions": 42559,
+      "undef16": 2696,
+      "undef32": 0,
+      "recognized": 38869,
+      "low8": 23026,
+      "prefix": 994,
+      "cells": 69072,
+      "cells_known": 66376,
+      "cell_coverage": 0.961,
+      "instruction_coverage": 0.9351
+    }
+  }
+}

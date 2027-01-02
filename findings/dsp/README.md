@@ -24,7 +24,7 @@ Status key: ✅ live-verified on our hardware · ⚠️ third-party / static / p
 | [`tooling.md`](tooling.md) | Source syntax, line/pack layouts, CLI, encoder coverage, Python API, simulator semantics and coverage | ⚠️ third-party |
 | [`examples.md`](examples.md) | All 35 device-verified example programs, grouped by property, with their checks | ⚠️ device |
 | [`n3-live-verification.md`](n3-live-verification.md) | Our live N3 `dsp.img` pull, container/plaintext hashes, N3↔G3 image comparison, disassembly coverage and what was not executed | ✅ live (read-only) |
-| [`g2-pigeon-tracks.md`](g2-pigeon-tracks.md) | HaloOS-Core DSP notes, G2 Pigeon X164/X450/X451 image map, clean-room MRC/FM/CVBS kernel budgets and loader blockers | ⚠️ static / host / external |
+| [`g2-pigeon-tracks.md`](g2-pigeon-tracks.md) | HaloOS-Core DSP notes, G2 Pigeon X164/X450/X451 image map, clean-room MRC/FM/CVBS kernel budgets, decoder coverage/scheduler PoC/loader control-flow follow-up and blockers; tools in `tools/pigeon/ceva/` | ⚠️ static / host / external |
 
 Data tables:
 
@@ -37,6 +37,9 @@ Data tables:
 | [`data/ceva-x-vps0.csv`](data/ceva-x-vps0.csv) | `vps0` → `VA.vmpyxp` right-shift table (0..16) |
 | [`data/ceva-x-core-regs.csv`](data/ceva-x-core-regs.csv) | CPM core registers, reset values, busy bits and DMA controls |
 | [`data/ceva-x-examples.csv`](data/ceva-x-examples.csv) | The 35 example files with area, layout, property and headline result |
+| [`data/g2-pigeon-decoder-coverage.json`](data/g2-pigeon-decoder-coverage.json) | G2 X164/X450/X451 type-1 decoder coverage, unknown words and atlas pair hits (`HOST`/`STATIC`) |
+| [`data/g2-pigeon-sim-sched-selftest.json`](data/g2-pigeon-sim-sched-selftest.json) | HaloOS-rules G2 scheduler/simulator PoC self-test results (`HOST`) |
+| [`data/g2-pigeon-kernel-artifacts.json`](data/g2-pigeon-kernel-artifacts.json) | Clean-room `sign_of_life` and scalar `mrc4_scalar_combine` reference-simulator results (`HOST`) |
 
 ---
 

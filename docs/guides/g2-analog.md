@@ -1409,7 +1409,9 @@ firmware `01.15.0000`) with clean volatile `za530` CP image (`3d814057…`),
   offline: stock X450 is digital RX-PHY and X451 TX-PHY/RX-demod, with no
   analog MRC code; clean-room kernel budgets for 4-antenna MRC, phase-I8 FM
   discriminator and 520-px line decode fit easily on XC4500, but no verified
-  loader/start path exists for X450/X451. See
+  loader/start path exists for X450/X451. The follow-up adds decoder
+  coverage comparison, a HaloOS-rules scheduler PoC, loader control-flow
+  mapping and clean-room kernel fixtures in `tools/pigeon/ceva/`; see
   [G2 Pigeon DSP tracks](../../findings/dsp/g2-pigeon-tracks.md).
 - **Live G3 A/B (`LIVE` + `HOST`, 2027-01-02).** G3 fw `01.00.1600` build
   `38460` ran Tinkerglass `0.5.0-dev-5eb96739-4c1918ef` + analog `0.11.1`
@@ -1428,11 +1430,45 @@ firmware `01.15.0000`) with clean volatile `za530` CP image (`3d814057…`),
   [G2 vs N3/G3 direct reference](../../findings/sdr/g2-vs-n3g3-direct-reference.md#live-g2-vs-g3-comparison-live-2027-01-02).
 - **Latency boundary.** With the measured display band-age delta (+0.28–0.35
   ms/band; display main 20.0→20.8 %, `scale_us` median 0.48→0.76 ms,
-  `avg_us` median 1.02→1.32 ms), the strips-8 offline model is mean
-  15.34–15.44 / p95 22.08–22.17 / worst 24.74–24.99 ms (0 rows >25 ms);
-  optical glass-to-glass and panel tearing still need synchronized
-  high-speed-camera/photodiode verification.  The PAL path and live N3 A/B
-  remain open (G3 live A/B is recorded above).
+  `avg_us` median 1.02→1.32 ms), the triangle-scaler strips-8 offline model
+  is mean 15.34–15.44 / p95 22.08–22.17 / worst 24.74–24.99 ms (0 rows
+  >25 ms).  The clamped cubic display scaler added below raises display-thread
+  time 3.56→3.81 ms/field (+0.25 ms/field), so the per-band model needs a
+  fresh run before quoting a new sub-25 ms figure; optical glass-to-glass and
+  panel tearing still need synchronized high-speed-camera/photodiode
+  verification.  The PAL path and live N3 A/B remain open (G3 live A/B is
+  recorded above).
+
+### 2027-01-02: clamped cubic display sharpness and direct panel capture
+
+**Device/build (`LIVE` + `HOST`).** Goggles 2 (`e3t_zv900`, `10.00.81.98`,
+firmware `01.15.0000`), clean volatile `za530` CP image (`3d814057…`),
+5658 MHz NTSC source, Tinkerglass `v0.5.0-dev-ba173cd1-14aa63cc`.
+`view/g2/g2_display.c` now uses a clamped 4-tap Catmull-Rom `/32` horizontal
+luma cubic (`(25*centre + 11*near - 3*opposite - far + 16) >> 5`, clamped to
+the adjacent source pair), with vertical 3/4–1/4 and UV 2×2 nearest
+unchanged.  `analog_g2` is 44,624 B SHA-256 `28494c97…`; daemon remains
+209,456 B SHA-256 `11349e17…` (prior triangle display `fe55ab79…`).
+
+- **Checks.** Scalar/NEON and full-frame/rolling-strip outputs are
+  byte-exact; flat fields are exact for all codes; synthetic OSD has no
+  overshoot; qemu scaler instructions +27.3 % (~+0.2 ms/field projected).
+  Mod host suite 54 pass / 0 fail / 3 skipped.  Live cubic-only held 60 fps,
+  `good_dropped=0`, `free_wraps=0`, `rejected_vsync=0`,
+  `fields_incomplete=0`, `fail=0`.
+- **Direct panel capture (`LIVE`, not optical).** Read-only `g2_panel_raw`
+  VOP0 VIDEO0 NV12 capture (960×540, 12 fps; 8 triangle vs 9 cubic frames,
+  same baseline daemon): multiburst relative fundamental amplitude
+  +0.8/+2.6/+5.2/+9.3/+7.8/+14.1 % and RMS +1.3/+3.2/+6.0/+8.0/+8.5/
+  +14.2 % at 0.6/1.2/1.8/2.4/3.0/4.2 MHz; staircase 10–90 widths
+  3.25/5.36/4.69/4.46 → 3.09/5.33/4.61/4.39 px; step levels unchanged.
+  Display thread 3.56→3.81 ms/field (+0.25 ms).
+- **Not shipped.** Bright-neutral luma coring relaxation (4..12→3..9 codes)
+  left bars/multiburst effectively unchanged while raising flat noise
+  slightly.  Optical glass-to-glass latency/tearing remain unmeasured; the
+  strips-8 model needs a fresh run with the cubic scaler's +0.25 ms/field
+  before quoting a new sub-25 ms number.  Details:
+  [G2 Pigeon bench findings](../../findings/sdr/g2-pigeon-analog-rx-and-display.md#2027-01-02-clamped-cubic-display-sharpness-and-direct-panel-capture).
 
 ## Earlier host preview and 12 December observations
 

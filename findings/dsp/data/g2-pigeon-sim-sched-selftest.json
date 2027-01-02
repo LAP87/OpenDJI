@@ -1,0 +1,48 @@
+{
+  "call_retreg_delay": {
+    "pass": true,
+    "retreg": "('ret', 1)"
+  },
+  "delayed_add": {
+    "correct_packets": 4,
+    "correct_value_a3": 3,
+    "naive_a3": 0,
+    "naive_early_reads": 1,
+    "naive_packets": 3,
+    "pass": true
+  },
+  "dma_wait_no_limit": {
+    "pass": true
+  },
+  "extract_sign": {
+    "a2": -32768,
+    "pass": true
+  },
+  "lci0_late_read": {
+    "distance": 6,
+    "lci0": 3,
+    "pass": true
+  },
+  "max40_vs_signext": {
+    "pass": true,
+    "raw_max": 4294967295,
+    "signext_max": 1
+  },
+  "neg_u_quirk": {
+    "a1": 2039,
+    "a1_hex": "0x7f7",
+    "a2": -9,
+    "pass": true
+  },
+  "short_compare_signed": {
+    "pass": true,
+    "pr0": true
+  },
+  "static_short_trap": {
+    "pass": true
+  },
+  "two_vector_loads_cost": {
+    "cycles": 2,
+    "pass": true
+  }
+}
