@@ -1411,13 +1411,28 @@ firmware `01.15.0000`) with clean volatile `za530` CP image (`3d814057…`),
   discriminator and 520-px line decode fit easily on XC4500, but no verified
   loader/start path exists for X450/X451. See
   [G2 Pigeon DSP tracks](../../findings/dsp/g2-pigeon-tracks.md).
+- **Live G3 A/B (`LIVE` + `HOST`, 2027-01-02).** G3 fw `01.00.1600` build
+  `38460` ran Tinkerglass `0.5.0-dev-5eb96739-4c1918ef` + analog `0.11.1`
+  (R1 5658 MHz NTSC, `video=1`, `sync=100`, `noise=0`, `-52 dB`; panel
+  1920×1080 59.95 Hz) on the same source.  G2 live canvas (16 frames) vs G3
+  panel (13 frames, 16:9/HUD-off for match, downsampled): G2 cleaner on
+  dark/neutral (step channel spread 0 vs 5–10; dark MAD 0.0–0.74 vs
+  1.48–2.47; background p75 MAD 1.48 vs 1.98) and sharper at 2.4–4.2 MHz
+  multiburst (`1.000/0.959/0.934/0.944/0.954/0.708` vs
+  `1.000/0.969/0.915/0.886/0.824/0.643`); G3 live bars more saturated on
+  yellow/cyan/blue (G3 `.960/1.109/1.027/1.071/1.079/1.093` vs G2 live
+  `.748/.891/1.013/1.047/1.033/1.034` spread/191; G2 live Pigeon
+  `snr_db=19`; offline fixture G2 was `.90/1.03`), while G2 bars are closer
+  to ideal on cyan/green/magenta/red/blue.  G3 default 4:3 preserves source
+  aspect; G3 16:9 matches G2's 16:9 fill.  Details:
+  [G2 vs N3/G3 direct reference](../../findings/sdr/g2-vs-n3g3-direct-reference.md#live-g2-vs-g3-comparison-live-2027-01-02).
 - **Latency boundary.** With the measured display band-age delta (+0.28–0.35
   ms/band; display main 20.0→20.8 %, `scale_us` median 0.48→0.76 ms,
   `avg_us` median 1.02→1.32 ms), the strips-8 offline model is mean
   15.34–15.44 / p95 22.08–22.17 / worst 24.74–24.99 ms (0 rows >25 ms);
   optical glass-to-glass and panel tearing still need synchronized
   high-speed-camera/photodiode verification.  The PAL path and live N3 A/B
-  remain open.
+  remain open (G3 live A/B is recorded above).
 
 ## Earlier host preview and 12 December observations
 

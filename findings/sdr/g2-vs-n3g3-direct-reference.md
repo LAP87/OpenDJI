@@ -95,6 +95,57 @@ scaler (edge width 4/4 px, multiburst PSNR 24.82 dB) but removes most of the
 optical panel checks remain device/optical measurements, not part of this
 decoder comparison.
 
+## Live G2 vs G3 comparison (`LIVE`, 2027-01-02)
+
+G3 was brought up on the same 5658 MHz NTSC bench source with Tinkerglass
+`0.5.0-dev-5eb96739-4c1918ef` (local branch `users/LAP87/g2-support`) and
+analog `0.11.1` from `tinkerglass-mod-analog` `origin/main` on fw
+`01.00.1600` / build `38460` (`pcdisplay` 0.6.0, boot start off).  G3 tuned
+R1 5658 MHz, NTSC, `video=1`, `sync=100`, `noise=0`, signal `-52 dB`, panel
+1920×1080 at 59.95 Hz.  G2 remained on the final Pigeon build (`analog_g2`
+`fe55ab79…`, `analog_g2_daemon` `11349e17…`), `fps=61`, `locked=1`,
+`rows=240`, `freq_mhz=5658`, NTSC, `snr_db=19`.
+
+Method: G2's 640×360 daemon ARGB canvas was captured 16 times over ~13 s
+(`/data/local/tmp/odji/canvas_snap` on `sdr-canvas.shm`); G3's 1920×1080
+panel output was captured 13 times with `tg dev snap` (`LIVE` + `HOST`).
+For a matching 16:9 geometry G3 was set to `picture_shape=16:9` and
+`hud_side=Off` during capture (G3 defaults restored afterwards: 4:3,
+HUD Center).  G3 frames were box-downsampled to 640×360 for the same
+static-region measurements; temporal medians over frames remove the moving
+white bar.  Stock DJI overlays (`NO Storage`, crosshair, battery) remain in
+G3 screenshots and were excluded from regions.  G2 capture is decoder canvas
+(pre-display), G3 capture is post-display panel output including G3's cubic
+scaler and default temporal/grain filters; this is a live functional A/B, not
+an optical camera comparison and not frame-phase aligned.
+
+| Static region / metric | G2 live canvas | G3 live panel | Ideal |
+|---|---:|---:|---:|
+| Bar saturation Y/C/G/M/R/B (`spread/191`) | `.748/.891/1.013/1.047/1.033/1.034` | `.960/1.109/1.027/1.071/1.079/1.093` | 1.0 |
+| Yellow bar RGB | `186.9/193.4/50.5` | `189.2/201.8/18.4` | `191/191/0` |
+| Cyan bar RGB | `26.6/192.9/196.8` | `9.3/198.1/221.2` | `0/191/191` |
+| Staircase RGB levels | `19.1/64.2/113.7/160.1/207.3/254.8` | `20.6/67.6/114.9/162.1/209.2/253.7` | `0/51/102/153/204/255` |
+| Staircase max channel spread | **0** (neutral) | 5–10 codes (some tint) | 0 |
+| Step0/1/2 temporal luma MAD | **0.0 / 0.74 / 0.0** | 2.47 / 1.48 / 1.48 | 0 |
+| Neutral background temporal MAD median/p75 | **1.48 / 1.48** | 1.48 / 1.98 | 0 |
+| Neutral background RGB spread mean | **0.26** | 2.31 | 0 |
+| Multiburst relative luma contrast (6 windows) | `1.000/0.959/0.934/0.944/0.954/0.708` | `1.000/0.969/0.915/0.886/0.824/0.643` | — |
+
+Reading: both live pictures are clean and locked.  G2 is cleaner on neutral
+and dark flats (zero dark-step chroma spread and lower dark temporal noise),
+slightly sharper in the 2.4–4.2 MHz multiburst region, and its bars sit
+closer to ideal 1.0 on cyan/green/magenta/red/blue; G3 shows more saturated
+yellow/cyan/blue bars (yellow closer to ideal; cyan/red/blue above 1.05) and
+offers 4:3 / 16:9 / Native 2x / Small picture shapes plus a reception HUD.
+On the earlier canonical G2 phase-I8 fixture, G2 decoder yellow/cyan were
+`.90/1.03`; the lower live G2 yellow/cyan saturation is a live-condition
+difference (G2 Pigeon `snr_db=19` vs G3 4-antenna MRC signal `-52 dB`,
+noise 0) and was not tuned away because the committed ACC/ceiling constants
+are source-independent and validated against the clean fixture and offline
+direct A/B.  G3 live `picture_shape=4:3` preserves the 4:3 source aspect with
+1440×1080 active picture; G2's 640×360 canvas fills 16:9 (matching G3's 16:9
+option).  Optical glass-to-glass/tearing comparison remains external.
+
 ## Attribution and limits
 
 The large N3/G3 dark-step1 colour blotches come from the fixture's raw

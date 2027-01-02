@@ -2977,8 +2977,27 @@ write.
   TX-PHY/RX-demod; no stock analog MRC code was found, and no verified
   loader/start path exists for X450/X451. Full record:
   [G2 Pigeon DSP tracks](../dsp/g2-pigeon-tracks.md).
+- **Live G3 A/B (`LIVE` + `HOST`, 2027-01-02):** G3 fw `01.00.1600` build
+  `38460` was brought up on the same 5658 MHz NTSC source with Tinkerglass
+  `0.5.0-dev-5eb96739-4c1918ef` + analog `0.11.1` (R1 5658, NTSC, `video=1`,
+  `sync=100`, `noise=0`, `-52 dB`; panel 1920×1080 59.95 Hz).  G2 live canvas
+  (16 frames) vs G3 panel (13 frames, downsampled, 16:9/HUD-off for match;
+  G3 defaults 4:3/HUD-center restored): G2 is cleaner on dark/neutral flats
+  (step channel spread 0 vs 5–10 codes; dark MAD 0.0–0.74 vs 1.48–2.47;
+  background p75 MAD 1.48 vs 1.98; RGB spread 0.26 vs 2.31) and sharper in
+  2.4–4.2 MHz multiburst (`1.000/0.959/0.934/0.944/0.954/0.708` vs
+  `1.000/0.969/0.915/0.886/0.824/0.643`); G3 live bars are more saturated on
+  yellow/cyan/blue (`.960/1.109/1.027/1.071/1.079/1.093` vs G2 live
+  `.748/.891/1.013/1.047/1.033/1.034` spread/191; G2 live Pigeon
+  `snr_db=19`), while G2 bars are closer to ideal 1.0 on
+  cyan/green/magenta/red/blue.  G3 default 4:3 preserves source aspect;
+  G3 16:9 matches G2's 16:9 fill.  G2 capture is decoder canvas (pre-display)
+  and G3 is panel output (cubic scaler, default temporal/grain filters,
+  stock overlays), not an optical camera A/B; details in
+  [G2 vs N3/G3 direct reference](g2-vs-n3g3-direct-reference.md#live-g2-vs-g3-comparison-live-2027-01-02).
 - **Limits:** optical glass-to-glass latency and panel tearing remain
   unmeasured; with the measured display band-age delta (+0.28–0.35 ms/band)
   the offline strips-8 model is mean 15.34–15.44 / p95 22.08–22.17 / worst
   24.74–24.99 ms (0 rows >25 ms); PAL, live N3/G3 A/B, weak-signal path and
-  bench-specific front-end compensation remain open.
+  bench-specific front-end compensation remain open (G3 live A/B is recorded
+  above; N3 live A/B is still blocked in charger mode, display off).
