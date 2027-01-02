@@ -1411,7 +1411,10 @@ firmware `01.15.0000`) with clean volatile `za530` CP image (`3d814057…`),
   discriminator and 520-px line decode fit easily on XC4500, but no verified
   loader/start path exists for X450/X451. The follow-up adds decoder
   coverage comparison, a HaloOS-rules scheduler PoC, loader control-flow
-  mapping and clean-room kernel fixtures in `tools/pigeon/ceva/`; see
+  mapping and clean-room kernel fixtures in `tools/pigeon/ceva/`; a 2027-01-02
+  read-only Pigeon AP probe read non-zero boot status for all three DSPs
+  (`0xFFFC100C=0x7F`, `0xFFFC1010/1014=0x5F`, `0xFFFC1030=0xAC`) while the
+  stream stayed 60 fps; see
   [G2 Pigeon DSP tracks](../../findings/dsp/g2-pigeon-tracks.md).
 - **Live G3 A/B (`LIVE` + `HOST`, 2027-01-02).** G3 fw `01.00.1600` build
   `38460` ran Tinkerglass `0.5.0-dev-5eb96739-4c1918ef` + analog `0.11.1`

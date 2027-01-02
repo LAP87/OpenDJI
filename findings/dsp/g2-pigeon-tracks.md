@@ -170,3 +170,30 @@ compiler or analog script was omitted from the release.
      then read it back; 3. only after that, a bounded X1643 cave/counter test
      preserving `g0/r4/a9` and tail-branching to `0x11420932`; never flash
      `modem-dsp_*`/`modem-pub_key` or write partitions.
+
+### 2027-01-02 LIVE read-only DSP boot-status probe
+
+Goggles 2 (`e3t_zv900`, `10.00.81.98`, firmware `01.15.0000`) was already
+running the clean volatile `za530` CP image (`3d814057…`) and the live analog
+stream. Read-only Pigeon AP `busybox devmem` reads were made through the
+existing `pigeon_adb` path; no writes, image changes or RF changes were made.
+Two samples 1 s apart returned identical values:
+
+| Address | Value | Meaning / note |
+|---|---:|---|
+| `0xFFFC100C` | `0x0000007F` | X1643 boot status (bit 1 set; CP waits on bit 1) |
+| `0xFFFC1010` | `0x0000005F` | XC4500 #0 boot status |
+| `0xFFFC1014` | `0x0000005F` | XC4500 #1 boot status |
+| `0xFFFC1030` | `0x000000AC` | 172 CP wait-loop iterations (timeout `0x4E20`) |
+
+Surrounding dump: `0xFFFC1000/1004/1008=0`, `1018/101C/1020=0`,
+`1024=0xA59`, `1028=0xF61`, `102C=0xFFFF`, `1034=1`, `1038/103C=0`,
+`1040=0xB82F406F`, and CP state `0xFFFC111C=0x08E40707` (low byte `0x07`,
+SEARCH).
+
+**Interpretation (`LIVE` + `HYPOTHESIS`):** all three DSP boot-status words are
+non-zero and the CP wait counter is small (not the 20,000-iteration timeout),
+which supports the hardware/on-chip boot sequencer consuming the staged
+packed records. It does not prove the exact unpack mechanism or custom
+X450/X451 execution; the BootROM image is still unavailable. The analog stream
+stayed locked at 60 fps and Pigeon remained healthy throughout the probe.
