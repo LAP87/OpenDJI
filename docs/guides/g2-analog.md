@@ -1197,7 +1197,7 @@ comb, no chroma coring, and only a causal one-pole chroma filter, so luma-edge
 ringing and high-frequency luma texture demodulated into false colour.
 
 **Fix (mod branch `fix/g2-chroma` commit `cb4d489`, PR #109 branch
-`users/LAP87/g2-pigeon`).** The `--pq sharp` four-row NEON path now:
+`users/LAP87/g2-pigeon`).** The `--pq sharp` G2 sharp NEON path (8-row worker batches with 4-row SIMD sub-batches) now:
 
 - keeps raw demodulated chroma in `csig`/`rv` and applies an NTSC line comb
   against the previous line of the field;
@@ -1241,18 +1241,25 @@ stayed clean. The sharp luma path's neutral black/white edge ringing at the
 gray step (visible in the direct capture) was left unchanged to preserve sharp
 luma/OSD detail; the Eachine reference blurs it further.
 
-**Legacy full-frame display (`LIVE`).** The live visible configuration also
-sets `/data/tinkerglass/run/analog/g2-video0-nostrip`, which makes `g2_display`
-use the legacy full-frame VIDEO0 update instead of strips-8 rolling bands.
-With strips enabled the user saw horizontal rolling lines and popping
-wrong-pixel artifacts; the full-frame flag removed them on the panel while
-holding 60 fps (`g2-video0` pushes 300 frames per ~5.04 s, ~59.5–60 fields/s;
-`analog.status` `fps=60`). This is a runtime flag, not a new default: the
-validated 60 s/1200 s strips-8 strict gates and their offline latency model
-(mean 15.09 / p95 21.83 / worst 24.49 ms) describe the strips-8 path, not this
-legacy full-frame configuration. Optical glass-to-glass latency and panel
-tearing for the current full-frame setup still require synchronized
-high-speed camera/photodiode measurement.
+**Superseded 2027-01-02:** the final sharp decoder, colour/setup and display
+pass (two workers, pre-box17 cross-colour, 17-tap chroma boxcar, edge-guided
+chroma reconstruction, detail recovery, adaptive luma coring, 9-tap equalizer,
+hybrid dark boxcar with 2-pixel notch clamp, centre-sample Catmull-Rom cubic,
+chroma coring 0.15–0.20, G3-style ACC, gamut compression, neighbor despiker,
+row-buffered NV12 scaler and blank-shadow strip seed) is recorded in the
+2027-01-02 final sharp decoder subsection below.  The legacy full-frame flag is
+now a fallback only.
+
+**Legacy full-frame display (historical 2027-01-01 configuration) (`LIVE`).**
+That earlier live run set `/data/tinkerglass/run/analog/g2-video0-nostrip`,
+which made `g2_display` use the legacy full-frame VIDEO0 update instead of
+strips-8 rolling bands. With strips enabled at that time the user saw
+horizontal rolling lines and popping wrong-pixel artifacts; the full-frame
+flag removed them on the panel while holding 60 fps (`g2-video0` pushes 300
+frames per ~5.04 s, ~59.5–60 fields/s; `analog.status` `fps=60`). The final
+default is strips-8 in-place without `g2-video0-nostrip`; the flag remains a
+runtime fallback. Optical glass-to-glass latency and panel tearing still
+require synchronized high-speed camera/photodiode measurement.
 
 ### 2027-01-01: G2 antenna path map and one-shot receive-only 0x0F test
 
@@ -1302,6 +1309,81 @@ to `fps=60`, `locked=1`, `color=1`, `rows=240`, `good_gate=1`, with
 `300db6f6…`. Single-bit/pair mask sweeps and `p[12]`/`p[0]>>4` tests remain
 for fresh-boot validation. Full details and address map:
 [G2 Pigeon receive antenna paths](../../findings/sdr/g2-antenna-paths.md).
+
+### 2027-01-02: final sharp decoder, colour/setup and two-worker strip path
+
+**Device/build (`HOST` + `LIVE`).** Goggles 2 (`e3t_zv900`, `10.00.81.98`,
+firmware `01.15.0000`) with clean volatile `za530` CP image (`3d814057…`),
+5658 MHz NTSC bench source and Tinkerglass runtime
+`v0.5.0-dev-ba173cd1-14aa63cc`.  Final `tg dev build --platform=zv900
+--only=analog` artifacts: `analog_g2` 44,000 B SHA-256 `7962e913…` and
+`analog_g2_daemon` 207,568 B SHA-256 `2ef8f019…`.  Source lives on
+`tinkerglass-mod-analog` branch `feat/g2-quality` (`view/g2/cvbs_neon.h`,
+`fm_cvbs_demod.c`, `fm_cvbs_demod.h`, `g2_display.c`, `canvas_shm.h`,
+`G2-PIGEON.md`).
+
+- **Sharp decoder quality pipeline (`STATIC` + `REPLAY`).** The G2 sharp NEON
+  path (8-row worker batches, 4-row SIMD sub-batches) runs pre-box17
+  horizontal luma-edge cross-colour suppression, 17-tap symmetric chroma
+  boxcar, edge-guided chroma reconstruction from ±16-pixel plateaus, a
+  pre-suppression 17-tap detail-recovery gate with full-band neutral luma
+  restoration, darkness-adaptive luma coring (4–12 codes in mid/bright,
+  6–18 codes in dark), a 9-tap symmetric equalizer, a hybrid dark 17-tap
+  flat-field boxcar with a dark 2-pixel notch clamp, dark-plateau de-ringing
+  relaxation, chroma coring 0.15–0.20, centre-sample Catmull-Rom cubic
+  interpolation, and the neighbor despiker.  Colour fixes set G3-style burst
+  reference amplitude/ACC (`BURST_NOM_AMP 0.2`, factor `2.04`), enable the
+  explicit `--ntsc-setup` gate in sharp (default remains setup-off for FPV
+  sources), replace hard RGB clipping with hue/luma-preserving Rec.601 gamut
+  compression, and use a neutral-skip path for legal/neutral pixels.
+- **Replay metrics (`REPLAY`, 30 frames, `--despiker neighbor`).** Multiburst
+  relative contrast `1.0/0.904/0.848/0.833/0.855/0.520` vs old v41
+  `1.0/0.60/0.32/0.14/0.043/0.041`; staircase RGB
+  `20.0/65.9/116.5/164.3/212.8/255.0` with luma std
+  `0.08/1.27/0.60/0.63/0.71/0.0`; cyan→green chroma 10–90 width `3.9/4.3`
+  source samples; W75 neutral chroma 0.  Seam over/under mean `-1.7/+0.1`,
+  max `10.6/9.3`; black→W75 edge width `1.63` src samples; stair 10–90 widths
+  `3.10/13.19/4.64/3.82/3.58`.  Dark step-1 chroma blotch max spread `9`
+  (`0.01 %` >5 codes) vs earlier `66` (`1.84 %`); neutral controls 0.  75 %
+  bar saturation ratios Y/C/G/M/R/B `0.80/0.94/1.08/1.19/1.03/1.26`, red clip
+  fraction `0.0` (was `1.0`); black level 15.9.  The live source carries RXDFE
+  10 MHz filter/DC gain and phase distortion, so a bench-specific trim is not
+  enabled by default.  Direct N3/G3 decode of the same fixture was unavailable
+  host-side; full-width cubic vs centre-only cubic and optical G2G remain open.
+- **Two-worker strip path and display fixes (`LIVE` + `HOST`).** The daemon
+  runs two NEON pixel workers on CPU1/CPU3 (split 364/276, halo 52) with
+  deterministic post-batch on worker 1; both workers consume every batch slot
+  so SHARP ↔ AUTO/RESCUE keeps the queue aligned. Raw demod uses an
+  active-state vectorized neighbor fast path; worker passes fuse step-1
+  cubic/linear comb with the NTSC line comb, cross-colour sliding passes,
+  coring/equalizer/boxcar/plateau and RGBA conversion, and `vrecpeq` Newton
+  reciprocal instead of vector division. The display runs on CPU2 with the
+  row-buffered NEON NV12 scaler (single-row luma + two-pass UV, per-row
+  acquire fence) and seeds a clean shadow and consumes the next complete strip
+  field instead of reading the in-place base payload without a seqlock.
+  Wrapper args pass `--despiker neighbor`; default display mode is strips-8
+  in-place without `g2-video0-nostrip`.
+- **Live measurements (`LIVE`, read-only probes).** Over the final soak sample
+  the daemon reported `fps=60`, `fields=published`, `locked=1`, `rows=240`,
+  `good_dropped=0`, `free_wraps=0`, `rejected_vsync=0`; raw log 60–61
+  fields/s; display log `fields_incomplete=0`, `fail=0` and `fields_done`
+  tracking daemon field IDs at 60 fields/s; threads ~14.3–14.5 ms/field on
+  each pixel worker (~87–89 %), ~70 % raw demod, ~22 % USB main, display main
+  ~18 % on CPU2 (`scale_us` ~0.25–0.5 ms per dirty chunk); VOP0 VIDEO0
+  enabled with 1920×1080 NV12.  Host suite 79 pass / 0 fail / 7 skipped
+  (aarch64-gcc absent) and `tsc` clean.
+- **DSP tracks (`STATIC` + `HOST` + `EXTERNAL`).** HaloOS-Core open-sourced
+  DSP notes (`docs/DSP_CODING.md`, `tools/dsp_lab`) and the Discord statement
+  that G2 Pigeon carries X1643 + 2× XC4500 plus 2 ARM cores were assessed
+  offline: stock X450 is digital RX-PHY and X451 TX-PHY/RX-demod, with no
+  analog MRC code; clean-room kernel budgets for 4-antenna MRC, phase-I8 FM
+  discriminator and 520-px line decode fit easily on XC4500, but no verified
+  loader/start path exists for X450/X451. See
+  [G2 Pigeon DSP tracks](../../findings/dsp/g2-pigeon-tracks.md).
+- **Latency boundary.** The strips-8 offline model remains mean 15.09 / p95
+  21.83 / worst 24.49 ms; optical glass-to-glass and panel tearing still need
+  synchronized high-speed-camera/photodiode verification.  The PAL path and
+  N3/G3 direct parity remain open.
 
 ## Earlier host preview and 12 December observations
 
