@@ -115,6 +115,21 @@ touch a device or a vendor image.
 
 ---
 
+## WA020 inventory
+
+`wa020_inventory.py` is a separate keyless, offline host inventory for the
+Neo 2 (`WA020`) porting study. It hashes Pigeon/Sparrow2 vendor files, parses
+IM*H metadata and `cp_info.txt`, records `dji.json` `support_type` entries and
+NVRAM/aux equality groups, and emits deterministic JSON:
+
+```sh
+python3 tools/pigeon/wa020_inventory.py \
+  --out /tmp/opencode/wa020-analysis/wa020_inventory.json --pretty
+```
+
+Reports: [`findings/sdr/pigeon-wa020-inventory.md`](../../findings/sdr/pigeon-wa020-inventory.md)
+and [`findings/sdr/pigeon-wa020-delta.md`](../../findings/sdr/pigeon-wa020-delta.md).
+
 ## Safety
 
 This is an offline reader. It never opens `/dev/bus/usb`, never calls
