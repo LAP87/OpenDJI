@@ -2898,31 +2898,43 @@ write.
   updates `view/g2/cvbs_neon.h`, `fm_cvbs_demod.c`, `fm_cvbs_demod.h`,
   `g2_display.c` and `canvas_shm.h`.  Final `tg dev build --platform=zv900
   --only=analog`: `analog_g2` 44,000 B SHA-256 `7962e913…`,
-  `analog_g2_daemon` 207,568 B SHA-256 `2ef8f019…`.
+  `analog_g2_daemon` 207,888 B SHA-256 `76602fa9…`.
 - **Sharp pipeline (`STATIC`):** pre-box17 horizontal cross-colour suppression,
   17-tap chroma boxcar, edge-guided chroma reconstruction, pre-suppression
-  detail-recovery gate, darkness-adaptive luma coring, 9-tap equalizer, hybrid
-  dark 17-tap boxcar with dark 2-pixel notch clamp, dark-plateau de-ringing
-  relaxation, chroma coring 0.15–0.20, centre-sample Catmull-Rom cubic
-  interpolation, neighbour despiker; fused step-1 comb/line-comb, sliding
+  detail-recovery gate, darkness-adaptive luma coring (bright threshold
+  0.375), 11-tap symmetric equalizer (`1.652215, -0.224523, -0.236038,
+  0.191135, -0.079316, 0.022635`), hybrid dark 17-tap boxcar with dark
+  2-pixel notch clamp, dark-plateau de-ringing relaxation, chroma coring
+  0.16–0.21, centre-sample Catmull-Rom cubic interpolation, sync-derived span
+  blend 0.90, neighbour despiker; fused step-1 comb/line-comb, sliding
   cross-colour, fused plateau/RGBA and `vrecpeq` Newton reciprocal worker
-  passes.  Colour fixes: G3-style `BURST_NOM_AMP 0.2`/ACC factor `2.04`,
+  passes.  Colour fixes: G3-style `BURST_NOM_AMP 0.2`/ACC factor `2.12`,
   explicit `--ntsc-setup` sharp gate (default setup-off for FPV sources),
   hue/luma-preserving Rec.601 gamut compression, neutral fast path.
 - **Replay quality (`REPLAY`, 30 frames):** multiburst relative contrast
-  `1.0/0.904/0.848/0.833/0.855/0.520` (old v41
+  `1.0/0.965/0.980/1.011/0.939/0.518` (old v41
   `1.0/0.60/0.32/0.14/0.043/0.041`); staircase RGB
-  `20.0/65.9/116.5/164.3/212.8/255.0` and step luma std
-  `0.08/1.27/0.60/0.63/0.71/0.0`; cyan→green chroma 10–90 `3.9/4.3` source
-  samples; W75 neutral chroma 0; seam over/under mean `-1.7/+0.1`, max
-  `10.6/9.3`; black→W75 edge width `1.63` src samples; stair 10–90 widths
-  `3.10/13.19/4.64/3.82/3.58`; dark step-1 chroma blotch max spread `9`,
-  `0.01 %` >5 codes (was `66`, `1.84 %`); bar saturation ratios
-  Y/C/G/M/R/B `0.80/0.94/1.08/1.19/1.03/1.26`; red clip fraction `0.0` (was
-  `1.0`); black level 15.9.  The live source itself carries RXDFE 10 MHz
-  filter/DC gain and phase distortion; a bench-specific trim is not enabled.
-  Direct N3/G3 decode of the fixture remains unavailable host-side; full-width
-  cubic vs centre-only cubic, direct parity and optical G2G remain open.
+  `19.1/64.9/114.6/161.7/209.4/255.0`; cyan→green chroma 10–90 `3.8/4.2`
+  source samples; W75 neutral chroma 0; seam over/under mean `-1.9/+0.0`,
+  max `11.2/9.7`; black→W75 edge width `1.58` src samples; stair 10–90 widths
+  `2.78/13.84/4.43/3.59/3.80`; dark step-1 chroma blotch max spread `2`,
+  `0.0 %` >5 codes (was `66`, `1.84 %`); bar saturation ratios Y/C/G/M/R/B
+  `.82/.97/1.07/1.18/1.02/1.27`; red clip fraction `0.0` (was `1.0`); black
+  level 15.5.  The live source itself carries RXDFE 10 MHz filter/DC gain and
+  phase distortion; a bench-specific trim is not enabled.
+- **Direct N3/G3 decoder reference (`HOST` + `REPLAY` + `GT`):** G2
+  phase-I8 differences converted to N3 phase8 (0 byte-difference mismatches)
+  and decoded with the unmodified N3 strong path, aligned 1:1.  Multiburst
+  GT ratios G2 `0.927/0.895/0.906/0.934/0.881/0.506` vs N3
+  `0.959/0.905/0.845/0.869/0.852/0.428`; G2 matches N3 at 1.2 MHz, leads at
+  1.81–4.21 MHz and is much cleaner on dark step1 (`std 1.78` vs `20.22`,
+  max spread `2` vs `216`), chroma edges (`3.5` vs `8.1` src local 5%),
+  black→W75 (`1.58` vs `1.84`) and red clipping (`0` vs `5.8 %`).  N3 remains
+  slightly closer on mid/high stair levels and yellow/cyan saturation; black
+  pedestal is common (blanking-as-black, setup off).  This is a converted
+  G2-capture decoder A/B, not a live N3 RF/display capture; N3 live A/B is
+  blocked (charger mode, display off).  Details:
+  [G2 vs N3/G3 direct reference](g2-vs-n3g3-direct-reference.md).
 - **Scheduling/display (`LIVE`):** two NEON pixel workers on CPU1/CPU3 (split
   364/276, halo 52; worker 1 deterministic post-batch blit); both workers
   consume every batch slot so SHARP ↔ AUTO/RESCUE keeps the queue aligned.
@@ -2949,5 +2961,5 @@ write.
   [G2 Pigeon DSP tracks](../dsp/g2-pigeon-tracks.md).
 - **Limits:** optical glass-to-glass latency and panel tearing remain
   unmeasured (offline strips-8 model mean 15.09 / p95 21.83 / worst 24.49 ms);
-  PAL, direct N3/G3 parity, weak-signal path and bench-specific front-end
+  PAL, live N3/G3 A/B, weak-signal path and bench-specific front-end
   compensation remain open.
