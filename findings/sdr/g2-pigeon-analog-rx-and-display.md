@@ -2898,42 +2898,45 @@ write.
   updates `view/g2/cvbs_neon.h`, `fm_cvbs_demod.c`, `fm_cvbs_demod.h`,
   `g2_display.c` and `canvas_shm.h`.  Final `tg dev build --platform=zv900
   --only=analog`: `analog_g2` 44,000 B SHA-256 `7962e913…`,
-  `analog_g2_daemon` 207,888 B SHA-256 `76602fa9…`.
+  `analog_g2_daemon` 207,888 B SHA-256 `b58740e3…`.
 - **Sharp pipeline (`STATIC`):** pre-box17 horizontal cross-colour suppression,
   17-tap chroma boxcar, edge-guided chroma reconstruction, pre-suppression
   detail-recovery gate, darkness-adaptive luma coring (bright threshold
-  0.375), 11-tap symmetric equalizer (`1.652215, -0.224523, -0.236038,
-  0.191135, -0.079316, 0.022635`), hybrid dark 17-tap boxcar with dark
-  2-pixel notch clamp, dark-plateau de-ringing relaxation, chroma coring
-  0.16–0.21, centre-sample Catmull-Rom cubic interpolation, sync-derived span
-  blend 0.90, neighbour despiker; fused step-1 comb/line-comb, sliding
-  cross-colour, fused plateau/RGBA and `vrecpeq` Newton reciprocal worker
-  passes.  Colour fixes: G3-style `BURST_NOM_AMP 0.2`/ACC factor `2.12`,
+  0.375), 11-tap symmetric equalizer (`1.663689, -0.221973, -0.240897,
+  0.193227, -0.079859, 0.015657`), hybrid dark 17-tap boxcar (cutoff 122/255)
+  with dark 2-pixel notch clamp, dark-plateau de-ringing relaxation, chroma
+  coring 0.176–0.231, centre-sample Catmull-Rom cubic interpolation,
+  sync-derived span blend 0.90, neighbour despiker; fused step-1
+  comb/line-comb, sliding cross-colour, fused plateau/RGBA and `vrecpeq`
+  Newton reciprocal worker passes.  Colour fixes: G3-style
+  `BURST_NOM_AMP 0.2`/ACC factor `2.33`,
   explicit `--ntsc-setup` sharp gate (default setup-off for FPV sources),
   hue/luma-preserving Rec.601 gamut compression, neutral fast path.
 - **Replay quality (`REPLAY`, 30 frames):** multiburst relative contrast
-  `1.0/0.965/0.980/1.011/0.939/0.518` (old v41
+  `1.0/0.970/0.974/0.995/0.932/0.514` (old v41
   `1.0/0.60/0.32/0.14/0.043/0.041`); staircase RGB
-  `19.1/64.9/114.6/161.7/209.4/255.0`; cyan→green chroma 10–90 `3.8/4.2`
-  source samples; W75 neutral chroma 0; seam over/under mean `-1.9/+0.0`,
-  max `11.2/9.7`; black→W75 edge width `1.58` src samples; stair 10–90 widths
-  `2.78/13.84/4.43/3.59/3.80`; dark step-1 chroma blotch max spread `2`,
-  `0.0 %` >5 codes (was `66`, `1.84 %`); bar saturation ratios Y/C/G/M/R/B
-  `.82/.97/1.07/1.18/1.02/1.27`; red clip fraction `0.0` (was `1.0`); black
-  level 15.5.  The live source itself carries RXDFE 10 MHz filter/DC gain and
-  phase distortion; a bench-specific trim is not enabled.
+  `19.0/64.7/114.0/161.1/208.6/254.9` (errors `+19.2/+14.3/+12.1/+8.0/+4.3/-0.6`);
+  cyan→green chroma 10–90 `3.8/4.2` source samples; W75 neutral chroma 0;
+  seam over/under mean `-2.4/+0.1`, max `10.8/10.0`; black→W75 edge width
+  `1.57` src samples; stair 10–90 widths `2.79/13.54/4.30/3.51/3.80`; dark
+  step-1 chroma blotch `0` (max spread `0`, `0.0 %` >5 codes; was `66`,
+  `1.84 %`); bar saturation ratios Y/C/G/M/R/B `.90/1.06/1.07/1.18/1.02/1.27`;
+  red clip fraction `0.0` (was `1.0`); black level 15.5.  Clean setup-on
+  fixture: steps `[0.4,50,101,152,204,254.6]` (≤1 code), bars `0.96–1.00`;
+  setup-off clean bars rise `1.04–1.12` with the global 2.33 ACC (tradeoff).
 - **Direct N3/G3 decoder reference (`HOST` + `REPLAY` + `GT`):** G2
   phase-I8 differences converted to N3 phase8 (0 byte-difference mismatches)
   and decoded with the unmodified N3 strong path, aligned 1:1.  Multiburst
-  GT ratios G2 `0.927/0.895/0.906/0.934/0.881/0.506` vs N3
-  `0.959/0.905/0.845/0.869/0.852/0.428`; G2 matches N3 at 1.2 MHz, leads at
-  1.81–4.21 MHz and is much cleaner on dark step1 (`std 1.78` vs `20.22`,
-  max spread `2` vs `216`), chroma edges (`3.5` vs `8.1` src local 5%),
-  black→W75 (`1.58` vs `1.84`) and red clipping (`0` vs `5.8 %`).  N3 remains
-  slightly closer on mid/high stair levels and yellow/cyan saturation; black
-  pedestal is common (blanking-as-black, setup off).  This is a converted
-  G2-capture decoder A/B, not a live N3 RF/display capture; N3 live A/B is
-  blocked (charger mode, display off).  Details:
+  GT ratios G2 `0.943/0.914/0.916/0.934/0.889/0.509` vs N3
+  `0.959/0.905/0.845/0.869/0.852/0.428`; G2 matches/leads at 1.2–4.21 MHz
+  and is within 0.016 at 0.6 MHz; much cleaner on dark step1 (`std 1.74` vs
+  `20.22`, max spread `0` vs `216`), chroma edges (`3.5` vs `8.1` src local
+  5%), black→W75 (`1.57` vs `1.84`) and red clipping (`0` vs `5.8 %`).  N3
+  remains slightly closer on some mid/high stair interior levels (step 3/4
+  errors `+6.8/+2.9` vs G2 `+8.0/+4.3`); black pedestal is common
+  (blanking-as-black, setup off).  This is a converted G2-capture decoder
+  A/B, not a live N3 RF/display capture; N3 live A/B is blocked (charger mode,
+  display off).  Details:
   [G2 vs N3/G3 direct reference](g2-vs-n3g3-direct-reference.md).
 - **Scheduling/display (`LIVE`):** two NEON pixel workers on CPU1/CPU3 (split
   364/276, halo 52; worker 1 deterministic post-batch blit); both workers
