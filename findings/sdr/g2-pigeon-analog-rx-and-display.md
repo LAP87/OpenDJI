@@ -2897,7 +2897,7 @@ write.
 - **Source/build (`HOST`):** `tinkerglass-mod-analog` branch `feat/g2-quality`
   updates `view/g2/cvbs_neon.h`, `fm_cvbs_demod.c`, `fm_cvbs_demod.h`,
   `g2_display.c` and `canvas_shm.h`.  Final `tg dev build --platform=zv900
-  --only=analog`: `analog_g2` 44,000 B SHA-256 `7962e913…`,
+  --only=analog`: `analog_g2` 44,752 B SHA-256 `fe55ab79…`,
   `analog_g2_daemon` 209,456 B SHA-256 `11349e17…`.
 - **Sharp pipeline (`STATIC`):** pre-box17 horizontal cross-colour suppression,
   17-tap chroma boxcar, edge-guided chroma reconstruction, pre-suppression
@@ -2944,21 +2944,32 @@ write.
   360/280, halo 52; worker 1 deterministic post-batch blit); both workers
   consume every batch slot so SHARP ↔ AUTO/RESCUE keeps the queue aligned.
   USB main CPU0, raw demod CPU2 (active-state vectorized neighbour path),
-  display pinned CPU2 with row-buffered single-row-luma/two-pass-UV NEON NV12
-  scaler and per-row acquire fence; display seeds a clean shadow and consumes
-  the next complete strip field (no unseqlocked base-payload read).  Wrapper
+  display pinned CPU2 with row-buffered NEON NV12 scaler and per-row acquire
+  fence.  Display scaling now uses 3× centred triangle luma interpolation
+  (horizontal 5/8 centre + 3/8 neighbour, vertical 3/4 centre + 1/4
+  neighbour, convex `VRHADD` averages; fused centre-row store; one vertical
+  halo row per band edge) with UV baseline 2×2 nearest pair expansion; flat
+  fields stay bit-exact, geometry/phase match the old 3× grid, host qemu
+  instruction count is +6.36 % full-frame / +6.91 % strip band, and
+  display-scaling quality improves multiburst luma PSNR 20.68→22.62 dB
+  (SSIM 0.824→0.911), composite 23.67→24.75 dB and real-frame block-boundary
+  gradient 6.94→1.71 (−75 %) horizontal / 2.69→1.10 (−59 %) vertical (edge width 3/3→5/4 px, no
+  ringing; slightly softer than N3/G3 cubic).  Scalar and NEON paths are
+  bit-identical on host tests.  Display seeds a clean shadow and consumes the
+  next complete strip field (no unseqlocked base-payload read).  Wrapper
   `--despiker neighbor`; default strips-8 in-place without
   `g2-video0-nostrip`; legacy flag remains fallback.
-- **Live measurements (`LIVE`):** final 30 s soak (six 5 s samples):
-  `fps=60`, `locked=1`, `rows=240`, `good_dropped=0`, `free_wraps=0`,
-  `rejected_vsync=0`; `fields`/`published` stayed within one field (raw demod
-  one field ahead of publication, no drops); raw log 60–61 fields/s; display
-  `fields_incomplete=0`, `fail=0`, fields_done tracks daemon fields at 60/s;
-  workers 14.50/14.63 ms/field (87.8/88.6 % of a core), raw demod
-  11.57 ms/field / 70.0 %, USB main 21.6 %, display main ~18 % on CPU2
-  (`scale_us` ~0.23–0.32 ms); VOP0 VIDEO0 enabled 1920×1080 NV12.  Host
-  suite: 79 pass / 0 fail / 7 skipped (`aarch64-linux-gnu-gcc` absent),
-  `tsc` clean.
+- **Live measurements (`LIVE`):** final 120 s soak (24 samples over 131 s):
+  `fps=60–61`, `locked=1`, `rows=240`, `good_dropped=0`, `free_wraps=0`,
+  `rejected_vsync=0` in all samples; `fields`/`published` advanced 7,854 each
+  (59.87/s) and stayed within two fields (raw demod ahead of publication, no
+  drops); display `fields_incomplete=0`, `fail=0`, fields_done tracks daemon
+  fields at 60/s; workers 14.49/14.68 ms/field (87.5/88.7 % of a core), raw
+  demod 11.56 ms/field / 69.8 %, USB main 22.5 % (3.72 ms/field), display
+  main 20.8 % on CPU2 (3.42 ms/field; `scale_us` median 0.76 ms, `avg_us`
+  median 1.32 ms); VOP0 VIDEO0 enabled 1920×1080 NV12.  Host suite:
+  79 pass / 0 fail / 7 skipped (`aarch64-linux-gnu-gcc` absent), `tsc`
+  clean, scalar/NEON display byte-identical (`FAILS 0`).
 - **DSP tracks (`STATIC` + `HOST` + `EXTERNAL`):** HaloOS-Core DSP notes and
   the Discord statement (G2 Pigeon has X1643 + 2× XC4500 + 2 ARM cores) drove
   three offline tracks: tooling/model gaps, Pigeon X164/X450/X451 image map,
@@ -2967,6 +2978,7 @@ write.
   loader/start path exists for X450/X451. Full record:
   [G2 Pigeon DSP tracks](../dsp/g2-pigeon-tracks.md).
 - **Limits:** optical glass-to-glass latency and panel tearing remain
-  unmeasured (offline strips-8 model mean 15.09 / p95 21.83 / worst 24.49 ms);
-  PAL, live N3/G3 A/B, weak-signal path and bench-specific front-end
-  compensation remain open.
+  unmeasured; with the measured display band-age delta (+0.28–0.35 ms/band)
+  the offline strips-8 model is mean 15.34–15.44 / p95 22.08–22.17 / worst
+  24.74–24.99 ms (0 rows >25 ms); PAL, live N3/G3 A/B, weak-signal path and
+  bench-specific front-end compensation remain open.

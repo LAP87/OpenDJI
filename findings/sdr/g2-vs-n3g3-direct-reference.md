@@ -33,7 +33,7 @@ N3 is in charger mode; the N3 display is powered off.
 
 ### Multiburst luma contrast vs GT (`std / GT std`)
 
-| Band (MHz) | G2 final (11-tap) | N3/G3 | GT |
+| Band (MHz) | G2 final (13-tap) | N3/G3 | GT |
 |---:|---:|---:|---:|
 | 0.60 | **0.962** | 0.959 | 1.000 |
 | 1.20 | **0.920** | 0.905 | 1.000 |
@@ -76,6 +76,24 @@ code of N3 (`+7.2/+3.3` vs `+6.8/+2.9`).  The residual black pedestal
 (~16–19 codes) is present in both decoders because both treat NTSC blanking
 as black and the bench source carries 7.5 IRE setup; `--ntsc-setup` remains an
 explicit option (default off for FPV cameras).
+
+## Display scaling update (2027-01-02)
+
+The direct comparison above is on the shared 640×360 decoder canvas and does
+not include the 1920×1080 panel scanout path.  The G2 display scaler
+(`view/g2/g2_display.c`) now replaces 3× nearest-neighbour luma replication
+with 3× centred triangle interpolation (horizontal 5/8 centre + 3/8
+neighbour, vertical 3/4 centre + 1/4 neighbour via convex `VRHADD` averages;
+UV stays 2×2 nearest pair expansion), keeping the same 3× grid/phase and
+bit-exact flat fields.  Host qemu cost is +6.36 % full-frame / +6.91 % strip
+band instructions; display-scaling tests improve multiburst luma PSNR
+20.68→22.62 dB (SSIM 0.824→0.911), composite 23.67→24.75 dB, and real-frame
+luma block-boundary gradient 6.94→1.71 (−75 %) horizontal / 2.69→1.10 (−59 %)
+vertical (edge width 3/3→5/4 px, no ringing).  This is slightly softer than N3/G3's 4-tap cubic
+scaler (edge width 4/4 px, multiburst PSNR 24.82 dB) but removes most of the
+3× blockiness gap without cubic overshoot; live 60 fps/CPU, latency and
+optical panel checks remain device/optical measurements, not part of this
+decoder comparison.
 
 ## Attribution and limits
 

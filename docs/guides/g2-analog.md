@@ -1316,7 +1316,7 @@ for fresh-boot validation. Full details and address map:
 firmware `01.15.0000`) with clean volatile `za530` CP image (`3d814057…`),
 5658 MHz NTSC bench source and Tinkerglass runtime
 `v0.5.0-dev-ba173cd1-14aa63cc`.  Final `tg dev build --platform=zv900
---only=analog` artifacts: `analog_g2` 44,000 B SHA-256 `7962e913…` and
+--only=analog` artifacts: `analog_g2` 44,752 B SHA-256 `fe55ab79…` and
 `analog_g2_daemon` 209,456 B SHA-256 `11349e17…`.  Source lives on
 `tinkerglass-mod-analog` branch `feat/g2-quality` (`view/g2/cvbs_neon.h`,
 `fm_cvbs_demod.c`, `fm_cvbs_demod.h`, `g2_display.c`, `canvas_shm.h`,
@@ -1377,22 +1377,32 @@ firmware `01.15.0000`) with clean volatile `za530` CP image (`3d814057…`),
   cubic/linear comb with the NTSC line comb, cross-colour sliding passes,
   coring/equalizer/boxcar/plateau and RGBA conversion, and `vrecpeq` Newton
   reciprocal instead of vector division. The display runs on CPU2 with the
-  row-buffered NEON NV12 scaler (single-row luma + two-pass UV, per-row
-  acquire fence) and seeds a clean shadow and consumes the next complete strip
-  field instead of reading the in-place base payload without a seqlock.
-  Wrapper args pass `--despiker neighbor`; default display mode is strips-8
-  in-place without `g2-video0-nostrip`.
-- **Live measurements (`LIVE`, read-only probes).** Over the final 30 s soak
-  (six 5 s samples) the daemon reported `fps=60`, `locked=1`, `rows=240`,
-  `good_dropped=0`, `free_wraps=0`, `rejected_vsync=0`; `fields`/`published`
-  stayed within one field (raw demod one field ahead of publication, no
-  drops); raw log 60–61 fields/s; display log `fields_incomplete=0`, `fail=0`
-  and `fields_done` tracking daemon field IDs at 60 fields/s; threads
-  14.50/14.63 ms/field on the two pixel workers (87.8/88.6 % of a core),
-  11.57 ms/field / 70.0 % raw demod, 21.6 % USB main, display main ~18 % on
-  CPU2 (`scale_us` ~0.23–0.32 ms per dirty chunk); VOP0 VIDEO0 enabled with
+  row-buffered NEON NV12 scaler (per-row acquire fence): luma uses 3× centred
+  triangle interpolation (horizontal 5/8 centre + 3/8 neighbour, vertical 3/4
+  centre + 1/4 neighbour via convex `VRHADD` averages, centre row stored
+  directly, one vertical halo row per band edge) while UV keeps baseline 2×2
+  nearest pair expansion; flat fields are bit-exact and the 3× grid/phase is
+  unchanged. Host qemu instruction count is +6.36 % full-frame / +6.91 % strip
+  band; display-scaling tests give multiburst luma PSNR 20.68→22.62 dB
+  (SSIM 0.824→0.911), composite 23.67→24.75 dB, and real-frame block-boundary
+  gradient 6.94→1.71 (−75 %) horizontal / 2.69→1.10 (−59 %) vertical (edge width 3/3→5/4 px, no
+  ringing; slightly softer than N3/G3 cubic). It seeds a clean shadow and
+  consumes the next complete strip field instead of reading the in-place base
+  payload without a seqlock.  Wrapper args pass `--despiker neighbor`; default
+  display mode is strips-8 in-place without `g2-video0-nostrip`.
+- **Live measurements (`LIVE`, read-only probes).** Over the final 120 s soak
+  (24 samples over 131 s) the daemon reported `fps=60–61`, `locked=1`,
+  `rows=240`, `good_dropped=0`, `free_wraps=0`, `rejected_vsync=0` in all
+  samples; `fields`/`published` advanced 7,854 each (59.87/s) and stayed
+  within two fields (raw demod ahead of publication, no drops); display log
+  `fields_incomplete=0`, `fail=0` and `fields_done` tracking daemon field IDs
+  at 60 fields/s. Threads: 14.49/14.68 ms/field on the two pixel workers
+  (87.5/88.7 % of a core), 11.56 ms/field / 69.8 % raw demod, 22.5 % USB main
+  (3.72 ms/field), display main 20.8 % on CPU2 (3.42 ms/field; `scale_us`
+  median 0.76 ms, `avg_us` median 1.32 ms). VOP0 VIDEO0 enabled with
   1920×1080 NV12.  Host suite 79 pass / 0 fail / 7 skipped (aarch64-gcc
-  absent) and `tsc` clean.
+  absent), `tsc` clean, and scalar/NEON display output byte-identical
+  (`FAILS 0`).
 - **DSP tracks (`STATIC` + `HOST` + `EXTERNAL`).** HaloOS-Core open-sourced
   DSP notes (`docs/DSP_CODING.md`, `tools/dsp_lab`) and the Discord statement
   that G2 Pigeon carries X1643 + 2× XC4500 plus 2 ARM cores were assessed
@@ -1401,10 +1411,13 @@ firmware `01.15.0000`) with clean volatile `za530` CP image (`3d814057…`),
   discriminator and 520-px line decode fit easily on XC4500, but no verified
   loader/start path exists for X450/X451. See
   [G2 Pigeon DSP tracks](../../findings/dsp/g2-pigeon-tracks.md).
-- **Latency boundary.** The strips-8 offline model remains mean 15.09 / p95
-  21.83 / worst 24.49 ms; optical glass-to-glass and panel tearing still need
-  synchronized high-speed-camera/photodiode verification.  The PAL path and
-  live N3 A/B remain open.
+- **Latency boundary.** With the measured display band-age delta (+0.28–0.35
+  ms/band; display main 20.0→20.8 %, `scale_us` median 0.48→0.76 ms,
+  `avg_us` median 1.02→1.32 ms), the strips-8 offline model is mean
+  15.34–15.44 / p95 22.08–22.17 / worst 24.74–24.99 ms (0 rows >25 ms);
+  optical glass-to-glass and panel tearing still need synchronized
+  high-speed-camera/photodiode verification.  The PAL path and live N3 A/B
+  remain open.
 
 ## Earlier host preview and 12 December observations
 
