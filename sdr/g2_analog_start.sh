@@ -256,7 +256,8 @@ if [ "$SKIP_BRINGUP" -eq 1 ] && { [ -n "$RF_GAIN" ] || [ -n "$RF_NVRAM_FILE" ]; 
     echo "ERROR: --rf-gain/--rf-nvram-file require volatile Pigeon bringup (remove --skip-bringup)" >&2
     exit 2
 fi
-mute_audio
+# The companion leaves the system UI and audio to the active runtime.
+if [ "$PIGEON_ONLY" -eq 0 ]; then mute_audio; fi
 if [ "$SKIP_BRINGUP" -eq 0 ]; then
     if [ -z "$VENDOR_DIR" ]; then
         echo "ERROR: --vendor-dir <dir> (holding stock normal.img, cp.img, info.img) is required unless --skip-bringup is set" >&2
@@ -441,7 +442,7 @@ if [ "$PIGEON_ONLY" -eq 0 ]; then
     fi
 fi
 
-B64="$(base64 -w0 "$SCRIPT_DIR/pigeon_iq_tx")"
+B64="$(base64 < "$SCRIPT_DIR/pigeon_iq_tx" | tr -d '\r\n')"
 # Stop every previous stream sender: leaving old instances running gives
 # several processes competing for bulk10 and corrupts the phase stream.
 adb_sh "$STAGE_DIR/pigeon_adb $DEV 'touch /tmp/pigeon_stop; sleep 0.2; for p in /proc/[0-9]*; do c=\$(cat \$p/comm 2>/dev/null); case \"\$c\" in pigeon_iq_tx*) kill -9 \${p#/proc/} 2>/dev/null || true;; esac; done; sleep 0.2; rm -f /tmp/tx.b64 /tmp/pigeon_iq_tx /tmp/pigeon_stop /tmp/iq_tx.log; ps | grep \"[p]igeon_iq_tx\" || true'"
