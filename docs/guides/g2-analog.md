@@ -1317,7 +1317,7 @@ firmware `01.15.0000`) with clean volatile `za530` CP image (`3d814057…`),
 5658 MHz NTSC bench source and Tinkerglass runtime
 `v0.5.0-dev-ba173cd1-14aa63cc`.  Final `tg dev build --platform=zv900
 --only=analog` artifacts: `analog_g2` 44,000 B SHA-256 `7962e913…` and
-`analog_g2_daemon` 207,888 B SHA-256 `b58740e3…`.  Source lives on
+`analog_g2_daemon` 209,456 B SHA-256 `11349e17…`.  Source lives on
 `tinkerglass-mod-analog` branch `feat/g2-quality` (`view/g2/cvbs_neon.h`,
 `fm_cvbs_demod.c`, `fm_cvbs_demod.h`, `g2_display.c`, `canvas_shm.h`,
 `G2-PIGEON.md`).
@@ -1328,46 +1328,49 @@ firmware `01.15.0000`) with clean volatile `za530` CP image (`3d814057…`),
   boxcar, edge-guided chroma reconstruction from ±16-pixel plateaus, a
   pre-suppression 17-tap detail-recovery gate with full-band neutral luma
   restoration, darkness-adaptive luma coring (4–12 codes at ≥0.375 luma,
-  6–18 codes in dark), an 11-tap symmetric equalizer (`1.663689, -0.221973,
-  -0.240897, 0.193227, -0.079859, 0.015657`), a hybrid dark 17-tap flat-field
+  6–18 codes in dark), a 13-tap symmetric equalizer (`1.672873, -0.225362,
+  -0.246532, 0.210170, -0.064841, 0.003190, -0.015061`), an upper-luma trim
+  (-1 code over ~162–241 with 8-code ramps), a hybrid dark 17-tap flat-field
   boxcar (cutoff 122/255) with a dark 2-pixel notch clamp, dark-plateau
   de-ringing relaxation, chroma coring 0.176–0.231, centre-sample Catmull-Rom
-  cubic interpolation, sync-derived luma span blend `0.90`, and the neighbor
-  despiker.  Colour fixes set G3-style burst reference amplitude/ACC
-  (`BURST_NOM_AMP 0.2`, factor `2.33`), enable the explicit `--ntsc-setup`
-  gate in sharp (default remains setup-off for FPV sources), replace hard RGB
-  clipping with hue/luma-preserving Rec.601 gamut compression, and use a
-  neutral-skip path for legal/neutral pixels.
+  cubic interpolation, and the neighbor despiker.  Colour fixes set G3-style
+  burst reference amplitude/ACC (`BURST_NOM_AMP 0.2`, factor `2.33`), enable
+  the explicit `--ntsc-setup` gate in sharp (default remains setup-off for
+  FPV sources), replace hard RGB clipping with hue/luma-preserving Rec.601
+  gamut compression plus a 1.05× 75%-bar saturation ceiling, and use a
+  neutral-skip path for legal/neutral pixels.  Worker passes use one-Newton
+  `vrecpeq` reciprocals and a one-reduction gamut legal/ceiling fast path.
 - **Replay metrics (`REPLAY`, 30 frames, `--despiker neighbor`).** Multiburst
-  relative contrast `1.0/0.970/0.974/0.995/0.932/0.514` vs old v41
+  relative contrast `1.0/0.957/0.913/0.941/0.941/0.499` vs old v41
   `1.0/0.60/0.32/0.14/0.043/0.041`; staircase RGB
-  `19.0/64.7/114.0/161.1/208.6/254.9` (errors `+19.2/+14.3/+12.1/+8.0/+4.3/-0.6`);
-  cyan→green chroma 10–90 width `3.8/4.2` source samples; W75 neutral chroma 0.
-  Seam over/under mean `-2.4/+0.1`, max `10.8/10.0`; black→W75 edge width
-  `1.57` src samples; stair 10–90 widths `2.79/13.54/4.30/3.51/3.80`.  Dark
+  `19.0/64.7/114.0/160.2/207.6/254.9` (errors `+19.2/+14.3/+12.1/+7.2/+3.3/-0.6`);
+  cyan→green chroma 10–90 width `3.8/4.3` source samples; W75 neutral chroma 0.
+  Seam over/under mean `-2.3/+0.2`, max `11.1/10.0`; black→W75 edge width
+  `1.58` src samples; stair 10–90 widths `2.76/13.30/4.12/3.49/3.76`.  Dark
   step-1 chroma blotch is `0` (`0.0 %` >5 codes, max spread `0` vs earlier
   `66`); neutral controls 0.  75 % bar saturation ratios Y/C/G/M/R/B
-  `.90/1.06/1.07/1.18/1.02/1.27`, red clip fraction `0.0` (was `1.0`); black
-  level 15.5.  Clean setup-on fixture: steps `[0.4, 50, 101, 152, 204, 254.6]`
-  (≤1 code) and bars `0.96–1.00`; setup-off clean fixture bars rise
-  `1.04–1.12` with the global 2.33 ACC (tradeoff).
+  `.90/1.03/1.05/1.03/0.99/1.04`, red clip fraction `0.0` (max 210; was `1.0`);
+  black level 15.5.  Clean setup-on fixture: steps `[0.4,50,101,152,203,254.6]`
+  (≤1 code), bars `0.99–1.00`; clean setup-off steps
+  `18.2/65/113/159/207/254.6`, bars `1.03–1.05`.
 - **Direct N3/G3 decoder A/B (`REPLAY` + `HOST` + `GT`).** Converting the G2
   phase-I8 fixture to N3 phase8 (0 byte-difference mismatches; only 420/46.08M
   samples at ±π limit) and running the unmodified N3 strong decoder aligned
-  1:1 gives multiburst GT ratios G2 `0.943/0.914/0.916/0.934/0.889/0.509`
-  vs N3 `0.959/0.905/0.845/0.869/0.852/0.428`: G2 matches/leads at
-  1.2–4.21 MHz and is within 0.016 at 0.6 MHz; far cleaner on dark step1
-  (`std 1.74` vs `20.22`; max spread `0` vs `216`), chroma edges (local 5%
-  span `3.5` vs `8.1` src), black→W75 (`1.57` vs `1.84` src) and red clipping
-  (`0` vs `5.8 %`).  N3 remains slightly closer on some mid/high stair
-  interior levels (step 3/4 errors `+6.8/+2.9` vs G2 `+8.0/+4.3`); black
-  pedestal (~16–19) is common because both decode NTSC blanking as black
-  (setup off).  This is a direct decoder reference on the converted G2
-  capture, not a live N3 RF/display capture; N3 live A/B is blocked (charger
-  boot mode, display off).  Full details:
+  1:1 gives multiburst GT ratios G2 `0.962/0.920/0.875/0.902/0.916/0.505`
+  vs N3 `0.959/0.905/0.845/0.869/0.852/0.428`: G2 leads at every band
+  (0.6 MHz 0.962 vs 0.959) and is far cleaner on dark step1 (`std 1.75` vs
+  `20.22`; max spread `0` vs `216`), chroma edges (local 5% span `3.5` vs
+  `8.1` src), black→W75 (`1.58` vs `1.84` src) and red clipping (`0` vs
+  `5.8 %`).  Step 3/4 errors are within 0.4 code of N3 (`+7.2/+3.3` vs
+  `+6.8/+2.9`); bar saturation is closer to ideal 1.0 (`.90/1.03/1.05/1.03/
+  .99/1.04` vs N3 `.91/1.09/1.14/1.29/1.17/1.29`).  Black pedestal (~16–19) is
+  common because both decode NTSC blanking as black (setup off).  This is a
+  direct decoder reference on the converted G2 capture, not a live N3
+  RF/display capture; N3 live A/B is blocked (charger boot mode, display off).
+  Full details:
   [G2 vs N3/G3 direct reference](../../findings/sdr/g2-vs-n3g3-direct-reference.md).
 - **Two-worker strip path and display fixes (`LIVE` + `HOST`).** The daemon
-  runs two NEON pixel workers on CPU1/CPU3 (split 364/276, halo 52) with
+  runs two NEON pixel workers on CPU1/CPU3 (split 360/280, halo 52) with
   deterministic post-batch on worker 1; both workers consume every batch slot
   so SHARP ↔ AUTO/RESCUE keeps the queue aligned. Raw demod uses an
   active-state vectorized neighbor fast path; worker passes fuse step-1
@@ -1379,15 +1382,17 @@ firmware `01.15.0000`) with clean volatile `za530` CP image (`3d814057…`),
   field instead of reading the in-place base payload without a seqlock.
   Wrapper args pass `--despiker neighbor`; default display mode is strips-8
   in-place without `g2-video0-nostrip`.
-- **Live measurements (`LIVE`, read-only probes).** Over the final soak sample
-  the daemon reported `fps=60`, `fields=published`, `locked=1`, `rows=240`,
-  `good_dropped=0`, `free_wraps=0`, `rejected_vsync=0`; raw log 60–61
-  fields/s; display log `fields_incomplete=0`, `fail=0` and `fields_done`
-  tracking daemon field IDs at 60 fields/s; threads ~14.3–14.5 ms/field on
-  each pixel worker (~87–89 %), ~70 % raw demod, ~22 % USB main, display main
-  ~18 % on CPU2 (`scale_us` ~0.25–0.5 ms per dirty chunk); VOP0 VIDEO0
-  enabled with 1920×1080 NV12.  Host suite 79 pass / 0 fail / 7 skipped
-  (aarch64-gcc absent) and `tsc` clean.
+- **Live measurements (`LIVE`, read-only probes).** Over the final 30 s soak
+  (six 5 s samples) the daemon reported `fps=60`, `locked=1`, `rows=240`,
+  `good_dropped=0`, `free_wraps=0`, `rejected_vsync=0`; `fields`/`published`
+  stayed within one field (raw demod one field ahead of publication, no
+  drops); raw log 60–61 fields/s; display log `fields_incomplete=0`, `fail=0`
+  and `fields_done` tracking daemon field IDs at 60 fields/s; threads
+  14.50/14.63 ms/field on the two pixel workers (87.8/88.6 % of a core),
+  11.57 ms/field / 70.0 % raw demod, 21.6 % USB main, display main ~18 % on
+  CPU2 (`scale_us` ~0.23–0.32 ms per dirty chunk); VOP0 VIDEO0 enabled with
+  1920×1080 NV12.  Host suite 79 pass / 0 fail / 7 skipped (aarch64-gcc
+  absent) and `tsc` clean.
 - **DSP tracks (`STATIC` + `HOST` + `EXTERNAL`).** HaloOS-Core open-sourced
   DSP notes (`docs/DSP_CODING.md`, `tools/dsp_lab`) and the Discord statement
   that G2 Pigeon carries X1643 + 2× XC4500 plus 2 ARM cores were assessed

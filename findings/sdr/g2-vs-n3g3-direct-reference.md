@@ -35,44 +35,44 @@ N3 is in charger mode; the N3 display is powered off.
 
 | Band (MHz) | G2 final (11-tap) | N3/G3 | GT |
 |---:|---:|---:|---:|
-| 0.60 | 0.943 | 0.959 | 1.000 |
-| 1.20 | **0.914** | 0.905 | 1.000 |
-| 1.81 | **0.916** | 0.845 | 1.000 |
-| 2.41 | **0.934** | 0.869 | 1.000 |
-| 3.01 | **0.889** | 0.852 | 1.000 |
-| 4.21 | **0.509** | 0.428 | 1.000 |
+| 0.60 | **0.962** | 0.959 | 1.000 |
+| 1.20 | **0.920** | 0.905 | 1.000 |
+| 1.81 | **0.875** | 0.845 | 1.000 |
+| 2.41 | **0.902** | 0.869 | 1.000 |
+| 3.01 | **0.916** | 0.852 | 1.000 |
+| 4.21 | **0.505** | 0.428 | 1.000 |
 
-The final 11-tap symmetric luma equalizer closes the earlier 1.2–3.0 MHz gap
-and trims 0.6 MHz: G2 matches/leads N3/G3 at 1.2–4.21 MHz and is within 0.016
-at 0.6 MHz; shared relative-to-band-0 values are
-`1.000/0.970/0.974/0.995/0.932/0.514` vs N3
+The final 13-tap symmetric luma equalizer (with upper-luma trim) closes the
+remaining 0.6 MHz gap: G2 leads N3/G3 at every band (0.6 MHz `0.962` vs
+`0.959`); shared relative-to-band-0 values are
+`1.000/0.957/0.913/0.941/0.941/0.499` vs N3
 `1.000/0.953/0.894/0.921/0.898/0.433`.
 
 ### Levels, colour bars, dark flats, edges, chroma
 
 | Metric | G2 final | N3/G3 | GT / ideal |
 |---|---:|---:|---:|
-| Staircase RGB | `19.0/64.7/114.0/161.1/208.6/254.9` | `19.1/65.3/113.3/160.2/207.4/254.6` | `0/51/102/153/204/255` |
-| Staircase RGB errors | `+19.2/+14.3/+12.1/+8.0/+4.3/-0.6` | `+19.1/+14.3/+11.3/+6.8/+2.9/-1.9` | 0 |
-| Grey75 RGB | 196.6 | 195.2 | 191 |
+| Staircase RGB | `19.0/64.7/114.0/160.2/207.6/254.9` | `19.1/65.3/113.3/160.2/207.4/254.6` | `0/51/102/153/204/255` |
+| Staircase RGB errors | `+19.2/+14.3/+12.1/+7.2/+3.3/-0.6` | `+19.1/+14.3/+11.3/+6.8/+2.9/-1.9` | 0 |
+| Grey75 RGB | 195.7 | 195.2 | 191 |
 | Black RGB | 15.5 | 17.2 | 0 |
-| Bar saturation Y/C/G/M/R/B | `.90/1.06/1.07/1.18/1.02/1.27` | `.91/1.09/1.14/1.29/1.17/1.29` | ~1 |
+| Bar saturation Y/C/G/M/R/B | `.90/1.03/1.05/1.03/0.99/1.04` | `.91/1.09/1.14/1.29/1.17/1.29` | ~1 |
 | Red clip fraction | **0.0** | 0.058 | 0 |
-| Step1 per-frame mean-channel std | **1.74** | 20.22 | 0 |
+| Step1 per-frame mean-channel std | **1.75** | 20.22 | 0 |
 | Step1 blotch max spread / % >5 | **0 / 0.0%** | 216 / 99.12% | 0 |
 | Step1 max abs U/V | **0 / 0** | 85.1 / 86.4 | 0 |
 | W75 temporal-median U/V std | **0 / 0** | 0.757 / 0.792 | 0 |
 | Chroma cyan→green local 5% span / smooth 10–90 (src) | **3.5 / 6.0–6.5** | 8.1 / 12.8 | ~1 |
-| Black→W75 edge (src samples) | **1.57** | 1.84 | 1.0 |
-| Stair 1→2 literal width / seam over-under mean | 13.54 / -2.4/+0.1 | 14.2 / +44.7/+41.9 | 1 / 0 |
+| Black→W75 edge (src samples) | **1.58** | 1.84 | 1.0 |
+| Stair 1→2 literal width / seam over-under mean | 13.30 / -2.3/+0.2 | 14.2 / +44.7/+41.9 | 1 / 0 |
 
 G2 final is materially cleaner on neutral/dark flats and chroma transitions,
 has no red clipping, and is sharper at black→W75.  The final colour/level
-tune (ACC 2.33/initial 0.466, chroma coring 0.176–0.231, sync-span blend
-0.90, luma coring brightness threshold 0.375) brings yellow/cyan saturation
-to within 0.01–0.03 of N3 and staircase levels within 1–2 codes, without
-clipping red; N3 remains slightly closer on step 3/4 interior levels
-(`+6.8/+2.9` vs G2 `+8.0/+4.3`).  The residual black pedestal
+tune (ACC 2.33/initial 0.466, saturation ceiling 1.05× 75% bar, chroma coring
+0.176–0.231, sync-span blend 0.90, luma coring brightness threshold 0.375)
+keeps live yellow within 0.01 of N3 while moving other bars closer to ideal
+1.0, keeps clean setup-off bars <=1.05, and puts step 3/4 errors within 0.4
+code of N3 (`+7.2/+3.3` vs `+6.8/+2.9`).  The residual black pedestal
 (~16–19 codes) is present in both decoders because both treat NTSC blanking
 as black and the bench source carries 7.5 IRE setup; `--ntsc-setup` remains an
 explicit option (default off for FPV cameras).
