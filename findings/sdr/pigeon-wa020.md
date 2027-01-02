@@ -1,23 +1,23 @@
 # Porting `WA020` (DJI Neo 2) to Goggles 2 (`ZV900` / Pigeon) — Offline Feasibility, Static Delta & Prototype
 
 **Date:** 2027-01-02  
-**Status:** **STATIC** offline reverse engineering + **REPLAY** synthetic/container verification (Gates G0–G2 passed offline); **HYPOTHESIS** for unverified air-side capability/pairing runtime behavior; **no live hardware, ADB, or RF operations performed** (W4/W5 remain owner-gated).  
+**Status:** **STATIC** offline reverse engineering + **REPLAY** synthetic/container verification (Gates G0–G2 passed offline) + **LIVE** W4 read-only baseline & passive stock G2 vs Neo 2 RF capture; **HYPOTHESIS** for unverified air-side capability/pairing behavior under `0xa8c1`; **W5 volatile LK bringup remains owner-gated and untested**.  
 **Workplan:** [`docs/pigeon-wa020-port-workplan.md`](../../docs/pigeon-wa020-port-workplan.md)
 
 | Evidence label | Scope in this report |
 |---|---|
 | **STATIC** | Byte-exact inventory, container parsing/decryption (`TBIE-2020-02`), ARMv7 / Thumb-2 / AArch64 disassembly, decompressed Sparrow2 `cp_CP2` tables, Pigeon `cp_PHYS` layout, and G2 `01.15.0000` host binaries/JSON |
 | **REPLAY** | Reproducible offline candidate generation (`tools/pigeon/pigeon_patch_wa020.py`), round-trip `IM*H` v2 checksum/SHA-256/decrypt verification, `rta7_nvram_r2.bin` CRC-16 reproduction, and 11 synthetic unit tests |
-| **LIVE** (prior reference only) | Existing bench findings cited from [`pigeon-zv900-architecture.md`](pigeon-zv900-architecture.md) (volatile LK mode-0 bringup) and [`pigeon-o3-vs-o4-firmware.md`](pigeon-o3-vs-o4-firmware.md) (G2 `pigeon_za530` O4 interoperability); no new hardware runs |
+| **LIVE** | W4 read-only baseline on Goggles 2 (`e3t_zv900`, `01.15.0000` / `39158`) + passive stock G2 (`za530_lite`) vs stock Neo 2 (`WA020`) OTA pairing capture (proving bidirectional O4 PHY/DSP exchange and exact failure chain); plus prior bench references from [`pigeon-zv900-architecture.md`](pigeon-zv900-architecture.md) and [`pigeon-o3-vs-o4-firmware.md`](pigeon-o3-vs-o4-firmware.md) |
 | **HYPOTHESIS** | Runtime Neo 2 behavior when paired with a peer advertising `0xa8c1` (Goggles N3): `blk1..blk3` capability clamping, `enh_pair` fallback, `cp_PHYS` tri-band tuning, and `dji.json` bootctrl overlay |
 
 ---
 
 ## 0. Executive Summary & Gate G1 Verdict
 
-**Gate G1 Verdict: `CONDITIONAL GO` for an offline minimal-patch prototype (W3 completed); hardware verification (W4/W5) requires explicit owner approval.**
+**Gate G1 Verdict: `CONDITIONAL GO` (W0–W3 completed offline; W4 read-only live baseline + passive RF capture completed 2027-01-02; W5 volatile LK bringup requires separate explicit owner approval).**
 
-1. **O4 PHY/DSP/L1C compatibility is confirmed (`STATIC`).** Sparrow2 `wa020` (Nov 27 2025) belongs to the same O4 baseband generation as `za530_lite` (Apr 1 2026), which already links with Goggles 2 `pigeon_za530`. It is **not** O4+ (`wa530`, Sep 2026, which introduces `l1c_L1C3.bin` and a diverged DSP). No new Pigeon CEVA DSP (`X164`/`X450`/`X451`) implementation is required.
+1. **O4 PHY/DSP/L1C compatibility is confirmed (`STATIC` + `LIVE`).** Sparrow2 `wa020` (Nov 27 2025) belongs to the same O4 baseband generation as `za530_lite` (Apr 1 2026), which already links with Goggles 2 `pigeon_za530`. It is **not** O4+ (`wa530`, Sep 2026, which introduces `l1c_L1C3.bin` and a diverged DSP). No new Pigeon CEVA DSP (`X164`/`X450`/`X451`) implementation is required. **W4 `LIVE` confirmation:** stock G2 (`za530_lite`, `local=0x1cc0`) and stock Neo 2 (`WA020`) exchanged Stage-1 O4 pairing frames bidirectionally over the air in 11–14 ms across three consecutive attempts (`CPARM 0x1023`/`0x8071` → Neo 2 OTA msg `0x32` → `CPARM 0x1884` carrying `peer_sdr_id=0x009e`).
 2. **Stock Neo 2 air-side CP explicitly rejects Goggles 2 (`0x1cc0`) (`STATIC`).** Decompressing `wa020/cp_CP2.bin` reveals a 5-peer allowlist (`[0x8cc1 (G3), 0xa8c1 (N3), 0x8281 (RC 2), 0x8481 (RC-N2), 0x01c5 (RC-N3)]`) enforced by `wa020/cp_BLLK.bin` (`0x6c18`, `0x6b74`). Neither `0x1cc0` (G2) nor `0x44c4` (Integra) is permitted. Patching Pigeon to present local `sdr_id = 0xa8c1` (Goggles N3, matching G2's 2-antenna class `0x2082`) satisfies the static allowlist (`Candidate A2`), leaving `blk1..blk3` capability negotiation and `enh_pair` fallback as live-only unknowns (**HYPOTHESIS**).
 3. **Six exact minimal patch sites in `pigeon_za530` (`cp_RTOS` + `cp_PHYS`) suffice (`STATIC`).** Extending `g_sdr_id_tbl` from 35 to 52 entries (`[50] = 0x009e`) fits cleanly into the unused `0x3b8d8`-byte (~244 KiB) DDR gap between `cp_RTOS` end (`0x103c4728`) and `.data` (`0x10400000`).
 4. **Two host/boot gates must be respected in W4/W5 (`STATIC`):**
@@ -158,10 +158,28 @@ Implemented in [`tools/pigeon/pigeon_patch_wa020.py`](../../tools/pigeon/pigeon_
 
 ---
 
-## 5. Owner-Gated Hardware Plan & Rollback (W4 / W5 — Untested)
+## 5. W4 Read-Only Live Baseline & Passive Stock G2 vs Neo 2 Capture (`LIVE`)
 
-**Not executed.** Before any live G2 + Neo 2 bench run:
-1. Obtain explicit owner approval and verify G2 baseline (`ro.product.device == e3t_zv900`, `01.15.0000` / `39158`), full backups (`/system/etc/dji.json`, `/vendor/modem_firmware/pigeon/*`, `/cali/sdr/nvram/*`), and official Assistant 2 recovery readiness ([`zv900-firmware-matrix.md`](../firmware/zv900-firmware-matrix.md)).
-2. Capture a **passive baseline log** with stock G2 + powered-on Neo 2 (props off, motors immobilized) to record the stock failure stage.
-3. Load `candidate_a1` then `candidate_a2` via **volatile LK mode-0 bringup** (`cp_plain.img`, omitting `modem-pub_key`, zero eMMC/flash/OTP writes). A power cycle or `dji_sdrs_agent` restart restores stock Pigeon immediately.
+Executed 2027-01-02 under strict read-only W4 owner approval on Goggles 2 (`e3t_zv900`, `01.15.0000` / build `39158`, `slot_suffix=1`, `boot_id=aced27a1-64c0-45e0-a0e8-c32b8550db93`, `/system` and `/vendor` mounted `ro`, `pigeon_current_type=za530_lite`, `us_uav.db` `uav_current_product_type=113`, Pigeon USB `2ca3:5002` at 5000 Mbps) against powered-on stock DJI Neo 2 (`WA020`, props off / motors secured). Zero agent writes to `/vendor`, `/system`, `/cali`, bootloader, or eMMC; full SHA-256 baseline backups and official DJI Assistant 2 recovery packages (`01.12.0000`, `01.15.0000`) verified off-repo.
+
+### 5.1 Live Over-the-Air Failure Chain (`LIVE`)
+
+1. **Idle Neo 2 / G2 not pairing (Stage 1):** G2 scans only 5.8 GHz (`nf=0x09f6`, 5736 MHz) looking for its saved O4 Air Unit (`0x38a80113`); 0 OTA pairing frames (`0x1884` / `0x1897` = 0). With G2 pairing active alone for 54 s (`16:57:33–16:58:27`) while Neo 2 was not yet pairing, 0 replies were received. *(Bench note: TinkerGlass `v0.5.0-dev` `core.display console_key=1` intercepts G2's physical Link button between the lenses; disabling `console_key` allowed stock `dji_glasses` to receive `key code enum:0x00000051`.)*
+2. **Both G2 (`za530_lite`) and stock Neo 2 in pairing mode (Stage 2b — 3 identical consecutive attempts at `16:59:04`, `16:59:06`, `16:59:31`):**
+   - **G2 TX (`dji_CPARM_57.log`):** `dji_hdvt_gnd` triggers CP pairing (`cp_state=1, pairing_state=5`); `cp_RTOS` transmits `send_freq_peer_msg` (`id=0x1023` + `id=0x8071`, `local_sdr_id=0x1cc0`, `dev_id=0x38680113`) at `ts=0x5181`, `0x5b48`, `0xbf0a`.
+   - **Neo 2 OTA reply 11–14 ticks (~11–14 ms) later (`dji_CPARM_57.log`):** Stock Neo 2 decoded G2's O4 pairing probe and transmitted OTA message **`0x32`** (`id=0x1045` `32 00 02 00` → `cp_RTOS` switch case `0x32` at `0x101bd8b8` → `0x101bdb90` → `0x101b1b14` → `log_id 0x1884` at `ts=0x518f`, `0x5b53`, `0xbf17`):
+     `01 00 01 00 13 01 68 38 9e 00 00 00` (`status=1`, `has_sdr_id=1`, echoed G2 `dev_id=0x38680113`, **`peer_sdr_id=0x009e` = `WA020`**), followed by `0x1050` + `0x2097`. Zero hits occurred on `0x1897` (Peer Filter #1), because Neo 2 immediately answered with mismatch/fw-change message `0x32` rather than advancing to a normal link handshake.
+   - **Pigeon AP → Host (`AP54.log`):** `cp_RTOS` (`0x101b11a0` → `0x101a6450` DMI `0x7c`) signals pair finish (`state 1`); `dji_hdvt_gnd` logs `[PAIR][KEY_STEP]:cp pair finished, state 1`, `sdrs pairing finish result 1`, and `hg_fw_change_req_push to 0x0e 04 ok,sdr_id=0x009e,peer_host=0x1c00`.
+   - **Host rejection (`system.log`):** `dji_sdrs_agent` (`0x0e04`) logs `[multi_type]:sa_convert_sdr_id_2_drone_type invalid sdr_id:0x009e` → `send pair_err_code to 0x1c 00,code=0xf0,target_type=0x0000,result=0`; `dji_glasses` (`0x1c00`) logs `handlePairingFailure(): RemoteControlManager: NOT_SUPPORT, cancel pairing 0` + UI capsule `err_code 0006000c` and sends `SDR_AP_CMD_PEER_CANCEL` back to Pigeon within 3–4 ms.
+3. **`dji_hdvt_gnd` DMI `0x7a` runtime hint (`STATIC` + `LIVE`):** Confirmed in `AP53.log`, `dji_CPARM_57.log` (`log_id 0x1119: 01 00 01 00 01 00`), and `dji_hdvt_gnd` `0x14346`: Pigeon AP sends DMI `0x7a` (`drone_type = 1`) to `cp_RTOS` only when `curr_multi_type == 0x71` (`113`, `za530_lite`; `0x72` sends `0`; other values skip DMI `0x7a`). Keeping `pigeon_current_type = za530_lite` during W5 volatile LK bringup preserves this init state.
+4. **Post-W4 integrity:** `boot_id` unchanged (0 reboots); `/system` and `/vendor` remain `ro`; `cp.img`, `dji.json`, and `us_uav.db` SHA-256 unchanged. (Stock `dji_sdrs_agent` itself synced `/cali/sdr/nvram/rta7_nvram_r2.bin` to `/cali/sdr/nvram_za530_lite/rta7_nvram_r2.bin` during pairing; pre-pairing copy preserved in backup.)
+
+---
+
+## 6. Owner-Gated W5 Volatile Bringup Plan & Rollback (Untested)
+
+**Not executed — requires separate explicit owner approval after W4.**
+1. Load `candidate_a1` (`local=0x1cc0`, `peer=0x009e`) first as a diagnostic control via **volatile LK mode-0 bringup** (`cp_plain.img`, omitting `modem-pub_key`, zero eMMC/flash/OTP writes) to confirm whether stock Neo 2 still replies with OTA msg `0x32` (`status=1`) to `0x1cc0`.
+2. Next load `candidate_a2` (`local=0xa8c1` Goggles N3, `peer=0x009e`) via volatile LK mode-0 bringup to test whether Neo 2 accepts `0xa8c1` past msg `0x32` into full pairing, capability negotiation (`blk1..blk3`), `enh_pair`, and video link-up; test `candidate_a2_triband` only if `candidate_a2` fails on band selection.
+3. Safety & rollback: physical battery disconnect ready, props off, zero flight, zero persistent writes. A power cycle or `dji_sdrs_agent` restart restores stock signed Pigeon immediately; verify stock Pigeon + O4/O3 link after each attempt.
 4. Keep RF link/video validation strictly decoupled from RC/Manual control (`odji-fpv-rc3-spoofer` `neo2_g2`); do not assume Sparrow2 `0x0e00` HIGH_TRA applies to Pigeon.
