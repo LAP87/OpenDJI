@@ -130,6 +130,34 @@ python3 tools/pigeon/wa020_inventory.py \
 Reports: [`findings/sdr/pigeon-wa020-inventory.md`](../../findings/sdr/pigeon-wa020-inventory.md)
 and [`findings/sdr/pigeon-wa020-delta.md`](../../findings/sdr/pigeon-wa020-delta.md).
 
+## WA020 offline candidate builder
+
+`pigeon_patch_wa020.py` builds the bounded offline W3 Pigeon -> `WA020` (Neo 2)
+candidates from stock G2 `01.15.0000` `pigeon_za530`/`pigeon_za530_lite` files
+and verifies the resulting `IM*H` v2 containers, checksums, chunk hashes and
+NVRAM CRC-16. It refuses unexpected stock hashes/bytes so it cannot silently
+patch another build, and never embeds a key or opens a device.
+
+```sh
+python3 tools/pigeon/pigeon_patch_wa020.py \
+  --vendor-dir <slot2>/vendor/modem_firmware \
+  --out-dir /tmp/opencode/wa020-analysis/w3 \
+  --ogs-path /path/to/dji-firmware-tools --key-name TBIE-2020-02 \
+  --candidate all --dji-json <slot2>/system/etc/dji.json
+```
+
+`--candidate a2` is the primary candidate (`0x009e` mapping + `0xa8c1` local
+identity); `a1` is the diagnostic control without the identity change; `c` is
+the unmodified signed stock CP selection/UI control (no key needed). Outputs
+are plaintext/unsigned (`LK` mode-0 volatile bring-up only), an encrypted
+unsigned inspection copy, NVRAM, `cp_info.txt`, manifests and optional
+`dji.json` overlay/diff files. Candidate binaries stay under the output
+directory outside the repository.
+
+Report: [`findings/sdr/pigeon-wa020-w3-candidate.md`](../../findings/sdr/pigeon-wa020-w3-candidate.md).
+
+---
+
 ## Safety
 
 This is an offline reader. It never opens `/dev/bus/usb`, never calls
