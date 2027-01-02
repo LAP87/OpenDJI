@@ -379,6 +379,8 @@ class TestG2Launcher(unittest.TestCase):
                 and "credits=8" in c and "nice=-10" in c and "wnice=-15" in c
                 and "budget=8" in c and "base64 -d" in c
             ]
+            self.assertFalse(any("dji_audio" in c or "tinymix" in c or
+                                 "/cache/mute_sound" in c for c in shell_cmds))
             self.assertEqual(len(senders), 1, shell_cmds)
             self.assertIn("dji_sys", senders[0])
             self.assertIn("Pigeon phase-I8 stream ready", res.stdout)
